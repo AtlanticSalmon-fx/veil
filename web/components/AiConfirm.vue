@@ -3,7 +3,9 @@ import { computed, ref } from "vue";
 import { AI_DEFAULTS, aiHost, stripMention } from "../../src/client/ai.js";
 import type { ChatMessage } from "../../src/client/veil.js";
 import { aiSourceFor, nameOf, room, ui } from "../session.js";
-import { Bot, TriangleAlert } from "@lucide/vue";
+import { Bot, Timer, TriangleAlert } from "@lucide/vue";
+import { timerText } from "../../src/client/veil.js";
+
 
 const props = defineProps<{ roomId: string; typed: string; messages: ChatMessage[] }>();
 const src = computed(
@@ -78,6 +80,10 @@ const preview = (t: string) => (t.length > 120 ? t.slice(0, 120) + "…" : t);
           <li v-if="!candidates.length" class="muted small">没有可选的消息</li>
         </ul>
         <p class="muted small">附件不会发给 AI。已选 {{ picked.length }} 条。</p>
+        <div v-if="client?.timer" id="aiTimerWarning" class="warn small">
+          <Timer :size="14" /> 本群开启了消息定时消失（{{ timerText(client.timer) }}）。发给 AI 的提问和勾选的消息到了时间<b>删不掉</b>：
+          它们已经离开 Veil，由 AI 服务方按它的政策处理。AI 的回答发回群里后照样到时消失。
+        </div>
 
         <div class="row actions">
           <span class="grow"></span>

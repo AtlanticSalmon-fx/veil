@@ -334,6 +334,33 @@ async function main() {
   const keyGone = !(await ev<boolean>(a, "veilApp.ui.ai.hasKey"));
   check("刷新后 AI 回答还在，没勾选「记住」的 Key 已经忘掉", aiAfterReload && keyGone);
 
+  // Disappearing messages: the owner turns it on in the members panel.
+  await a.click("#toggleMembers");
+  await a.selectOption("#timerSelect", "300");
+  const timerSynced = await b.waitForFunction(`${cl}?.timer === 300`, null, { timeout: 10000 }).then(() => true, () => false);
+  const badge = (await b.textContent("#timerBadge").catch(() => "")) ?? "";
+  const timerNote = await b.isVisible("#log li.system:has-text('消息定时消失设为 5 分钟')");
+  await a.fill("#text", "五分钟后消失");
+  await a.press("#text", "Enter");
+  const timedShown = await b.waitForSelector("#log li:has-text('五分钟后消失') .vanish", { timeout: 10000 }).then(() => true, () => false);
+  if (process.env.VEIL_SHOTS) {
+    await a.locator("#timerSection").scrollIntoViewIfNeeded();
+    await a.screenshot({ path: `${process.env.VEIL_SHOTS}/vanish-settings.png` });
+    await b.screenshot({ path: `${process.env.VEIL_SHOTS}/vanish-chat.png` });
+  }
+  // Pretend five minutes have passed on bob's device.
+  await ev(b, `${cl}.sweep(Date.now() + 301000)`);
+  const vanished = await b.waitForSelector("#log li:has-text('五分钟后消失')", { state: "detached", timeout: 5000 }).then(() => true, () => false);
+  check(
+    "定时消失：群主开启后全群同步（标题和时间线有提示），新消息带计时标记，到时间从界面消失",
+    timerSynced && badge.includes("5 分钟后消失") && timerNote && timedShown && vanished,
+    `${badge.trim()} 同步=${timerSynced} 提示=${timerNote} 标记=${timedShown} 消失=${vanished}`,
+  );
+  await a.selectOption("#timerSelect", "0");
+  await b.waitForFunction(`${cl}?.timer === 0`, null, { timeout: 10000 }).catch(() => {});
+  await a.click("#toggleMembers");
+
+
   // Permissions in the UI: bob is a plain member and gets no invite box.
   await b.click("#toggleMembers");
   const bobCanInvite = await b.isVisible("#addName");

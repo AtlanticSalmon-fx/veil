@@ -23,6 +23,9 @@
 //     forwards them with no sender; members learn the sender from MLS.
 //   - Retention: message ciphertext is deleted after RETENTION_DAYS (default
 //     30; owners can pick less per room). Attachments too (cron, below).
+//   - Disappearing messages: the timer itself travels inside MLS; the owner
+//     or an admin also tells the room (t: "vanish"), which then deletes
+//     ciphertext and attachments that soon after they arrive.
 import { Hono } from "hono";
 import { DurableObject } from "cloudflare:workers";
 import { decode, mlsMessageDecoder, wireformats, contentTypes } from "ts-mls";
@@ -58,6 +61,20 @@ export function serverRetentionDays(env: { RETENTION_DAYS?: string }): number {
   if (!v) return 30;
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 30;
+}
+
+/** Longest disappearing-message timer, seconds (as the client's TIMER_MAX). */
+const VANISH_MAX = 365 * 86400;
+
+/**
+ * How long a room keeps chat ciphertext, in ms (0 = forever): its retention,
+ * or its disappearing-message timer if that is shorter.
+ */
+export function maxAgeMs(retentionDays: number, vanishSeconds: number): number {
+  const r = retentionDays > 0 ? retentionDays * DAY : Infinity;
+  const v = vanishSeconds > 0 ? vanishSeconds * 1000 : Infinity;
+  const m = Math.min(r, v);
+  return m === Infinity ? 0 : m;
 }
 
 /** A room's own setting (owner's choice) may only be shorter than the server's. */
@@ -166,8 +183,15 @@ app.get("/api/rooms/:room/debug/dump", async (c) => {
 // attachments), then run the expiry the alarm and the daily cron would run.
 app.post("/api/rooms/:room/debug/age", async (c) => {
   if (c.env.VEIL_DEBUG !== "1") return c.notFound();
-  const days = Number(c.req.query("days")) || 0;
   const id = c.req.param("room");
+  // ?ms=: an exact amount, run through the room's alarm (disappearing messages).
+  const ms = Number(c.req.query("ms")) || 0;
+  if (ms) {
+    const pruned = await room(c.env, id).debugAgeMs(ms);
+    return c.json({ pruned });
+  }
+  const days = Number(c.req.query("days")) || 0;
+
   await c.env.DB.prepare("UPDATE files SET created_at = created_at - ? WHERE room=?").bind(days * DAY, id).run();
   const pruned = await room(c.env, id).debugAge(days);
   const expired = await expireFiles(c.env);
@@ -221,17 +245,19 @@ export async function expireFiles(env: Env, now = Date.now()): Promise<{ files: 
   const server = serverRetentionDays(env);
   let files = 0;
   for (;;) {
-    // Effective days per room: the room's own setting, capped by the server's.
+    // Effective age per room: the room's own retention capped by the
+    // server's, or its disappearing-message timer if that is shorter.
     const rows = await env.DB.prepare(
-      `SELECT f.id, f.room FROM files f LEFT JOIN rooms r ON r.id = f.room
-       WHERE (CASE
-                WHEN r.retention_days IS NULL THEN ?1
-                WHEN ?1 = 0 THEN r.retention_days
-                ELSE MIN(r.retention_days, ?1) END) > 0
-         AND f.created_at < ?2 - (CASE
-                WHEN r.retention_days IS NULL THEN ?1
-                WHEN ?1 = 0 THEN r.retention_days
-                ELSE MIN(r.retention_days, ?1) END) * ?3
+      `WITH eff AS (
+         SELECT f.id, f.room, f.created_at,
+                (CASE WHEN r.retention_days IS NULL THEN ?1
+                      WHEN ?1 = 0 THEN r.retention_days
+                      ELSE MIN(r.retention_days, ?1) END) * ?3 AS ret_ms,
+                COALESCE(r.vanish_s, 0) * 1000 AS van_ms
+         FROM files f LEFT JOIN rooms r ON r.id = f.room)
+       SELECT id, room FROM eff
+       WHERE (ret_ms > 0 OR van_ms > 0)
+         AND created_at < ?2 - (CASE WHEN ret_ms = 0 THEN van_ms WHEN van_ms = 0 THEN ret_ms ELSE MIN(ret_ms, van_ms) END)
        LIMIT 500`,
     )
       .bind(server, now, DAY)
@@ -277,7 +303,9 @@ type ClientMsg =
   /** Register the send token (its SHA-256) for the current epoch, if nobody has. */
   | { t: "token"; id?: string; epoch: number; hash: string }
   /** Owner: keep messages for this many days (null = the server's default). */
-  | { t: "retention"; id: string; days: number | null };
+  | { t: "retention"; id: string; days: number | null }
+  /** Owner or admin: disappearing-message timer in seconds (0 = off). */
+  | { t: "vanish"; id: string; seconds: number };
 
 type SealedResult = { status: number; body: { ok?: boolean; seq?: number; error?: string; reason?: string; epoch?: number } };
 
@@ -363,27 +391,53 @@ export class Room extends DurableObject<Env> {
   }
 
   private retentionInfo() {
-    return { t: "retention", days: this.retentionDays(), room: this.roomRetention(), server: serverRetentionDays(this.env) };
+    return { t: "retention", days: this.retentionDays(), room: this.roomRetention(), server: serverRetentionDays(this.env), vanish: this.vanish() };
+  }
+
+  /** Disappearing-message timer (seconds, 0 = off), as the owner or an admin told the room. */
+  private vanish(): number {
+    return Number(this.infoGet("vanish") ?? 0) || 0;
+  }
+
+  private maxAge(): number {
+    return maxAgeMs(this.retentionDays(), this.vanish());
   }
 
   /** Delete chat messages older than the retention period. Commits stay (see docs/metadata.md). */
   private prune(now = Date.now()) {
-    const days = this.retentionDays();
-    if (!days) return;
-    const cutoff = now - days * DAY;
+    const age = this.maxAge();
+    if (!age) return;
+    const cutoff = now - age;
     const max = this.sql.exec<{ m: number | null }>("SELECT MAX(seq) AS m FROM log WHERE kind='app' AND at < ?", cutoff).one().m;
     if (max === null) return;
     this.sql.exec("DELETE FROM log WHERE kind='app' AND at < ?", cutoff);
     if (max > this.metaGet("pruned")) this.sql.exec("UPDATE meta SET v=? WHERE k='pruned'", max);
   }
 
+  /**
+   * With disappearing messages on, this room's attachments go when its
+   * messages do (the daily cron would be far too late).
+   */
+  private async pruneFiles(now = Date.now()) {
+    const v = this.vanish();
+    const id = this.infoGet("id");
+    if (!v || !id) return 0;
+    const rows = await this.env.DB.prepare("SELECT id FROM files WHERE room=? AND created_at < ? LIMIT 500")
+      .bind(id, now - v * 1000)
+      .all<{ id: string }>();
+    if (!rows.results.length) return 0;
+    await this.env.FILES.delete(rows.results.map((r) => `${id}/${r.id}`));
+    await this.env.DB.batch(rows.results.map((r) => this.env.DB.prepare("DELETE FROM files WHERE id=?").bind(r.id)));
+    return rows.results.length;
+  }
+
   /** Make sure an alarm fires when the oldest message expires. */
   private async scheduleExpiry() {
-    const days = this.retentionDays();
-    if (!days) return;
+    const age = this.maxAge();
+    if (!age) return;
     const oldest = this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind='app'").one().a;
     if (oldest === null) return;
-    const due = Math.max(oldest + days * DAY, Date.now() + 1000);
+    const due = Math.max(oldest + age, Date.now() + 1000);
     const cur = await this.ctx.storage.getAlarm();
     if (cur === null || cur > due) await this.ctx.storage.setAlarm(due);
   }
@@ -395,8 +449,18 @@ export class Room extends DurableObject<Env> {
     return this.metaGet("pruned");
   }
 
+  /** Debug: move every entry back by `ms`, then expire as the alarm would. */
+  async debugAgeMs(ms: number) {
+    this.sql.exec("UPDATE log SET at = at - ?", ms);
+    const id = this.infoGet("id");
+    if (id) await this.env.DB.prepare("UPDATE files SET created_at = created_at - ? WHERE room=?").bind(ms, id).run();
+    await this.alarm();
+    return this.metaGet("pruned");
+  }
+
   async alarm() {
     this.prune();
+    await this.pruneFiles().catch((e) => console.error("vanish files", e));
     await this.scheduleExpiry();
   }
 
@@ -438,7 +502,7 @@ export class Room extends DurableObject<Env> {
         m.epoch, m.data, m.id, now,
       )
       .one().seq;
-    this.broadcast({ t: "msg", seq, kind: "app", epoch: m.epoch, data: m.data, id: m.id });
+    this.broadcast({ t: "msg", seq, kind: "app", epoch: m.epoch, data: m.data, id: m.id, at: now });
     await this.scheduleExpiry();
     return { status: 200, body: { ok: true, seq } };
   }
@@ -594,7 +658,7 @@ export class Room extends DurableObject<Env> {
           ? welcomes.length ? welcomes[welcomes.length - 1].seq : Number.MAX_SAFE_INTEGER
           : Math.max(Number(msg.since) || 0, me.joined_seq);
       const backlog = this.sql
-        .exec("SELECT seq, kind, epoch, sender, device, data, cid AS id FROM log WHERE seq > ? ORDER BY seq", from)
+        .exec("SELECT seq, kind, epoch, sender, device, data, cid AS id, at FROM log WHERE seq > ? ORDER BY seq", from)
         .toArray();
       // Messages this device should have got but that expired meanwhile.
       const expired = msg.joined !== false && from < this.metaGet("pruned");
@@ -605,6 +669,7 @@ export class Room extends DurableObject<Env> {
 
     if (msg.t === "role") return this.setRole(ws, user, me.role, msg);
     if (msg.t === "retention") return this.setRetention(ws, me.role, msg);
+    if (msg.t === "vanish") return this.setVanish(ws, me.role, msg);
     if (msg.t === "token") {
       // Normally the committer registers the token with its commit; this is
       // for epoch 0 and for rooms from before sealed sender. First one wins.
@@ -702,13 +767,14 @@ export class Room extends DurableObject<Env> {
       // Older clients still send over the socket. Store and forward these
       // without the sender too; only the sealed route keeps it from the
       // server altogether.
+      const at = Date.now();
       const seq = this.sql
         .exec<{ seq: number }>(
           "INSERT INTO log (kind, epoch, sender, device, data, cid, at) VALUES ('app', ?, '', NULL, ?, ?, ?) RETURNING seq",
-          msg.epoch, msg.data, String(msg.id).slice(0, 64), Date.now(),
+          msg.epoch, msg.data, String(msg.id).slice(0, 64), at,
         )
         .one().seq;
-      this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, data: msg.data, id: msg.id });
+      this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, data: msg.data, id: msg.id, at });
       await this.scheduleExpiry();
     }
   }
@@ -794,7 +860,33 @@ export class Room extends DurableObject<Env> {
     await this.scheduleExpiry();
   }
 
+  /**
+   * Owner or admin: the disappearing-message timer, so the server deletes
+   * ciphertext and attachments as soon as members' devices delete the
+   * messages. The setting members follow is the encrypted one; this only
+   * makes the server forget sooner. (So the server learns the timer.)
+   */
+  private async setVanish(ws: WebSocket, myRole: Role, msg: { id: string; seconds: unknown }) {
+    const s = msg.seconds;
+    const err =
+      myRole === "member" ? "只有群主和管理员能设置定时消失"
+      : !Number.isSafeInteger(s) || (s as number) < 0 || (s as number) > VANISH_MAX || ((s as number) > 0 && (s as number) < 30) ? "bad seconds"
+      : null;
+    if (err) return this.send(ws, { t: "error", id: msg.id, error: err });
+    if (!s) this.sql.exec("DELETE FROM info WHERE k='vanish'");
+    else this.sql.exec("INSERT OR REPLACE INTO info VALUES ('vanish', ?)", String(s));
+    this.send(ws, { t: "ok", id: msg.id });
+    this.broadcast(this.retentionInfo());
+    const id = this.infoGet("id");
+    if (id) await this.env.DB.prepare("UPDATE rooms SET vanish_s=? WHERE id=?").bind(s || null, id).run();
+    // Older messages keep their place on members' devices (they were sent
+    // without a timer), but the server's copy goes once it is older than the
+    // timer too: the server forgets sooner, never later.
+    await this.scheduleExpiry();
+  }
+
   async webSocketClose(ws: WebSocket, code: number) {
+
     try {
       ws.close(code, "bye");
     } catch {}
