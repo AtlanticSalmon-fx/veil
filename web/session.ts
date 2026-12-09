@@ -1114,6 +1114,29 @@ async function adminApi<T>(method: string, path: string, body?: unknown): Promis
 export const adminUsers = (q = "") => adminApi<{ total: number; users: AdminUser[] }>("GET", `/users?q=${encodeURIComponent(q)}`);
 export const setUserAi = (name: string, ai: boolean) => adminApi("PUT", `/users/${encodeURIComponent(name)}`, { ai });
 
+/** Backups and alerts (src/server/ops.ts). Counts only. */
+export interface OpsBackup {
+  at: number;
+  ok: boolean;
+  key?: string;
+  bytes?: number;
+  rows?: number;
+  error?: string;
+}
+export interface OpsStatus {
+  checkedAt: number;
+  errors: { last30m: number; last24h: number; threshold: number };
+  ai: { last24h: number; threshold: number; offered: boolean };
+  backup: { enabled: boolean; keepDays: number; last: OpsBackup | null };
+  backups: { key: string; bytes: number; at: number }[];
+  backupCount: number;
+  webhook: boolean;
+  warnings: { kind: string; text: string }[];
+}
+export const opsStatus = () => adminApi<OpsStatus>("GET", "/status");
+export const opsBackupNow = () => adminApi<OpsBackup>("POST", "/backup");
+export const opsAlertTest = () => adminApi("POST", "/alert-test");
+
 // ---- safety numbers -------------------------------------------------------------
 
 export type Trust = "verified" | "unverified" | "changed";

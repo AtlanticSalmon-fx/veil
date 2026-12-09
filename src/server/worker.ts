@@ -43,6 +43,7 @@ import { invites } from "./invites.js";
 import { admin } from "./admin.js";
 import { consent, mayAdd } from "./consent.js";
 import { links } from "./links.js";
+import { ops, health, countErrors, scheduled as opsScheduled, status as opsStatus, bump, type OpsEnv } from "./ops.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -138,12 +139,22 @@ export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_
   REGISTRATION?: string;
   /** Add policy of new accounts (consent.ts): "anyone", or (default) "ask". */
   ADD_POLICY?: string;
+  /** Backups and alerts (backup.ts, ops.ts). */
+  BACKUP?: string;
+  BACKUP_KEEP_DAYS?: string;
+  ALERT_WEBHOOK?: string;
+  ALERT_ERRORS?: string;
+  ALERT_AI_PER_DAY?: string;
+  SITE_NAME?: string;
 }
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 const room = (env: Env, id: string) => env.ROOM.get(env.ROOM.idFromName(id));
 const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+// Failed requests are counted (a bare number) for the deployer's alerts (ops.ts).
+app.use("/api/*", countErrors);
 
 // API responses are JSON or ciphertext: never sniffed, never framed, no referrer.
 app.use("/api/*", async (c, next) => {
@@ -171,6 +182,8 @@ app.route("/api", history);
 app.route("/api", push);
 app.route("/api", invites);
 app.route("/api/admin", admin);
+app.route("/api/admin", ops);
+app.route("/api", health);
 app.route("/api", consent);
 app.route("/api", links);
 
@@ -207,6 +220,21 @@ app.get("/api/rooms", requireUser, async (c) => {
     .bind(c.var.user)
     .all();
   return c.json({ rooms: rows.results });
+});
+
+// Debug only: pretend some requests failed / some Workers AI calls happened,
+// then run the cron as if it were `now`, with alerts going to `webhook`.
+app.post("/api/debug/ops", async (c) => {
+  if (c.env.VEIL_DEBUG !== "1") return c.notFound();
+  const q = (k: string) => c.req.query(k);
+  const now = Number(q("now")) || Date.now();
+  if (q("reset")) await c.env.DB.batch([c.env.DB.prepare("DELETE FROM ops_counters"), c.env.DB.prepare("DELETE FROM ops_state")]);
+  for (let i = 0; i < (Number(q("errors")) || 0); i++) await bump(c.env.DB, "err", now);
+  for (let i = 0; i < (Number(q("ai")) || 0); i++) await bump(c.env.DB, "ai", now);
+  if (q("boom")) throw new Error("debug failure");
+  const env: OpsEnv = { ...c.env, ALERT_WEBHOOK: q("webhook") ?? c.env.ALERT_WEBHOOK, BACKUP: q("backup") ?? c.env.BACKUP, BACKUP_KEEP_DAYS: q("keep") ?? c.env.BACKUP_KEEP_DAYS };
+  if (q("run")) await opsScheduled(env, async () => {}, now);
+  return c.json({ ok: true, status: q("status") ? await opsStatus(env, now) : undefined });
 });
 
 // Debug only: dump what the server stores so tests can prove it is
@@ -272,8 +300,9 @@ export default {
   fetch: app.fetch,
   // Daily: delete attachments older than their room's retention, and
   // history packages nobody collected.
-  async scheduled(_ev: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(expireFiles(env));
+  // Every 15 minutes: alert checks. Once a day: expiry and the D1 backup (ops.ts).
+  async scheduled(ev: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(opsScheduled(env, () => expireFiles(env), ev.scheduledTime));
   },
 } satisfies ExportedHandler<Env>;
 

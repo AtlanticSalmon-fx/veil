@@ -152,7 +152,8 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 2. **找到你的 ID**：在左下角你的名字下面（完整的在「个人资料」里）。想让更多人当管理员：在仓库「Settings → Secrets and variables → Actions」的 **Variables** 标签页加变量 `VEIL_ADMINS`，值是逗号分隔的 ID，再跑一次部署。
 3. **建群**：点群列表上方的 `+`，然后在成员面板里生成邀请链接（或二维码）发给对方。对方打开后注册，直接进群。
 4. **决定 AI 怎么用**：新账号默认不能用你的 Workers AI，管理员点左下角的盾牌图标（「**管理**」，只有管理员看得到）逐个开通。然后各群群主可以在群里打开 @AI。
-5. **可选**：改成只限邀请注册（`VEIL_REGISTRATION=invite`）、改保留天数、绑定自己的域名。域名最好在**邀请别人之前**定下来，因为 passkey 和域名绑定。
+5. **打开报警**（5 分钟，推荐）：把一个飞书 / 企业微信 / Slack / ntfy 等的 Webhook 地址存成仓库 secret `VEIL_ALERT_WEBHOOK`，再加仓库变量 `VEIL_URL`（你的网址），见下面「备份和报警」。
+6. **可选**：改成只限邀请注册（`VEIL_REGISTRATION=invite`）、改保留天数、绑定自己的域名。域名最好在**邀请别人之前**定下来，因为 passkey 和域名绑定。
 
 ### 可选设置（仓库变量）
 
@@ -170,10 +171,28 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 | `VEIL_AI_PER_DAY` | `100` | 每人每天用本站 AI 的次数 |
 | `VEIL_ADD_POLICY` | `ask` | `anyone`：拉人进群不需要本人同意 |
 | `VEIL_RETENTION_DAYS` | `30` | 服务器保留消息密文的天数（`0` 永久） |
+| `VEIL_BACKUP` / `VEIL_BACKUP_KEEP_DAYS` | 开 / `30` | 每日数据库备份：`off` 关掉；保留几天 |
+| `VEIL_ALERT_ERRORS` / `VEIL_ALERT_AI_PER_DAY` | `20` / `500` | 报警阈值：30 分钟内出错的请求数；24 小时内本站 AI 调用次数（`0` 不报） |
+| `VEIL_URL` | 无 | 你的 Veil 网址。设了就每 30 分钟从 GitHub 检查一次网站是否在线，打不开时 GitHub 发邮件 |
 | `VEIL_WORKER_NAME`、`VEIL_D1_NAME`、`VEIL_R2_BUCKET` | `veil-poc`、`veil`、`veil-files` | 资源名字。要在第一次部署前定；之后改名等于换成空的新库 |
 | `VEIL_AUTO_DEPLOY` | `false` | `true`：每次 push 到 `main` 自动部署 |
 
 **升级**：在你 Fork 的仓库首页点「**Sync fork → Update branch**」，再跑一次部署。数据都保留，只跑新的迁移。
+
+### 备份和报警
+
+不用配置就有：
+
+- **数据库每天自动备份**到你的 R2 桶，保留 30 天；Cloudflare D1 自带的 Time Travel 还能回到 7 天（付费计划 30 天）内的任意一分钟。恢复是点一下的事：「Actions → **恢复数据库**」。消息本身不在数据库里（密文在服务器上只是中转，各人设备上有自己的一份）。详见 **[docs/backup.md](docs/backup.md)**。
+- **管理面板**（盾牌图标）顶部显示上次备份、最近出错的请求数和本站 AI 调用次数，有问题会有黄色提示。升级前可以在这里点「立即备份」。
+
+建议花 5 分钟打开的：
+
+- **Webhook 报警**：报错变多、Workers AI 用量突增、备份没成功时主动通知你。在「Settings → Secrets and variables → Actions → **Secrets**」加 `VEIL_ALERT_WEBHOOK`（飞书、企业微信、钉钉、Slack、Discord、Telegram、ntfy 的地址都行），重新部署，然后在管理面板点「发送测试报警」。
+- **在线检查**：在 **Variables** 里加 `VEIL_URL`。网站整个打不开时 GitHub 会给你发邮件。
+- **账单提醒**：在 Cloudflare [账单页面](https://dash.cloudflare.com/?to=/:account/billing) →「Billable Usage → Create budget alert」设一个金额（只有按量付费的账号有）。
+
+每一步在哪点、收到报警怎么办，见 **[docs/monitoring.md](docs/monitoring.md)**。
 
 完整部署文档（费用、绑定域名、手动配置 Turnstile、部署者能看到什么、常见问题）见 **[docs/deploy.md](docs/deploy.md)**。
 
