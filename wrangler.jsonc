@@ -13,6 +13,8 @@
   "ai": { "binding": "AI" },
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "veil-files" }],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
-  // Daily cleanup of expired attachments and uncollected history packages.
-  "triggers": { "crons": ["17 3 * * *"] }
+  // Every 15 minutes: alert checks (errors, Workers AI use, late backups).
+  // The first run after 03:17 UTC also does the daily work: cleanup of expired
+  // attachments and uncollected history packages, and the D1 backup to R2.
+  "triggers": { "crons": ["*/15 * * * *"] }
 }

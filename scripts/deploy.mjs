@@ -24,6 +24,12 @@
 //                           have Account > Turnstile > Edit; skipped with a note if it does not)
 //   VEIL_TURNSTILE_SITE_KEY / VEIL_TURNSTILE_SECRET  optional, use this widget instead of "auto"
 //   VEIL_TURNSTILE_DOMAINS  optional, extra hostnames for the widget (custom domains), comma separated
+//   VEIL_BACKUP             optional, "off" = no daily D1 backup into the R2 bucket (docs/backup.md)
+//   VEIL_BACKUP_KEEP_DAYS   optional, days to keep backups (default 30)
+//   VEIL_ALERT_WEBHOOK      optional (a secret), where alerts go: Slack / Discord / Feishu / WeCom / DingTalk /
+//                           Telegram / ntfy or any URL that takes JSON (docs/monitoring.md). "off" removes it
+//   VEIL_ALERT_ERRORS       optional, failed requests within 30 minutes that raise an alert (default 20, 0 = never)
+//   VEIL_ALERT_AI_PER_DAY   optional, Workers AI calls within 24 hours that raise an alert (default 500, 0 = never)
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -150,6 +156,11 @@ const deployCfg = {
     ...(process.env.VEIL_ADD_POLICY?.trim() ? { ADD_POLICY: process.env.VEIL_ADD_POLICY.trim() } : {}),
     ...(process.env.VEIL_ADMINS?.trim() ? { ADMINS: process.env.VEIL_ADMINS.trim() } : {}),
     ...(process.env.VEIL_AI_PER_DAY?.trim() ? { AI_PER_DAY: process.env.VEIL_AI_PER_DAY.trim() } : {}),
+    ...(process.env.VEIL_BACKUP?.trim() ? { BACKUP: process.env.VEIL_BACKUP.trim() } : {}),
+    ...(process.env.VEIL_BACKUP_KEEP_DAYS?.trim() ? { BACKUP_KEEP_DAYS: process.env.VEIL_BACKUP_KEEP_DAYS.trim() } : {}),
+    ...(process.env.VEIL_ALERT_ERRORS?.trim() ? { ALERT_ERRORS: process.env.VEIL_ALERT_ERRORS.trim() } : {}),
+    ...(process.env.VEIL_ALERT_AI_PER_DAY?.trim() ? { ALERT_AI_PER_DAY: process.env.VEIL_ALERT_AI_PER_DAY.trim() } : {}),
+    SITE_NAME: workerName,
   },
 };
 if (!Object.keys(deployCfg.vars).length) delete deployCfg.vars;
@@ -169,6 +180,10 @@ const url = out.match(/https:\/\/[a-z0-9.-]+\.workers\.dev/)?.[0];
 step("人机验证（Turnstile）");
 const turnstileState = await setUpTurnstile(url);
 console.log(turnstileState.note);
+
+step("故障报警");
+const alertState = setUpAlerts();
+console.log(alertState.note);
 
 console.log(`\n部署完成${url ? `：${url}` : ""}`);
 if (process.env.GITHUB_STEP_SUMMARY) {
@@ -190,12 +205,29 @@ if (process.env.GITHUB_STEP_SUMMARY) {
       `| @AI 内置 Workers AI | ${deployCfg.vars?.WORKERS_AI === "off" ? "关" : "开"} |`,
       `| 注册 | ${deployCfg.vars?.REGISTRATION?.toLowerCase() === "invite" ? "只限邀请" : "任何人都能注册"} |`,
       `| 注册人机验证（Turnstile） | ${turnstileState.on ? "开" : "关"} |`,
+      `| 数据库每日备份到 R2 | ${deployCfg.vars?.BACKUP?.toLowerCase() === "off" ? "关" : `开，保留 ${deployCfg.vars?.BACKUP_KEEP_DAYS ?? 30} 天`} |`,
+      `| 故障报警 | ${alertState.on ? "开（Webhook）" : "只在管理面板里显示"} |`,
       ...(turnstileState.on ? [] : ["", `> ${turnstileState.note}`]),
+      ...(alertState.on ? [] : ["", `> ${alertState.note}`]),
       "",
     ].join("\n"),
   );
 }
 if (process.env.GITHUB_OUTPUT && url) appendFileSync(process.env.GITHUB_OUTPUT, `url=${url}\n`);
+
+/** The alert webhook is a Worker secret (the URL is the credential). */
+function setUpAlerts() {
+  const v = process.env.VEIL_ALERT_WEBHOOK?.trim();
+  if (!v) return { on: false, note: "没有配置报警地址：出问题时只会显示在「管理」面板里。想收到提醒：把 Webhook 地址填进仓库 secret VEIL_ALERT_WEBHOOK 再部署（docs/monitoring.md）。" };
+  if (v.toLowerCase() === "off") {
+    run("npx", ["--no-install", "wrangler", "secret", "delete", "ALERT_WEBHOOK", "-c", OUT], { quiet: true, allowFail: true, input: "y\n" });
+    return { on: false, note: "已关闭报警地址（VEIL_ALERT_WEBHOOK=off）。" };
+  }
+  if (!/^https:\/\//i.test(v)) return { on: false, note: "VEIL_ALERT_WEBHOOK 要是 https:// 开头的地址，已忽略。" };
+  const r = putSecret("ALERT_WEBHOOK", v);
+  if (!r.ok) return { on: false, note: `写入报警地址失败。\n${hint(r.out)}` };
+  return { on: true, note: "已开启：出问题时会发到你配置的 Webhook。部署后可以在「管理」面板里点「发送测试报警」。" };
+}
 
 /**
  * Turnstile for the register page. Keys given: use them. Otherwise find or

@@ -82,3 +82,8 @@ jobs:
           VEIL_ADD_POLICY: ${{ vars.VEIL_ADD_POLICY }}
           VEIL_ADMINS: ${{ inputs.admins || vars.VEIL_ADMINS }}
           VEIL_AI_PER_DAY: ${{ vars.VEIL_AI_PER_DAY }}
+          VEIL_BACKUP: ${{ vars.VEIL_BACKUP }}
+          VEIL_BACKUP_KEEP_DAYS: ${{ vars.VEIL_BACKUP_KEEP_DAYS }}
+          VEIL_ALERT_WEBHOOK: ${{ secrets.VEIL_ALERT_WEBHOOK }}
+          VEIL_ALERT_ERRORS: ${{ vars.VEIL_ALERT_ERRORS }}
+          VEIL_ALERT_AI_PER_DAY: ${{ vars.VEIL_ALERT_AI_PER_DAY }}

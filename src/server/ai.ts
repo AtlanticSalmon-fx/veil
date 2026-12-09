@@ -15,6 +15,7 @@ import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { aiAllowed, type AdminEnv } from "./admin.js";
 import { debugHeader } from "./registration.js";
+import { bump } from "./ops.js";
 
 export interface AiEnv extends AuthEnv, AdminEnv {
   /** Workers AI binding. Absent = this feature is off. */
@@ -71,6 +72,8 @@ ai.post("/rooms/:room/ai", sameOrigin, requireUser, async (c) => {
   const day = await hit(c.env.DB, `ai-day:${c.var.user}`, { max: perDay, windowMs: 86400_000 });
   if (day !== null) return c.json({ error: "今天用本站自带 AI 的次数用完了，明天再试，或者在 AI 设置里填自己的 API Key" }, 429);
 
+  // A bare count, for the deployer's "Workers AI use jumped" alert.
+  c.executionCtx.waitUntil(bump(c.env.DB, "ai"));
   const model = modelOf(c.env);
   let upstream: ReadableStream<Uint8Array>;
   if (c.env.AI_FAKE === "1") {
