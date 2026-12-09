@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { renderSVG } from "uqr";
-import { guard, myInviteLink, setAddPolicy, setDisplayName, setReceipts, toast, ui } from "../session.js";
+import { guard, myInviteLink, setMyAvatar, setAddPolicy, setDisplayName, setReceipts, toast, ui } from "../session.js";
 import { RANDOM_ID_RE } from "../../src/shared/ids.js";
 import { Copy, EyeOff, KeyRound, Link2, UserRound, X } from "@lucide/vue";
 import { dismissBackupReminder, onboarding } from "../onboarding.js";
 import RegisterInvites from "./RegisterInvites.vue";
+import AvatarPicker from "./AvatarPicker.vue";
 
 defineEmits<{ close: [] }>();
 
@@ -25,6 +26,10 @@ const save = guard(async () => {
     busy.value = false;
   }
 });
+const saveAvatar = async (picture: { bytes: Uint8Array; mime: string } | null) => {
+  await setMyAvatar(picture);
+  toast(picture ? "头像已更换，会加密发给你所在的群" : "已去掉头像，群里会显示自动生成的头像");
+};
 const policy = computed(() => ui.me?.addPolicy ?? "ask");
 const changePolicy = guard(async (e: Event) => {
   const v = (e.target as HTMLSelectElement).value as "ask" | "anyone";
@@ -47,6 +52,12 @@ const copy = (text: string, what: string) => navigator.clipboard?.writeText(text
         <div class="row head"><KeyRound :size="15" /><b class="grow">恢复密钥收好了吗</b></div>
         <p>注册时抄下的 24 个词是找回账号的唯一办法，它没法再显示一次。只放在纸上，不要拍照，不要发给任何人或贴进聊天。找不到了的话，趁这台设备还能用，在「我的设备」里再添加一台设备。</p>
         <button id="backupDismiss" class="small" @click="dismissBackupReminder">收好了，不再提醒</button>
+      </div>
+
+      <div class="field">
+        <div class="muted small">头像</div>
+        <AvatarPicker :id="ui.me?.name ?? ''" :name="ui.displayName || ui.me?.name || ''" :img="ui.avatar" editable prefix="avatar" :save="saveAvatar" />
+        <p class="muted small row note"><EyeOff :size="14" />和显示名一样，只加密发给群成员。服务器存的是打不开的密文。</p>
       </div>
 
       <div class="field">
