@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { renderSVG } from "uqr";
 import { approveDevice, createDeviceLink, denyDevice, guard, loadDevices, refreshLinks, revokeDevice, toast, ui } from "../session.js";
 import type { DeviceLink } from "../../src/client/device.js";
+import { MonitorSmartphone } from "@lucide/vue";
 
 defineEmits<{ close: [] }>();
 
@@ -100,7 +101,7 @@ const deny = (l: DeviceLink) =>
 
       <ul id="deviceList" class="list">
         <li v-for="d in active" :key="d.id" class="row" :data-device="d.id">
-          <span class="icon">💻</span>
+          <span class="icon"><MonitorSmartphone /></span>
           <span class="grow">
             <b>{{ d.label }}</b>
             <span v-if="d.id === ui.devices.current" class="badge">这台设备</span>
@@ -147,7 +148,7 @@ const deny = (l: DeviceLink) =>
 .dialog h3 { margin: 0; }
 .list { list-style: none; padding: 0; margin: .3rem 0; }
 .list li { padding: .4rem 0; gap: .6rem; }
-.icon { font-size: 20px; }
+.icon { font-size: 20px; display: flex; color: var(--muted); }
 .badge { margin-left: .4rem; }
 .pending { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding: .7rem .8rem; }
 .pending p { margin: .3rem 0; }

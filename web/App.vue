@@ -5,6 +5,7 @@ import PhraseScreen from "./components/PhraseScreen.vue";
 import UnlockScreen from "./components/UnlockScreen.vue";
 import ChatScreen from "./components/ChatScreen.vue";
 import LinkScreen from "./components/LinkScreen.vue";
+import VeilLogo from "./components/VeilLogo.vue";
 
 const reload = () => (location.href = location.pathname);
 </script>
@@ -13,7 +14,7 @@ const reload = () => (location.href = location.pathname);
   <ChatScreen v-if="ui.view === 'chat'" />
   <main v-else class="center">
     <div class="brand">
-      <span class="logo">◐</span>
+      <VeilLogo class="logo" :size="40" />
       <div>
         <h1>Veil</h1>
         <p class="muted">端到端加密的团队聊天</p>
@@ -88,7 +89,11 @@ textarea { width: 100%; resize: vertical; }
 .brand { display: flex; gap: .8rem; align-items: center; margin-bottom: 1rem; }
 .brand h1 { margin: 0; font-size: 26px; }
 .brand p { margin: 0; }
-.logo { font-size: 34px; color: var(--accent); }
+.logo { color: var(--accent); flex-shrink: 0; }
+/* 图标统一用 lucide 线条图标，跟随文字大小和颜色；界面里不要用 emoji */
+svg.lucide { width: 1.15em; height: 1.15em; vertical-align: -.2em; flex-shrink: 0; }
+.ico-btn { display: inline-flex; align-items: center; gap: .3rem; }
+.warn svg.lucide { margin-right: .3rem; }
 .badge { font-size: 11px; padding: 0 .4rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
 [hidden] { display: none !important; }
 </style>
