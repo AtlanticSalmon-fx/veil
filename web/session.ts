@@ -221,7 +221,15 @@ export async function refreshLinks() {
 }
 
 export async function revokeDevice(id: string) {
-  await device!.revokeDevice(id);
+  // The server wants a fresh passkey confirmation, not just the session.
+  let proof;
+  try {
+    proof = await account.stepUp(api);
+  } catch (e) {
+    if (e instanceof account.ApiError) throw e;
+    throw new Error("没有完成 passkey 确认，设备没有移除。如果这台设备还没有 passkey，请在有 passkey 的设备上操作。");
+  }
+  await device!.revokeDevice(id, proof);
   await loadDevices();
 }
 
