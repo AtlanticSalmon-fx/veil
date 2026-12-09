@@ -4,8 +4,8 @@ Veil 是一个端到端加密、可自部署的团队聊天。技术验证已经
 
 已完成：Passkey 登录 + HttpOnly Cookie 会话、24 词恢复密钥、KeyPackage 池放在 D1、服务端和客户端双重身份校验、
 Vue 3 聊天界面（群列表、建群、邀请、收发消息、成员管理）、房间成员权限、登录限流、群状态和聊天记录本地持久化、
-端到端加密附件（R2）、群聊里 @AI（浏览器直连，自带 API Key）。
-还没做：多设备、一键部署。
+端到端加密附件（R2）、群聊里 @AI（默认 Workers AI，也可用自己或群主的 Key）、一键部署（GitHub Actions）。
+还没做：多设备。
 
 > ⚠️ ts-mls 未经安全审计，只能用于验证，不能当真用。
 
@@ -31,6 +31,9 @@ tests/e2e.ts               Node 端测试：账号流程 + 3 人端到端（用�
 tests/browser.ts           Chrome 端测试（Playwright + Chrome 虚拟 passkey）
 tests/ai.ts                @AI 单元测试（假的 fetch，不花钱、不联网）：提示词内容、两种接口的请求和流式解析、出错、中途停止
 tests/latency.ts           延迟测量，VEIL_URL 指向部署地址
+scripts/deploy.mjs         一键部署脚本：找或建 D1 / R2、生成部署配置、迁移、构建、deploy
+.github/workflows/deploy.yml  GitHub Actions：手动运行（或 push 自动）调用上面的脚本
+docs/deploy.md             部署文档
 migrations/                D1 表结构（users、passkeys、sessions、auth_flows、key_packages、rooms、files）
 ```
 
@@ -56,13 +59,13 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 
 ## 部署到 Cloudflare
 
-```bash
-npx wrangler login
-npx wrangler d1 create veil          # 把输出的 database_id 填进 wrangler.jsonc
-npx wrangler r2 bucket create veil-files   # 附件存储桶（账号里要先开通 R2）
-npm run deploy                       # = 跑 D1 迁移 + 构建网页 + wrangler deploy
-VEIL_URL=https://veil-poc.<你的子域>.workers.dev npm run test:latency
-```
+**一键部署**：Fork 仓库 → 在 Actions secrets 里加 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` → 运行「部署到 Cloudflare」workflow。
+它会自动创建 D1 和 R2（已有就复用）、跑迁移、构建并部署。详细步骤、令牌权限、Workers AI、费用和隐私说明见 **[docs/deploy.md](docs/deploy.md)**。
+
+本地部署：`CLOUDFLARE_ACCOUNT_ID=<账号 ID> npm run deploy:auto`（和 workflow 是同一个脚本 `scripts/deploy.mjs`）。
+
+已经手动部署过、`wrangler.jsonc` 里填着自己 `database_id` 的，继续用 `npm run deploy` 也行（= 迁移 + 构建 + deploy）。
+测延迟：`VEIL_URL=https://<Worker 名>.<子域>.workers.dev npm run test:latency`。
 
 ## 账号、登录和恢复密钥
 

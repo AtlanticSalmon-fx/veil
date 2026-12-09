@@ -136,7 +136,13 @@ async function main() {
   const wSrc = (await a.textContent("#aiKeySource")) ?? "";
   if (process.env.VEIL_SHOTS) await a.screenshot({ path: `${process.env.VEIL_SHOTS}/ai-confirm-workers.png` });
   await a.click("#aiSend");
-  const wShown = await Promise.all(pages.map((p) => p.waitForSelector("#log li.ai:has-text('收到「默认能用吗」')", { timeout: 15000 }).then(() => true, () => false)));
+  // Locally (AI_FAKE=1) the answer is a fixed echo; against a real deployment it is
+  // whatever the model says, so wait for the posted answer to that question instead
+  // (posted = carries data-id; the streaming preview #aiRun does not).
+  const wSel = BASE.startsWith("http://localhost") || BASE.startsWith("http://127.")
+    ? "#log li.ai[data-id]:has-text('收到「默认能用吗」')"
+    : "#log li.ai[data-id]:has(.quote:has-text('默认能用吗'))";
+  const wShown = await Promise.all(pages.map((p) => p.waitForSelector(wSel, { timeout: 90000 }).then(() => true, () => false)));
   check(
     "@AI 默认用本站的 Workers AI：不用填 Key，确认框说明内容会经过本站服务器",
     wWarn.includes("离开加密范围") && wWarn.includes("本站的 Veil 服务器") && wSrc.includes("Workers AI") && wShown.every(Boolean),
