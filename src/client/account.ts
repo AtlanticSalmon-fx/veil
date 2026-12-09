@@ -36,9 +36,9 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(api: AccountApi, path: string, body?: unknown): Promise<T> {
+async function call<T>(api: AccountApi, path: string, body?: unknown, prefix = "/api/auth"): Promise<T> {
   const f = api.fetch ?? fetch;
-  const res = await f(`${api.baseUrl.replace(/\/$/, "")}/api/auth${path}`, {
+  const res = await f(`${api.baseUrl.replace(/\/$/, "")}${prefix}${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: body === undefined ? {} : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -93,9 +93,39 @@ export async function recover(api: AccountApi, name: string, phrase: string): Pr
   return { name, keyPair: id.keyPair };
 }
 
-/** Logged-in user and their identity public key, or null. */
-export async function me(api: AccountApi): Promise<{ name: string; identityKey: string } | null> {
-  return (await call<{ user: { name: string; identityKey: string } | null }>(api, "/me")).user;
+/** Logged-in user, their identity public key and this session's device (if registered), or null. */
+export async function me(api: AccountApi): Promise<{ name: string; identityKey: string; device?: string | null } | null> {
+  return (await call<{ user: { name: string; identityKey: string; device?: string | null } | null }>(api, "/me")).user;
+}
+
+/** Add another passkey to the logged-in account (e.g. on a device linked by QR code). */
+export async function addPasskey(api: AccountApi): Promise<void> {
+  const auth = api.authenticator ?? browserAuthenticator;
+  const { flowId, options } = await call<{ flowId: string; options: PublicKeyCredentialCreationOptionsJSON }>(api, "/passkey/options", {});
+  const response = await auth.create(options);
+  await call(api, "/passkey/verify", { flowId, response });
+}
+
+// ---- linking a new device (the new device's side) ----------------------------
+// The existing device's side is on VeilDevice (createLink / approveLink).
+
+export type LinkResult =
+  | { status: "open" | "claimed" | "denied" | "done" | "expired" }
+  | { status: "approved"; user: string; identityKey: string; cert: string; device: string };
+
+/** Not logged in: answer a QR link with this browser's (pending) device key. */
+export function claimLink(api: AccountApi, linkId: string, sigKey: string, label: string) {
+  return call<{ secret: string; user: string }>(api, `/links/${encodeURIComponent(linkId)}/claim`, { sigKey, label }, "/api/devices");
+}
+
+/** Logged in (passkey) but no identity key here: ask an existing device to approve. */
+export function requestApproval(api: AccountApi, sigKey: string, label: string) {
+  return call<{ id: string; expiresAt: number }>(api, "/requests", { sigKey, label }, "/api/devices");
+}
+
+/** Approved yet? For a QR link, the answer also logs this browser in (once). */
+export function pollLink(api: AccountApi, linkId: string, secret?: string) {
+  return call<LinkResult>(api, `/links/${encodeURIComponent(linkId)}/poll`, { secret }, "/api/devices");
 }
 
 export async function logout(api: AccountApi) {
