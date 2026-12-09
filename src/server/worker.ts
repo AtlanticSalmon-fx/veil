@@ -20,6 +20,7 @@ import { auth, requireUser, sameOrigin, type Vars } from "./auth.js";
 import { keypackages, lookupUser } from "./keypackages.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { files } from "./files.js";
+import { ai, type AiEnv } from "./ai.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -56,7 +57,7 @@ function frameHeader(b64: string): { epoch: number; kind: "commit" | "app" } | n
   }
 }
 
-export interface Env {
+export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_PER_HOUR" | "AI_FAKE"> {
   ROOM: DurableObjectNamespace<Room>;
   DB: D1Database;
   /** "1" turns on /debug routes. Set only by `npm run dev`, never in production. */
@@ -78,6 +79,7 @@ const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
 app.route("/api/auth", auth);
 app.route("/api/keypackages", keypackages);
 app.route("/api/rooms", files);
+app.route("/api", ai);
 
 // ---- user directory (D1): name -> identity public key ----------------------
 // The identity key is bound to the name at registration and never changes

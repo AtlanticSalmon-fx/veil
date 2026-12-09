@@ -20,7 +20,8 @@ src/server/keypackages.ts  KeyPackage 池（D1）：上传时校验签名和身�
 src/client/device.ts       一台设备：MLS 签名密钥、KeyPackage 池、钉住的目录、群列表接口
 src/client/veil.ts         一个群的 MLS 客户端（浏览器 / Node 通用）：建群、加人、移人、换密钥、收发、断线补拉、本地持久化
 src/client/files.ts        附件加解密（每个文件一把随机 AES-256-GCM 密钥）
-src/client/ai.ts           @AI：从浏览器直接调用 Claude（官方 SDK）或 OpenAI 兼容接口，拼提示词，流式读取
+src/client/ai.ts           @AI：调用 Workers AI（经本站）、Claude（官方 SDK）或 OpenAI 兼容接口，拼提示词，流式读取
+src/server/ai.ts           @AI 默认来源：Cloudflare Workers AI（只限群成员、每人每小时限次，不保存内容）
 src/client/store.ts        本地存储：浏览器里是 IndexedDB（AES-GCM 加密），Node 测试里是内存
 src/client/account.ts      注册 / 登录 / 找回流程，IndexedDB 里的身份密钥
 web/                       Vue 3 网页界面（Vite 构建到 dist/，由 Worker 当静态资源发出）
@@ -111,10 +112,20 @@ VEIL_URL=https://veil-poc.<你的子域>.workers.dev npm run test:latency
 
 ## 群聊里 @AI
 
-- **怎么用**：在输入框里以 `@AI` 开头（或点 🤖 按钮）写问题，按发送。第一次会让你在「🤖 AI」设置里填服务商、模型和 API Key。
+- **群级开关**：每个群默认关闭，只有群主能在「成员」里开启或关闭。开关是群主发出的一条 MLS 加密设置消息，客户端只认群主发的
+  （群主是谁来自服务端的成员名单，发送者身份由 MLS 认证）；关闭时客户端不允许发起 @AI。新成员入群后群主的客户端会自动重发设置。
+- **用哪个 AI**（按优先级）：
+  1. **群主共享的 Key**：群主在「成员 → 设置共享 Key」填一次（服务商、模型、Key），作为 MLS 加密消息发给所有成员，服务器看不到。
+     ⚠️ 群成员技术上可以取出这个 Key，被移出的人也留着旧 Key；请在服务商那边单独建 Key、设额度上限，有人离开后换新 Key。
+  2. **自己的 Key**：在「🤖 AI」里填。
+  3. **Cloudflare Workers AI（默认）**：部署自带，不用任何人填 Key，费用记在部署者的 Cloudflare 账号（先用免费额度）。
+     默认模型 `@cf/qwen/qwen3.8-27b`（中文好，`reasoning_effort: low`），可用 `AI_MODEL` 变量换；`WORKERS_AI=off` 关闭；每人每小时 30 次（`AI_PER_HOUR`）。
+     **这是唯一会让明文经过本站服务器的路径**：提问和勾选的消息经 Worker 交给 Cloudflare 上的模型，Worker 不保存、不记录内容。确认框会如实说明。
+     本地开发（`npm run dev`，带 `--local`）不连真模型，用 `AI_FAKE=1` 返回固定的模拟回答。
+- **怎么用**：在输入框里以 `@AI` 开头（或点 🤖 按钮）写问题，按发送。
 - **发出前确认**：弹窗明确提示「这条内容会离开加密范围」，写明发给谁（Anthropic / 你填的接口域名）。默认只发提问本身；
   要附带上下文，得在弹窗里逐条勾选（或点「最近 5 条」）。附件从不发给 AI。
-- **请求从哪发**：从提问者的浏览器直接发给 AI 服务商，用提问者自己的 API Key。Veil 服务器看不到 Key，也看不到提问、上下文和回答的明文。
+- **请求从哪发**（用共享 Key 或自己的 Key 时）：从提问者的浏览器直接发给 AI 服务商。Veil 服务器看不到 Key，也看不到提问、上下文和回答的明文。
   - Claude：用官方 `@anthropic-ai/sdk`（浏览器模式，按需加载，不影响首屏），默认 `claude-opus-5-5`，可选 `claude-sonnet-5-5`、`claude-haiku-5-5`、`claude-fable-5-2`。
     对当前这几个模型会带上 `effort: medium` 和服务端的拒答回退（`fallbacks: "default"`）。
   - OpenAI 兼容：任意 Chat Completions 接口（OpenAI、OpenRouter、DeepSeek 等），默认 `https://api.openai.com/v1` + `gpt-6.2-sol`。
@@ -124,7 +135,7 @@ VEIL_URL=https://veil-poc.<你的子域>.workers.dev npm run test:latency
   出错或中途停止时什么都不发到群里（提问那条 `@AI …` 已经作为普通消息发出）。
 - **API Key 存在哪**：默认只在内存里，关掉或刷新页面就没了。勾选「记住在这台设备上」才存进本机 IndexedDB，和聊天记录一样用不可导出的 AES-GCM 密钥加密。
   这能防浏览器数据被拷走后直接读出 Key，但本页面里运行的代码仍然能用它，所以建议给 Veil 单独建一个有额度上限的 Key。「删除 Key」会同时清掉内存和本地的副本。
-- 还没做：团队共享 Key、本地模型、服务端代理（第二阶段）；把图片附件发给 AI；AI 回答的 Markdown 渲染（现在按纯文本显示，避免注入）。
+- 还没做：本地模型（第二阶段）；把图片附件发给 AI；AI 回答的 Markdown 渲染（现在按纯文本显示，避免注入）。
 
 ## KeyPackage 池（D1）
 

@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { guard, room, toast, ui } from "../session.js";
 import type { Role } from "../../src/client/veil.js";
+import AiSettings from "./AiSettings.vue";
 
 const props = defineProps<{ id: string }>();
 defineEmits<{ close: [] }>();
@@ -55,6 +56,16 @@ const remove = (u: string) => {
 };
 const confirmRemove = ref("");
 const setRole = (u: string, r: "admin" | "member") => busyRun(() => c.value!.setRole(u, r));
+const aiOn = computed(() => (void ui.tick, !!c.value?.aiEnabled));
+const team = computed(() => (void ui.tick, c.value?.teamAi));
+const editTeam = ref(false);
+const toggleAi = () =>
+  busyRun(async () => {
+    const on = !aiOn.value;
+    await c.value!.setAiEnabled(on);
+    toast(on ? "已开启本群的 @AI" : "已关闭本群的 @AI");
+  });
+
 const rename = () =>
   busyRun(async () => {
     const n = newName.value.trim();
@@ -105,6 +116,25 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
       </form>
     </div>
 
+    <div v-if="c.state" id="aiSection" class="section small">
+      <div class="row">
+        <b class="grow">@AI</b>
+        <span id="aiStatus" class="badge">{{ aiOn ? "已开启" : "已关闭" }}</span>
+      </div>
+      <p class="muted">
+        开启后，成员可以 @AI 提问：提问和他们勾选的消息会离开加密范围，交给 AI 处理（每次发出前都要提问者确认）。只有群主能开关。
+      </p>
+      <button v-if="myRole === 'owner' && active" id="toggleAi" :disabled="busy" @click="toggleAi">{{ aiOn ? "关闭 @AI" : "开启 @AI" }}</button>
+      <template v-if="aiOn">
+        <p id="teamKeyStatus" class="muted">
+          <template v-if="team">共享 Key：已由群主设置（{{ team.model }}），大家直接 @AI 就行。</template>
+          <template v-else-if="ui.workersAi.available">共享 Key：没有。默认用本站自带的 Workers AI（提问会经过本站服务器），成员也可以填自己的 Key。</template>
+          <template v-else>共享 Key：没有。每个人要在「🤖 AI」里填自己的 Key。</template>
+        </p>
+        <button v-if="myRole === 'owner' && active" id="editTeamKey" @click="editTeam = true">{{ team ? "更换 / 移除共享 Key" : "设置共享 Key" }}</button>
+      </template>
+    </div>
+    <AiSettings v-if="editTeam" :team-room="id" @close="editTeam = false" />
     <div v-if="c.state" class="section small">
       <div class="muted">群指纹（所有成员应看到相同的值）</div>
       <code id="fingerprint">{{ c.fingerprint }}</code>
