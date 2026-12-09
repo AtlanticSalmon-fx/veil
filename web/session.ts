@@ -216,7 +216,7 @@ export function unread(r: RoomEntry): number {
   const msgs = r.client.messages;
   let i = msgs.length;
   let n = 0;
-  while (i-- > 0 && msgs[i].id !== mark) if (msgs[i].kind === "text" && msgs[i].sender !== r.client.name) n++;
+  while (i-- > 0 && msgs[i].id !== mark) if (msgs[i].kind !== "system" && msgs[i].sender !== r.client.name) n++;
   return n;
 }
 

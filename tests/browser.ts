@@ -99,6 +99,31 @@ async function main() {
   await c.waitForSelector("#log li:has-text('来自 bob 浏览器的消息')", { timeout: 10000 });
   check("输入框回车发送，另外两个浏览器解密显示", true);
 
+  // Attachments: an image shows inline for everyone, a file downloads intact.
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7TLbAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  t = Date.now();
+  await a.setInputFiles("#filePicker", { name: "photo.png", mimeType: "image/png", buffer: png });
+  const imgShown = await Promise.all(
+    [b, c].map((p) =>
+      p.waitForFunction(
+        () => [...document.querySelectorAll<HTMLImageElement>("#log li.file img")].some((i) => i.alt === "photo.png" && i.complete && i.naturalWidth === 8),
+        null,
+        { timeout: 15000 },
+      ).then(() => true, () => false),
+    ),
+  );
+  check("发图片：另外两个浏览器自动下载解密，直接显示", imgShown.every(Boolean), `用时 ${Date.now() - t}ms`);
+  const doc = Buffer.from("机密文档内容 " + "x".repeat(50_000));
+  await b.setInputFiles("#filePicker", { name: "notes.txt", mimeType: "text/plain", buffer: doc });
+  await c.waitForSelector("#log li.file:has-text('notes.txt')", { timeout: 15000 });
+  const [dl] = await Promise.all([c.waitForEvent("download", { timeout: 15000 }), c.click("#log li.file:has-text('notes.txt') button")]);
+  const dlPath = await dl.path();
+  const got = dlPath ? (await import("node:fs")).readFileSync(dlPath) : Buffer.alloc(0);
+  check("发文件：点击后下载解密，内容和原文件一致", dl.suggestedFilename() === "notes.txt" && got.equals(doc), `${got.length} 字节`);
+
   // Concurrent commits from three tabs.
   t = Date.now();
   const e0 = await ev<number>(a, `${cl}.epoch`);
@@ -155,6 +180,10 @@ async function main() {
     after >= before && ownVisible && afterReload && (await converged()),
     `刷新前 ${before} 条，刷新后 ${after} 条`,
   );
+  const imgAfterReload = await a
+    .waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>("#log li.file img")].some((i) => i.alt === "photo.png" && i.naturalWidth === 8), null, { timeout: 10000 })
+    .then(() => true, () => false);
+  check("刷新后自己发过的图片仍能显示（重新下载解密）", imgAfterReload);
 
   // Permissions in the UI: bob is a plain member and gets no invite box.
   await b.click("#toggleMembers");

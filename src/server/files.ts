@@ -1,0 +1,93 @@
+// Encrypted attachments in R2.
+//
+// The browser encrypts each file with a fresh AES-256-GCM key before upload
+// (src/client/files.ts) and sends that key to the group inside an MLS
+// message. So R2 holds ciphertext only, and the server never learns the file
+// name, type or key. What it does see: the room, who uploaded, the size, and
+// who downloads when.
+//
+// Only current members of a room may upload to it or download from it. The
+// check uses the D1 mirror of the room's member list (the room DO updates it
+// in the same step that accepts a commit).
+import { Hono } from "hono";
+import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { hit, tooMany } from "./ratelimit.js";
+
+export interface FilesEnv extends AuthEnv {
+  FILES: R2Bucket;
+  /** Largest attachment, in MB (ciphertext). Default 25. */
+  FILE_MAX_MB?: string;
+  /** Total attachment bytes one user may store, in MB. Default 1024. */
+  FILE_QUOTA_MB?: string;
+}
+
+const UPLOADS_PER_HOUR = { max: 200, windowMs: 3600_000 };
+const ID_RE = /^[A-Za-z0-9_-]{22}$/;
+const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const MB = 1024 * 1024;
+
+export const maxFileBytes = (env: FilesEnv) => (Number(env.FILE_MAX_MB) || 25) * MB;
+
+async function isMember(db: D1Database, room: string, user: string) {
+  return !!(await db.prepare("SELECT 1 FROM room_members WHERE room=? AND user=?").bind(room, user).first());
+}
+
+function randomId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export const files = new Hono<{ Bindings: FilesEnv; Variables: Vars }>();
+
+// Upload: the body is the ciphertext. Returns the id to put in the message.
+files.post("/:room/files", sameOrigin, requireUser, async (c) => {
+  const room = c.req.param("room");
+  if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);
+  if (!(await isMember(c.env.DB, room, c.var.user))) return c.json({ error: "你不是这个群的成员" }, 403);
+
+  const max = maxFileBytes(c.env);
+  const declared = Number(c.req.header("content-length"));
+  if (!Number.isFinite(declared) || declared <= 0) return c.json({ error: "需要 Content-Length" }, 411);
+  if (declared > max) return c.json({ error: `文件太大（上限 ${max / MB} MB）` }, 413);
+
+  const wait = await hit(c.env.DB, `upload:${c.var.user}`, UPLOADS_PER_HOUR);
+  if (wait !== null) return tooMany(wait);
+
+  const quota = (Number(c.env.FILE_QUOTA_MB) || 1024) * MB;
+  const used = (await c.env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE uploader=?").bind(c.var.user).first<number>("n")) ?? 0;
+  if (used + declared > quota) return c.json({ error: `附件空间用完了（每人 ${quota / MB} MB）` }, 413);
+
+  // Bounded by the Content-Length check above (Workers enforce it on the body).
+  const body = new Uint8Array(await c.req.arrayBuffer());
+  if (body.byteLength !== declared || body.byteLength > max) return c.json({ error: "body length mismatch" }, 400);
+
+  const id = randomId();
+  await c.env.FILES.put(`${room}/${id}`, body, {
+    httpMetadata: { contentType: "application/octet-stream" },
+    customMetadata: { uploader: c.var.user },
+  });
+  await c.env.DB.prepare("INSERT INTO files (id, room, uploader, size, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(id, room, c.var.user, body.byteLength, Date.now())
+    .run();
+  return c.json({ id, size: body.byteLength });
+});
+
+// Download the ciphertext. Members only; the bytes are useless without the key
+// from the MLS message, but there is no reason to hand them to anyone else.
+files.get("/:room/files/:id", requireUser, async (c) => {
+  const { room, id } = c.req.param();
+  if (!ROOM_RE.test(room) || !ID_RE.test(id)) return c.json({ error: "not found" }, 404);
+  if (!(await isMember(c.env.DB, room, c.var.user))) return c.json({ error: "你不是这个群的成员" }, 403);
+  const obj = await c.env.FILES.get(`${room}/${id}`);
+  if (!obj) return c.json({ error: "not found" }, 404);
+  return new Response(obj.body, {
+    headers: {
+      "content-type": "application/octet-stream",
+      "content-length": String(obj.size),
+      // Never rendered by the browser: it is ciphertext, decrypted in script.
+      "content-disposition": "attachment",
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, max-age=31536000, immutable",
+    },
+  });
+});
