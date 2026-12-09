@@ -1,10 +1,12 @@
 // Passkey (WebAuthn) accounts and cookie sessions.
 //
-//   register: name + new passkey + identity public key (with proof of
-//             possession) -> account row, passkey row, session cookie
+//   register: new passkey + identity public key (with proof of possession)
+//             -> account row, passkey row, session cookie. The account's ID
+//             is random unless the user picks a username (src/shared/ids.ts).
 //   login:    discoverable passkey -> session cookie
-//   recover:  name + signature by the identity key derived from the 24-word
-//             recovery key + new passkey -> extra passkey, session cookie
+//   recover:  the identity public key derived from the 24-word recovery key
+//             (finds the account, so no ID to remember) + a signature by it
+//             + new passkey -> extra passkey, session cookie
 //
 // Sessions are random 256-bit tokens in an HttpOnly, SameSite=Strict cookie;
 // D1 stores only their SHA-256.
@@ -20,6 +22,7 @@ import {
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { recoverMessage, registerMessage, verify } from "../shared/identity.js";
 import { hit, limitByIp, tooMany } from "./ratelimit.js";
+import { checkUsername, randomId } from "../shared/ids.js";
 
 export interface AuthEnv {
   DB: D1Database;
@@ -40,7 +43,6 @@ export type C = Context<{ Bindings: AuthEnv; Variables: Vars }>;
 
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const FLOW_TTL = 5 * 60 * 1000;
-const NAME_RE = /^[a-z0-9_-]{1,32}$/;
 // Ed25519, ES256, RS256: covers platform authenticators and security keys.
 const ALGS = [-8, -7, -257];
 
@@ -163,7 +165,10 @@ async function registrationOptions(c: C, name: string, userHandle: string, exclu
   return generateRegistrationOptions({
     rpName: "Veil",
     rpID: rp(c).id,
+    // Shown by the browser's passkey manager. A random ID says nothing about
+    // the person; the display name they choose never reaches the server.
     userName: name,
+    userDisplayName: `Veil ${name}`,
     userID: isoBase64URL.toBuffer(userHandle),
     attestationType: "none",
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
@@ -185,14 +190,27 @@ const RECOVER_PER_NAME = { max: 5, windowMs: 15 * 60_000 };
 
 // ---- register ---------------------------------------------------------------
 
+// No name: the server picks a random ID (the default). With a name: that
+// username, if it is free. Either way the reply says which ID it is, and
+// the client signs its identity key over it.
 auth.post("/register/options", async (c) => {
-  const { name } = await c.req.json<{ name: string }>();
-  if (!NAME_RE.test(name ?? "")) return c.json({ error: "用户名只能用小写字母、数字、- 和 _，最长 32 位" }, 400);
-  if (await userExists(c, name)) return c.json({ error: "用户名已被占用" }, 409);
+  const body = await c.req.json<{ name?: string }>().catch(() => ({}) as { name?: string });
+  const wanted = typeof body.name === "string" ? body.name.trim() : "";
+  let name: string;
+  if (wanted) {
+    const bad = checkUsername(wanted);
+    if (bad) return c.json({ error: bad }, 400);
+    if (await userExists(c, wanted)) return c.json({ error: "用户名已被占用" }, 409);
+    name = wanted;
+  } else {
+    // 100 random bits: a clash is practically impossible, but check anyway.
+    do name = randomId();
+    while (await userExists(c, name));
+  }
   const userHandle = randomB64url(32);
   const options = await registrationOptions(c, name, userHandle);
   const flowId = await newFlow(c, "register", options.challenge, name, userHandle);
-  return c.json({ flowId, options });
+  return c.json({ flowId, options, name });
 });
 
 auth.post("/register/verify", async (c) => {
@@ -299,18 +317,32 @@ export async function checkStepUp(c: C, proof: { flowId?: string; response?: Aut
 
 // ---- recover: lost passkey, still have the 24 words ------------------------
 
+// The account is found by its identity public key (derived from the 24
+// words), so nobody has to remember a random ID. Older clients send the
+// name instead; that still works.
 auth.post("/recover/options", async (c) => {
-  const { name } = await c.req.json<{ name: string }>();
-  const wait = await hit(c.env.DB, `recover:${String(name).slice(0, 64)}`, RECOVER_PER_NAME);
-  if (wait !== null) return tooMany(wait);
-  const u = await c.env.DB.prepare("SELECT user_handle FROM users WHERE name=?").bind(name ?? "").first<{ user_handle: string | null }>();
+  const body = await c.req.json<{ name?: string; identityKey?: string }>();
+  let name: string;
+  if (typeof body.identityKey === "string" && body.identityKey) {
+    const ik = body.identityKey.slice(0, 64);
+    const wait = await hit(c.env.DB, `recover:ik:${ik}`, RECOVER_PER_NAME);
+    if (wait !== null) return tooMany(wait);
+    const rows = await c.env.DB.prepare("SELECT name FROM users WHERE identity_key=? LIMIT 2").bind(ik).all<{ name: string }>();
+    if (rows.results.length !== 1) return c.json({ error: "没有找到用这个恢复密钥的账号" }, 404);
+    name = rows.results[0].name;
+  } else {
+    name = String(body.name ?? "");
+    const wait = await hit(c.env.DB, `recover:${name.slice(0, 64)}`, RECOVER_PER_NAME);
+    if (wait !== null) return tooMany(wait);
+  }
+  const u = await c.env.DB.prepare("SELECT user_handle FROM users WHERE name=?").bind(name).first<{ user_handle: string | null }>();
   // Same answer for unknown names and PoC accounts without a handle, so this
   // endpoint does not reveal which names exist beyond what /api/users does.
   if (!u?.user_handle) return c.json({ error: "无法找回这个账号" }, 404);
   const existing = await c.env.DB.prepare("SELECT id FROM passkeys WHERE user=?").bind(name).all<{ id: string }>();
   const options = await registrationOptions(c, name, u.user_handle, existing.results.map((r) => r.id));
   const flowId = await newFlow(c, "recover", options.challenge, name, u.user_handle);
-  return c.json({ flowId, options });
+  return c.json({ flowId, options, name });
 });
 
 auth.post("/recover/verify", async (c) => {

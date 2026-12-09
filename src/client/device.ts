@@ -33,6 +33,7 @@ import { certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, expor
 import { MemoryStore, type Store } from "./store.js";
 import { blobSender, checkRequest, makeRequest, openHistory, sealHistory, type HistoryPayload } from "./history.js";
 import type { ChatMessage } from "./veil.js";
+import { cleanDisplayName } from "../shared/ids.js";
 
 // X25519 + AES-128-GCM + Ed25519: needs no extra deps and is fast on phones.
 export const CIPHERSUITE = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519" as const;
@@ -136,6 +137,14 @@ export class VeilDevice {
   isNew = false;
   /** Called when a room tells us this device was revoked (on another device). */
   onRevoked?: () => void;
+  /**
+   * My display name, as I show it to the groups I am in. It is sent only
+   * inside MLS (VeilClient.syncProfile), never to the server. ts orders
+   * changes made on different devices of mine; 0 = never set.
+   */
+  profile: { name: string; ts: number } = { name: "", ts: 0 };
+  /** Called when another device of mine changed my display name. */
+  onProfile?: () => void;
   /** Directory answers, pinned on first sight and kept across sessions (TOFU). */
   private pinned = new Map<string, string>();
   private ready?: Promise<void>;
@@ -202,6 +211,7 @@ export class VeilDevice {
       }
     }
     for (const [k, v] of await this.store.list<string>("pin:")) this.pinned.set(k.slice(4), v);
+    this.profile = (await this.store.get<{ name: string; ts: number }>("profile")) ?? this.profile;
 
     // Key packages on the server that this device cannot open (another
     // browser, or cleared data) would produce Welcomes nobody can read.
@@ -215,6 +225,23 @@ export class VeilDevice {
       if (!onServer.has(ref) && Date.now() - at > 60 * 86400_000) await this.dropKeyPackage(ref);
     }
     await this.topUpKeyPackages();
+  }
+
+  // ---- display name ----------------------------------------------------------------
+
+  /** Set my display name here; VeilClient.syncProfile() then tells each group. */
+  async setProfile(name: string): Promise<void> {
+    this.profile = { name: cleanDisplayName(name), ts: Math.max(Date.now(), this.profile.ts + 1) };
+    await this.store.put("profile", this.profile);
+  }
+
+  /** Another device of mine (seen in a group) set a newer display name: use it here too. */
+  async adoptProfile(p: { name: string; ts: number }): Promise<boolean> {
+    if (p.ts <= this.profile.ts) return false;
+    this.profile = { name: cleanDisplayName(p.name), ts: p.ts };
+    await this.store.put("profile", this.profile);
+    this.onProfile?.();
+    return true;
   }
 
   // ---- HTTP -------------------------------------------------------------------
@@ -500,11 +527,13 @@ export class VeilDevice {
   /** Everything this device has: each group it is still in, with its messages. */
   async exportHistory(label: string): Promise<HistoryPayload> {
     const rooms: HistoryPayload["rooms"] = [];
-    for (const [k, r] of await this.store.list<{ state?: string; removed: boolean; name: string }>("room:")) {
+    type Saved = { state?: string; removed: boolean; name: string; profiles?: [string, { name: string }][] };
+    for (const [k, r] of await this.store.list<Saved>("room:")) {
       if (!r.state || r.removed) continue;
       const id = k.slice(5);
       const messages = (await this.store.list<ChatMessage>(`msg:${id}:`)).map(([, m]) => m);
-      if (messages.length) rooms.push({ id, name: r.name, messages });
+      const profiles = (r.profiles ?? []).filter(([, p]) => p.name).map(([u, p]) => [u, p.name] as [string, string]);
+      if (messages.length) rooms.push({ id, name: r.name, messages, profiles });
     }
     return { from: label, rooms };
   }
@@ -583,6 +612,7 @@ export class VeilDevice {
     await store.del("device");
     await store.del("xfer");
     await store.del("registered");
+    await store.del("profile");
   }
 
   /** Copy a pending device key from one store to another (the user name was not known when it was made). */
