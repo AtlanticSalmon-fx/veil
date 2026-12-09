@@ -3,7 +3,10 @@
 import { VeilClient } from "../src/client/veil.ts";
 
 const BASE = process.env.VEIL_URL ?? "http://127.0.0.1:8787";
-const ROOM = `poc-${Date.now()}`;
+const RUN = Date.now().toString(36);
+const ROOM = `poc-${RUN}`;
+// User names are global in the directory, so make them unique per run.
+const N = (n: string) => `${n}-${RUN}`;
 let failures = 0;
 const results: string[] = [];
 
@@ -30,7 +33,7 @@ const same = (cs: VeilClient[]) => {
 
 async function main() {
   const mk = (name: string) => new VeilClient({ name, baseUrl: BASE, room: ROOM });
-  const [alice, bob, carol] = ["alice", "bob", "carol"].map(mk);
+  const [alice, bob, carol] = ["alice", "bob", "carol"].map((n) => mk(N(n)));
   const all = [alice, bob, carol];
 
   // 1. Setup: create group, add 2 members via the room.
@@ -38,8 +41,8 @@ async function main() {
   for (const c of all) await c.init();
   for (const c of all) await c.connect();
   await alice.createGroup(ROOM);
-  await alice.add("bob");
-  await alice.add("carol");
+  await alice.add(N("bob"));
+  await alice.add(N("carol"));
   const joined = await waitFor(() => bob.epoch === 2 && carol.epoch === 2);
   check("3 人建群（创建 + 两次 Add/Welcome）", joined && same(all), `epoch=${alice.epoch} 用时 ${(performance.now() - t).toFixed(0)}ms`);
 
@@ -97,14 +100,14 @@ async function main() {
   await carol.sendText("after rotations");
   await waitFor(() => alice.messages.some((m) => m.text === "after rotations"));
   await bob.connect();
-  const caught = await waitFor(() => texts(bob).has("carol:after rotations") && same(all));
+  const caught = await waitFor(() => texts(bob).has(`${N("carol")}:after rotations`) && same(all));
   check("掉线重连后补拉（5 条消息 + 2 次换密钥）", caught, `bob epoch=${bob.epoch}`);
 
   // 6. Persist + restore client state (what IndexedDB would hold).
   const bytes = alice.exportState();
   alice.importState(bytes);
   await alice.sendText("after restore");
-  const restored = await waitFor(() => texts(bob).has("alice:after restore") && texts(carol).has("alice:after restore"));
+  const restored = await waitFor(() => texts(bob).has(`${N("alice")}:after restore`) && texts(carol).has(`${N("alice")}:after restore`));
   check("群状态序列化/恢复后继续使用", restored, `状态大小 ${bytes.length} 字节`);
 
   // 7. Server stores only ciphertext.
@@ -115,13 +118,13 @@ async function main() {
   check("服务端只存密文", leaks.length === 0, `日志 ${dump.log.length} 条，明文命中 ${leaks.length}`);
 
   // 8. Remove a member: they must not read later messages.
-  await alice.remove("carol");
+  await alice.remove(N("carol"));
   await waitFor(() => carol.removed && bob.members.length === 2);
   await alice.sendText("secret after carol left");
-  await waitFor(() => texts(bob).has("alice:secret after carol left"));
+  await waitFor(() => texts(bob).has(`${N("alice")}:secret after carol left`));
   check(
     "移除成员后对方读不到新消息",
-    carol.removed && texts(bob).has("alice:secret after carol left") && !texts(carol).has("alice:secret after carol left"),
+    carol.removed && texts(bob).has(`${N("alice")}:secret after carol left`) && !texts(carol).has(`${N("alice")}:secret after carol left`),
     `成员=${alice.members.join(",")}`,
   );
 
@@ -141,6 +144,46 @@ async function main() {
   ws.close();
   check("服务端拒绝 epoch 与 MLS 头不符的旧提交（重放）", reply.t === "error", JSON.stringify(reply));
 
+  // 10. Late joiner while traffic is flowing (grace window + pre-join skip).
+  const dave = mk(N("dave"));
+  await dave.init();
+  await dave.connect();
+  const spam = Array.from({ length: 20 }, (_, i) => bob.sendText(`during-join-${i}`));
+  await alice.add(N("dave"));
+  await Promise.all(spam);
+  await bob.sendText("welcome dave");
+  const daveOk = await waitFor(() => texts(dave).has(`${N("bob")}:welcome dave`) && same([alice, bob, dave]));
+  check("新成员在消息洪流中加入", daveOk, `dave 跳过加入前的消息 ${dave.stats.skippedPreJoin} 条，三方一致=${same([alice, bob, dave])}`);
+
+  // 11. Identity: a name is bound to its first identity key.
+  const impostor = new VeilClient({ name: N("bob"), baseUrl: BASE, room: ROOM, skipRegister: true });
+  let regStatus = "";
+  try {
+    await impostor.init(); // generates a new identity key, does not register
+    await impostor.register();
+  } catch (e) {
+    regStatus = String(e);
+  }
+  check("冒名注册已存在的用户名被拒（409）", regStatus.includes("409"), regStatus.slice(0, 60));
+
+  // 12. Server refuses a key package in someone else's name.
+  const kpStatus = await impostor.publishKeyPackage();
+  check("用别人的名字上传 KeyPackage 被服务端拒绝（403）", kpStatus === 403, `status=${kpStatus}`);
+
+  // 13. Clients refuse forged credentials even if the server were malicious.
+  const auth = (alice as any).authService;
+  const forgedLeaf = (impostor as any).kp.publicPackage.leafNode;
+  const r1 = await auth.validateCredentialBatch([[{ credential: forgedLeaf.credential, signaturePublicKey: forgedLeaf.signaturePublicKey }]]);
+  const realBob = (bob as any).kp.publicPackage.leafNode;
+  const r2 = await auth.validateCredentialBatch([[{ credential: realBob.credential, signaturePublicKey: forgedLeaf.signaturePublicKey }]]);
+  const r3 = await auth.validateCredentialBatch([[{ credential: realBob.credential, signaturePublicKey: realBob.signaturePublicKey }]]);
+  check(
+    "客户端校验：伪造身份 / 盗用证书配别的设备密钥都被拒",
+    r1.kind === "error" && r2.kind === "error" && r3.kind === "ok",
+    `伪造=${r1.error}；盗用证书=${r2.error}；真 bob=${r3.kind}`,
+  );
+
+  all.push(dave);
   const errs = all.flatMap((c) => c.errors);
   check("客户端无异常", errs.length === 0, errs.map(String).join("; "));
 

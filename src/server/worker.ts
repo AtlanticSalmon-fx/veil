@@ -9,8 +9,17 @@
 //      welcomes) over WebSockets, with a sequence number for catch-up.
 import { Hono } from "hono";
 import { DurableObject } from "cloudflare:workers";
-import { decode, mlsMessageDecoder, wireformats, contentTypes } from "ts-mls";
+import { decode, mlsMessageDecoder, keyPackageDecoder, wireformats, contentTypes } from "ts-mls";
 import { fromB64 } from "../shared/b64.js";
+import { checkLeaf, registerMessage, verify } from "../shared/identity.js";
+
+/**
+ * How many epochs back an application message may be encrypted for.
+ * Members keep a few past epochs' receive keys (ts-mls default: 4), so a
+ * message built just before someone else's commit still decrypts. 1 keeps
+ * the forward-secrecy window small while removing most resends.
+ */
+const APP_EPOCH_GRACE = 1;
 
 // Read the cleartext MLS header (group, epoch, content type). The server
 // never has keys, but the header is enough to order commits without
@@ -30,16 +39,51 @@ function frameHeader(b64: string): { epoch: number; kind: "commit" | "app" } | n
 
 export interface Env {
   ROOM: DurableObjectNamespace<Room>;
+  DB: D1Database;
 }
 
 const app = new Hono<{ Bindings: Env }>();
 
 const room = (env: Env, id: string) => env.ROOM.get(env.ROOM.idFromName(id));
 
+// ---- user directory (D1): name -> identity public key ----------------------
+// Trust on first use: the first identity key registered for a name wins and
+// can never be replaced through the API. Passkey login will gate this later.
+const lookupUser = (env: Env) => async (u: string) =>
+  (await env.DB.prepare("SELECT identity_key FROM users WHERE name=?").bind(u).first<string>("identity_key")) ?? null;
+
+app.post("/api/users", async (c) => {
+  const { name, identityKey, sig } = await c.req.json<{ name: string; identityKey: string; sig: string }>();
+  if (!/^[a-z0-9_-]{1,32}$/.test(name ?? "")) return c.json({ error: "bad name" }, 400);
+  if (!(await verify(identityKey, sig, registerMessage(name, identityKey)))) {
+    return c.json({ error: "bad proof of possession" }, 400);
+  }
+  await c.env.DB.prepare("INSERT OR IGNORE INTO users (name, identity_key, created_at) VALUES (?, ?, ?)")
+    .bind(name, identityKey, Date.now())
+    .run();
+  const onFile = await lookupUser(c.env)(name);
+  if (onFile !== identityKey) return c.json({ error: "name already taken" }, 409);
+  return c.json({ ok: true });
+});
+
+app.get("/api/users/:name", async (c) => {
+  const ik = await lookupUser(c.env)(c.req.param("name"));
+  if (!ik) return c.json({ error: "not found" }, 404);
+  return c.json({ name: c.req.param("name"), identityKey: ik });
+});
+
 // Key packages live in the room DO for the PoC. In the real product they
-// belong in D1 next to the account's public identity key.
+// belong in D1 next to the account's public identity key. The server checks
+// the key package's credential against the directory before accepting it,
+// so nobody can publish a key package in someone else's name.
 app.put("/api/rooms/:room/keypackages/:user", async (c) => {
   const body = new Uint8Array(await c.req.arrayBuffer());
+  const kp = decode(keyPackageDecoder, body);
+  if (!kp) return c.json({ error: "bad key package" }, 400);
+  const leaf = kp.leafNode;
+  const res = await checkLeaf((leaf.credential as { identity: Uint8Array }).identity ?? new Uint8Array(), leaf.signaturePublicKey, lookupUser(c.env));
+  if (!res.ok) return c.json({ error: res.error }, 403);
+  if (res.user !== c.req.param("user")) return c.json({ error: "key package is for another user" }, 403);
   await room(c.env, c.req.param("room")).putKeyPackage(c.req.param("user"), body);
   return c.body(null, 204);
 });
@@ -191,10 +235,10 @@ export class Room extends DurableObject<Env> {
     }
 
     if (msg.t === "app") {
-      // Application messages must be encrypted under the current epoch, so
-      // every member who has applied all commits can decrypt them.
+      // Application messages may lag the room by APP_EPOCH_GRACE epochs;
+      // older ones are bounced so the sender re-encrypts.
       const current = this.epoch;
-      if (msg.epoch !== current) {
+      if (msg.epoch > current || msg.epoch < current - APP_EPOCH_GRACE) {
         return this.send(ws, { t: "reject", id: msg.id, reason: "stale-epoch", epoch: current });
       }
       const seq = this.sql
