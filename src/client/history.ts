@@ -15,6 +15,7 @@ import { fromB64, toB64 } from "../shared/b64.js";
 import { parseFileRef } from "./files.js";
 import type { ChatMessage } from "./veil.js";
 import { ID_RE, cleanDisplayName } from "../shared/ids.js";
+import { pad, unpad, fileBucket } from "../shared/pad.js";
 
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -77,7 +78,8 @@ export async function sealHistory(
   o: { to: string; toPub: string; from: string; signKey: Uint8Array },
   payload: HistoryPayload,
 ): Promise<Uint8Array> {
-  const plain = await gzip(te.encode(JSON.stringify(payload)));
+  // Padded so the server cannot tell how much history there is to within ~12%.
+  const plain = pad(await gzip(te.encode(JSON.stringify(payload))), fileBucket);
   const pk = await impl.hpke.importPublicKey(fromB64(o.toPub));
   const { enc, ct } = await impl.hpke.seal(pk, plain, HPKE_INFO, te.encode(`${o.to}\0${o.from}`));
   const sig = await impl.signature.sign(o.signKey, signedPart(o.to, o.from, enc, ct));
@@ -110,7 +112,9 @@ export async function openHistory(
   }
   const sk = await impl.hpke.importPrivateKey(fromB64(o.priv));
   const plain = await impl.hpke.open(sk, enc, ct, HPKE_INFO, te.encode(`${o.to}\0${from}`));
-  return cleanPayload(JSON.parse(td.decode(await gunzip(plain))));
+  // Packages sealed before padding was added are plain gzip.
+  const raw = await gunzip(unpad(plain)).catch(() => gunzip(plain));
+  return cleanPayload(JSON.parse(td.decode(raw)));
 }
 
 // ---- don't trust the shape, even from our own device ----------------------------
