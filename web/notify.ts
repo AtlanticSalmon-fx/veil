@@ -10,7 +10,7 @@
 //     notification itself.
 // Previews (sender and text) are off by default: they would show on the lock
 // screen. They are made on this device and never leave it.
-import { reactive, watch } from "vue";
+import { computed, reactive, watch } from "vue";
 
 export const notifyUi = reactive({
   /** What this browser can do. */
@@ -27,8 +27,16 @@ export const notifyUi = reactive({
   canInstall: false,
   installed: false,
   ios: false,
+  /** iOS, in Safari itself (other iOS browsers and in-app pages may lack "Add to Home Screen"). */
+  iosSafari: false,
   busy: false,
 });
+
+/**
+ * iOS only delivers Web Push to apps added to the home screen: in a browser
+ * tab there, notifications cannot be turned on until the user installs.
+ */
+export const iosNeedsInstall = computed(() => notifyUi.ios && !notifyUi.installed);
 
 export interface NotifyHooks {
   /** Title and body for a room's notification, or null if there is nothing to say. */
@@ -59,6 +67,7 @@ function standalone() {
 export function setupApp() {
   notifyUi.installed = standalone();
   notifyUi.ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  notifyUi.iosSafari = notifyUi.ios && !/CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|DuckDuckGo|MicroMessenger|QQ\/|Weibo|AlipayClient|DingTalk|Lark|FBAN|FBAV|Instagram|Line\/|GSA\//.test(navigator.userAgent);
   notifyUi.supported = "Notification" in window && "serviceWorker" in navigator;
   notifyUi.pushSupported = notifyUi.supported && "PushManager" in window;
   notifyUi.permission = "Notification" in window ? Notification.permission : "unsupported";
