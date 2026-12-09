@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watchEffect } from "vue";
-import { createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, type RoomEntry } from "../session.js";
+import { createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
+import { fileLabel } from "../../src/client/veil.js";
 import ScanDialog from "./ScanDialog.vue";
 import RoomView from "./RoomView.vue";
 import AiSettings from "./AiSettings.vue";
@@ -34,7 +35,7 @@ function preview(r: RoomEntry) {
   const m = lastText(r)!;
   if (m.kind === "system") return systemText(r.client, m.text);
   const who = m.sender === ui.me?.name ? "我" : nameOf(r.client, m.sender);
-  return `${who}：${m.kind === "file" ? "[附件] " : m.kind === "ai" ? "[AI] " : ""}${m.text}`;
+  return `${who}：${m.kind === "file" ? fileLabel(m) : m.kind === "ai" ? `[AI] ${m.text}` : m.text}`;
 }
 /** Time of the last message, short: today "14:05", this year "12/3", else the date. */
 function when(r: RoomEntry) {
@@ -108,7 +109,7 @@ const out = guard(logout);
               <span class="grow preview">
                 <template v-if="r.client.removed || !r.info">{{ r.info?.dm ? "已不在这个聊天里" : "已不在这个群里" }}</template>
                 <template v-else-if="!r.client.state">等待把这台设备加进群…</template>
-                <template v-else-if="lastText(r)"><span v-if="unreadMention(r)" class="at-me">[有人@我]</span>{{ preview(r) }}</template>
+                <template v-else-if="lastText(r)"><span v-if="unreadMention(r)" class="at-me">{{ unreadMention(r) === "all" ? "[@所有人]" : "[有人@我]" }}</span><span v-else-if="unseenNotice(r)" class="at-me">[群公告]</span>{{ preview(r) }}</template>
                 <template v-else>还没有消息</template>
               </span>
               <BellOff v-if="notifyUi.muted.includes(r.id)" class="mute" :size="13" title="免打扰" />

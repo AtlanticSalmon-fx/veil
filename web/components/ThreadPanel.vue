@@ -4,18 +4,21 @@
 // thread, so it reaches everyone but stays out of the main chat.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
-import { guard, markThreadSeen, nameOf, room, ui } from "../session.js";
+import { guard, markThreadSeen, nameOf, room, systemText, ui } from "../session.js";
 import { isAiMention } from "../../src/client/ai.js";
 import Avatar from "./Avatar.vue";
 import FileBubble from "./FileBubble.vue";
-import { ArrowUp, Bot, CornerUpLeft, MessagesSquare, X } from "@lucide/vue";
+import { ArrowUp, Bot, CornerUpLeft, MessageSquareX, MessagesSquare, X } from "@lucide/vue";
 
 const props = defineProps<{ id: string; root: string }>();
 const emit = defineEmits<{ close: []; open: [id: string] }>();
 const c = computed(() => (void ui.tick, room(props.id)?.client));
 const all = computed(() => (void ui.tick, [...(c.value?.messages ?? [])]));
 const rootMsg = computed(() => all.value.find((m) => m.id === props.root && m.kind !== "system"));
+/** Replies, and a note where one was taken back. */
 const replies = computed(() => all.value.filter((m) => m.th?.id === props.root));
+const count = computed(() => replies.value.filter((m) => m.kind !== "system").length);
+const recalled = computed(() => !!all.value.find((m) => m.id === props.root)?.recalled);
 /** What the thread is about when the message itself is not here (I joined later). */
 const stub = computed(() => replies.value[0]?.th);
 const canSend = computed(() => (void ui.tick, !!c.value?.state && !c.value.removed && c.value.connected && !!room(props.id)?.info));
@@ -53,6 +56,9 @@ watch(text, async () => {
   el.style.height = Math.min(el.scrollHeight, 140) + "px";
 });
 
+const recall = guard(async (id: string) => {
+  await c.value!.recall(id);
+});
 const send = guard(async () => {
   const v = text.value.trim();
   if (!v || !c.value) return;
@@ -73,7 +79,7 @@ function onKey(e: KeyboardEvent) {
 <template>
   <aside v-if="c" id="threadPanel" class="panel glass">
     <header class="row">
-      <b class="grow heading row"><MessagesSquare :size="17" />话题<span class="muted n">{{ replies.length }} 条回复</span></b>
+      <b class="grow heading row"><MessagesSquare :size="17" />话题<span class="muted n">{{ count }} 条回复</span></b>
       <button class="icon-btn" title="关闭" @click="emit('close')"><X /><span class="sr-only">关闭</span></button>
     </header>
     <div ref="scroller" class="scroll">
@@ -86,6 +92,7 @@ function onKey(e: KeyboardEvent) {
         <FileBubble v-if="rootMsg.kind === 'file' && rootMsg.file" :client="c" :file="rootMsg.file" @click.stop />
         <div v-else class="text">{{ rootMsg.text }}</div>
       </div>
+      <div v-else-if="recalled" class="root missing"><div class="muted small">原消息已撤回。</div></div>
       <div v-else-if="stub" class="root missing">
         <div class="by row"><b>{{ stub.ai ? "AI" : who(stub.sender) }}</b></div>
         <div class="text">{{ stub.text ?? "原消息不在这台设备上" }}</div>
@@ -94,16 +101,22 @@ function onKey(e: KeyboardEvent) {
       <div v-else class="root missing"><div class="muted small">原消息已经不在这台设备上。</div></div>
 
       <ul id="threadLog" class="replies">
-        <li v-for="m in replies" :key="m.id" :data-id="m.id" :class="{ mine: m.sender === ui.me?.name }">
+        <li v-for="m in replies" :key="m.id" :data-id="m.id" :class="{ mine: m.sender === ui.me?.name, note: m.kind === 'system' }">
+          <span v-if="m.kind === 'system'" class="muted small">{{ systemText(c, m.text) }}</span>
+          <template v-else>
           <Avatar :id="m.sender" :name="nameOf(c, m.sender)" :size="26" />
           <div class="grow">
-            <div class="by row"><b>{{ who(m.sender) }}</b><span class="muted small">{{ time(m.ts) }}</span></div>
+            <div class="by row">
+              <b>{{ who(m.sender) }}</b><span class="muted small grow">{{ time(m.ts) }}</span>
+              <button v-if="canSend && c.can('recall', m)" type="button" class="icon-btn recall-btn" title="撤回" @click="recall(m.id)"><MessageSquareX /><span class="sr-only">撤回</span></button>
+            </div>
             <div v-if="m.re && m.re.id !== root" class="re"><CornerUpLeft :size="12" />{{ m.re.text ?? "回复了一条消息" }}</div>
-            <div class="text">{{ m.text }}</div>
+            <div class="text">{{ m.text }}<span v-if="m.edited" class="muted small"> （已编辑）</span></div>
           </div>
+          </template>
         </li>
       </ul>
-      <p v-if="!replies.length" class="muted small empty">还没有回复。在这里回复不会刷屏主聊天，群里所有人都能看到并参与。</p>
+      <p v-if="!count" class="muted small empty">还没有回复。在这里回复不会刷屏主聊天，群里所有人都能看到并参与。</p>
     </div>
     <form id="threadForm" class="box" @submit.prevent="send">
       <textarea id="threadText" ref="input" v-model="text" class="grow" rows="1" :placeholder="canSend ? '回复话题' : '连接中…'" :disabled="!canSend" title="Enter 发送，Shift+Enter 换行" @keydown="onKey"></textarea>
@@ -127,6 +140,11 @@ function onKey(e: KeyboardEvent) {
 .replies { list-style: none; margin: .9rem 0 0; padding: 0; }
 .replies li { display: flex; gap: .55rem; align-items: flex-start; padding: .4rem 0; }
 .replies .avatar { margin-top: 2px; }
+.replies li.note { justify-content: center; }
+.recall-btn { width: 24px; height: 24px; min-height: 0; flex: none; color: var(--muted); opacity: 0; margin: -4px 0; }
+.recall-btn svg { width: 14px; height: 14px; }
+.replies li:hover .recall-btn, .recall-btn:focus-visible { opacity: 1; }
+@media (hover: none) { .recall-btn { opacity: .7; } }
 .re { display: flex; gap: .3rem; align-items: center; font-size: 12.5px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: .45rem; margin: .1rem 0 .2rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .re svg { flex: none; }
 .empty { margin: 1rem 0; line-height: 1.6; }

@@ -139,6 +139,10 @@ function cleanMessage(m: any): ChatMessage | null {
     ts: Number(m.ts) || 0,
   };
   if (!out.id) return null;
+  if (m.all === true) out.all = true;
+  if (m.recalled === true) out.recalled = true;
+  if (Number(m.recv) > 0) out.recv = Number(m.recv);
+  if (Number(m.edited) > 0) out.edited = Number(m.edited);
   // Disappearing messages keep their deadline on the new device too.
   const exp = Number(m.expiresAt);
   if (m.expiresAt !== undefined) {
