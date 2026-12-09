@@ -23,7 +23,8 @@
     "test:security": "tsx tests/security.ts",
     "test:invites": "tsx tests/invites.ts",
     "test:abuse": "tsx tests/abuse.ts",
-    "test:safety": "tsx tests/safety.ts"
+    "test:safety": "tsx tests/safety.ts",
+    "test:links": "tsx tests/links.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",

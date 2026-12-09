@@ -12,6 +12,7 @@
 //   5. Stores and fans out ciphertext (commits, application messages,
 //      welcomes) over WebSockets, with a sequence number for catch-up.
 //   6. Stores encrypted attachments in R2 for room members (files.ts).
+//   (Group invite links and one-to-one chats: links.ts.)
 //   7. Keeps each user's list of devices (devices.ts). Every device is its own
 //      MLS member; Welcomes go to one device, and rooms are told when a
 //      user's devices change so members can add or remove the device.
@@ -41,6 +42,7 @@ import { push, sendPush, subscriptionsFor, dropSubscription } from "./push.js";
 import { invites } from "./invites.js";
 import { admin } from "./admin.js";
 import { consent, mayAdd } from "./consent.js";
+import { links } from "./links.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -170,6 +172,7 @@ app.route("/api", push);
 app.route("/api", invites);
 app.route("/api/admin", admin);
 app.route("/api", consent);
+app.route("/api", links);
 
 // ---- user directory (D1): name -> identity public key ----------------------
 // The identity key is bound to the name at registration and never changes
@@ -196,9 +199,10 @@ app.post("/api/rooms", sameOrigin, requireUser, async (c) => {
 app.get("/api/rooms", requireUser, async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT m.room AS id, m.role, m.added_at AS addedAt, r.owner,
-            (SELECT COUNT(*) FROM room_members x WHERE x.room = m.room) AS memberCount
+            (SELECT COUNT(*) FROM room_members x WHERE x.room = m.room) AS memberCount,
+            (SELECT CASE WHEN d.a = m.user THEN d.b ELSE d.a END FROM dms d WHERE d.room = m.room) AS dm
      FROM room_members m JOIN rooms r ON r.id = m.room
-     WHERE m.user = ? ORDER BY m.added_at DESC`,
+     WHERE m.user = ?1 ORDER BY m.added_at DESC`,
   )
     .bind(c.var.user)
     .all();
