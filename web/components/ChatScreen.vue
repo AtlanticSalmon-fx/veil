@@ -1,0 +1,102 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { createRoom, guard, lastText, logout, roomTitle, select, sortedRooms, ui, unread } from "../session.js";
+import RoomView from "./RoomView.vue";
+
+const creating = ref(false);
+const newName = ref("");
+const busy = ref(false);
+const list = computed(sortedRooms);
+
+const create = guard(async () => {
+  const name = newName.value.trim();
+  if (!name) return;
+  busy.value = true;
+  try {
+    await createRoom(name);
+    newName.value = "";
+    creating.value = false;
+  } finally {
+    busy.value = false;
+  }
+});
+const out = guard(logout);
+</script>
+
+<template>
+  <div class="shell" :class="{ 'has-room': !!ui.activeId }">
+    <aside class="side">
+      <header class="me row">
+        <span class="logo">◐</span>
+        <div class="grow">
+          <div id="who"><b>{{ ui.me?.name }}</b></div>
+          <div class="muted small">端到端加密</div>
+        </div>
+        <button id="logout" class="link" @click="out">退出</button>
+      </header>
+      <div class="new">
+        <button v-if="!creating" id="newRoom" class="primary" style="width: 100%" @click="creating = true">＋ 新建群</button>
+        <form v-else class="row" @submit.prevent="create">
+          <input id="newRoomName" v-model="newName" class="grow" placeholder="群名（只有成员能看到）" maxlength="100" autofocus />
+          <button id="createRoom" class="primary" :disabled="busy || !newName.trim()">建</button>
+          <button type="button" class="link" @click="creating = false">取消</button>
+        </form>
+      </div>
+      <ul id="rooms" class="rooms">
+        <li
+          v-for="r in list"
+          :key="r.id"
+          :data-room="r.id"
+          :class="{ active: r.id === ui.activeId, gone: r.client.removed || !r.info }"
+          @click="select(r.id)"
+        >
+          <div class="row">
+            <b class="grow title">{{ roomTitle(r) }}</b>
+            <span v-if="unread(r)" class="unread">{{ unread(r) }}</span>
+          </div>
+          <div class="muted small preview">
+            <template v-if="r.client.removed || !r.info">已不在这个群里</template>
+            <template v-else-if="!r.client.state">等待加入…</template>
+            <template v-else-if="lastText(r)">
+              {{ lastText(r)!.kind === "system" ? "" : (lastText(r)!.sender === ui.me?.name ? "我" : lastText(r)!.sender) + "：" }}{{ lastText(r)!.text }}
+            </template>
+            <template v-else>还没有消息</template>
+          </div>
+        </li>
+        <li v-if="!list.length" class="empty muted small">还没有群。新建一个，或者等别人邀请你。</li>
+      </ul>
+    </aside>
+    <RoomView v-if="ui.activeId" :key="ui.activeId" :id="ui.activeId" />
+    <section v-else class="placeholder muted">
+      <p>选一个群开始聊天</p>
+      <p class="small">消息在你的浏览器里加密，服务器只转发密文。</p>
+    </section>
+    <div v-if="ui.toast" class="toast">{{ ui.toast }}</div>
+    <div v-if="ui.error" id="authError" class="toast err" @click="ui.error = ''">{{ ui.error }}</div>
+  </div>
+</template>
+
+<style scoped>
+.shell { display: grid; grid-template-columns: 300px 1fr; height: 100%; }
+.side { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+.me { padding: .8rem 1rem; border-bottom: 1px solid var(--line); }
+.me .logo { font-size: 26px; }
+.new { padding: .7rem 1rem; }
+.rooms { list-style: none; margin: 0; padding: 0 .5rem .5rem; overflow-y: auto; flex: 1; }
+.rooms li { padding: .55rem .7rem; border-radius: 8px; cursor: pointer; }
+.rooms li:hover { background: var(--bg); }
+.rooms li.active { background: var(--accent-soft); }
+.rooms li.gone .title { color: var(--muted); text-decoration: line-through; }
+.rooms li.empty { cursor: default; background: none; }
+.title, .preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unread { background: var(--accent); color: #fff; border-radius: 999px; font-size: 12px; padding: 0 .45rem; }
+.placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.placeholder p { margin: .2rem; }
+.toast { position: fixed; bottom: 1.2rem; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line);
+  box-shadow: 0 4px 16px rgba(0,0,0,.12); border-radius: 8px; padding: .5rem 1rem; max-width: 90vw; cursor: pointer; z-index: 10; }
+@media (max-width: 720px) {
+  .shell { grid-template-columns: 1fr; }
+  .shell.has-room .side { display: none; }
+  .shell:not(.has-room) .placeholder { display: none; }
+}
+</style>

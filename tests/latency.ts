@@ -1,11 +1,10 @@
 // Measure real latency against a deployment:  VEIL_URL=https://veil-poc.xxx.workers.dev npm run test:latency
-import { VeilClient } from "../src/client/veil.ts";
+import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import * as account from "../src/client/account.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const RUN = Date.now().toString(36);
-const ROOM = `lat-${RUN}`;
 const ROUNDS = Number(process.env.ROUNDS ?? 50);
 
 const pct = (xs: number[], p: number) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))];
@@ -16,19 +15,22 @@ async function main() {
   const mk = async (n: string) => {
     const http = browserLikeFetch(BASE);
     const { name, keyPair } = await account.register({ baseUrl: BASE, fetch: http.fetch, authenticator: new SoftAuthenticator(BASE) }, `${n}-${RUN}`);
-    return new VeilClient({ name, baseUrl: BASE, room: ROOM, identityKey: keyPair, fetch: http.fetch, wsHeaders: http.wsHeaders });
+    return new VeilDevice({ name, baseUrl: BASE, identityKey: keyPair, fetch: http.fetch, wsHeaders: http.wsHeaders });
   };
-  const [alice, bob, carol] = await Promise.all(["alice", "bob", "carol"].map(mk));
+  const devices = await Promise.all(["alice", "bob", "carol"].map(mk));
   let t = performance.now();
-  await Promise.all([alice, bob, carol].map((c) => c.init()));
+  await Promise.all(devices.map((d) => d.init()));
   const tInit = performance.now() - t;
-  t = performance.now();
-  await Promise.all([alice, bob, carol].map((c) => c.connect()));
-  const tConnect = performance.now() - t;
-  await alice.createGroup(ROOM);
+  const ROOM = await devices[0].createRoom();
+  const [alice, bob, carol] = devices.map((device) => new VeilClient({ device, room: ROOM }));
+  await alice.connect();
+  await alice.createGroup("latency");
   t = performance.now();
   await alice.add(bob.name);
   await alice.add(carol.name);
+  const t1 = performance.now();
+  await Promise.all([bob, carol].map((c) => c.connect()));
+  const tConnect = performance.now() - t1;
   while (carol.epoch !== 2 || bob.epoch !== 2) await new Promise((r) => setTimeout(r, 5));
   const tSetup = performance.now() - t;
 
@@ -64,7 +66,7 @@ async function main() {
   }
 
   console.log(`注册+生成密钥+上传 KeyPackage（3 人并行）: ${tInit.toFixed(0)}ms`);
-  console.log(`WebSocket 连接（3 人并行）: ${tConnect.toFixed(0)}ms`);
+  console.log(`WebSocket 连接并入群（2 人并行）: ${tConnect.toFixed(0)}ms`);
   console.log(`建群加 2 人到对方可用: ${tSetup.toFixed(0)}ms`);
   console.log(`消息送达两人（${ROUNDS} 次）: ${fmt(deliver)}`);
   console.log(`单人提交往返（${commit.length} 次）: ${fmt(commit)}`);
