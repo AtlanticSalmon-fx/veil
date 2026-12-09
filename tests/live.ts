@@ -10,11 +10,17 @@
 // keychain. Creates 3 test accounts and one test group; user data is not
 // touched.
 //
+// With VEIL_MANUAL=1 the person does the human check in plain Chrome windows that
+// the script is not connected to yet (Turnstile fails under automation); see below.
+//
 // Run (on a machine that can reach the deployment):
 //   VEIL_URL=https://veil-poc.akndink.workers.dev VEIL_OUT=~/veil/live-run npx tsx tests/live.ts
 // Optional: CHROME_PATH (default: Google Chrome on macOS), VEIL_ADMIN_WAIT=minutes
 // to wait for an admin to turn on Workers AI for the first test account (default 0 = skip).
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 
 const BASE = (process.env.VEIL_URL ?? "https://veil-poc.akndink.workers.dev").replace(/\/$/, "");
@@ -88,9 +94,47 @@ async function newUserContext(browser: Browser, label: string, opts: Parameters<
   return { ctx, p };
 }
 
+// ---- VEIL_MANUAL=1: the person passes Turnstile in ordinary Chrome windows ----------
+// Turnstile refuses a browser that is under automation, even when a person
+// clicks. So each test user gets its own plain Chrome (own profile folder,
+// started without Playwright) showing the register page; the person does the
+// human check in each; when the file <VEIL_OUT>/go appears, the script
+// connects to those windows and carries on from the "创建账号" button.
+const MANUAL = process.env.VEIL_MANUAL === "1";
+const children: ChildProcess[] = [];
+const attached: Browser[] = [];
+function launchPlainChrome(i: number) {
+  const port = 9341 + i;
+  const dir = mkdtempSync(join(tmpdir(), `veil-live-${i}-`));
+  const child = spawn(
+    chromePath!,
+    [`--user-data-dir=${dir}`, `--remote-debugging-port=${port}`, "--no-first-run", "--no-default-browser-check", ...(process.env.VEIL_CHROME_ARGS?.split(" ").filter(Boolean) ?? []), `--window-size=1240,900`, `--window-position=${40 + i * 60},${40 + i * 40}`, `${BASE}/`],
+    { stdio: "ignore", detached: false },
+  );
+  children.push(child);
+  return port;
+}
+async function attach(port: number, label: string) {
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+  attached.push(browser);
+  const ctx = browser.contexts()[0];
+  const p = ctx.pages().find((x) => x.url().startsWith(BASE)) ?? ctx.pages()[0];
+  const cdp = await ctx.newCDPSession(p);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  p.on("pageerror", (e) => consoleErrors.push(`${label}: ${e.message}`));
+  p.on("console", (m) => m.type() === "error" && consoleErrors.push(`${label}: ${m.text()}`));
+  p.on("dialog", (d) => (consoleErrors.push(`${label} dialog: ${d.message()}`), d.dismiss()));
+  if (process.env.VEIL_EXTRA_HEADERS) await ctx.setExtraHTTPHeaders(JSON.parse(process.env.VEIL_EXTRA_HEADERS));
+  await p.setViewportSize({ width: 1200, height: 780 });
+  return { ctx, p };
+}
+
 /** Register through the page. Waits for a person to pass Turnstile if it shows. */
-async function register(p: Page, label: string, displayName: string, username = "") {
-  await p.goto(`${BASE}/`);
+async function register(p: Page, label: string, displayName: string, username = "", stay = false) {
+  if (!stay) await p.goto(`${BASE}/`);
   await ready(p, "auth");
   if (displayName) await p.fill("#regDisplayName", displayName);
   if (username) {
@@ -100,9 +144,9 @@ async function register(p: Page, label: string, displayName: string, username = 
   const hasTs = await p.waitForSelector("#turnstileBox", { timeout: 5000 }).then(() => true, () => false);
   if (hasTs) {
     await p.bringToFront();
-    log(`WAITING_TURNSTILE ${label}：请在弹出的 Chrome 窗口里完成「请验证您是真人」`);
+    if (!MANUAL) log(`WAITING_TURNSTILE ${label}：请在弹出的 Chrome 窗口里完成「请验证您是真人」`);
     const t0 = Date.now();
-    await p.waitForFunction(() => !(document.querySelector("#register") as HTMLButtonElement)?.disabled, null, { timeout: 10 * 60_000 });
+    await p.waitForFunction(() => !(document.querySelector("#register") as HTMLButtonElement)?.disabled, null, { timeout: MANUAL ? 30_000 : 10 * 60_000 });
     log(`Turnstile 通过（${Math.round((Date.now() - t0) / 1000)} 秒）`);
   }
   await p.click("#register");
@@ -117,7 +161,7 @@ async function register(p: Page, label: string, displayName: string, username = 
 
 async function main() {
   log(`Chrome: ${chromePath}`);
-  const browser = await chromium.launch({ executablePath: chromePath, headless: process.env.VEIL_HEADLESS === "1", args: ["--window-size=1240,900"] });
+  const browser = await chromium.launch({ executablePath: chromePath, headless: MANUAL || process.env.VEIL_HEADLESS === "1", args: ["--window-size=1240,900"] });
   log(`浏览器: ${browser.version()}`);
   if (process.env.VEIL_WARMUP === "1") {
     // A fresh local database makes its first account the admin; use one up.
@@ -161,11 +205,22 @@ async function main() {
 
   // ---------------------------------------------------------------- register
   await step("注册 3 个测试账号（Turnstile + passkey + 24 词）", async () => {
+    const ports = MANUAL ? labels.map((_, i) => launchPlainChrome(i)) : [];
+    if (MANUAL) {
+      const go = `${OUT}/go`;
+      rmSync(go, { force: true });
+      log(`WAITING_TURNSTILE 已打开 ${labels.length} 个普通 Chrome 窗口（脚本现在没有连接它们）。请在每个窗口里完成「请验证您是真人」，都通过后创建文件 ${go}`);
+      const t0 = Date.now();
+      while (!existsSync(go)) {
+        if (Date.now() - t0 > 20 * 60_000) throw new Error("等了 20 分钟也没有 go 文件");
+        await sleep(1000);
+      }
+    }
     for (const [i, label] of labels.entries()) {
-      const { ctx, p } = await newUserContext(browser, label);
+      const { ctx, p } = MANUAL ? await attach(ports[i], label) : await newUserContext(browser, label);
       const t = Date.now();
       // A picks a username (easy for the admin to find); B and C get random IDs.
-      const r = await register(p, label, displayNames[i], i === 0 ? USERNAME_A : "");
+      const r = await register(p, label, displayNames[i], i === 0 ? USERNAME_A : "", MANUAL);
       users.push({ ...r, p, ctx });
       open.push(p);
       log(`TEST_ACCOUNT ${label} ${r.id}`);
@@ -611,7 +666,9 @@ async function finish(browser: Browser) {
   writeFileSync(`${OUT}/results.json`, JSON.stringify(results, null, 2));
   const fail = results.filter((r) => r.ok === false).length;
   log(`\nDONE ${results.filter((r) => r.ok).length} 通过，${fail} 失败，${results.filter((r) => r.ok === null).length} 跳过`);
-  await browser.close();
+  await browser.close().catch(() => {});
+  for (const b of attached) await b.close().catch(() => {});
+  for (const c of children) c.kill();
   process.exit(fail ? 1 : 0);
 }
 
