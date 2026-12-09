@@ -86,6 +86,9 @@ export interface ChatMessage {
   ttl?: number;
 }
 
+/** Payload types that are chat messages: these may trigger push notifications. */
+const NOTIFY_TYPES = new Set(["text", "file", "ai"]);
+
 /** Choices offered for the disappearing-message timer (seconds; 0 = off). */
 export const TIMER_CHOICES = [0, 300, 3600, 86400, 7 * 86400, 28 * 86400];
 /** Longest timer a client accepts (anything above counts as this). */
@@ -278,6 +281,8 @@ export class VeilClient {
   retention: Retention | null = null;
   onMessage?: (m: ChatMessage) => void;
   onChange?: () => void;
+  /** This page is in the background and push notifications are on: the server may push to this device. */
+  away = false;
   errors: unknown[] = [];
 
   private ws: WebSocket | undefined;
@@ -566,7 +571,10 @@ export class VeilClient {
     this.ws = ws;
     return new Promise((resolve, reject) => {
       let backlogSeen = false;
-      ws.onopen = () => ws.send(JSON.stringify({ t: "hello", since: this.since, joined: !!this.state }));
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ t: "hello", since: this.since, joined: !!this.state }));
+        if (this.away) ws.send(JSON.stringify({ t: "away", away: true }));
+      };
       ws.onerror = (e) => {
         if (!backlogSeen) reject(new Error(`cannot connect to room ${this.room}`, { cause: e }));
       };
@@ -1125,6 +1133,13 @@ export class VeilClient {
     return plain.subarray(0, file.size);
   }
 
+  /** Tell the room whether this device counts as away (see `away`). */
+  setAway(away: boolean) {
+    if (this.away === away) return;
+    this.away = away;
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: "away", away }));
+  }
+
   /** Rename the group. The name is encrypted like any message. */
   rename(name: string): Promise<void> {
     return this.enqueue(async () => {
@@ -1183,7 +1198,8 @@ export class VeilClient {
           method: "POST",
           credentials: "omit",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ id, epoch, data, token }),
+          // quiet: not a chat message (names, settings, timers), so nobody needs a notification.
+          body: JSON.stringify({ id, epoch, data, token, quiet: !NOTIFY_TYPES.has(this.pendingApp.get(id)?.payload.type ?? "") }),
         });
         status = r.status;
         body = (await r.json().catch(() => ({}))) as typeof body;
