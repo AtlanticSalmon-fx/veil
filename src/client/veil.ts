@@ -93,7 +93,41 @@ export interface ChatMessage {
   re?: Quote;
   /** IDs of the members it mentions (kind "text"). */
   at?: string[];
+  /** It mentions everyone ("@所有人", from the owner or an admin). */
+  all?: boolean;
+  /** When the room received it (server clock, ms): what the edit / recall time limit counts from. */
+  recv?: number;
+  /** Its author changed the text: when (their clock, ms). */
+  edited?: number;
+  /** Taken back: what is left is a note (kind "system") in its place. */
+  recalled?: boolean;
 }
+
+/** The group's announcement, shown at the top of the chat. Empty text: none. */
+export interface Notice {
+  text: string;
+  /** Who posted it. */
+  by: string;
+  /** Their clock when they did (ms). */
+  ts: number;
+  /** Where it sits in the log (so a device can tell a new one from one it has shown). */
+  seq: number;
+}
+export const NOTICE_MAX = 2000;
+export const ALL_TAG = "@所有人";
+
+/**
+ * How long after sending a message its author may still edit or recall it
+ * (seconds; 0 = no limit). The owner sets it for the group.
+ */
+export const EDIT_WINDOW_DEFAULT = 86400;
+export const EDIT_WINDOW_CHOICES = [120, 3600, 86400, 0];
+export const EDIT_WINDOW_MAX = 365 * 86400;
+export function cleanEditWindow(x: unknown): number {
+  const n = Math.floor(Number(x));
+  return Number.isFinite(n) && n >= 0 ? Math.min(n, EDIT_WINDOW_MAX) : EDIT_WINDOW_DEFAULT;
+}
+export const editWindowText = (s: number) => (s === 0 ? "不限" : s < 3600 ? `${Math.round(s / 60)} 分钟` : s <= 86400 ? `${Math.round(s / 3600)} 小时` : `${Math.round(s / 86400)} 天`);
 
 /** Most different emoji one message may collect. */
 export const REACTIONS_MAX = 20;
@@ -115,6 +149,8 @@ export function cleanReaction(x: unknown): string {
 
 /** Payload types that are chat messages: these may trigger push notifications. */
 const NOTIFY_TYPES = new Set(["text", "file", "ai"]);
+/** Also a new announcement (not one repeated for new members, nor taking one down). */
+const notifies = (p: Payload | undefined) => !!p && (NOTIFY_TYPES.has(p.type) || (p.type === "notice" && !p.repeat && !!p.text));
 
 /** Choices offered for the disappearing-message timer (seconds; 0 = off). */
 export const TIMER_CHOICES = [0, 300, 3600, 86400, 7 * 86400, 28 * 86400];
@@ -166,14 +202,20 @@ export interface AiMeta {
  * the sender's disappearing-message timer (seconds) when they sent it.
  */
 type Payload =
-  | { type: "text"; text: string; ts: number; exp?: number; re?: Quote; at?: string[] }
+  | { type: "text"; text: string; ts: number; exp?: number; re?: Quote; at?: string[]; all?: boolean }
   | { type: "meta"; name: string; ts: number }
   | { type: "file"; file: FileRef; ts: number; exp?: number }
   | { type: "ai"; text: string; ai: AiMeta; ts: number; exp?: number }
   /** Disappearing messages for the group (0 = off); only the owner's and admins' count. */
   | { type: "timer"; seconds: number; ts: number; repeat?: boolean }
   /** Group settings; only the owner's count. */
-  | { type: "settings"; ai: boolean; team: TeamAi | null; ts: number }
+  | { type: "settings"; ai: boolean; team: TeamAi | null; ts: number; edit?: number }
+  /** The author's new text for the message with id `target`. */
+  | { type: "edit"; target: string; text: string; at?: string[]; ts: number }
+  /** Take back the message with id `target`: its author's, or the owner's / an admin's. */
+  | { type: "recall"; target: string; ts: number }
+  /** The group's announcement (empty = none); only the owner's and admins' count. `by`: on a repeat, who posted it. */
+  | { type: "notice"; text: string; ts: number; repeat?: boolean; by?: string }
   /** The sender's display name (empty = none, show their ID). Only the group sees it. */
   | { type: "profile"; name: string; ts: number }
   /** Read receipt: the sender has read everything up to this log seq. Only the group sees it. */
@@ -236,6 +278,8 @@ type SavedRoom = {
   timer?: number;
   /** Read receipts: how far each member said they have read (log seq). */
   reads?: [string, number][];
+  editWindow?: number;
+  notice?: Notice | null;
 };
 
 export type VeilClientOptions = {
@@ -292,6 +336,12 @@ export class VeilClient {
    * admin in an encrypted message.
    */
   timer = 0;
+  /** How long authors may edit or recall their messages (seconds; 0 = no limit). Set by the owner. */
+  editWindow = EDIT_WINDOW_DEFAULT;
+  /** The group's announcement (null, or empty text: none). Set by the owner or an admin. */
+  notice: Notice | null = null;
+  /** A new announcement arrived (not one repeated for new members, not my own). */
+  onNotice?: (n: Notice) => void;
   private sweepTimer?: ReturnType<typeof setTimeout>;
   private sweepDue = Infinity;
   /** Called with the messages that just disappeared (to drop cached attachments). */
@@ -443,6 +493,8 @@ export class VeilClient {
       this.profileSent = saved.profileSent ?? 0;
       this.timer = cleanTimer(saved.timer);
       this.reads = new Map(saved.reads ?? []);
+      this.editWindow = cleanEditWindow(saved.editWindow);
+      this.notice = saved.notice ?? null;
       for (const o of saved.outbox ?? []) {
         this.pendingApp.set(o.id, { payload: o.payload });
         this.restoredOutbox.add(o.id);
@@ -583,6 +635,8 @@ export class VeilClient {
         profileSent: this.profileSent,
         timer: this.timer,
         reads: [...this.reads],
+        editWindow: this.editWindow,
+        notice: this.notice,
         outbox: [...this.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
       };
       const msgs = this.unsaved.splice(0);
@@ -996,6 +1050,68 @@ export class VeilClient {
       return;
     }
     if (p.type === "unknown") return;
+    if (p.type === "edit" || p.type === "recall") {
+      // On a message this device has. Its author may, within the group's
+      // time limit (counted on the server's clock, the same for everyone);
+      // the owner and admins may recall anyone's, any time.
+      const m = this.messages.find((x) => x.id === p.target);
+      if (!m || m.kind === "system") return;
+      const late = this.editWindow > 0 && (Number(at) || Date.now()) - (m.recv ?? m.ts) > this.editWindow * 1000;
+      const mine = m.sender === sender && !late;
+      if (p.type === "edit") {
+        if (!mine || m.kind !== "text" || !p.text.trim()) return;
+        m.text = p.text;
+        m.edited = p.ts || Date.now();
+        if (p.at?.length) m.at = p.at;
+        else delete m.at;
+        if (m.all && !p.text.includes(ALL_TAG)) delete m.all;
+      } else {
+        const role = this.roles.get(sender);
+        // Not in a chat of two: there, each can only take back their own.
+        const manager = (role === "owner" || role === "admin") && this.roles.get(m.sender) !== "owner" && this.members.length > 2;
+        if (!mine && !(manager && m.sender !== sender)) return;
+        const before = { ...m };
+        const who = (u: string) => (u === this.name ? "你" : userToken(u));
+        m.text = m.sender === sender ? `${who(sender)}撤回了一条消息` : `${who(sender)}撤回了${who(m.sender)}的一条消息`;
+        m.kind = "system";
+        m.recalled = true;
+        delete m.file;
+        delete m.ai;
+        delete m.re;
+        delete m.at;
+        delete m.all;
+        delete m.reactions;
+        delete m.edited;
+        // Its decrypted attachment goes too.
+        if (before.file) this.onExpire?.([before]);
+      }
+      if (!this.unsaved.includes(m)) this.unsaved.push(m);
+      this.save();
+      this.onChange?.();
+      return;
+    }
+    if (p.type === "notice") {
+      const role = this.roles.get(sender);
+      if (role !== "owner" && role !== "admin") {
+        this.log(`[${this.name}] ignoring notice from ${sender} (${role ?? "not a member"})`);
+        return;
+      }
+      const cur = this.notice;
+      if (p.repeat) {
+        // For members who joined since; not news to those who have it (or a newer one).
+        if (cur && cur.ts >= p.ts) return;
+        this.notice = { text: p.text, by: p.by ?? sender, ts: p.ts, seq };
+      } else {
+        if (!p.text && !cur?.text) return;
+        this.notice = { text: p.text, by: sender, ts: p.ts, seq };
+        const who = sender === this.name ? "你" : userToken(sender);
+        this.system(seq, 0, !p.text ? `${who}撤下了群公告` : cur?.text ? `${who}更新了群公告` : `${who}发布了群公告`);
+        if (p.text && sender !== this.name) this.onNotice?.(this.notice);
+      }
+      this.save();
+      this.onChange?.();
+      return;
+    }
     if (p.type === "react") {
       // On a message this device has (not one from before it joined, or one
       // that has disappeared). The reaction goes when the message does.
@@ -1030,6 +1146,7 @@ export class VeilClient {
         return;
       }
     }
+    const recv: Pick<ChatMessage, "recv"> = Number(at) ? { recv: Number(at) } : {};
     if (p.type === "meta") {
       if (p.name !== this.groupName) {
         const first = !this.groupName;
@@ -1072,6 +1189,10 @@ export class VeilClient {
         this.aiEnabled = p.ai;
         this.system(seq, n++, `${who}${p.ai ? "开启" : "关闭"}了本群的 @AI`);
       }
+      if (p.edit !== undefined && p.edit !== this.editWindow) {
+        this.editWindow = p.edit;
+        this.system(seq, n++, p.edit ? `${who}把消息的撤回和编辑时限设为 ${editWindowText(p.edit)}` : `${who}取消了消息的撤回和编辑时限`);
+      }
       const before = this.teamAi;
       if (JSON.stringify(p.team) !== JSON.stringify(before)) {
         this.teamAi = p.team;
@@ -1084,17 +1205,19 @@ export class VeilClient {
       return;
     }
     if (p.type === "file") {
-      this.push({ id: String(seq), seq, kind: "file", sender, text: p.file.name, file: p.file, epoch, ts: p.ts, ...timed });
+      this.push({ id: String(seq), seq, kind: "file", sender, text: p.file.name, file: p.file, epoch, ts: p.ts, ...timed, ...recv });
       return;
     }
     if (p.type === "ai") {
-      this.push({ id: String(seq), seq, kind: "ai", sender, text: p.text, ai: p.ai, epoch, ts: p.ts, ...timed });
+      this.push({ id: String(seq), seq, kind: "ai", sender, text: p.text, ai: p.ai, epoch, ts: p.ts, ...timed, ...recv });
       return;
     }
-    const extra: Pick<ChatMessage, "re" | "at"> = {};
+    const extra: Pick<ChatMessage, "re" | "at" | "all"> = {};
     if (p.re) extra.re = p.re;
     if (p.at?.length) extra.at = p.at;
-    this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts, ...timed, ...extra });
+    // "@所有人" counts only from the owner and admins.
+    if (p.all && p.text.includes(ALL_TAG) && ["owner", "admin"].includes(this.roles.get(sender) ?? "")) extra.all = true;
+    this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts, ...timed, ...extra, ...recv });
   }
 
   /** System notes for who (and which devices) joined / left in a commit. */
@@ -1117,7 +1240,7 @@ export class VeilClient {
     // New members and devices can't read earlier settings. When someone else
     // added them, the owner tells them again (the owner's own adds do this
     // in add() and syncDevices()).
-    if (added && !byMe && this.role === "owner" && (this.aiEnabled || this.teamAi)) {
+    if (added && !byMe && this.role === "owner" && this.hasSettings) {
       this.updateSettings({}).catch((e) => this.log(`[${this.name}] resend settings: ${e}`));
     }
     // Same for the disappearing-message timer. (Their messages would still
@@ -1125,6 +1248,10 @@ export class VeilClient {
     // the ciphertext. This is so they see the setting and follow it too.)
     if (added && !byMe && this.role === "owner" && this.timer) {
       this.resendTimer().catch((e) => this.log(`[${this.name}] resend timer: ${e}`));
+    }
+    // And the announcement.
+    if (added && !byMe && this.role === "owner" && this.notice?.text) {
+      this.resendNotice().catch((e) => this.log(`[${this.name}] resend notice: ${e}`));
     }
     // Nor anyone's display name: everyone introduces themselves again
     // (whoever added them already did, in afterAdd()).
@@ -1166,6 +1293,16 @@ export class VeilClient {
     return this.enqueue(() => this.sendAppNow({ type: "timer", seconds: this.timer, ts: Date.now(), repeat: true }));
   }
 
+  /** Settings differ from what a new member's client assumes, so they need telling. */
+  private get hasSettings(): boolean {
+    return this.aiEnabled || !!this.teamAi || this.editWindow !== EDIT_WINDOW_DEFAULT;
+  }
+
+  private resendNotice(): Promise<void> {
+    const n = this.notice!;
+    return this.enqueue(() => this.sendAppNow({ type: "notice", text: n.text, ts: n.ts, by: n.by, repeat: true }));
+  }
+
   // ---- outgoing ------------------------------------------------------------
 
   /** Start the MLS group for a room we just created on the server (we are its only member). */
@@ -1192,10 +1329,14 @@ export class VeilClient {
    * mentions (the text holds their names as typed). Both are encrypted with
    * the text.
    */
-  sendText(text: string, opts: { re?: string; at?: string[] } = {}): Promise<void> {
+  sendText(text: string, opts: { re?: string; at?: string[]; all?: boolean } = {}): Promise<void> {
     const p: Extract<Payload, { type: "text" }> = { type: "text", text, ts: Date.now() };
     const at = cleanMentions(opts.at);
     if (at.length) p.at = at;
+    if (opts.all) {
+      if (!this.canManage) return Promise.reject(new Error("只有群主和管理员能 @所有人"));
+      if (text.includes(ALL_TAG)) p.all = true;
+    }
     const orig = opts.re ? this.messages.find((m) => m.id === opts.re && m.kind !== "system") : undefined;
     if (orig) {
       p.re = { id: orig.id, sender: orig.sender };
@@ -1204,6 +1345,51 @@ export class VeilClient {
       if (!this.timer && !orig.expiresAt) p.re.text = shorten(orig.kind === "file" ? `[附件] ${orig.text}` : orig.text, QUOTE_MAX);
     }
     return this.enqueue(() => this.sendAppNow(p));
+  }
+
+  // ---- edit, recall, announcement ------------------------------------------------
+
+  /** Whether I may still edit / recall this message (the group's time limit; owner and admins may recall others'). */
+  can(action: "edit" | "recall", m: ChatMessage): boolean {
+    if (m.kind === "system" || !this.state || this.removed) return false;
+    const inTime = !this.editWindow || Date.now() - (m.recv ?? m.ts) < this.editWindow * 1000;
+    if (m.sender === this.name) return inTime && (action === "recall" || m.kind === "text");
+    return action === "recall" && this.canManage && this.roles.get(m.sender) !== "owner" && this.members.length > 2;
+  }
+
+  /** Change the text of a message of mine. Encrypted like any message; others see "已编辑". */
+  editText(target: string, text: string, at: string[] = []): Promise<void> {
+    const m = this.messages.find((x) => x.id === target);
+    if (!m || m.kind !== "text" || m.sender !== this.name) return Promise.reject(new Error("这条消息不能编辑"));
+    if (!this.can("edit", m)) return Promise.reject(new Error(`发出超过 ${editWindowText(this.editWindow)}的消息不能再编辑`));
+    if (!text.trim()) return Promise.reject(new Error("内容不能为空"));
+    const p: Extract<Payload, { type: "edit" }> = { type: "edit", target, text, ts: Date.now() };
+    const ids = cleanMentions(at);
+    if (ids.length) p.at = ids;
+    return this.enqueue(() => this.sendAppNow(p));
+  }
+
+  /** Take a message back: every device that has it replaces it with a note. */
+  recall(target: string): Promise<void> {
+    const m = this.messages.find((x) => x.id === target);
+    if (!m || m.kind === "system") return Promise.reject(new Error("这条消息已经不在了"));
+    if (!this.can("recall", m)) {
+      return Promise.reject(new Error(m.sender === this.name ? `发出超过 ${editWindowText(this.editWindow)}的消息不能再撤回` : "只有群主和管理员能撤回别人的消息"));
+    }
+    return this.enqueue(() => this.sendAppNow({ type: "recall", target, ts: Date.now() }));
+  }
+
+  /** Owner or admin: post the group's announcement (empty text takes it down). */
+  setNotice(text: string): Promise<void> {
+    if (!this.canManage) return Promise.reject(new Error("只有群主和管理员能发群公告"));
+    const t = text.trim();
+    if ([...t].length > NOTICE_MAX) return Promise.reject(new Error(`群公告最多 ${NOTICE_MAX} 字`));
+    return this.enqueue(() => this.sendAppNow({ type: "notice", text: t, ts: Date.now() }));
+  }
+
+  /** Owner only: how long authors may edit or recall their messages (seconds; 0 = no limit). */
+  setEditWindow(seconds: number): Promise<void> {
+    return this.updateSettings({ edit: cleanEditWindow(seconds) });
   }
 
   // ---- read receipts ------------------------------------------------------------
@@ -1363,7 +1549,7 @@ export class VeilClient {
           credentials: "omit",
           headers: { "content-type": "application/json" },
           // quiet: not a chat message (names, settings, timers), so nobody needs a notification.
-          body: JSON.stringify({ id, epoch, data, token, quiet: !NOTIFY_TYPES.has(this.pendingApp.get(id)?.payload.type ?? "") }),
+          body: JSON.stringify({ id, epoch, data, token, quiet: !notifies(this.pendingApp.get(id)?.payload) }),
         });
         status = r.status;
         body = (await r.json().catch(() => ({}))) as typeof body;
@@ -1505,8 +1691,9 @@ export class VeilClient {
    */
   private async afterAdd() {
     if (this.groupName) await this.rename(this.groupName);
-    if (this.role === "owner" && (this.aiEnabled || this.teamAi)) await this.updateSettings({});
+    if (this.role === "owner" && this.hasSettings) await this.updateSettings({});
     if (this.canManage && this.timer) await this.resendTimer();
+    if (this.canManage && this.notice?.text) await this.resendNotice();
     await this.syncProfile(true);
   }
 
@@ -1646,11 +1833,11 @@ export class VeilClient {
    * Owner only: send the group's settings (current values, with any changes).
    * Sending them unchanged is how new members learn them.
    */
-  updateSettings(change: { ai?: boolean; team?: TeamAi | null }): Promise<void> {
-    if (this.role !== "owner") return Promise.reject(new Error("只有群主能改 @AI 设置"));
+  updateSettings(change: { ai?: boolean; team?: TeamAi | null; edit?: number }): Promise<void> {
+    if (this.role !== "owner") return Promise.reject(new Error("只有群主能改这项设置"));
     const team = change.team === undefined ? this.teamAi : change.team && cleanTeamAi(change.team);
     if (change.team && !team) return Promise.reject(new Error("共享 Key 的设置不完整"));
-    return this.enqueue(() => this.sendAppNow({ type: "settings", ai: change.ai ?? this.aiEnabled, team, ts: Date.now() }));
+    return this.enqueue(() => this.sendAppNow({ type: "settings", ai: change.ai ?? this.aiEnabled, team, ts: Date.now(), edit: change.edit ?? this.editWindow }));
   }
 
   /** Remove a member: every one of their devices. */
@@ -1767,7 +1954,21 @@ function parsePayload(bytes: Uint8Array): Payload {
   if (v?.type === "read") return { type: "read", upTo: Math.max(0, Math.floor(Number(v.upTo)) || 0), ts: Number(v.ts) || 0 };
   if (v?.type === "timer") return { type: "timer", seconds: cleanTimer(v.seconds), ts: Number(v.ts) || 0, repeat: v.repeat === true };
 
-  if (v?.type === "settings") return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: Number(v.ts) || 0 };
+  if (v?.type === "settings") {
+    return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: Number(v.ts) || 0, ...(v.edit === undefined ? {} : { edit: cleanEditWindow(v.edit) }) };
+  }
+  if (v?.type === "edit" || v?.type === "recall") {
+    if (typeof v.target !== "string" || !/^\d{1,16}$/.test(v.target)) return { type: "unknown" };
+    if (v.type === "recall") return { type: "recall", target: v.target, ts: Number(v.ts) || 0 };
+    if (typeof v.text !== "string") return { type: "unknown" };
+    const at = cleanMentions(v.at);
+    return { type: "edit", target: v.target, text: v.text, ts: Number(v.ts) || 0, ...(at.length ? { at } : {}) };
+  }
+  if (v?.type === "notice") {
+    const text = typeof v.text === "string" ? [...v.text.trim()].slice(0, NOTICE_MAX).join("") : "";
+    const by = typeof v.by === "string" && /^[a-z0-9_-]{1,32}$/.test(v.by) ? v.by : undefined;
+    return { type: "notice", text, ts: Number(v.ts) || 0, ...(v.repeat === true ? { repeat: true, by } : {}) };
+  }
   if (v?.type === "react") {
     const emoji = cleanReaction(v.emoji);
     if (!emoji || typeof v.target !== "string" || !/^\d{1,16}$/.test(v.target)) return { type: "unknown" };
@@ -1785,6 +1986,7 @@ function parsePayload(bytes: Uint8Array): Payload {
   if (re) out.re = re;
   const at = cleanMentions(v?.at);
   if (at.length) out.at = at;
+  if (v?.all === true) out.all = true;
   return out;
 }
 
