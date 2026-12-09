@@ -20,6 +20,7 @@ src/server/ratelimit.ts    登录相关接口限流（D1 计数）
 src/server/devices.ts      设备：登记、列表、吊销；扫码 / 已有设备确认添加新设备（安全码）
 src/server/notify.ts       用户的设备有变化时通知他所在的每个房间
 src/server/push.ts         推送通知：VAPID、RFC 8291 加密（只带群编号）、订阅和免打扰接口
+src/server/invites.ts      注册邀请：生成 / 列出 / 撤销一次性邀请码（默认只限邀请注册，registration.ts 判断谁能注册）
 src/client/search.ts       本地搜索：在本机已解密的记录里搜（多关键词、全角半角、发送者），高亮
 web/notify.ts              通知设置、免打扰、安装到桌面、图标未读数
 web/public/sw.js           Service Worker：缓存界面（不碰 /api）、显示推送通知
@@ -60,6 +61,7 @@ npm run test:vanish         # 消息定时消失：权限、同步、本地/服�
 npm run test:push           # 推送通知：内容加密只有群编号、在场不推、免打扰、退出后不推
 npm run test:pwa            # Chrome：可安装、断网打开、推送显示为通知（先 npm run build）
 npm run test:search         # 本地搜索：匹配规则 + Chrome 里搜索、高亮、跳转（先 npm run build）
+npm run test:invites        # 邀请制注册：邀请码只能用一次、撤销、抢用；Chrome 里用邀请链接注册（先 npm run build）
 npm run test:security       # 安全审查发现的问题：藏在加密提交里的成员变动、KeyPackage 领取限流、安全响应头
 npm run test:ai             # @AI 单元测试（不需要启动服务）
 npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
@@ -77,6 +79,8 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 
 **一键部署**：Fork 仓库 → 在 Actions secrets 里加 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` → 运行「部署到 Cloudflare」workflow。
 它会自动创建 D1 和 R2（已有就复用）、跑迁移、构建并部署。详细步骤、令牌权限、Workers AI、费用和隐私说明见 **[docs/deploy.md](docs/deploy.md)**。
+
+**注册默认只限邀请**：部署完请马上注册第一个账号（它不需要邀请），之后的人用已有账号在「个人资料」里生成的邀请链接注册。见 [docs/deploy.md](docs/deploy.md#谁能注册)。
 
 本地部署：`CLOUDFLARE_ACCOUNT_ID=<账号 ID> npm run deploy:auto`（和 workflow 是同一个脚本 `scripts/deploy.mjs`）。
 

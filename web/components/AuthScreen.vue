@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { guard, login, recover, register, ui } from "../session.js";
 
 const displayName = ref("");
 const username = ref("");
 const recPhrase = ref("");
+const joinCode = ref(ui.joinCode);
+watch(() => ui.joinCode, (v) => v && (joinCode.value = v));
 const busy = ref(false);
 
 const run = (fn: () => Promise<unknown>) =>
@@ -18,7 +20,7 @@ const run = (fn: () => Promise<unknown>) =>
   })();
 
 const doLogin = () => run(login);
-const doRegister = () => run(() => register(username.value.trim().toLowerCase(), displayName.value));
+const doRegister = () => run(() => register(username.value.trim().toLowerCase(), displayName.value, joinCode.value));
 const doRecover = () =>
   run(async () => {
     await recover(recPhrase.value);
@@ -38,9 +40,13 @@ const doRecover = () =>
     <div class="card">
       <h3>注册</h3>
       <form @submit.prevent="doRegister">
+        <div v-if="ui.registration.needInvite" id="joinBox" class="field">
+          <input id="joinCode" v-model="joinCode" class="grow" placeholder="邀请码或邀请链接" autocomplete="off" style="width: 100%" />
+          <p class="muted small">这个 Veil 只允许受邀请的人注册。请向已经在用的人要一个邀请链接（「个人资料」里可以生成）。</p>
+        </div>
         <div class="row">
           <input id="regDisplayName" v-model="displayName" class="grow" placeholder="显示名（可选，只有群成员看得到）" maxlength="40" autocomplete="off" />
-          <button id="register" :disabled="busy">创建账号</button>
+          <button id="register" :disabled="busy || (ui.registration.needInvite && !joinCode.trim())">创建账号</button>
         </div>
         <p class="muted small">
           不需要用户名：系统会给你一个随机 ID，别人用它（或你的邀请链接）把你加进群。显示名只在群里加密传递，服务器看不到。

@@ -23,6 +23,7 @@ import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { recoverMessage, registerMessage, verify } from "../shared/identity.js";
 import { hit, limitByIp, tooMany } from "./ratelimit.js";
 import { checkUsername, randomId } from "../shared/ids.js";
+import { checkInvite, registrationInfo, releaseInvite, takeInvite } from "./registration.js";
 
 export interface AuthEnv {
   DB: D1Database;
@@ -31,6 +32,9 @@ export interface AuthEnv {
   ORIGIN?: string;
   /** Passkey ceremonies one IP may start per minute (default 30). */
   AUTH_RATE_LIMIT?: string;
+  /** "open": anyone may register; otherwise an invite is needed (registration.ts). */
+  REGISTRATION?: string;
+  VEIL_DEBUG?: string;
 }
 export type Vars = {
   user: string;
@@ -193,8 +197,14 @@ const RECOVER_PER_NAME = { max: 5, windowMs: 15 * 60_000 };
 // No name: the server picks a random ID (the default). With a name: that
 // username, if it is free. Either way the reply says which ID it is, and
 // the client signs its identity key over it.
+// What a visitor needs to register here (an invite, or nothing).
+auth.get("/registration", async (c) => c.json(await registrationInfo(c)));
+
 auth.post("/register/options", async (c) => {
-  const body = await c.req.json<{ name?: string }>().catch(() => ({}) as { name?: string });
+  const body = await c.req.json<{ name?: string; invite?: string }>().catch(() => ({}) as { name?: string; invite?: string });
+  // Checked here so nobody makes a passkey for nothing; used up in /verify.
+  const noInvite = await checkInvite(c, body.invite);
+  if (noInvite) return c.json({ error: noInvite, invite: true }, 403);
   const wanted = typeof body.name === "string" ? body.name.trim() : "";
   let name: string;
   if (wanted) {
@@ -214,7 +224,7 @@ auth.post("/register/options", async (c) => {
 });
 
 auth.post("/register/verify", async (c) => {
-  const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON; identityKey: string; sig: string }>();
+  const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON; identityKey: string; sig: string; invite?: string }>();
   const flow = await takeFlow(c, body.flowId, "register");
   if (!flow?.user || !flow.user_handle) return c.json({ error: "登录流程已过期，请重试" }, 400);
   const name = flow.user;
@@ -223,6 +233,9 @@ auth.post("/register/verify", async (c) => {
   }
   const cred = await verifyNewPasskey(c, flow.challenge, body.response);
   if (!cred) return c.json({ error: "passkey 验证失败" }, 400);
+  // Single use: whoever takes the invite first registers with it.
+  const inv = await takeInvite(c, body.invite, name);
+  if (!inv.ok) return c.json({ error: "这个邀请已经被用过或已过期", invite: true }, 403);
   try {
     // One batch = one transaction: no account without a passkey or vice versa.
     await c.env.DB.batch([
@@ -232,6 +245,7 @@ auth.post("/register/verify", async (c) => {
       insertPasskey(c, name, cred),
     ]);
   } catch {
+    await releaseInvite(c.env.DB, inv.hash);
     return c.json({ error: "用户名已被占用" }, 409);
   }
   await startSession(c, name);
