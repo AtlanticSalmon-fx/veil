@@ -423,9 +423,12 @@ export class VeilDevice {
     return this.json("GET", "/api/devices");
   }
 
-  /** Revoke another of my devices: it is logged out and removed from every group. */
-  async revokeDevice(id: string): Promise<void> {
-    await this.json("DELETE", `/api/devices/${encodeURIComponent(id)}`);
+  /**
+   * Revoke another of my devices: it is logged out and removed from every
+   * group. `proof` is a fresh passkey confirmation (account.stepUp()).
+   */
+  async revokeDevice(id: string, proof?: { flowId: string; response: unknown }): Promise<void> {
+    await this.json("DELETE", `/api/devices/${encodeURIComponent(id)}`, proof ?? {});
   }
 
   /** Start linking a new device by QR code / link. */

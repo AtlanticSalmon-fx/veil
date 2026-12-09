@@ -106,6 +106,16 @@ export async function addPasskey(api: AccountApi): Promise<void> {
   await call(api, "/passkey/verify", { flowId, response });
 }
 
+/**
+ * Confirm a sensitive action (removing a device) with a passkey: the browser
+ * asks for fingerprint / face / PIN. Returns a single-use proof for the server.
+ */
+export async function stepUp(api: AccountApi): Promise<{ flowId: string; response: AuthenticationResponseJSON }> {
+  const auth = api.authenticator ?? browserAuthenticator;
+  const { flowId, options } = await call<{ flowId: string; options: PublicKeyCredentialRequestOptionsJSON }>(api, "/stepup/options", {});
+  return { flowId, response: await auth.get(options) };
+}
+
 // ---- linking a new device (the new device's side) ----------------------------
 // The existing device's side is on VeilDevice (createLink / approveLink).
 
