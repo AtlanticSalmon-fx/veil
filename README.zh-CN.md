@@ -104,27 +104,26 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 
 ### 第 2 步：创建 API 令牌
 
-打开这个链接，它会预先填好一个叫「Veil GitHub Actions」的令牌和大部分权限：
-**[创建带 Veil 所需权限的令牌](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Veil%20GitHub%20Actions)**
+登录 Cloudflare 后打开这个链接，令牌表单里 **Veil 需要的六项权限已经全部填好**（2026 年 12 月在控制台里实测过）：
+**[创建「Veil GitHub Actions」令牌](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22challenge_widgets%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22user_details%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Veil%20GitHub%20Actions)**
 
-然后在这个页面上：
+在这个页面上只需要做两件事：
 
-1. 「**权限**」（Permissions）里核对下面这些行，并用「**+ 添加更多**」（+ Add more）补上链接填不了的两行（标了「补」）。最后必须正好是这六行：
+1. 点「**帐户 策略**」右边的铅笔（编辑策略），在帐户框里把「**所有帐户**」换成**你要部署的那个账号**。（只有一个账号可以跳过。）
+2. 拉到最下面点「**继续以显示摘要 → 创建令牌**」，然后**复制令牌**。它只显示这一次。
 
-   | 第一个框 | 第二个框 | 第三个框 | 用来 |
-   |---|---|---|---|
-   | 账户 Account | Workers 脚本 Workers Scripts | 编辑 Edit | 部署 Worker、设置它的密钥 |
-   | 账户 Account | D1 | 编辑 Edit | 建数据库、跑迁移 |
-   | 账户 Account | Workers R2 存储 Workers R2 Storage | 编辑 Edit | 建附件桶 |
-   | 账户 Account | 账户设置 Account Settings | 读取 Read | 查账户信息 |
-   | 账户 Account | Turnstile | 编辑 Edit | **补** · 自动创建注册用的人机验证 |
-   | 用户 User | 用户详细信息 User Details | 读取 Read | **补** · 部署工具用它检查令牌 |
+链接填好的内容，供核对（两条策略）：
 
-   小技巧：每个下拉框里都能直接打字搜索，输入 `Turnstile` 或 `User Details`（中文界面输入「用户详细信息」）就能找到。
-2. 「**账户资源**」（Account Resources）把「所有账户」改成「**包括 → 你的账号**」。
-3. 其他保持默认，点「**继续以显示摘要 → 创建令牌**」（Continue to summary → Create Token），然后**复制令牌**。它只显示这一次。
+| 策略 | 权限组（在哪个分类里） | 权限 | 用来 |
+|---|---|---|---|
+| 帐户 | Workers 脚本（开发人员平台） | 编辑 | 部署 Worker、设置它的密钥 |
+| 帐户 | D1（开发人员平台） | 编辑 | 建数据库、跑迁移 |
+| 帐户 | Workers R2 存储（开发人员平台） | 编辑 | 建附件桶 |
+| 帐户 | 帐户设置（帐户和账单） | 读取 | 查账户信息 |
+| 帐户 | Turnstile（应用安全性） | 编辑 | 自动创建注册用的人机验证（可选） |
+| 用户 | 用户详细信息（帐户和账单） | 读取 | 部署工具用它检查令牌 |
 
-如果链接打开后是空白表单：到 [API 令牌](https://dash.cloudflare.com/profile/api-tokens) 页面，最下面「创建自定义令牌 → 开始使用」（Create Custom Token → Get started），按上表手动加六行。Turnstile 这行可以不加：部署照样成功，只是注册时没有人机验证（见 [docs/deploy.md](docs/deploy.md#人机验证turnstile)）。
+想手动建：[API 令牌](https://dash.cloudflare.com/profile/api-tokens) →「创建令牌」→ 自定义令牌。在帐户策略的「**搜索权限组……**」里逐个输入上面的名字，点它右边的「读取」或「编辑」；再点「**添加新策略 → 用户**」加「用户详细信息 读取」。Turnstile 可以不加：部署照样成功，只是注册时没有人机验证（见 [docs/deploy.md](docs/deploy.md#人机验证turnstile)）。
 
 ### 第 3 步：复制仓库，加两个 secret
 

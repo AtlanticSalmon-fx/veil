@@ -59,7 +59,7 @@ function hint(out) {
   if (/workers\.dev subdomain|register a workers\.dev/i.test(out))
     return "这个账号还没有 workers.dev 子域：到 Cloudflare 控制台 → Workers 和 Pages 打开一次（会让你选一个子域），然后重新运行。";
   if (/Authentication error|10000|Invalid access token|9109/i.test(out))
-    return "API 令牌无效或权限不够：检查令牌是否包含 Workers 脚本、D1、Workers R2 存储（编辑）以及账户设置（读取）权限，并且「账户资源」选的是要部署的账号。";
+    return "API 令牌无效或权限不够：检查令牌是否包含 Workers 脚本、D1、Workers R2 存储（编辑）、帐户设置（读取）和用户详细信息（读取）权限（docs/deploy.md 有预填链接），并且「账户资源」选的是要部署的账号。";
   if (/more than one account|multiple accounts/i.test(out)) return "令牌能访问多个账号：请设置 CLOUDFLARE_ACCOUNT_ID。";
   return "";
 }
