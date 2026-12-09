@@ -13,7 +13,7 @@
 | Worker | `veil-poc` | 网页和接口，网址是 `https://<Worker 名>.<你的子域>.workers.dev` |
 | Durable Object（随 Worker 创建） | `Room` | 每个群一个，给消息排序、存**密文**、WebSocket 推送 |
 | D1 数据库 | `veil` | 账号、passkey、公钥目录、群成员名单、限流计数 |
-| R2 桶 | `veil-files` | 加密附件的**密文** |
+| R2 桶 | `veil-files` | 加密附件的**密文**；`.backup/` 目录下是 D1 的每日备份 |
 | Workers AI（绑定） | — | 群里 @AI 的默认模型，不需要 API Key |
 
 名字都可以改，见下面「改名字」。
@@ -84,7 +84,13 @@
 4. 新账号默认不能用本站 Workers AI：管理员点左下角的盾牌图标（「管理」，只有管理员看得到）开通；群主在成员面板里打开本群的 @AI。
 5. 想绑定自己的域名，最好在邀请别人之前做（passkey 和域名绑定，见下文）。
 
+## 备份和报警
+
+部署完数据库就会每天自动备份到 R2，管理面板里能看到状态。恢复步骤见 **[backup.md](backup.md)**；怎么让出问题时主动通知你（Webhook、在线检查、Cloudflare 账单提醒）见 **[monitoring.md](monitoring.md)**。建议至少配上 Webhook 报警。
+
 ## 升级
+
+升级前建议在「管理」面板点一下「立即备份」。升级后数据不对：用「Actions → 恢复数据库」回到升级前（[backup.md](backup.md)）。
 
 上游有新版本时：在你的 Fork 首页点「Sync fork → Update branch」，然后再跑一次「部署到 Cloudflare」。已有的数据库、桶和数据都会保留，迁移只跑新的。运行摘要里会写明从哪一版升到了哪一版，以及中间有没有需要你留意的「升级须知」。
 
@@ -112,7 +118,14 @@
 | `VEIL_AI_PER_DAY` | 每人每天最多用几次本站 Workers AI，默认 100，`0` 不限 |
 | `VEIL_ADD_POLICY` | 设成 `anyone` 让新账号默认允许被直接拉进群。默认 `ask`（要本人同意） |
 | `VEIL_ADMINS` | 额外的管理员 ID，逗号分隔（第一个注册的账号本来就是管理员） |
+| `VEIL_BACKUP` | 设成 `off` 关掉 D1 每日备份。默认开，见 [backup.md](backup.md) |
+| `VEIL_BACKUP_KEEP_DAYS` | 备份保留几天，默认 30 |
+| `VEIL_ALERT_ERRORS` | 30 分钟内出错的请求达到多少个就报警，默认 20，`0` 不报。见 [monitoring.md](monitoring.md) |
+| `VEIL_ALERT_AI_PER_DAY` | 24 小时内本站 Workers AI 调用达到多少次就报警，默认 500，`0` 不报 |
+| `VEIL_URL` | 你的 Veil 网址。设了以后「在线检查」工作流每 30 分钟看一次网站是否在线 |
 | `VEIL_AUTO_DEPLOY` | `true`：push 到 main 自动部署 |
+
+还有一个放在 **Secrets** 标签页的：`VEIL_ALERT_WEBHOOK`，报警发到哪（飞书、企业微信、Slack、ntfy 等的 Webhook 地址），见 [monitoring.md](monitoring.md)。
 
 名字只能用小写字母、数字和连字符。手动运行时填的三个输入框优先于这些变量，方便临时部署一个测试实例。
 

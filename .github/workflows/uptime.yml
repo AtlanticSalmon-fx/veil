@@ -1,0 +1,36 @@
+# 从外面看一眼网站还在不在：每 30 分钟请求一次 /api/health。
+# Worker 自己的报警（docs/monitoring.md）发现不了「Worker 根本没在跑」，这个可以。
+# 失败时 GitHub 会给仓库所有者发邮件（GitHub → Settings → Notifications → Actions）。
+# 要开启：加仓库变量 VEIL_URL（你的 Veil 网址，如 https://veil-poc.alice.workers.dev）。没设就什么也不做。
+name: 在线检查
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  health:
+    if: vars.VEIL_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 请求 /api/health
+        env:
+          VEIL_URL: ${{ vars.VEIL_URL }}
+        run: |
+          url="${VEIL_URL%/}/api/health"
+          # 连续三次都失败才算（隔 20 秒），免得一次网络抖动就发邮件。
+          for i in 1 2 3; do
+            code=$(curl -sS -o /tmp/body -w '%{http_code}' --max-time 20 "$url" || echo 000)
+            if [ "$code" = "200" ] && grep -q '"ok":true' /tmp/body; then
+              echo "正常"
+              exit 0
+            fi
+            echo "第 $i 次：HTTP $code"
+            sleep 20
+          done
+          echo "::error::$url 连续三次没有正常响应（最后一次 HTTP $code）。看 Cloudflare 控制台 → Workers 和 Pages → 你的 Worker → 日志。"
+          exit 1

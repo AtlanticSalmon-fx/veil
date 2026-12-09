@@ -37,6 +37,8 @@ git push origin main
 
 `main` 上的每个提交都通过了全部自动测试；正式版本是其中打了 `v…` 标签的那些。想只用正式版本，见下面「部署指定版本」。
 
+建议先在「管理」面板点一下「立即备份」。
+
 ### 2. 重新部署
 
 「Actions → 部署到 Cloudflare → Run workflow」，和第一次部署一样，输入框留空。它会：
@@ -58,7 +60,7 @@ git push origin main
 
 - 迁移文件在 `migrations/`，按编号顺序执行，每个只执行一次，部署脚本自动处理，**不需要手动跑任何 SQL**。
 - 已发布的迁移不会再改动，只会新增（上游的 CI 会拦住改旧迁移的改动）。
-- 迁移**只前进不回退**。想在升级前留一个退路：D1 自带 [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)，可以把数据库恢复到 30 天内（免费计划 7 天）的任意时间点。注意 D1 里只有账号、公钥和群成员名单；消息密文在 Durable Object 里，不随 D1 回退。
+- 迁移**只前进不回退**。想在升级前留一个退路：在「管理」面板点「立即备份」，出问题时用「Actions → 恢复数据库」回到升级前（[backup.md](backup.md)）。另外 D1 自带 [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)，可以把数据库恢复到 30 天内（免费计划 7 天）的任意时间点。注意 D1 里只有账号、公钥和群成员名单；消息密文在 Durable Object 里，不随 D1 回退。
 
 ## 部署指定版本、退回旧版本
 
