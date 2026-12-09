@@ -42,9 +42,11 @@ import { decodeIdentity, deviceId } from "../shared/identity.js";
 import { VeilDevice, HttpError, type VeilDeviceOptions } from "./device.js";
 import { type FileRef, encryptFile, decryptFile, parseFileRef } from "./files.js";
 import { cleanDisplayName } from "../shared/ids.js";
+import { type Quote, QUOTE_MAX, cleanMentions, cleanQuote, shorten } from "../shared/chat.js";
 
 export { CIPHERSUITE, VeilDevice, HttpError } from "./device.js";
 export type { FileRef } from "./files.js";
+export type { Quote } from "../shared/chat.js";
 
 const te = new TextEncoder();
 const AI_QUESTION_MAX = 300;
@@ -87,6 +89,10 @@ export interface ChatMessage {
   ttl?: number;
   /** Emoji reactions: emoji -> who reacted with it, in the order they did. */
   reactions?: Record<string, string[]>;
+  /** The message this one answers (kind "text"). */
+  re?: Quote;
+  /** IDs of the members it mentions (kind "text"). */
+  at?: string[];
 }
 
 /** Most different emoji one message may collect. */
@@ -160,7 +166,7 @@ export interface AiMeta {
  * the sender's disappearing-message timer (seconds) when they sent it.
  */
 type Payload =
-  | { type: "text"; text: string; ts: number; exp?: number }
+  | { type: "text"; text: string; ts: number; exp?: number; re?: Quote; at?: string[] }
   | { type: "meta"; name: string; ts: number }
   | { type: "file"; file: FileRef; ts: number; exp?: number }
   | { type: "ai"; text: string; ai: AiMeta; ts: number; exp?: number }
@@ -170,6 +176,8 @@ type Payload =
   | { type: "settings"; ai: boolean; team: TeamAi | null; ts: number }
   /** The sender's display name (empty = none, show their ID). Only the group sees it. */
   | { type: "profile"; name: string; ts: number }
+  /** Read receipt: the sender has read everything up to this log seq. Only the group sees it. */
+  | { type: "read"; upTo: number; ts: number }
   /** Add (on) or take back the sender's emoji reaction to the message with id `target`. */
   | { type: "react"; target: string; emoji: string; on: boolean; ts: number }
   /** Something a newer client sent that this one does not know: ignored. */
@@ -226,6 +234,8 @@ type SavedRoom = {
   profileSent?: number;
   /** Disappearing-message timer (seconds, 0 = off). */
   timer?: number;
+  /** Read receipts: how far each member said they have read (log seq). */
+  reads?: [string, number][];
 };
 
 export type VeilClientOptions = {
@@ -293,6 +303,13 @@ export class VeilClient {
   roles = new Map<string, Role>();
   /** Display names members announced in this group (encrypted; the server never sees them). */
   profiles = new Map<string, Profile>();
+  /**
+   * Read receipts: how far each member has read (log seq), as they told the
+   * group inside MLS. The server cannot tell a receipt from any other message.
+   */
+  reads = new Map<string, number>();
+  /** Another device of mine read up to here (log seq). */
+  onSelfRead?: (upTo: number) => void;
   private profileSent = 0;
   private profileTimer?: ReturnType<typeof setTimeout>;
   /** Epoch of the last announcement of my display name (from any device of mine). */
@@ -425,6 +442,7 @@ export class VeilClient {
       this.profiles = new Map(saved.profiles ?? []);
       this.profileSent = saved.profileSent ?? 0;
       this.timer = cleanTimer(saved.timer);
+      this.reads = new Map(saved.reads ?? []);
       for (const o of saved.outbox ?? []) {
         this.pendingApp.set(o.id, { payload: o.payload });
         this.restoredOutbox.add(o.id);
@@ -564,6 +582,7 @@ export class VeilClient {
         profiles: [...this.profiles],
         profileSent: this.profileSent,
         timer: this.timer,
+        reads: [...this.reads],
         outbox: [...this.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
       };
       const msgs = this.unsaved.splice(0);
@@ -966,6 +985,16 @@ export class VeilClient {
       this.onChange?.();
       return;
     }
+    if (p.type === "read") {
+      // Never further than where the receipt itself sits in the log.
+      const upTo = Math.min(Math.floor(p.upTo), seq);
+      if (!(upTo > (this.reads.get(sender) ?? 0))) return;
+      this.reads.set(sender, upTo);
+      if (sender === this.name) this.onSelfRead?.(upTo);
+      this.save();
+      this.onChange?.();
+      return;
+    }
     if (p.type === "unknown") return;
     if (p.type === "react") {
       // On a message this device has (not one from before it joined, or one
@@ -1062,7 +1091,10 @@ export class VeilClient {
       this.push({ id: String(seq), seq, kind: "ai", sender, text: p.text, ai: p.ai, epoch, ts: p.ts, ...timed });
       return;
     }
-    this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts, ...timed });
+    const extra: Pick<ChatMessage, "re" | "at"> = {};
+    if (p.re) extra.re = p.re;
+    if (p.at?.length) extra.at = p.at;
+    this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts, ...timed, ...extra });
   }
 
   /** System notes for who (and which devices) joined / left in a commit. */
@@ -1155,8 +1187,50 @@ export class VeilClient {
     });
   }
 
-  sendText(text: string): Promise<void> {
-    return this.enqueue(() => this.sendAppNow({ type: "text", text, ts: Date.now() }));
+  /**
+   * `re`: id of the message this answers. `at`: IDs of the members it
+   * mentions (the text holds their names as typed). Both are encrypted with
+   * the text.
+   */
+  sendText(text: string, opts: { re?: string; at?: string[] } = {}): Promise<void> {
+    const p: Extract<Payload, { type: "text" }> = { type: "text", text, ts: Date.now() };
+    const at = cleanMentions(opts.at);
+    if (at.length) p.at = at;
+    const orig = opts.re ? this.messages.find((m) => m.id === opts.re && m.kind !== "system") : undefined;
+    if (orig) {
+      p.re = { id: orig.id, sender: orig.sender };
+      if (orig.kind === "ai") p.re.ai = true;
+      // With a timer on, the quote would keep the text past its time: id only.
+      if (!this.timer && !orig.expiresAt) p.re.text = shorten(orig.kind === "file" ? `[附件] ${orig.text}` : orig.text, QUOTE_MAX);
+    }
+    return this.enqueue(() => this.sendAppNow(p));
+  }
+
+  // ---- read receipts ------------------------------------------------------------
+
+  private readSent = 0;
+
+  /**
+   * Tell the group I have read everything up to `upTo` (a log seq). Sent
+   * like a chat message: encrypted, without login, no notification. Nothing
+   * is sent if this or another device of mine already said so.
+   */
+  async sendRead(upTo: number): Promise<void> {
+    if (!this.state || this.removed || !this.connected) return;
+    if (!(upTo > Math.max(this.readSent, this.reads.get(this.name) ?? 0))) return;
+    const before = this.readSent;
+    this.readSent = upTo;
+    try {
+      await this.enqueue(() => this.sendAppNow({ type: "read", upTo, ts: Date.now() }));
+    } catch (e) {
+      this.readSent = before;
+      throw e;
+    }
+  }
+
+  /** Current members (other than me and the sender) who have read the message at `seq`. */
+  readBy(seq: number, sender: string): string[] {
+    return this.members.filter((u) => u !== this.name && u !== sender && (this.reads.get(u) ?? 0) >= seq);
   }
 
   /**
@@ -1690,6 +1764,7 @@ function parsePayload(bytes: Uint8Array): Payload {
     return { type: "ai", text: v.text, ai, ts: Number(v.ts) || 0, ...expOf(v) };
   }
   if (v?.type === "profile") return { type: "profile", name: cleanDisplayName(v.name), ts: Number(v.ts) || 0 };
+  if (v?.type === "read") return { type: "read", upTo: Math.max(0, Math.floor(Number(v.upTo)) || 0), ts: Number(v.ts) || 0 };
   if (v?.type === "timer") return { type: "timer", seconds: cleanTimer(v.seconds), ts: Number(v.ts) || 0, repeat: v.repeat === true };
 
   if (v?.type === "settings") return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: Number(v.ts) || 0 };
@@ -1705,7 +1780,12 @@ function parsePayload(bytes: Uint8Array): Payload {
   }
   // A payload type from a newer version: skip it (not an empty bubble).
   if (typeof v?.type === "string" && v.type !== "text") return { type: "unknown" };
-  return { type: "text", text: String(v?.text ?? ""), ts: Number(v?.ts) || 0, ...expOf(v) };
+  const out: Extract<Payload, { type: "text" }> = { type: "text", text: String(v?.text ?? ""), ts: Number(v?.ts) || 0, ...expOf(v) };
+  const re = cleanQuote(v?.re);
+  if (re) out.re = re;
+  const at = cleanMentions(v?.at);
+  if (at.length) out.at = at;
+  return out;
 }
 
 const expOf = (v: any): { exp?: number } => (cleanTimer(v?.exp) ? { exp: cleanTimer(v.exp) } : {});
