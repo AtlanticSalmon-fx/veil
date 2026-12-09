@@ -1,0 +1,156 @@
+# 部署 Veil 到 Cloudflare（一键部署）
+
+只需要一个 Cloudflare 账号和一个 GitHub 账号，不用在自己电脑上装任何东西。整个过程大约 10 分钟，之后升级只要点一下。
+
+> ⚠️ Veil 还在 MVP 阶段，用的 MLS 库 ts-mls 没有经过安全审计。适合自己和朋友小范围试用，别拿来传真正敏感的东西。
+
+## 你会得到什么
+
+部署完成后，你的 Cloudflare 账号里会有：
+
+| 资源 | 默认名字 | 用来做什么 |
+|---|---|---|
+| Worker | `veil-poc` | 网页和接口，网址是 `https://<Worker 名>.<你的子域>.workers.dev` |
+| Durable Object（随 Worker 创建） | `Room` | 每个群一个，给消息排序、存**密文**、WebSocket 推送 |
+| D1 数据库 | `veil` | 账号、passkey、公钥目录、群成员名单、限流计数 |
+| R2 桶 | `veil-files` | 加密附件的**密文** |
+| Workers AI（绑定） | — | 群里 @AI 的默认模型，不需要 API Key |
+
+名字都可以改，见下面「改名字」。
+
+## 第 1 步：准备 Cloudflare 账号
+
+1. 注册或登录 [Cloudflare](https://dash.cloudflare.com/)。免费计划就够用。
+2. **开一次 Workers 页面**：左侧「计算（Workers）→ Workers 和 Pages」。第一次打开会让你选一个 `workers.dev` 子域（比如 `alice`），以后网址就是 `https://veil-poc.alice.workers.dev`。没有子域部署会失败。
+3. **开通 R2**：左侧「R2 对象存储」→ 开通。免费额度内不收钱，但 Cloudflare 一般要求先绑定付款方式。没开通的话部署会在「R2 桶」那一步停下并提示你。
+4. **Workers AI 不用开通**：账号自带，部署时会自动绑定。
+5. 记下**账号 ID**：Workers 和 Pages 页面右侧，或者控制台首页某个域名的概览页右下角「账户 ID」，是一串 32 位的十六进制。
+
+### 创建 API 令牌
+
+右上角头像 →「我的个人资料」→「API 令牌」→「创建令牌」→ 最下面「创建自定义令牌」，权限加这几条：
+
+| 范围 | 资源 | 权限 |
+|---|---|---|
+| 账户 | Workers 脚本 | 编辑 |
+| 账户 | D1 | 编辑 |
+| 账户 | Workers R2 存储 | 编辑 |
+| 账户 | 账户设置 | 读取 |
+| 用户 | 用户详细信息 | 读取 |
+
+「账户资源」选「包括 → 你要部署的那个账号」（不要选所有账户）。其他保持默认，创建后**复制令牌**，它只显示一次。
+
+> 也可以用「编辑 Cloudflare Workers」模板，再手动加上「账户 → D1 → 编辑」。
+
+## 第 2 步：Fork 仓库并配置 secrets
+
+1. 在 GitHub 上 Fork 这个仓库（私有仓库要有访问权限才能 Fork）。
+2. 打开你的 Fork →「Settings → Secrets and variables → Actions → New repository secret」，加两个：
+   - `CLOUDFLARE_API_TOKEN`：上一步复制的令牌
+   - `CLOUDFLARE_ACCOUNT_ID`：账号 ID
+3. 打开「Actions」标签页。Fork 出来的仓库默认禁用 Actions，点「I understand my workflows, go ahead and enable them」。
+
+## 第 3 步：运行部署
+
+「Actions」→ 左边「部署到 Cloudflare」→ 右边「Run workflow」→ 直接点绿色按钮（三个输入框都可以留空）。
+
+它会依次：
+
+1. 找名为 `veil` 的 D1 数据库，没有就创建；
+2. 找名为 `veil-files` 的 R2 桶，没有就创建；
+3. 生成一份带你自己 `database_id` 的部署配置（不会改仓库里的 `wrangler.jsonc`）；
+4. 跑 D1 迁移（建表、升级表结构）；
+5. 构建网页；
+6. 部署 Worker。
+
+大约 2 分钟。跑完后点进这次运行，摘要里有你的网址。打开它，注册第一个账号：浏览器会创建一个 passkey，并显示 **24 词恢复密钥**，一定要抄下来，服务器上没有副本。
+
+然后在「新建群」建一个群，在「成员」里按用户名邀请朋友（他们要先在同一个网址注册）。
+
+## 升级
+
+上游有新版本时：在你的 Fork 首页点「Sync fork → Update branch」，然后再跑一次「部署到 Cloudflare」。已有的数据库、桶和数据都会保留，迁移只跑新的。
+
+想 push 到 main 就自动部署：在「Settings → Secrets and variables → Actions → Variables」加一个变量 `VEIL_AUTO_DEPLOY`，值是 `true`。
+
+## 改名字和可选设置
+
+在「Variables」标签页（不是 Secrets）加这些仓库变量：
+
+| 变量 | 作用 |
+|---|---|
+| `VEIL_WORKER_NAME` | Worker 名，也就是网址的第一段。比如 `chat` → `https://chat.<子域>.workers.dev` |
+| `VEIL_D1_NAME` | D1 数据库名 |
+| `VEIL_R2_BUCKET` | R2 桶名 |
+| `VEIL_WORKERS_AI` | 设成 `off` 关掉内置的 Workers AI（成员仍可以用自己或群主的 API Key 来 @AI） |
+| `VEIL_AI_MODEL` | 换 Workers AI 模型，默认 `@cf/qwen/qwen3.8-27b` |
+| `VEIL_AUTO_DEPLOY` | `true`：push 到 main 自动部署 |
+
+名字只能用小写字母、数字和连字符。手动运行时填的三个输入框优先于这些变量，方便临时部署一个测试实例。
+
+⚠️ **部署过以后不要随便改 Worker 名**：群的密文存在 Worker 的 Durable Object 里，改名等于新建一个空的 Worker（旧网址的 passkey 也不能在新网址用）。D1 和 R2 改名也会换成新的空库 / 空桶。
+
+## 绑定自己的域名（可选）
+
+Cloudflare 控制台 → 这个 Worker →「设置 → 域和路由」→ 添加自定义域。域名要在同一个 Cloudflare 账号里。
+
+注意：passkey 绑定在域名上。在 `workers.dev` 网址上注册的 passkey 换到新域名后不能用，需要在新域名上用「忘了 passkey」+ 24 词恢复（会给账号绑一个新 passkey），群和聊天记录在浏览器本地，也和网址绑定。所以最好**在邀请别人之前就定好域名**。
+
+## 费用
+
+小团队在免费计划里基本用不完。主要额度（2026 年 12 月的 Cloudflare 官方价格页，以官网为准）：
+
+| 服务 | 免费额度 | 超了会怎样 |
+|---|---|---|
+| Workers | 每天 10 万次请求 | 免费计划：当天之后的请求报错 |
+| Durable Objects（SQLite） | 每天 10 万次请求、13,000 GB·秒；共 5 GB 存储 | 免费计划：当天之后的操作报错 |
+| D1 | 每天 500 万行读、10 万行写；5 GB | 同上 |
+| R2 | 每月 10 GB 存储、100 万次写类操作、1000 万次读类操作；**下载流量免费** | 超出部分按量计费（R2 有付款方式） |
+| Workers AI | 每天 10,000 Neurons | 免费计划：当天之后 @AI 报错；付费计划 $0.011 / 1000 Neurons |
+
+- WebSocket 连接按 Durable Object 时长计费，Veil 用的是可休眠的 WebSocket，没人说话时基本不计时长。
+- Workers AI 的 10,000 Neurons 能支撑多少次 @AI 取决于问题、勾选的上下文、回答长度和模型，小团队日常偶尔问一问一般够用，可以在控制台 Workers AI 页面看实际用量。**这部分费用由部署者承担**，每人每小时默认最多 30 次（`AI_PER_HOUR`）。担心用量可以设 `VEIL_WORKERS_AI=off`，让成员用自己的 Key。
+- 附件每个文件最多 25 MB、每人总共 1 GB（`FILE_MAX_MB`、`FILE_QUOTA_MB`）。
+
+想加更多额度：升级到 Workers Paid（每月 5 美元起），所有服务都会变成「超出按量计费」而不是报错。
+
+## 隐私：部署者能看到什么
+
+Veil 是端到端加密的：消息、群名、附件都在浏览器里用 MLS 加密，**服务器（也就是你，部署者）只存密文**。但作为部署者，你或 Cloudflare 能看到这些**元数据**：
+
+- 用户名、公钥、passkey 公钥；
+- 每个群的随机 id、成员名单和角色（群主 / 管理员 / 成员）；
+- 谁在什么时候发了消息、每条密文多大；谁上传、下载了附件，密文多大；
+- 用户的 IP 地址（Cloudflare 的请求日志）。
+
+看不到：消息内容、群名、文件内容和文件名、24 词恢复密钥、身份私钥。
+
+**@AI 是例外**，要跟成员说清楚：
+
+- 默认用的是你这个部署的 Workers AI。提问和成员在确认框里勾选的消息会**以明文经过你的 Worker**，交给 Cloudflare 上的模型。Veil 的代码不保存、不记录这些内容，但从技术上说，部署者改代码就能看到。确认框会如实提示「内容会离开加密范围，经过本站的 Veil 服务器」。
+- 成员用自己或群主共享的 API Key 时，请求从浏览器直接发给 AI 服务商，不经过你的服务器。
+- @AI 每个群默认关闭，只有群主能打开。
+
+部署者需要你的成员信任你不去改代码偷看 @AI 的内容、不去分析元数据；这和 Signal / WhatsApp 的「信任服务器运营方不作恶，但运营方也读不到消息」是同一类假设，只是运营方换成了你。
+
+## 本地部署（不用 GitHub Actions）
+
+```bash
+npm ci
+npx wrangler login
+CLOUDFLARE_ACCOUNT_ID=<账号 ID> npm run deploy:auto
+```
+
+和 Actions 里跑的是同一个脚本（`scripts/deploy.mjs`），同样支持上面那些 `VEIL_*` 环境变量。
+
+## 出问题时
+
+| 现象 | 怎么办 |
+|---|---|
+| 「没有设置 CLOUDFLARE_ACCOUNT_ID / API_TOKEN」 | 检查是不是加在了 **Secrets**（不是 Variables），名字是否完全一致 |
+| 「API 令牌无效或权限不够」 | 按上面的表核对权限，特别是 D1 和「账户资源」选的账号 |
+| 「这个账号还没开通 R2」 | 控制台开通 R2 后重跑 |
+| 「还没有 workers.dev 子域」 | 打开一次 Workers 和 Pages 页面选子域后重跑 |
+| 网页打开了但注册 passkey 报错 | 必须用 https 网址（workers.dev 默认就是）；浏览器要支持 passkey |
+| @AI 突然一直报错 | 多半是 Workers AI 免费额度当天用完了，UTC 0 点重置；或者升级 Workers Paid，或让成员用自己的 Key |
+| 想彻底删除 | 控制台删 Worker（连同所有群的密文）、D1 数据库、R2 桶 |
