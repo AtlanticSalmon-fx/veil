@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { askAiInRoom, cancelAi, dismissAiRun, dmPeer, guard, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, systemText, toast, trustOf, ui } from "../session.js";
+import { askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, summarizable, unreadWhenOpened, guard, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, systemText, toast, trustOf, ui } from "../session.js";
 import { mentionParts, mentionQuery, shorten, type Quote } from "../../src/shared/chat.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
@@ -9,8 +9,10 @@ import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, LockKeyhole, Paperclip, Reply, Search, ShieldAlert, SmilePlus, Timer, Users, X } from "@lucide/vue";
+import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, ListPlus, ListTodo, LockKeyhole, Paperclip, Reply, Search, ShieldAlert, SmilePlus, Sparkles, Timer, Users, X } from "@lucide/vue";
 import SearchPanel from "./SearchPanel.vue";
+import SummaryDialog from "./SummaryDialog.vue";
+import TasksPanel from "./TasksPanel.vue";
 import { notifyUi, setMuted } from "../notify.js";
 import { timerText } from "../../src/client/veil.js";
 
@@ -49,6 +51,24 @@ const asking = ref(""); // the @AI text waiting for confirmation
 const showAiSettings = ref(false);
 const highlight = ref<string[]>([]);
 const showSearch = ref(false);
+// AI summary and to-dos.
+const showSummary = ref(false);
+/** Messages that were unread when this room was opened (what the summary offers first). */
+const unreadCount = computed(() => (void ui.tick, unreadWhenOpened(props.id).filter((m) => summarizable(m) && m.sender !== ui.me?.name).length));
+const showTasks = ref(false);
+/** The message being turned into a to-do. */
+const taskFrom = ref<Msg>();
+const openTasks = computed(() => (void ui.tick, c.value?.taskList.filter((t) => !t.done) ?? []));
+const myTasks = computed(() => openTasks.value.filter((t) => t.to === ui.me?.name).length);
+function toTask(m: Msg) {
+  tapped.value = "";
+  taskFrom.value = m;
+  showTasks.value = true;
+}
+function closeTasks() {
+  showTasks.value = false;
+  taskFrom.value = undefined;
+}
 const muted = computed(() => notifyUi.muted.includes(props.id));
 const toggleMute = guard(async () => setMuted(props.id, !muted.value));
 /** The other person, when this is a one-to-one chat. */
@@ -388,6 +408,10 @@ function onKey(e: KeyboardEvent) {
             <span v-if="timer" id="timerBadge" class="timer-badge" :title="`新消息送达 ${timerText(timer)}后从所有设备上删除`"> · <Timer :size="12" />{{ timerText(timer) }}后消失</span>
           </div>
         </div>
+        <button v-if="aiOn" id="summarize" class="icon-btn" title="AI 摘要：让 AI 总结没读的消息（会先让你确认）" @click="showSummary = true"><Sparkles /><span class="sr-only">AI 摘要</span></button>
+        <button id="openTasks" class="icon-btn tasks-btn" :title="openTasks.length ? `待办：${openTasks.length} 条没完成${myTasks ? `，其中 ${myTasks} 条交给你` : ''}` : '待办'" @click="showTasks = true">
+          <ListTodo /><span class="sr-only">待办</span><span v-if="openTasks.length" class="dot" :class="{ mine: myTasks }">{{ myTasks || openTasks.length }}</span>
+        </button>
         <button id="searchRoom" class="icon-btn" title="在这个群里搜索聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
         <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
           <BellOff v-if="muted" /><Bell v-else />
@@ -395,6 +419,10 @@ function onKey(e: KeyboardEvent) {
         <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" :title="peer ? '聊天设置' : '成员和群设置'" @click="showMembers = !showMembers"><Users /><span class="sr-only">成员</span></button>
       </header>
 
+      <div v-if="aiOn && unreadCount >= 5 && !showSummary" id="unreadPill" class="pill">
+        <button type="button" class="go" @click="showSummary = true"><Sparkles :size="14" />{{ unreadCount }} 条未读 · AI 摘要</button>
+        <button type="button" class="x" title="不用了" @click="dismissUnread(id)"><X :size="14" /><span class="sr-only">不用了</span></button>
+      </div>
       <div ref="scroller" class="scroll">
         <div class="notice" id="preJoinNotice">
           <LockKeyhole class="lead" :size="14" /><span>消息在成员的设备上加密，服务器只转发密文。<b>新成员和新设备看不到加入之前的消息</b>，那些消息不是加密给它们的。</span>
@@ -449,6 +477,7 @@ function onKey(e: KeyboardEvent) {
                     <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
                   </div>
                   <button v-if="canSend" type="button" class="icon-btn act reply-btn" title="回复" @click="reply(m)"><Reply /><span class="sr-only">回复</span></button>
+                  <button v-if="canSend" type="button" class="icon-btn act task-btn" title="转为待办" @click="toTask(m)"><ListPlus /><span class="sr-only">转为待办</span></button>
                 </div>
                 <button
                   v-if="receiptAt.has(m.id)"
@@ -551,6 +580,8 @@ function onKey(e: KeyboardEvent) {
     <AiConfirm v-if="asking" :room-id="id" :typed="asking" :messages="messages" @close="asking = ''" @confirm="askAi" @settings="openAiSettings" />
     <AiSettings v-if="showAiSettings" @close="showAiSettings = false" />
     <SearchPanel v-if="showSearch" :room="id" @close="showSearch = false" />
+    <SummaryDialog v-if="showSummary" :room-id="id" :messages="messages" @close="showSummary = false" @settings="((showSummary = false), (showAiSettings = true))" />
+    <TasksPanel v-if="showTasks" :room-id="id" :from="taskFrom" @close="closeTasks" />
   </section>
 </template>
 
@@ -624,6 +655,13 @@ function onKey(e: KeyboardEvent) {
 .pick.on { background: var(--accent-soft); }
 @media (hover: none) { .add-react.corner { opacity: .85; } }
 /* 气泡和它旁边的操作（回复）排成一行；操作在悬停或点一下气泡时出现 */
+.tasks-btn { position: relative; }
+.tasks-btn .dot { position: absolute; top: 2px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--muted); color: var(--surface); font-size: 10.5px; font-weight: 600; line-height: 15px; text-align: center; }
+.tasks-btn .dot.mine { background: var(--fill); color: var(--on-accent); }
+.pill { position: absolute; z-index: 3; top: calc(72px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; background: var(--raised); border: 1px solid var(--glass-line); border-radius: 999px; box-shadow: var(--shadow-1); white-space: nowrap; }
+.pill button { border: none; background: none; min-height: 32px; display: inline-flex; align-items: center; gap: .35rem; font-size: 13px; }
+.pill .go { color: var(--accent); font-weight: 600; padding: 0 .3rem 0 .85rem; border-radius: 999px 0 0 999px; }
+.pill .x { color: var(--muted); padding: 0 .6rem 0 .3rem; border-radius: 0 999px 999px 0; }
 .brow { display: flex; align-items: center; gap: .15rem; width: 100%; }
 .mine .brow { flex-direction: row-reverse; }
 .act { width: 30px; height: 30px; min-height: 0; flex: none; border-radius: 50%; color: var(--muted); opacity: 0; transition: opacity .12s; }
