@@ -18,7 +18,7 @@ const members = computed(() => {
   if (!cl) return [];
   const order: Record<string, number> = { owner: 0, admin: 1, member: 2 };
   return cl.members
-    .map((u) => ({ user: u, role: (cl.roles.get(u) ?? "member") as Role }))
+    .map((u) => ({ user: u, role: (cl.roles.get(u) ?? "member") as Role, devices: cl.deviceCount(u) }))
     .sort((a, b) => order[a.role] - order[b.role] || a.user.localeCompare(b.user));
 });
 const myRole = computed(() => (void ui.tick, c.value?.role));
@@ -87,12 +87,15 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
       <input id="addName" v-model="addName" class="grow" placeholder="用户名" autocomplete="off" />
       <button id="add" class="primary" :disabled="busy || !addName.trim()">邀请</button>
     </form>
-    <p v-if="c.canManage && active" class="muted small hint">对方需要至少登录过一次 Veil。新成员看不到入群之前的消息。</p>
+    <p v-if="c.canManage && active" class="muted small hint">对方需要至少登录过一次 Veil，他的所有设备会一起加入。新成员看不到入群之前的消息。</p>
 
     <ul id="members" class="members">
       <li v-for="m in members" :key="m.user" :data-user="m.user" class="row">
         <span class="avatar">{{ m.user.slice(0, 1).toUpperCase() }}</span>
-        <span class="grow">{{ m.user }}<span v-if="m.user === ui.me?.name" class="muted">（我）</span></span>
+        <span class="grow">
+          {{ m.user }}<span v-if="m.user === ui.me?.name" class="muted">（我）</span>
+          <span v-if="m.devices > 1" class="muted small devices" :title="`${m.devices} 台设备都在群里，各有各的密钥`"> · {{ m.devices }} 台设备</span>
+        </span>
         <span v-if="roleLabel[m.role]" class="badge">{{ roleLabel[m.role] }}</span>
         <span class="actions">
           <button

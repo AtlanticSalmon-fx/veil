@@ -40,6 +40,9 @@ const doRecover = () =>
       </form>
       <p class="muted small">会在你的设备上创建一个 passkey（指纹、面容或 PIN），并生成 24 个词的恢复密钥。</p>
     </div>
+    <div class="card small muted">
+      已经在别的设备上用 Veil？在那台设备上打开「💻 设备 → 添加新设备」，用这台设备扫二维码或打开链接，就能把这里添加为你的新设备。
+    </div>
     <details class="card">
       <summary>passkey 丢了？用恢复密钥找回</summary>
       <div class="row" style="margin: .7rem 0 .5rem"><input id="recName" v-model="recName" class="grow" placeholder="用户名" /></div>
