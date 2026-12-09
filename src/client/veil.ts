@@ -85,6 +85,26 @@ export interface ChatMessage {
    */
   expiresAt?: number;
   ttl?: number;
+  /** Emoji reactions: emoji -> who reacted with it, in the order they did. */
+  reactions?: Record<string, string[]>;
+}
+
+/** Most different emoji one message may collect. */
+export const REACTIONS_MAX = 20;
+
+/**
+ * A reaction as it comes off the wire: one emoji (it may be several code
+ * points: skin tones, flags, joined sequences), nothing else. Returns "" for
+ * anything that is not, so text cannot be smuggled in as a "reaction".
+ */
+export function cleanReaction(x: unknown): string {
+  if (typeof x !== "string" || !x || x.length > 32) return "";
+  if (!/^(?:[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200d\ufe0f\u20e3#*0-9]|[\u{e0020}-\u{e007f}])+$/u.test(x)) return "";
+  if (!/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(x)) return "";
+  // One grapheme where the browser can tell; otherwise the pattern above has to do.
+  const Seg = (Intl as { Segmenter?: new (l?: string, o?: { granularity: "grapheme" }) => { segment(s: string): Iterable<unknown> } }).Segmenter;
+  if (Seg && [...new Seg(undefined, { granularity: "grapheme" }).segment(x)].length !== 1) return "";
+  return x;
 }
 
 /** Payload types that are chat messages: these may trigger push notifications. */
@@ -149,7 +169,11 @@ type Payload =
   /** Group settings; only the owner's count. */
   | { type: "settings"; ai: boolean; team: TeamAi | null; ts: number }
   /** The sender's display name (empty = none, show their ID). Only the group sees it. */
-  | { type: "profile"; name: string; ts: number };
+  | { type: "profile"; name: string; ts: number }
+  /** Add (on) or take back the sender's emoji reaction to the message with id `target`. */
+  | { type: "react"; target: string; emoji: string; on: boolean; ts: number }
+  /** Something a newer client sent that this one does not know: ignored. */
+  | { type: "unknown" };
 
 /** A member's display name as last announced in this group. */
 export interface Profile {
@@ -942,6 +966,27 @@ export class VeilClient {
       this.onChange?.();
       return;
     }
+    if (p.type === "unknown") return;
+    if (p.type === "react") {
+      // On a message this device has (not one from before it joined, or one
+      // that has disappeared). The reaction goes when the message does.
+      const m = this.messages.find((x) => x.id === p.target);
+      if (!m || m.kind === "system") return;
+      const all = { ...(m.reactions ?? {}) };
+      const who = (all[p.emoji] ?? []).filter((u) => u !== sender);
+      if (p.on) {
+        if (!(p.emoji in all) && Object.keys(all).length >= REACTIONS_MAX) return;
+        who.push(sender);
+      }
+      if (who.length) all[p.emoji] = who;
+      else delete all[p.emoji];
+      if (Object.keys(all).length) m.reactions = all;
+      else delete m.reactions;
+      if (!this.unsaved.includes(m)) this.unsaved.push(m);
+      this.save();
+      this.onChange?.();
+      return;
+    }
     // Chat payloads: when (if ever) they disappear.
     const exp = p.type === "text" || p.type === "file" || p.type === "ai" ? effectiveTtl(p.exp, this.timer) : 0;
     const timed: Pick<ChatMessage, "expiresAt" | "ttl"> = {};
@@ -1164,6 +1209,18 @@ export class VeilClient {
     // Padded to a size bucket (files.ts); older files are exactly their size.
     if (plain.byteLength < file.size) throw new Error("附件大小不对");
     return plain.subarray(0, file.size);
+  }
+
+  /**
+   * React to a message with an emoji, or take the reaction back. Encrypted
+   * like any message: the server sees neither the emoji nor which message.
+   */
+  react(target: string, emoji: string, on = true): Promise<void> {
+    const e = cleanReaction(emoji);
+    if (!e) return Promise.reject(new Error("这不是一个表情"));
+    const m = this.messages.find((x) => x.id === target);
+    if (!m || m.kind === "system") return Promise.reject(new Error("这条消息已经不在了"));
+    return this.enqueue(() => this.sendAppNow({ type: "react", target, emoji: e, on, ts: Date.now() }));
   }
 
   /** Tell the room whether this device counts as away (see `away`). */
@@ -1636,11 +1693,18 @@ function parsePayload(bytes: Uint8Array): Payload {
   if (v?.type === "timer") return { type: "timer", seconds: cleanTimer(v.seconds), ts: Number(v.ts) || 0, repeat: v.repeat === true };
 
   if (v?.type === "settings") return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: Number(v.ts) || 0 };
+  if (v?.type === "react") {
+    const emoji = cleanReaction(v.emoji);
+    if (!emoji || typeof v.target !== "string" || !/^\d{1,16}$/.test(v.target)) return { type: "unknown" };
+    return { type: "react", target: v.target, emoji, on: v.on !== false, ts: Number(v.ts) || 0 };
+  }
   if (v?.type === "file") {
     const file = parseFileRef(v.file);
     if (file) return { type: "file", file, ts: Number(v.ts) || 0, ...expOf(v) };
     return { type: "text", text: "[无法识别的附件]", ts: Number(v.ts) || 0, ...expOf(v) };
   }
+  // A payload type from a newer version: skip it (not an empty bubble).
+  if (typeof v?.type === "string" && v.type !== "text") return { type: "unknown" };
   return { type: "text", text: String(v?.text ?? ""), ts: Number(v?.ts) || 0, ...expOf(v) };
 }
 

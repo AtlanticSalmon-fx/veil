@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
 import { guard, login, recover, register, ui } from "../session.js";
-import { ChevronRight, KeyRound, MonitorSmartphone, UserPlus } from "@lucide/vue";
+import { ChevronRight, KeyRound, MonitorSmartphone, UserPlus, UsersRound } from "@lucide/vue";
 import { mountTurnstile } from "../turnstile.js";
 
 const displayName = ref("");
@@ -54,6 +54,11 @@ const doRecover = () =>
 
 <template>
   <section id="authView">
+    <div v-if="ui.groupLink" id="groupLinkNotice" class="card small note">
+      <UsersRound :size="16" />
+      <span v-if="ui.groupLink.ok === false">这个群邀请链接已经失效了（过期、用完或被撤销）。请向邀请你的人再要一个。</span>
+      <span v-else>你被邀请加入群聊<b v-if="ui.groupLink.name">「{{ ui.groupLink.name }}」</b>。创建账号（或登录）后会直接进群，不用再做别的。</span>
+    </div>
     <div v-if="ui.invite" id="inviteNotice" class="card small note">
       <UserPlus :size="16" />
       <span>你打开了一个邀请链接（ID <code>{{ ui.invite }}</code>）。登录或注册之后，可以把对方加进你管理的群。</span>
@@ -65,7 +70,7 @@ const doRecover = () =>
     <div class="card">
       <h3>第一次用？创建账号</h3>
       <form @submit.prevent="doRegister">
-        <div v-if="ui.registration.needInvite" id="joinBox">
+        <div v-if="ui.registration.needInvite && !(ui.groupLink && ui.groupLink.ok !== false)" id="joinBox">
           <input id="joinCode" v-model="joinCode" class="wide" placeholder="邀请码或邀请链接" autocomplete="off" />
           <p class="muted small">这个 Veil 只允许受邀请的人注册。请向已经在用的人要一个邀请链接（「个人资料」里可以生成）。</p>
         </div>
