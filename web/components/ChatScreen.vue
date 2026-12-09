@@ -10,6 +10,7 @@ import NotifyPanel from "./NotifyPanel.vue";
 import SearchPanel from "./SearchPanel.vue";
 import AdminPanel from "./AdminPanel.vue";
 import RoomInvites from "./RoomInvites.vue";
+import IosInstallHint from "./IosInstallHint.vue";
 import { notifyUi, setBadge } from "../notify.js";
 import InviteDialog from "./InviteDialog.vue";
 import SafetyDialog from "./SafetyDialog.vue";
@@ -80,6 +81,7 @@ const out = guard(logout);
         <button id="createRoom" class="primary" :disabled="busy || !newName.trim()">创建</button>
         <button type="button" class="icon-btn" title="取消" @click="creating = false"><X /></button>
       </form>
+      <IosInstallHint @open="showNotify = true" />
       <RoomInvites />
       <ul id="rooms" class="rooms">
         <li
