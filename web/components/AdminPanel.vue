@@ -7,6 +7,7 @@ import { BellRing, DatabaseBackup, Search, ShieldCheck, TriangleAlert, X } from 
 
 defineEmits<{ close: [] }>();
 
+const version = __VEIL_VERSION__;
 const q = ref("");
 const users = ref<AdminUser[]>([]);
 const total = ref(0);
@@ -109,6 +110,11 @@ const size = (n = 0) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFix
           </label>
         </li>
       </ul>
+      <p id="adminVersion" class="muted small">
+        Veil {{ version }} ·
+        <a href="https://github.com/JohnSmith-dink/veil/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">更新记录</a> ·
+        <a href="https://github.com/JohnSmith-dink/veil/blob/main/docs/upgrade.md" target="_blank" rel="noopener noreferrer">怎么升级</a>
+      </p>
     </section>
   </div>
 </template>

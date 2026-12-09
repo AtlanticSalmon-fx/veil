@@ -34,6 +34,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { cmp, currentVersion, parseChangelog, SEMVER, upgradeNotes } from "./release-notes.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = "wrangler.deploy.jsonc";
@@ -107,10 +108,16 @@ if (process.env.GITHUB_ACTIONS && !process.env.CLOUDFLARE_API_TOKEN) fail("没�
 const workerName = checkName("Worker 名", process.env.VEIL_WORKER_NAME?.trim() || cfg.name);
 const d1Name = checkName("D1 数据库名", process.env.VEIL_D1_NAME?.trim() || cfg.d1_databases[0].database_name);
 const bucket = checkName("R2 桶名", process.env.VEIL_R2_BUCKET?.trim() || cfg.r2_buckets[0].bucket_name);
-console.log(`账号 ${accountId.slice(0, 6)}…，Worker「${workerName}」，D1「${d1Name}」，R2「${bucket}」`);
+const version = currentVersion();
+console.log(`Veil ${version}，账号 ${accountId.slice(0, 6)}…，Worker「${workerName}」，D1「${d1Name}」，R2「${bucket}」`);
 
 step("检查登录");
 wrangler(["whoami"], { quiet: true });
+
+step("现在线上的版本");
+const upgrade = await upgradeInfo();
+console.log(upgrade.line);
+if (upgrade.notes) console.log(`\n升级须知（这次升级跨过的版本）：\n\n${upgrade.notes}\n`);
 
 step(`D1 数据库「${d1Name}」`);
 const findD1 = () => {
@@ -147,6 +154,7 @@ const deployCfg = {
   r2_buckets: cfg.r2_buckets.map((b, i) => (i === 0 ? { ...b, bucket_name: bucket } : b)),
   vars: {
     ...cfg.vars,
+    VEIL_VERSION: version, // read back on the next deploy (upgradeInfo)
     ...(process.env.VEIL_WORKERS_AI?.trim() ? { WORKERS_AI: process.env.VEIL_WORKERS_AI.trim() } : {}),
     ...(process.env.VEIL_AI_MODEL?.trim() ? { AI_MODEL: process.env.VEIL_AI_MODEL.trim() } : {}),
     ...(process.env.VEIL_RETENTION_DAYS?.trim() ? { RETENTION_DAYS: process.env.VEIL_RETENTION_DAYS.trim() } : {}),
@@ -190,8 +198,11 @@ if (process.env.GITHUB_STEP_SUMMARY) {
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
     [
-      "## Veil 已部署",
+      `## Veil ${version} 已部署`,
       "",
+      upgrade.line,
+      "",
+      ...(upgrade.notes ? ["### 升级须知", "", "这次升级跨过的版本里，有需要你留意或动手的地方：", "", upgrade.notes, ""] : []),
       url
         ? `打开 **${url}** ，马上注册第一个账号（passkey + 24 词恢复密钥）：第一个账号不需要邀请，之后的人要用已有账号生成的邀请链接注册。`
         : "在 Cloudflare 控制台 → Workers 和 Pages 里找到这个 Worker 的地址。",
@@ -227,6 +238,51 @@ function setUpAlerts() {
   const r = putSecret("ALERT_WEBHOOK", v);
   if (!r.ok) return { on: false, note: `写入报警地址失败。\n${hint(r.out)}` };
   return { on: true, note: "已开启：出问题时会发到你配置的 Webhook。部署后可以在「管理」面板里点「发送测试报警」。" };
+}
+
+/**
+ * What this deploy replaces: the Worker's current VEIL_VERSION variable (set by
+ * an earlier run of this script), and the "升级须知" parts of every CHANGELOG
+ * section in between. Only informs, never stops a deploy; any failure here
+ * (no token, first deploy, API change) just means no notes.
+ */
+async function upgradeInfo() {
+  const none = (line) => ({ line, notes: "" });
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  if (!token) return none("没有 CLOUDFLARE_API_TOKEN，查不到线上的版本（不影响部署）。升级前请看 CHANGELOG.md 里的「升级须知」。");
+  let prev;
+  try {
+    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/settings`, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (res.status === 404) return none("第一次部署这个 Worker。");
+    const j = await res.json();
+    if (!res.ok || !j.success) throw new Error(`${res.status}`);
+    prev = (j.result?.bindings ?? []).find((b) => b.name === "VEIL_VERSION" && b.type === "plain_text")?.text ?? "";
+  } catch (e) {
+    return none(`查不到线上的版本（${e.message}，不影响部署）。升级前请看 CHANGELOG.md 里的「升级须知」。`);
+  }
+  try {
+    const log = parseChangelog();
+    // Deployments from before versions were recorded count as older than everything.
+    const from = SEMVER.test(prev) ? prev : "0.0.0";
+    if (cmp(from, version) === 0) return none(`线上已经是 ${version}，重新部署。`);
+    if (cmp(from, version) > 0) {
+      const skipped = log.filter((e) => cmp(e.version, version) > 0 && cmp(e.version, from) <= 0 && upgradeNotes(e.body));
+      return {
+        line: `**降级**：线上是 ${from}，这次部署的是更旧的 ${version}。数据库迁移不会回退，见 docs/upgrade.md 的「退回旧版本」。`,
+        notes: skipped.map((e) => `**${e.version}**（线上已经做过这些改动，旧代码未必认识）\n\n${upgradeNotes(e.body)}`).join("\n\n"),
+      };
+    }
+    const between = log.filter((e) => cmp(e.version, from) > 0 && cmp(e.version, version) <= 0 && upgradeNotes(e.body)).reverse();
+    return {
+      line: prev ? `从 ${from} 升级到 ${version}。` : `线上是没有版本号的旧部署，升级到 ${version}。`,
+      notes: between.map((e) => `**${e.version}**\n\n${upgradeNotes(e.body)}`).join("\n\n"),
+    };
+  } catch (e) {
+    return none(`读不了 CHANGELOG.md（${e.message}），升级须知请到仓库里看。`);
+  }
 }
 
 /**
