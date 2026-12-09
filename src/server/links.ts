@@ -22,7 +22,8 @@
 // opened with someone you already share a group with (or who lets anyone add
 // them) without asking them first; the room never admits a third person.
 //
-//   POST   /api/dm                       { user } -> { id, created }
+//   POST   /api/dm                       { user } -> { id, created }   (user = me: my own room, for favourites;
+//                                        with fresh: true, give up the old one and start a new one)
 import { Hono } from "hono";
 import { randomB64url, requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
@@ -127,22 +128,32 @@ links.post("/room-links/join", requireUser, async (c) => {
 // ---- one-to-one chats ---------------------------------------------------------
 
 links.post("/dm", requireUser, async (c) => {
-  const { user } = await c.req.json<{ user?: unknown }>().catch(() => ({ user: undefined }));
+  const { user, fresh } = await c.req.json<{ user?: unknown; fresh?: unknown }>().catch(() => ({ user: undefined, fresh: undefined }));
   const me = c.var.user;
   if (typeof user !== "string" || !user || user.length > 64) return c.json({ error: "bad user" }, 400);
-  if (user === me) return c.json({ error: "不能和自己私聊" }, 400);
+  // With myself: the room that holds only my own devices. The client keeps
+  // my favourites there (encrypted to those devices; see docs/threads.md).
+  const self = user === me;
   const [a, b] = me < user ? [me, user] : [user, me];
-  const have = await c.env.DB.prepare("SELECT room FROM dms WHERE a=? AND b=?").bind(a, b).first<string>("room");
+  let have = await c.env.DB.prepare("SELECT room FROM dms WHERE a=? AND b=?").bind(a, b).first<string>("room");
+  // fresh: none of my devices can read the old one any more (all lost). Start over.
+  if (have && self && fresh === true) {
+    if (!(await c.env.ROOM.get(c.env.ROOM.idFromName(have)).abandon(me))) return c.json({ error: "这个房间不能重置" }, 409);
+    await c.env.DB.prepare("DELETE FROM dms WHERE room=?").bind(have).run();
+    have = null;
+  }
   if (have) return c.json({ id: have, created: false });
   // Without asking first only for someone who can already see me in a
   // group (or lets anyone add them): strangers cannot open chats with people.
-  const ok = await c.env.DB.prepare(
-    `SELECT u.add_policy AS policy,
-            EXISTS (SELECT 1 FROM room_members x JOIN room_members y ON y.room = x.room WHERE x.user=?1 AND y.user=?2) AS shared
-     FROM users u WHERE u.name=?2`,
-  )
-    .bind(me, user)
-    .first<{ policy: string; shared: number }>();
+  const ok = self
+    ? { policy: "anyone", shared: 1 }
+    : await c.env.DB.prepare(
+        `SELECT u.add_policy AS policy,
+                EXISTS (SELECT 1 FROM room_members x JOIN room_members y ON y.room = x.room WHERE x.user=?1 AND y.user=?2) AS shared
+         FROM users u WHERE u.name=?2`,
+      )
+        .bind(me, user)
+        .first<{ policy: string; shared: number }>();
   if (!ok) return c.json({ error: `没有 ${user} 这个账号` }, 404);
   if (!ok.shared && ok.policy !== "anyone") return c.json({ error: "只能和同在一个群里的人直接私聊" }, 403);
   const wait = await hit(c.env.DB, `dm:${me}`, DMS_PER_HOUR);
