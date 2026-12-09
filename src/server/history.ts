@@ -1,0 +1,138 @@
+// Chat history for a new device, end to end encrypted between the user's
+// own devices. MLS cannot help here: a device that joins a group cannot
+// decrypt anything sent before it joined. So another device of the same
+// user, which has the history in its local store, encrypts it to the new
+// device and hands it over through R2.
+//
+//   POST   /api/devices/history-request          new device: "send me history" + its HPKE key (signed)
+//   GET    /api/devices/history-requests         my other devices: who is asking
+//   POST   /api/devices/history-requests/:d/decline
+//   POST   /api/devices/history/:to              old device: upload ciphertext for device <to>
+//   GET    /api/devices/history                  new device: what has arrived
+//   GET    /api/devices/history/:id              ...download it
+//   DELETE /api/devices/history/:id              ...and throw it away once imported
+//
+// The server checks that both devices belong to the logged-in user and are
+// not revoked. It cannot read the history; the receiving device checks the
+// sender's signature against the sender's device certificate.
+import { Hono } from "hono";
+import { requireUser, sameOrigin, randomB64url, type AuthEnv, type Vars } from "./auth.js";
+import { hit, tooMany } from "./ratelimit.js";
+import { DEVICE_ID_RE } from "../shared/identity.js";
+
+const isDeviceId = (s: string) => DEVICE_ID_RE.test(s);
+
+export interface HistoryEnv extends AuthEnv {
+  FILES: R2Bucket;
+}
+
+const MB = 1024 * 1024;
+/** Largest history upload (ciphertext). */
+const HISTORY_MAX = 100 * MB;
+const UPLOADS_PER_HOUR = { max: 20, windowMs: 3600_000 };
+/** Uploads nobody collected are dropped after this. */
+const KEEP_MS = 14 * 86400_000;
+
+export const history = new Hono<{ Bindings: HistoryEnv; Variables: Vars }>();
+history.use("*", sameOrigin);
+
+const active = (db: D1Database, user: string, device: string) =>
+  db.prepare("SELECT 1 AS x FROM devices WHERE id=? AND user=? AND revoked_at IS NULL").bind(device, user).first("x");
+
+history.post("/devices/history-request", requireUser, async (c) => {
+  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  const { pub, sig } = await c.req.json<{ pub: string; sig: string }>().catch(() => ({ pub: "", sig: "" }));
+  if (typeof pub !== "string" || typeof sig !== "string" || pub.length > 100 || sig.length > 200 || !pub || !sig) {
+    return c.json({ error: "bad request" }, 400);
+  }
+  await c.env.DB.prepare(
+    `INSERT INTO history_requests (device, user, pub, sig, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)
+     ON CONFLICT(device) DO UPDATE SET pub=excluded.pub, sig=excluded.sig, status='pending', created_at=excluded.created_at`,
+  )
+    .bind(c.var.device, c.var.user, pub, sig, Date.now())
+    .run();
+  return c.json({ ok: true });
+});
+
+history.get("/devices/history-requests", requireUser, async (c) => {
+  const rows = await c.env.DB.prepare(
+    `SELECT r.device, r.pub, r.sig, r.created_at AS createdAt, d.label
+     FROM history_requests r JOIN devices d ON d.id = r.device
+     WHERE r.user=? AND r.status='pending' AND d.revoked_at IS NULL AND r.device != ? AND r.created_at > ?
+     ORDER BY r.created_at`,
+  )
+    .bind(c.var.user, c.var.device ?? "", Date.now() - KEEP_MS)
+    .all();
+  return c.json({ requests: rows.results });
+});
+
+history.post("/devices/history-requests/:device/decline", requireUser, async (c) => {
+  await c.env.DB.prepare("UPDATE history_requests SET status='declined' WHERE device=? AND user=? AND status='pending'")
+    .bind(c.req.param("device"), c.var.user)
+    .run();
+  return c.json({ ok: true });
+});
+
+history.post("/devices/history/:to", requireUser, async (c) => {
+  const to = c.req.param("to");
+  const from = c.var.device;
+  if (!from) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  if (!isDeviceId(to) || to === from || !(await active(c.env.DB, c.var.user, to))) return c.json({ error: "只能发给自己的其他设备" }, 403);
+  const len = Number(c.req.header("content-length"));
+  if (!len || len > HISTORY_MAX) return c.json({ error: `聊天记录太大（最多 ${HISTORY_MAX / MB} MB）` }, 413);
+  const wait = await hit(c.env.DB, `history:${c.var.user}`, UPLOADS_PER_HOUR);
+  if (wait !== null) return tooMany(wait);
+  const id = randomB64url(16);
+  if (!c.req.raw.body) return c.json({ error: "empty body" }, 400);
+  // Stream straight to R2 (no 100 MB buffer in the Worker); the length is
+  // enforced, so a body longer or shorter than declared fails.
+  const { readable, writable } = new FixedLengthStream(len);
+  const piping = c.req.raw.body.pipeTo(writable);
+  try {
+    await Promise.all([c.env.FILES.put(`history/${to}/${id}`, readable, { httpMetadata: { contentType: "application/octet-stream" } }), piping]);
+  } catch {
+    return c.json({ error: "上传失败" }, 400);
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO history_blobs (id, user, to_device, from_device, size, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
+      id, c.var.user, to, from, len, Date.now(),
+    ),
+    c.env.DB.prepare("UPDATE history_requests SET status='sent' WHERE device=? AND user=?").bind(to, c.var.user),
+  ]);
+  return c.json({ id });
+});
+
+history.get("/devices/history", requireUser, async (c) => {
+  if (!c.var.device) return c.json({ items: [] });
+  const rows = await c.env.DB.prepare(
+    "SELECT id, from_device AS fromDevice, size, created_at AS createdAt FROM history_blobs WHERE to_device=? AND user=? AND created_at>? ORDER BY created_at",
+  )
+    .bind(c.var.device, c.var.user, Date.now() - KEEP_MS)
+    .all();
+  return c.json({ items: rows.results });
+});
+
+history.get("/devices/history/:id", requireUser, async (c) => {
+  const row = await c.env.DB.prepare("SELECT 1 AS x FROM history_blobs WHERE id=? AND to_device=? AND user=?")
+    .bind(c.req.param("id"), c.var.device ?? "", c.var.user)
+    .first("x");
+  if (!row) return c.json({ error: "not found" }, 404);
+  const obj = await c.env.FILES.get(`history/${c.var.device}/${c.req.param("id")}`);
+  if (!obj) return c.json({ error: "not found" }, 404);
+  return new Response(obj.body, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
+});
+
+history.delete("/devices/history/:id", requireUser, async (c) => {
+  const row = await c.env.DB.prepare("DELETE FROM history_blobs WHERE id=? AND to_device=? AND user=? RETURNING id")
+    .bind(c.req.param("id"), c.var.device ?? "", c.var.user)
+    .first("id");
+  if (row) await c.env.FILES.delete(`history/${c.var.device}/${c.req.param("id")}`);
+  return c.json({ ok: true });
+});
+
+/** A revoked device gets no history: drop what was waiting for it. */
+export async function dropHistoryFor(env: HistoryEnv, device: string) {
+  const rows = await env.DB.prepare("DELETE FROM history_blobs WHERE to_device=? RETURNING id").bind(device).all<{ id: string }>();
+  await env.DB.prepare("DELETE FROM history_requests WHERE device=?").bind(device).run();
+  for (const r of rows.results) await env.FILES.delete(`history/${device}/${r.id}`);
+}
