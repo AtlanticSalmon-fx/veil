@@ -130,19 +130,23 @@ links.post("/dm", requireUser, async (c) => {
   const { user } = await c.req.json<{ user?: unknown }>().catch(() => ({ user: undefined }));
   const me = c.var.user;
   if (typeof user !== "string" || !user || user.length > 64) return c.json({ error: "bad user" }, 400);
-  if (user === me) return c.json({ error: "不能和自己私聊" }, 400);
+  // With myself: the room that holds only my own devices. The client keeps
+  // my favourites there (encrypted to those devices; see docs/threads.md).
+  const self = user === me;
   const [a, b] = me < user ? [me, user] : [user, me];
   const have = await c.env.DB.prepare("SELECT room FROM dms WHERE a=? AND b=?").bind(a, b).first<string>("room");
   if (have) return c.json({ id: have, created: false });
   // Without asking first only for someone who can already see me in a
   // group (or lets anyone add them): strangers cannot open chats with people.
-  const ok = await c.env.DB.prepare(
-    `SELECT u.add_policy AS policy,
-            EXISTS (SELECT 1 FROM room_members x JOIN room_members y ON y.room = x.room WHERE x.user=?1 AND y.user=?2) AS shared
-     FROM users u WHERE u.name=?2`,
-  )
-    .bind(me, user)
-    .first<{ policy: string; shared: number }>();
+  const ok = self
+    ? { policy: "anyone", shared: 1 }
+    : await c.env.DB.prepare(
+        `SELECT u.add_policy AS policy,
+                EXISTS (SELECT 1 FROM room_members x JOIN room_members y ON y.room = x.room WHERE x.user=?1 AND y.user=?2) AS shared
+         FROM users u WHERE u.name=?2`,
+      )
+        .bind(me, user)
+        .first<{ policy: string; shared: number }>();
   if (!ok) return c.json({ error: `没有 ${user} 这个账号` }, 404);
   if (!ok.shared && ok.policy !== "anyone") return c.json({ error: "只能和同在一个群里的人直接私聊" }, 403);
   const wait = await hit(c.env.DB, `dm:${me}`, DMS_PER_HOUR);

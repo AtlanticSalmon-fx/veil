@@ -153,6 +153,8 @@ function cleanMessage(m: any): ChatMessage | null {
     if (re) out.re = re;
     const at = cleanMentions(m.at);
     if (at.length) out.at = at;
+    const th = cleanQuote(m.th);
+    if (th) out.th = th;
   }
   if (m.kind === "file") {
     const f = parseFileRef(m.file);
