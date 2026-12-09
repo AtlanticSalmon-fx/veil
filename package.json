@@ -31,6 +31,8 @@
     "test:live": "tsx tests/live.ts",
     "test:chat": "tsx tests/chat.ts",
     "test:chat-ui": "tsx tests/chat-ui.ts",
+    "test:edit": "tsx tests/edit.ts",
+    "test:edit-ui": "tsx tests/edit-ui.ts",
     "test:ops": "tsx tests/ops.ts",
     "test:tasks": "tsx tests/tasks.ts",
     "test:tasks-ui": "tsx tests/tasks-ui.ts",

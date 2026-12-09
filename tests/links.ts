@@ -199,7 +199,8 @@ async function main() {
   const notice = (await guest.p.textContent("#groupLinkNotice")) ?? "";
   await shot(guest.p, "group-link-register");
   await signUp(guest, "阿青");
-  const inGroup = await guest.p.waitForSelector("#roomTitle", { timeout: 20000 }).then(() => true, () => false);
+  // The room opens as soon as the server lists it; the name arrives with the MLS welcome, a moment later.
+  const inGroup = await guest.p.waitForSelector('#roomTitle:text-is("读书会")', { timeout: 20000 }).then(() => true, () => false);
   const title = inGroup ? await guest.p.textContent("#roomTitle") : "";
   check("网页：新人打开链接，注册完直接进群（没有 ID、没有等同意）", notice.includes("读书会") && inGroup && title === "读书会", `${notice} / ${title}`);
   await guest.p.fill("#text", "大家好，我是阿青");
