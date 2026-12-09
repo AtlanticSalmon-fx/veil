@@ -99,7 +99,7 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 |---|---|
 | 类型检查、构建、版本记录 | `tsc`、`vite build`、@AI 单元测试；`package.json` 的版本在 CHANGELOG 里有记录；PR 不能改动或删除已有的迁移文件，新迁移的编号要排在最后 |
 | 测试（node） | e2e、devices、ids、metadata、vanish、push、security、chat |
-| 测试（browser） | browser、pwa、search、invites、abuse、safety、onboarding、links、chat-ui（runner 自带的 Chrome） |
+| 测试（browser） | browser、pwa、search、invites、abuse、safety、onboarding、links、chat-ui、ops（runner 自带的 Chrome） |
 | ci | 汇总：上面任何一个没过它就不过。**分支保护只需要把这一项设为必须通过** |
 
 失败的那套测试会自动在全新的服务上再跑一次（`VEIL_TEST_RETRIES`），两次都不过才算失败；运行摘要里有每套的结果和用时。

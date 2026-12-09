@@ -41,6 +41,7 @@ const SUITES = [
   { name: "onboarding", server: true, chrome: true },
   { name: "links", server: true, chrome: true },
   { name: "chat-ui", server: true, chrome: true },
+  { name: "ops", server: true, chrome: true },
 ];
 // Not for CI: these measure or check a real deployment.
 const MANUAL = ["latency", "live"];
@@ -132,16 +133,18 @@ async function startServer() {
   };
   for (let i = 0; i < 300; i++) {
     if (exited) break;
-    if (await up()) return { stop, log: () => log };
+    if (await up()) return { stop, state, log: () => log };
     await sleep(200);
   }
   await stop();
   throw new Error(`本地服务没起来：\n${log.slice(-4000)}`);
 }
 
-function runTest(name) {
+function runTest(name, state) {
   return new Promise((resolve) => {
-    const child = spawn(bin("tsx"), [`tests/${name}.ts`], { cwd: root, env: { ...process.env, VEIL_URL: BASE }, stdio: "inherit" });
+    // VEIL_PERSIST_TO: for scripts a test runs against the local server's state (scripts/backup.mjs --local).
+    const env = { ...process.env, VEIL_URL: BASE, ...(state ? { VEIL_PERSIST_TO: state } : {}) };
+    const child = spawn(bin("tsx"), [`tests/${name}.ts`], { cwd: root, env, stdio: "inherit" });
     child.on("exit", (code) => resolve(code ?? 1));
   });
 }
@@ -151,7 +154,7 @@ async function runSuite(s) {
   let server;
   try {
     if (s.server) server = await startServer();
-    const code = await runTest(s.name);
+    const code = await runTest(s.name, server?.state);
     if (code !== 0 && server) console.log(`\n--- 服务端日志（最后一段）---\n${server.log().slice(-3000)}\n---`);
     return { ok: code === 0, s: (Date.now() - t0) / 1000 };
   } catch (e) {

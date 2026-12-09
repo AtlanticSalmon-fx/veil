@@ -1,0 +1,71 @@
+# 把 D1 数据库恢复到过去：Actions → 「恢复数据库」→ Run workflow。说明见 docs/backup.md。
+# 用的是部署用的那两个 secret（CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID）。
+name: 恢复数据库
+
+on:
+  workflow_dispatch:
+    inputs:
+      how:
+        description: "time-travel：回到某个时间点（D1 自带，免费计划 7 天内、付费 30 天内）；backup：用 R2 里的每日备份"
+        type: choice
+        options: [time-travel, backup]
+        required: true
+      what:
+        description: "time-travel 填时间，如 2026-12-09T03:00:00Z（UTC）；backup 填 latest 或「管理」面板里显示的备份名（.backup/d1/….sql.gz）"
+        required: true
+      confirm:
+        description: "会覆盖数据库现在的内容。确认请输入数据库名（默认是 veil）"
+        required: true
+      d1_name:
+        description: "D1 数据库名。留空：仓库变量 VEIL_D1_NAME，再不然用 wrangler.jsonc 里的"
+        required: false
+        default: ""
+      r2_bucket:
+        description: "R2 桶名。留空：仓库变量 VEIL_R2_BUCKET，再不然用 wrangler.jsonc 里的"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      VEIL_D1_NAME: ${{ inputs.d1_name || vars.VEIL_D1_NAME }}
+      VEIL_R2_BUCKET: ${{ inputs.r2_bucket || vars.VEIL_R2_BUCKET }}
+      HOW: ${{ inputs.how }}
+      WHAT: ${{ inputs.what }}
+      CONFIRM: ${{ inputs.confirm }}
+    steps:
+      # SHA-256 仓库，actions/checkout 拉不了（见 deploy.yml）。
+      - name: 拉取代码
+        env:
+          TOKEN: ${{ github.token }}
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 核对数据库名
+        run: |
+          name="${VEIL_D1_NAME:-$(sed -n 's/.*"database_name": *"\([^"]*\)".*/\1/p' wrangler.jsonc | head -1)}"
+          if [ "$CONFIRM" != "$name" ]; then
+            echo "::error::确认框里要输入数据库名「$name」，没有恢复任何东西。"
+            exit 1
+          fi
+      - name: 恢复
+        run: |
+          if [ "$HOW" = "time-travel" ]; then
+            node scripts/backup.mjs time-travel "$WHAT" --yes
+          else
+            node scripts/backup.mjs restore "$WHAT" --yes
+          fi

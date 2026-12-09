@@ -1,8 +1,9 @@
 <script setup lang="ts">
-// Server admin: who may use this deployment's Workers AI (src/server/admin.ts).
+// Server admin: who may use this deployment's Workers AI (src/server/admin.ts),
+// and whether the deployment is healthy: backups, errors, AI use (src/server/ops.ts).
 import { onMounted, ref } from "vue";
-import { adminUsers, guard, setUserAi, toast, ui, type AdminUser } from "../session.js";
-import { Search, ShieldCheck, X } from "@lucide/vue";
+import { adminUsers, guard, opsAlertTest, opsBackupNow, opsStatus, setUserAi, toast, ui, type AdminUser, type OpsStatus } from "../session.js";
+import { BellRing, DatabaseBackup, Search, ShieldCheck, TriangleAlert, X } from "@lucide/vue";
 
 defineEmits<{ close: [] }>();
 
@@ -30,6 +31,34 @@ const toggle = guard(async (u: AdminUser) => {
   }
 });
 const day = (t: number) => new Date(t).toLocaleDateString();
+
+const ops = ref<OpsStatus | null>(null);
+const opsBusy = ref("");
+const loadOps = guard(async () => {
+  ops.value = await opsStatus();
+});
+onMounted(loadOps);
+const backupNow = guard(async () => {
+  opsBusy.value = "backup";
+  try {
+    await opsBackupNow();
+    toast("已备份数据库");
+    await loadOps();
+  } finally {
+    opsBusy.value = "";
+  }
+});
+const alertTest = guard(async () => {
+  opsBusy.value = "alert";
+  try {
+    await opsAlertTest();
+    toast("测试报警已发出，去看看收到没有");
+  } finally {
+    opsBusy.value = "";
+  }
+});
+const when = (t: number) => new Date(t).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const size = (n = 0) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 </script>
 
 <template>
@@ -39,6 +68,26 @@ const day = (t: number) => new Date(t).toLocaleDateString();
         <h3 class="grow row"><ShieldCheck :size="18" />管理</h3>
         <button class="icon-btn" title="关闭" @click="$emit('close')"><X /></button>
       </header>
+      <div v-if="ops" id="opsStatus" class="ops">
+        <p v-for="w in ops.warnings" :key="w.kind" class="warn small row" :data-warn="w.kind"><TriangleAlert :size="15" /><span class="grow">{{ w.text }}</span></p>
+        <div class="row line">
+          <DatabaseBackup :size="16" />
+          <span id="opsBackup" class="grow small">
+            <template v-if="!ops.backup.enabled">数据库备份已关闭</template>
+            <template v-else-if="ops.backup.last?.ok">数据库上次备份：{{ when(ops.backup.last.at) }}（{{ size(ops.backup.last.bytes) }}）<br /><span class="muted">每天自动备份一次，保留 {{ ops.backup.keepDays }} 天，现有 {{ ops.backupCount }} 份</span></template>
+            <template v-else>数据库还没有备份<br /><span class="muted">每天自动备份一次，保留 {{ ops.backup.keepDays }} 天</span></template>
+          </span>
+          <button v-if="ops.backup.enabled" id="opsBackupNow" class="small" :disabled="!!opsBusy" @click="backupNow">立即备份</button>
+        </div>
+        <div class="row line">
+          <BellRing :size="16" />
+          <span id="opsCounts" class="grow small">
+            最近 24 小时：出错的请求 {{ ops.errors.last24h }} 个<template v-if="ops.ai.offered">，本站 AI 调用 {{ ops.ai.last24h }} 次</template><br />
+            <span class="muted">{{ ops.webhook ? "超过阈值会发到部署者配置的报警地址" : "没有配置报警地址，超过阈值只在这里显示" }}</span>
+          </span>
+          <button v-if="ops.webhook" id="opsAlertTest" class="small" :disabled="!!opsBusy" @click="alertTest">发送测试报警</button>
+        </div>
+      </div>
       <p class="muted small">
         本站自带的 AI（Cloudflare Workers AI）费用记在部署者的账户上。新注册的账号默认不能用，在这里给信任的人开通。
         没开通的人仍然可以用自己的 API Key 或群主共享的 Key。这里只显示账号 ID 和注册日期，看不到显示名、群和消息。
@@ -76,4 +125,11 @@ const day = (t: number) => new Date(t).toLocaleDateString();
 .users li { padding: .45rem 0; border-top: 1px solid var(--line); gap: .5rem; }
 .users code { word-break: break-all; }
 label { gap: .3rem; white-space: nowrap; }
+.ops { margin: .2rem 0 .6rem; }
+.ops .line { padding: .45rem 0; border-top: 1px solid var(--line); gap: .55rem; align-items: flex-start; }
+.ops .line:last-child { border-bottom: 1px solid var(--line); }
+.ops .line > svg { margin-top: .15rem; flex: none; color: var(--muted, inherit); }
+.ops button { white-space: nowrap; }
+.warn { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-line); border-radius: 10px; padding: .4rem .6rem; gap: .45rem; margin: 0 0 .4rem; align-items: flex-start; }
+.warn svg { flex: none; margin-top: .1rem; }
 </style>
