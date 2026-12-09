@@ -6,7 +6,8 @@ import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
-import { Bell, BellOff, Bot, ChevronLeft, LockKeyhole, Paperclip, Search, Timer } from "@lucide/vue";
+import Avatar from "./Avatar.vue";
+import { ArrowUp, Bell, BellOff, Bot, ChevronLeft, LockKeyhole, Paperclip, Search, Timer, Users } from "@lucide/vue";
 import SearchPanel from "./SearchPanel.vue";
 import { notifyUi, setMuted } from "../notify.js";
 import { timerText } from "../../src/client/veil.js";
@@ -59,12 +60,33 @@ const time = (ts: number) => {
     : d.toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 };
 
-// Show the sender's name only when it changes.
+// Consecutive messages from one sender (within a few minutes) form a group:
+// the name and avatar show once, and the bubbles sit closer together.
+type Msg = (typeof messages.value)[number];
+const sameGroup = (a: Msg | undefined, b: Msg | undefined) =>
+  !!a && !!b && a.kind !== "system" && b.kind !== "system" && a.kind !== "ai" && b.kind !== "ai" && a.sender === b.sender &&
+  Math.abs(b.ts - a.ts) < 5 * 60_000 && new Date(a.ts).toDateString() === new Date(b.ts).toDateString();
+const groupFirst = (i: number) => !sameGroup(messages.value[i - 1], messages.value[i]);
+const groupLast = (i: number) => !sameGroup(messages.value[i], messages.value[i + 1]);
+const isMine = (m: Msg) => m.kind !== "system" && m.kind !== "ai" && m.sender === ui.me?.name;
 const showSender = (i: number) => {
   const m = messages.value[i];
-  const prev = messages.value[i - 1];
-  return m.kind !== "system" && m.sender !== ui.me?.name && (!prev || prev.kind === "system" || prev.sender !== m.sender);
+  return m.kind !== "system" && !isMine(m) && groupFirst(i);
 };
+/** A date line above the first message of each day. */
+function dayLabel(i: number) {
+  const m = messages.value[i];
+  const prev = messages.value[i - 1];
+  if (!m.ts) return "";
+  const d = new Date(m.ts);
+  if (prev?.ts && new Date(prev.ts).toDateString() === d.toDateString()) return "";
+  const now = new Date();
+  if (now.toDateString() === d.toDateString()) return "今天";
+  if (new Date(now.getTime() - 86400_000).toDateString() === d.toDateString()) return "昨天";
+  return d.toLocaleDateString([], now.getFullYear() === d.getFullYear() ? { month: "long", day: "numeric", weekday: "short" } : { year: "numeric", month: "long", day: "numeric" });
+}
+/** Inside a bubble only the clock time: the date is on the day line. */
+const clock = (ts: number) => (ts ? new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
 
 function atBottom() {
   const el = scroller.value;
@@ -158,6 +180,16 @@ function onDrop(e: DragEvent) {
   if (files.length && canSend.value) sendFiles(files);
 }
 
+// The input grows with its text, up to a few lines.
+const input = ref<HTMLTextAreaElement>();
+watch(text, async () => {
+  await nextTick();
+  const el = input.value;
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = Math.min(el.scrollHeight, 160) + "px";
+});
+
 function onKey(e: KeyboardEvent) {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
@@ -176,10 +208,11 @@ function onKey(e: KeyboardEvent) {
       @drop.prevent="onDrop"
     >
       <header class="head row">
-        <button class="link back" title="返回" @click="select('')"><ChevronLeft /></button>
+        <button class="icon-btn back" title="返回" @click="select('')"><ChevronLeft /></button>
+        <Avatar v-if="entry" :id="id" :name="roomTitle(entry)" :size="38" square />
         <div class="grow">
           <div class="name" id="roomTitle">{{ entry ? roomTitle(entry) : "" }}</div>
-          <div class="muted small">
+          <div class="muted meta">
             {{ memberCount }} 人
             <span v-if="!c.connected && !gone"> · 连接中…</span>
             <span v-if="c.role === 'owner'"> · 你是群主</span>
@@ -187,70 +220,74 @@ function onKey(e: KeyboardEvent) {
             <span v-if="timer" id="timerBadge" class="timer-badge" :title="`新消息送达 ${timerText(timer)}后从所有设备上删除`"> · <Timer :size="12" />{{ timerText(timer) }}后消失</span>
           </div>
         </div>
-        <button id="searchRoom" class="link ico-btn" title="在这个群里搜索聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
-        <button id="muteRoom" class="link ico-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
+        <button id="searchRoom" class="icon-btn" title="在这个群里搜索聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
+        <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
           <BellOff v-if="muted" /><Bell v-else />
         </button>
-        <button id="toggleMembers" @click="showMembers = !showMembers">成员</button>
+        <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" title="成员和群设置" @click="showMembers = !showMembers"><Users /><span class="sr-only">成员</span></button>
       </header>
 
       <div ref="scroller" class="scroll">
-        <div class="notice small" id="preJoinNotice">
-          <LockKeyhole class="lead" />消息在成员的设备上加密，服务器只转发密文。<b>新成员和新设备看不到加入之前的消息</b>，那些消息不是加密给它们的。
+        <div class="notice" id="preJoinNotice">
+          <LockKeyhole class="lead" :size="14" /><span>消息在成员的设备上加密，服务器只转发密文。<b>新成员和新设备看不到加入之前的消息</b>，那些消息不是加密给它们的。</span>
         </div>
-        <div v-if="timer" id="timerNotice" class="notice small">
-          <Timer class="lead" :size="14" />本群开启了消息定时消失：新消息送达 {{ timerText(timer) }}后，从所有成员的设备上删除。
-          对方仍然可以截图或用改过的客户端保存，这一点防不住。
+        <div v-if="timer" id="timerNotice" class="notice">
+          <Timer class="lead" :size="14" /><span>本群开启了消息定时消失：新消息送达 {{ timerText(timer) }}后，从所有成员的设备上删除。
+          对方仍然可以截图或用改过的客户端保存，这一点防不住。</span>
         </div>
-        <div v-if="!c.state && !gone" class="notice small">
-          正在等待把这台设备加进群：群里任何一台设备（包括你自己的其他设备）在线时会自动完成。加入之前的消息在这台设备上看不到。
+        <div v-if="!c.state && !gone" class="notice">
+          <span>正在等待把这台设备加进群：群里任何一台设备（包括你自己的其他设备）在线时会自动完成。加入之前的消息在这台设备上看不到。</span>
         </div>
         <ul id="log" class="log">
           <li
             v-for="(m, i) in messages"
             :key="m.id"
             :data-id="m.id"
-            :class="[m.kind, { mine: m.kind !== 'system' && m.kind !== 'ai' && m.sender === ui.me?.name, flash: highlight.includes(m.id) }]"
+            :class="[m.kind, { mine: isMine(m), flash: highlight.includes(m.id), first: groupFirst(i), last: groupLast(i) }]"
           >
-            <template v-if="m.kind === 'system'">{{ systemText(c, m.text) }}</template>
+            <div v-if="dayLabel(i)" class="day">{{ dayLabel(i) }}</div>
+            <template v-if="m.kind === 'system'"><span class="sys">{{ systemText(c, m.text) }}</span></template>
             <template v-else>
               <template v-if="m.kind === 'ai' && m.ai">
-                <div class="sender small muted ai-label"><Bot />{{ m.ai.model }} · {{ m.sender === ui.me?.name ? "你" : nameOf(c, m.sender) }} 问的</div>
+                <span class="who ai-avatar"><Bot /></span>
+                <div class="sender ai-label"><b>AI</b><span class="model">{{ m.ai.model }}</span> · {{ m.sender === ui.me?.name ? "你" : nameOf(c, m.sender) }} 问的</div>
                 <div class="bubble ai-bubble" :title="time(m.ts)">
                   <div v-if="m.ai.question" class="quote small">{{ m.ai.question }}</div>
                   <span class="text">{{ m.text }}</span>
-                  <div class="ai-foot small">
+                  <div class="ai-foot">
                     <span>{{ m.sender === ui.me?.name ? "你" : nameOf(c, m.sender) }} 把提问<template v-if="m.ai.shared.length">和 </template></span>
                     <a v-if="m.ai.shared.length" href="#" class="shared-link" @click.prevent="showShared(m.ai.shared)">{{ m.ai.shared.length }} 条消息</a>
                     <span>发给了 AI（离开了加密范围）</span>
-                    <span class="ts"><Timer v-if="m.expiresAt" class="vanish" :size="11" :title="`${until(m.expiresAt)} 消失`" />{{ time(m.ts) }}</span>
+                    <span class="ts"><Timer v-if="m.expiresAt" class="vanish" :size="11" :title="`${until(m.expiresAt)} 消失`" />{{ clock(m.ts) }}</span>
                   </div>
                 </div>
               </template>
               <template v-else>
-                <div v-if="showSender(i)" class="sender small muted" :title="`ID：${m.sender}`">{{ nameOf(c, m.sender) }}</div>
+                <Avatar v-if="!isMine(m) && groupLast(i)" class="who" :id="m.sender" :name="nameOf(c, m.sender)" :size="30" />
+                <div v-if="showSender(i)" class="sender" :title="`ID：${m.sender}`">{{ nameOf(c, m.sender) }}</div>
                 <div class="bubble" :title="time(m.ts)">
                   <FileBubble v-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
                   <span v-else class="text">{{ m.text }}</span>
-                  <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" />{{ time(m.ts) }}</span>
+                  <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" />{{ clock(m.ts) }}</span>
                 </div>
-                <div v-if="sharedWithAi.has(m.id)" class="shared-tag small muted">已发给 AI</div>
+                <div v-if="sharedWithAi.has(m.id)" class="shared-tag"><Bot :size="11" />已发给 AI</div>
               </template>
             </template>
           </li>
-          <li v-for="(t, i) in outbox" :key="'out' + i" class="mine sending" :class="t.kind">
+          <li v-for="(t, i) in outbox" :key="'out' + i" class="mine sending first last" :class="t.kind">
             <div class="bubble">
               <span class="text"><Paperclip v-if="t.kind === 'file'" class="lead" /><Bot v-else-if="t.kind === 'ai'" class="lead" />{{ t.text }}</span>
               <span class="ts">{{ t.uploading ? "加密上传中" : "发送中" }}</span>
             </div>
           </li>
-          <li v-if="aiRun" id="aiRun" class="ai">
-            <div class="sender small muted ai-label"><Bot />{{ aiRun.model }} · 只有你看得到，完成后加密发到群里</div>
+          <li v-if="aiRun" id="aiRun" class="ai first last">
+            <span class="who ai-avatar"><Bot /></span>
+            <div class="sender ai-label"><b>AI</b><span class="model">{{ aiRun.model }}</span> · 只有你看得到，完成后加密发到群里</div>
             <div class="bubble ai-bubble">
               <div v-if="aiRun.question" class="quote small">{{ aiRun.question }}</div>
               <span v-if="aiRun.error" class="err">{{ aiRun.error }}</span>
               <span v-else class="text">{{ aiRun.text || "思考中…" }}</span>
-              <div class="ai-foot small">
+              <div class="ai-foot">
                 <button v-if="!aiRun.error" type="button" id="aiStop" class="link" @click="cancelAi(id)">停止</button>
                 <button v-else type="button" class="link" @click="dismissAiRun(id)">关闭</button>
               </div>
@@ -260,29 +297,31 @@ function onKey(e: KeyboardEvent) {
       </div>
 
       <footer class="composer">
-        <div v-if="gone" class="muted small">你已经不在这个群里了，只能查看以前的记录。</div>
-        <form v-else id="form" class="row" @submit.prevent="send">
+        <div v-if="gone" class="muted small gone-note">你已经不在这个群里了，只能查看以前的记录。</div>
+        <form v-else id="form" class="box" @submit.prevent="send">
           <input id="filePicker" ref="picker" type="file" multiple hidden @change="onPick" />
           <button
             type="button"
             id="mentionAi"
-            class="attach"
+            class="icon-btn"
             :title="aiOn ? '问 AI（会先让你确认要发出去的内容）' : '群主没有开启本群的 @AI'"
             :disabled="!canSend || !aiOn"
             @click="mentionAi"
           ><Bot /></button>
-          <button type="button" id="attach" class="attach" title="发送文件或图片（加密后上传）" :disabled="!canSend" @click="picker?.click()"><Paperclip /></button>
+          <button type="button" id="attach" class="icon-btn" title="发送文件或图片（加密后上传）" :disabled="!canSend" @click="picker?.click()"><Paperclip /></button>
           <textarea
             id="text"
+            ref="input"
             v-model="text"
             class="grow"
             rows="1"
-            :placeholder="canSend ? `说点什么（Enter 发送，Shift+Enter 换行${aiOn ? '，@AI 提问' : ''}）` : '连接中…'"
+            :placeholder="canSend ? (aiOn ? '发消息，或输入 @AI 提问' : '发消息') : '连接中…'"
+            :title="`Enter 发送，Shift+Enter 换行${aiOn ? '，@AI 提问' : ''}`"
             :disabled="!c.state"
             @keydown="onKey"
             @paste="onPaste"
           ></textarea>
-          <button id="send" class="primary" :disabled="!canSend || !text.trim()">发送</button>
+          <button id="send" class="primary send" title="发送（Enter）" :disabled="!canSend || !text.trim()"><ArrowUp /><span class="sr-only">发送</span></button>
         </form>
       </footer>
     </div>
@@ -295,47 +334,87 @@ function onKey(e: KeyboardEvent) {
 
 <style scoped>
 .room { display: grid; grid-template-columns: 1fr; min-height: 0; height: 100%; }
-.room.with-members { grid-template-columns: 1fr 300px; }
-.main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.head { padding: .7rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); }
-#muteRoom, #searchRoom { color: var(--muted); }
-#muteRoom.on { color: var(--accent); }
-.name { font-weight: 600; }
-.back { display: none; font-size: 22px; padding: 0 .2rem; }
-.scroll { flex: 1; overflow-y: auto; padding: 1rem; }
-.notice { background: var(--accent-soft); border-radius: 8px; padding: .5rem .8rem; margin: 0 auto .6rem; max-width: 560px; text-align: center; }
-.log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; }
-.log li.system { align-self: center; color: var(--muted); font-size: 12px; margin: .4rem 0; text-align: center; }
-.log li.text, .log li.file { align-self: flex-start; max-width: 75%; }
-.log li.file .bubble { padding: .45rem; }
-.log li.file .ts { margin-right: .3rem; }
-.attach { font-size: 18px; padding: 0 .5rem; display: inline-flex; align-items: center; color: var(--muted); }
-.attach:hover:not(:disabled) { color: var(--accent); }
-.lead { margin-right: .3rem; }
-.ai-label { display: flex; align-items: center; gap: .3rem; }
-.main.dragging { outline: 2px dashed var(--mine); outline-offset: -6px; }
-.log li.mine { align-self: flex-end; }
-.log li.ai { align-self: flex-start; max-width: 85%; }
-.bubble.ai-bubble { background: var(--accent-soft); border-color: var(--accent-soft); }
-.quote { border-left: 3px solid var(--accent); padding-left: .5rem; margin-bottom: .35rem; opacity: .8; white-space: pre-wrap; }
-.ai-foot { display: flex; flex-wrap: wrap; gap: .25rem; align-items: baseline; margin-top: .35rem; color: var(--muted); }
-.ai-foot .ts { margin-left: auto; }
-.shared-tag { font-size: 11px; margin: .05rem .4rem 0; }
-.log li.mine .shared-tag { text-align: right; }
-.log li.flash .bubble { outline: 2px solid #f5a623; outline-offset: 2px; }
-.sender { margin: .4rem 0 .1rem .3rem; }
-.bubble { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: .4rem .75rem; white-space: pre-wrap; word-break: break-word; }
-.mine .bubble { background: var(--mine); color: #fff; border-color: var(--mine); }
-.sending .bubble { opacity: .6; }
-.ts { font-size: 11px; opacity: .6; margin-left: .6rem; float: right; margin-top: .3rem; }
-.composer { border-top: 1px solid var(--line); padding: .7rem 1rem; background: var(--panel); }
+.room.with-members { grid-template-columns: 1fr 340px; }
+.main { display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; }
+.head { padding: .6rem .75rem .6rem 1.1rem; border-bottom: 1px solid var(--line); background: var(--panel); gap: .25rem; padding-top: calc(.6rem + env(safe-area-inset-top)); }
+.head .avatar { margin-right: .5rem; }
+.name { font-weight: 600; font-size: 16px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta { font-size: 12.5px; line-height: 1.4; }
+.back { display: none; margin-left: -.5rem; }
 .timer-badge { white-space: nowrap; }
 .timer-badge svg { vertical-align: -1px; margin-right: .15rem; }
-.ts .vanish { vertical-align: -1px; margin-right: .2rem; }
 
-.composer textarea { resize: none; max-height: 8rem; }
+.scroll { flex: 1; overflow-y: auto; padding: 1.1rem 1.25rem 1rem; }
+.notice {
+  display: flex; gap: .45rem; align-items: flex-start; justify-content: center;
+  max-width: 540px; margin: 0 auto .6rem; padding: .5rem .8rem;
+  font-size: 12.5px; line-height: 1.5; color: var(--muted);
+  background: color-mix(in srgb, var(--panel) 70%, transparent); border: 1px solid var(--line); border-radius: 12px;
+}
+.notice b { color: var(--text); font-weight: 600; }
+.notice .lead { margin-top: 2px; color: var(--accent); }
+.lead { margin-right: .3rem; }
+
+.log { list-style: none; margin: 0 auto; padding: 0; max-width: 880px; display: flex; flex-direction: column; }
+.log li { display: flex; flex-direction: column; align-items: flex-start; position: relative; padding-left: 40px; margin-top: 2px; }
+.log li.first { margin-top: 12px; }
+.log li.mine { align-items: flex-end; padding-left: 0; }
+.log li.system { align-items: center; padding-left: 0; margin: 12px 0 2px; }
+.sys { color: var(--muted); font-size: 12px; text-align: center; padding: .05rem .7rem; }
+.day { align-self: center; margin: 6px 0 12px; margin-left: -40px; font-size: 12px; font-weight: 500; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: .05rem .7rem; }
+.mine .day, .system .day { margin-left: 0; }
+.who { position: absolute; left: 0; bottom: 0; }
+.log li:has(.shared-tag) .who { bottom: 20px; }
+.sender { font-size: 12.5px; font-weight: 500; color: var(--muted); margin: 0 0 3px 12px; }
+.bubble {
+  max-width: min(78%, 620px); background: var(--bubble); border: 1px solid var(--line); border-radius: 18px;
+  padding: .42rem .8rem; white-space: pre-wrap; word-break: break-word; box-shadow: var(--shadow-1);
+}
+.log li:not(.mine):not(.first) .bubble { border-top-left-radius: 6px; }
+.log li:not(.mine):not(.last) .bubble { border-bottom-left-radius: 6px; }
+.log li.mine:not(.first) .bubble { border-top-right-radius: 6px; }
+.log li.mine:not(.last) .bubble { border-bottom-right-radius: 6px; }
+.mine .bubble { background: var(--mine); color: var(--mine-text); border-color: transparent; }
+.sending .bubble { opacity: .6; }
+.log li.file .bubble { padding: .45rem; }
+.log li.file .ts { margin-right: .3rem; }
+.ts { font-size: 11px; opacity: .62; margin-left: .7rem; float: right; margin-top: .42rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ts .vanish { vertical-align: -1px; margin-right: .2rem; }
+.log li.flash .bubble { outline: 2px solid var(--flash); outline-offset: 2px; }
+.shared-tag { font-size: 11px; color: var(--muted); margin: 3px 8px 0; display: flex; align-items: center; gap: .2rem; }
+
+/* AI 的回答：和成员的气泡明显不同，一眼看得出不是人说的 */
+.log li.ai { margin-top: 12px; }
+.ai-avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--on-accent); top: 0; bottom: auto; }
+.ai-avatar svg { width: 17px; height: 17px; }
+.ai-label b { color: var(--accent); font-weight: 600; margin-right: .4rem; }
+.ai-label .model { font-family: var(--mono); font-size: 11.5px; }
+.bubble.ai-bubble { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 6px 18px 18px 18px; max-width: min(88%, 680px); padding: .6rem .85rem; box-shadow: none; }
+.quote { border-left: 2px solid var(--accent); padding-left: .55rem; margin-bottom: .45rem; color: var(--muted); white-space: pre-wrap; }
+.ai-foot { display: flex; flex-wrap: wrap; gap: .25rem; align-items: baseline; margin-top: .5rem; padding-top: .4rem; border-top: 1px solid color-mix(in srgb, var(--accent) 16%, transparent); color: var(--muted); font-size: 12px; }
+.ai-foot .ts { margin-left: auto; margin-top: 0; float: none; }
+
+.main.dragging::after { content: "松开，加密后发送"; position: absolute; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--accent-soft) 85%, transparent); color: var(--accent); font-weight: 600; pointer-events: none; }
+
+.composer { padding: .2rem 1.25rem 1rem; padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
+.box {
+  display: flex; align-items: flex-end; gap: .1rem; max-width: 880px; margin: 0 auto; padding: 5px;
+  background: var(--raised); border: 1px solid var(--line-strong); border-radius: 22px; box-shadow: var(--shadow-1);
+  transition: border-color .12s, box-shadow .12s;
+}
+.box:focus-within { border-color: var(--accent); box-shadow: var(--ring); }
+.box .icon-btn { border-radius: 50%; }
+.box textarea { resize: none; max-height: 160px; border: 0 !important; background: none; box-shadow: none !important; padding: .4rem .45rem; min-height: 36px; line-height: 1.45; }
+.send { width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 50%; display: inline-grid; place-items: center; flex: none; }
+.send svg { width: 19px; height: 19px; stroke-width: 2.25; }
+.gone-note { text-align: center; padding: .6rem; }
+
 @media (max-width: 720px) {
-  .back { display: inline-flex; align-items: center; }
+  .back { display: inline-grid; }
+  .head { padding-left: .75rem; }
+  .scroll { padding: .9rem .7rem .8rem; }
+  .composer { padding: .2rem .6rem .6rem; padding-bottom: calc(.6rem + env(safe-area-inset-bottom)); }
+  .bubble { max-width: 86%; }
   .room.with-members { grid-template-columns: 1fr; }
   .room.with-members .main { display: none; }
 }

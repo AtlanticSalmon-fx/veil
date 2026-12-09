@@ -1,0 +1,18 @@
+/* 预览用：方向 B「石墨」。冷色、深色侧栏、钴蓝点缀。 */
+html[data-look="b"] {
+  --bg: #f3f4f6; --panel: #ffffff; --raised: #ffffff; --line: #e4e7eb; --line-strong: #cfd4db;
+  --text: #14171c; --muted: #626a76; --faint: #959ca8;
+  --accent: #2553d0; --accent-hover: #1c43ad; --accent-soft: #e7edfb; --on-accent: #fff;
+  --mine: #1b2230; --mine-text: #fff; --bubble: #fff;
+  --side-bg: #151922; --side-text: #e9ebef; --side-muted: #8d95a3; --side-line: #252b37;
+  --side-hover: rgba(255,255,255,.06); --side-active: #262f42; --side-accent: #7ea2ff;
+}
+html[data-look="b"] button.icon-btn:hover:not(:disabled) { background: rgba(20,23,28,.06); }
+@media (prefers-color-scheme: dark) {
+  html[data-look="b"] {
+    --bg: #0f1115; --panel: #171a20; --raised: #1f232b; --line: #272c35; --line-strong: #363c47;
+    --text: #e9ebef; --muted: #9299a6; --faint: #6b7280;
+    --accent: #7ea2ff; --accent-hover: #9ab6ff; --accent-soft: #1c2740; --on-accent: #0b1020;
+    --mine: #2c4fb5; --mine-text: #fff; --bubble: #1f232b; --side-bg: #0c0e12;
+  }
+}

@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 import { renderSVG } from "uqr";
 import { guard, myInviteLink, setDisplayName, toast, ui } from "../session.js";
 import { RANDOM_ID_RE } from "../../src/shared/ids.js";
-import { Copy, EyeOff, Link2, UserRound } from "@lucide/vue";
+import { Copy, EyeOff, Link2, UserRound, X } from "@lucide/vue";
 
 defineEmits<{ close: [] }>();
 
@@ -28,10 +28,10 @@ const copy = (text: string, what: string) => navigator.clipboard?.writeText(text
 
 <template>
   <div class="overlay" @click.self="$emit('close')">
-    <section id="profilePanel" class="card dialog">
+    <section id="profilePanel" class="dialog">
       <header class="row">
         <h3 class="grow row"><UserRound :size="18" />个人资料</h3>
-        <button class="link" @click="$emit('close')">关闭</button>
+        <button class="icon-btn" title="关闭" @click="$emit('close')"><X /><span class="sr-only">关闭</span></button>
       </header>
 
       <div class="field">
@@ -69,15 +69,11 @@ const copy = (text: string, what: string) => navigator.clipboard?.writeText(text
 </template>
 
 <style scoped>
-.overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 1rem; }
-.dialog { width: 100%; max-width: 440px; max-height: 90vh; overflow-y: auto; margin: 0; display: flex; flex-direction: column; gap: .6rem; }
-.dialog h3 { margin: 0; gap: .4rem; }
-.field { border-top: 1px solid var(--line); padding-top: .6rem; }
-.field p { margin: .35rem 0 0; }
+.dialog { max-width: 440px; }
 .note { gap: .35rem; align-items: flex-start; }
 .note svg { margin-top: .2rem; flex: none; }
 code { font-size: 15px; word-break: break-all; }
-.ico { display: inline-flex; align-items: center; padding: .35rem .5rem; }
-.qr { width: 160px; margin: .4rem auto; background: #fff; }
+.ico { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; }
+.qr { width: 176px; margin: .6rem auto; }
 .qr :deep(svg) { width: 100%; height: auto; display: block; }
 </style>

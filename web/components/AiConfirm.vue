@@ -30,7 +30,7 @@ const preview = (t: string) => (t.length > 120 ? t.slice(0, 120) + "…" : t);
 
 <template>
   <div class="overlay" @click.self="emit('close')">
-    <div id="aiConfirm" class="dialog card">
+    <div id="aiConfirm" class="dialog">
       <h3 class="title"><Bot />问 AI</h3>
 
       <template v-if="src.source === 'none'">
@@ -96,11 +96,8 @@ const preview = (t: string) => (t.length > 120 ? t.slice(0, 120) + "…" : t);
 </template>
 
 <style scoped>
-.overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 1rem; }
-.dialog { width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto; margin: 0; display: flex; flex-direction: column; gap: .45rem; }
+.dialog { max-width: 560px; }
 .dialog label { font-weight: 600; font-size: 13px; }
-.warn { background: #fff4e5; color: #6b3d00; border: 1px solid #f5c27a; border-radius: 8px; padding: .55rem .75rem; }
-@media (prefers-color-scheme: dark) { .warn { background: #3a2a10; color: #ffd9a0; border-color: #7a5418; } }
 .q { white-space: pre-wrap; word-break: break-word; background: var(--bg); border-radius: 8px; padding: .45rem .7rem; max-height: 8rem; overflow-y: auto; }
 .ctx { list-style: none; margin: 0; padding: .3rem; border: 1px solid var(--line); border-radius: 8px; max-height: 16rem; overflow-y: auto; }
 .ctx li { padding: .15rem .2rem; }
