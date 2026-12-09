@@ -8,7 +8,7 @@
     "bindings": [{ "name": "ROOM", "class_name": "Room" }]
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "veil", "database_id": "local-dev", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "veil", "database_id": "a21ded98-faae-4885-82c3-0a6f4e7c1a1c", "migrations_dir": "migrations" }
   ],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
 }
