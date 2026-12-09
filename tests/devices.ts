@@ -232,6 +232,63 @@ async function main() {
     mine.devices.map((d) => d.label).join(", "),
   );
 
+  // 4b. Chat history for a new device: sent by one of my other devices,
+  // encrypted to the new device; the server only sees ciphertext.
+  const httpA5 = await loggedIn(alice);
+  const a5 = device(alice, httpA5, { label: "New laptop" });
+  await a5.init();
+  const fake = await httpA5.fetch(`${BASE}/api/devices/history-request`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pub: Buffer.alloc(32, 7).toString("base64"), sig: Buffer.alloc(64, 1).toString("base64") }),
+  });
+  const forgedSeen = (await a1.historyRequests()).some((r) => r.device === a5.id);
+  check("历史记录请求的公钥签名不对时，旧设备不理它", fake.ok && !forgedSeen && a5.isNew);
+  await a5.requestHistory();
+  const reqs = await a1.historyRequests();
+  const req5 = reqs.find((r) => r.device === a5.id);
+  const bobSees = (await b1.historyRequests()).length;
+  const bobUpload = await bob.http.fetch(`${BASE}/api/devices/history/${a5.id}`, {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream" },
+    body: new Uint8Array(100),
+  });
+  check("新设备请求历史记录：自己的其他设备看得到；别人看不到，也不能往里发", !!req5 && req5.label === "New laptop" && bobSees === 0 && bobUpload.status === 403, `bob 上传 → ${bobUpload.status}`);
+  // A tampered upload (one bit flipped) is dropped by the new device.
+  const { sealHistory } = await import("../src/client/history.ts");
+  const good = await sealHistory(a1.impl, { to: a5.id, toPub: req5!.pub, from: a1.id, signKey: (a1 as any).deviceKey.signKey }, await a1.exportHistory("x"));
+  const badBlob = good.slice();
+  badBlob[badBlob.length - 5] ^= 1;
+  await alice.http.fetch(`${BASE}/api/devices/history/${a5.id}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: badBlob });
+  const fromBad = await a5.receiveHistory();
+  check("被篡改的历史记录被新设备丢弃", fromBad.length === 0 && (await a5.wantsHistory()));
+  const sent = await a1.sendHistory(req5!);
+  {
+    // What R2 holds is ciphertext: the plaintext never appears in it.
+    const list = await httpA5.fetch(`${BASE}/api/devices/history`).then((r) => r.json() as any);
+    const raw = new Uint8Array(await httpA5.fetch(`${BASE}/api/devices/history/${list.items[0].id}`).then((r) => r.arrayBuffer()));
+    const leak = Buffer.from(raw).toString("latin1").includes("before a2") || Buffer.from(raw).toString("utf8").includes("多设备测试");
+    check("服务器上存的历史记录是密文", !leak && raw.length > 100, `${raw.length} 字节，${sent.rooms} 个群 ${sent.messages} 条`);
+  }
+  const payloads = await a5.receiveHistory();
+  const A5 = await open(a5, room);
+  for (const p of payloads) for (const r of p.rooms) if (r.id === room) await A5.importHistory(r.messages, r.name, p.from);
+  await waitFor(() => !!A5.state);
+  await B1.sendText("after history");
+  const a5got = await waitFor(() => texts(A5).includes(`${bob.name}:after history`));
+  const old = texts(A5);
+  check(
+    "新设备导入历史记录：能看到加入之前的消息，之后的消息照常收到，没有重复",
+    payloads.length === 1 && old.includes(`${alice.name}:before a2`) && old.includes(`${bob.name}:bob before a2`) && a5got &&
+      new Set(A5.messages.map((m) => m.id)).size === A5.messages.length && notes(A5).some((n) => n.includes("来自你的另一台设备")) &&
+      !(await a5.wantsHistory()) && (await a1.historyRequests()).every((r) => r.device !== a5.id),
+    `导入后 ${A5.messages.length} 条；之前的 ${old.filter((t) => t.includes("before a2")).length} 条`,
+  );
+  // Reload: the imported history is in the store too.
+  const A5b = new VeilClient({ device: a5, room });
+  await A5b.init();
+  check("导入的历史记录存在本地，刷新后还在", texts(A5b).includes(`${alice.name}:before a2`));
+
   // 5. Revoke the tablet: logged out, out of both groups, cannot come back.
   let revokedSeen = false;
   a3.onRevoked = () => (revokedSeen = true);
@@ -304,7 +361,7 @@ async function main() {
   const errs = [A1, A2, A4, B1, C1, A1r2, A2r2].flatMap((c) => c.errors);
   check("客户端无异常", errs.length === 0, errs.map(String).join("; "));
 
-  for (const c of [A1, A2, A3, A4, B1, C1, A1r2, A2r2, A3r2]) c.disconnect();
+  for (const c of [A1, A2, A3, A4, A5, B1, C1, A1r2, A2r2, A3r2]) c.disconnect();
   console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
   process.exit(failures ? 1 : 0);
 }

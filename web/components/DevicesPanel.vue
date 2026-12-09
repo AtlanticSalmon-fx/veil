@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { renderSVG } from "uqr";
-import { approveDevice, createDeviceLink, denyDevice, guard, loadDevices, refreshLinks, revokeDevice, toast, ui } from "../session.js";
+import {
+  approveDevice, createDeviceLink, declineHistoryTo, denyDevice, guard, loadDevices, refreshLinks, requestHistoryAgain, revokeDevice, sendHistoryTo, toast, ui,
+} from "../session.js";
 import type { DeviceLink } from "../../src/client/device.js";
-import { MonitorSmartphone } from "@lucide/vue";
+import { History, MonitorSmartphone } from "@lucide/vue";
 
 defineEmits<{ close: [] }>();
 
 const busy = ref(false);
+/** When approving a new device: also send it this device's chat history. */
+const withHistory = ref(true);
 const confirmRevoke = ref("");
 const link = ref<{ id: string; url: string; expiresAt: number } | null>(null);
 const now = ref(Date.now());
@@ -63,10 +67,13 @@ const addDevice = () => run(async () => (link.value = await createDeviceLink()))
 const copy = () => link.value && navigator.clipboard?.writeText(link.value.url).then(() => toast("链接已复制"));
 const approve = (l: DeviceLink) =>
   run(async () => {
-    await approveDevice(l);
+    await approveDevice(l, withHistory.value);
     if (link.value?.id === l.id) link.value = null;
     toast(`已添加「${l.label}」。它会自动加入你所在的群，但看不到之前的消息。`);
   });
+const sendHistory = (r: { device: string; label: string; pub: string }) => run(() => sendHistoryTo(r));
+const declineHistory = (r: { device: string }) => run(() => declineHistoryTo(r));
+const askAgain = () => run(requestHistoryAgain);
 const deny = (l: DeviceLink) =>
   run(async () => {
     await denyDevice(l);
@@ -93,11 +100,29 @@ const deny = (l: DeviceLink) =>
         <p v-if="!ui.devices.canApprove" class="small err">
           这台设备是由别的设备添加的，没有恢复密钥，不能批准新设备。请在输入过恢复密钥的设备上确认。
         </p>
+        <label class="small opt">
+          <input v-model="withHistory" type="checkbox" class="with-history" />
+          同时把这台设备上的聊天记录发给它（在你的设备之间加密传输，服务器看不到内容）
+        </label>
         <div class="row">
           <button class="primary approve" :disabled="busy || !ui.devices.canApprove" @click="approve(l)">安全码一致，添加</button>
           <button class="danger deny" :disabled="busy" @click="deny(l)">拒绝</button>
         </div>
       </div>
+
+      <div v-for="r in ui.historyRequests" :key="r.device" class="pending history-request" :data-device="r.device">
+        <b class="row"><History :size="16" />你的新设备「{{ r.label }}」想要聊天记录</b>
+        <p class="small">
+          新设备看不到它加入之前的消息。可以把这台设备上的聊天记录（文字、附件的密钥、AI 回答）发给它：
+          在这里用它的公钥加密，只有它能解开，服务器看不到内容。
+        </p>
+        <div class="row">
+          <button class="primary send-history" :disabled="busy" @click="sendHistory(r)">发送聊天记录</button>
+          <button class="decline-history" :disabled="busy" @click="declineHistory(r)">不发</button>
+        </div>
+      </div>
+      <p v-if="ui.historyWaiting" id="historyWaiting" class="small muted row"><History :size="14" />正在等你的其他设备发送之前的聊天记录（它们打开 Veil 时会看到请求）。</p>
+      <button v-else-if="active.length > 1" id="askHistory" class="link small" :disabled="busy" @click="askAgain">从我的其他设备获取之前的聊天记录</button>
 
       <ul id="deviceList" class="list">
         <li v-for="d in active" :key="d.id" class="row" :data-device="d.id">
@@ -152,6 +177,9 @@ const deny = (l: DeviceLink) =>
 .badge { margin-left: .4rem; }
 .pending { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding: .7rem .8rem; }
 .pending p { margin: .3rem 0; }
+.pending b.row { gap: .4rem; }
+.opt { display: flex; gap: .4rem; align-items: flex-start; margin: .2rem 0 .4rem; cursor: pointer; }
+.opt input { margin-top: .25rem; }
 .code { font: 600 26px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; }
 .section { border-top: 1px solid var(--line); padding-top: .7rem; margin-top: .3rem; }
 .qr { width: 200px; margin: .4rem auto; background: #fff; }
