@@ -13,8 +13,10 @@
 import { Hono } from "hono";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
+import { aiAllowed, type AdminEnv } from "./admin.js";
+import { debugHeader } from "./registration.js";
 
-export interface AiEnv extends AuthEnv {
+export interface AiEnv extends AuthEnv, AdminEnv {
   /** Workers AI binding. Absent = this feature is off. */
   AI?: Ai;
   /** "off" disables Workers AI even with the binding. */
@@ -23,6 +25,8 @@ export interface AiEnv extends AuthEnv {
   AI_MODEL?: string;
   /** Questions per user per hour. Default 30. */
   AI_PER_HOUR?: string;
+  /** Questions per user per day. Default 100. */
+  AI_PER_DAY?: string;
   /** Test only (set by `npm run dev`): answer with a canned stream, no model call. */
   AI_FAKE?: string;
 }
@@ -37,8 +41,15 @@ const modelOf = (env: AiEnv) => env.AI_MODEL || DEFAULT_MODEL;
 
 export const ai = new Hono<{ Bindings: AiEnv; Variables: Vars }>();
 
-/** Whether the deployment offers Workers AI, and which model. */
-ai.get("/ai", requireUser, (c) => c.json({ available: enabled(c.env), model: enabled(c.env) ? modelOf(c.env) : null }));
+/**
+ * Whether I may use the deployment's Workers AI, and which model. `offered`:
+ * the deployment has it (so the page can say "ask an admin" when I may not).
+ */
+ai.get("/ai", requireUser, async (c) => {
+  const offered = enabled(c.env);
+  const mine = offered && (await aiAllowed(c.env, c.var.user));
+  return c.json({ available: mine, offered, model: offered ? modelOf(c.env) : null });
+});
 
 ai.post("/rooms/:room/ai", sameOrigin, requireUser, async (c) => {
   if (!enabled(c.env)) return c.json({ error: "这个部署没有开启 Workers AI" }, 404);
@@ -46,6 +57,7 @@ ai.post("/rooms/:room/ai", sameOrigin, requireUser, async (c) => {
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);
   const member = await c.env.DB.prepare("SELECT 1 FROM room_members WHERE room=? AND user=?").bind(room, c.var.user).first();
   if (!member) return c.json({ error: "你不是这个群的成员" }, 403);
+  if (!(await aiAllowed(c.env, c.var.user))) return c.json({ error: "管理员还没有给你开通本站自带的 AI。可以在 AI 设置里填自己的 API Key。", notAllowed: true }, 403);
 
   const body = (await c.req.json().catch(() => null)) as { system?: unknown; user?: unknown } | null;
   const system = typeof body?.system === "string" ? body.system : "";
@@ -55,6 +67,9 @@ ai.post("/rooms/:room/ai", sameOrigin, requireUser, async (c) => {
 
   const wait = await hit(c.env.DB, `ai:${c.var.user}`, { max: Number(c.env.AI_PER_HOUR) || 30, windowMs: 3600_000 });
   if (wait !== null) return tooMany(wait);
+  const perDay = Number(debugHeader(c, "ai-per-day") ?? c.env.AI_PER_DAY) || 100;
+  const day = await hit(c.env.DB, `ai-day:${c.var.user}`, { max: perDay, windowMs: 86400_000 });
+  if (day !== null) return c.json({ error: "今天用本站自带 AI 的次数用完了，明天再试，或者在 AI 设置里填自己的 API Key" }, 429);
 
   const model = modelOf(c.env);
   let upstream: ReadableStream<Uint8Array>;

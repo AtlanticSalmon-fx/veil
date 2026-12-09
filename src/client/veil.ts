@@ -668,6 +668,10 @@ export class VeilClient {
         return;
       case "welcome":
         return this.handleWelcome(msg.seq, msg.data);
+      case "accepted":
+        // Someone accepted an invite to this group (we are owner or admin).
+        this.addAccepted(String(msg.user), String(msg.by ?? ""));
+        return;
       case "devices":
         // Someone's devices changed: add the new one / remove the revoked one.
         this.scheduleDeviceSync(msg.user);
@@ -1317,10 +1321,51 @@ export class VeilClient {
    */
   async add(user: string): Promise<{ devices: number; missing: number }> {
     if (this.members.includes(user)) throw new Error(`${user} 已经在群里`);
-    const { kps, missing } = await this.device.claimKeyPackages(user);
-    await this.commit(async () => ({ proposals: [], adds: kps.map((k) => ({ user, device: k.device, kp: k.kp })) }));
-    await this.afterAdd();
-    return { devices: kps.length, missing: missing.length };
+    const { kps, missing } = await this.device.claimKeyPackages(user, undefined, this.room);
+    let added = 0;
+    await this.commit(async (state) => {
+      // Someone else (another admin) may have added them meanwhile.
+      const present = new Set(leavesOf(state).map((l) => l.device));
+      const adds = kps.filter((k) => !present.has(k.device)).map((k) => ({ user, device: k.device, kp: k.kp }));
+      added = adds.length;
+      return adds.length ? { proposals: [], adds } : null;
+    });
+    if (added) await this.afterAdd();
+    return { devices: added, missing: missing.length };
+  }
+
+  /**
+   * Owner or admin: add someone, with their consent. People who let anyone
+   * add them are added right away; the others get an invitation, and once
+   * they accept, an owner or admin who is online adds them (see "accepted").
+   */
+  async invite(user: string): Promise<{ added: true; devices: number; missing: number } | { added: false; accepted: boolean }> {
+    if (this.members.includes(user)) throw new Error(`${user} 已经在群里`);
+    const res = await this.device.http("POST", `/api/rooms/${encodeURIComponent(this.room)}/invite`, { user });
+    const body = (await res.json().catch(() => ({}))) as { direct?: boolean; pending?: boolean; accepted?: boolean; error?: string };
+    if (!res.ok) throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
+    if (body.direct) return { added: true, ...(await this.add(user)) };
+    if (body.accepted) this.addAccepted(user, this.name);
+    return { added: false, accepted: !!body.accepted };
+  }
+
+  private addingAccepted = new Set<string>();
+
+  /**
+   * `user` accepted an invite to this group: add them, if nobody else does
+   * first. The one who invited them goes first; other owners and admins wait
+   * a little, then check whether it is still needed.
+   */
+  private addAccepted(user: string, by: string) {
+    if (!this.canManage || this.addingAccepted.has(user)) return;
+    this.addingAccepted.add(user);
+    const delay = by === this.name ? Math.random() * 300 : 1500 + Math.random() * 2500;
+    setTimeout(() => {
+      const already = this.members.includes(user) || this.leaves.some((l) => l.user === user);
+      (already || !this.state || this.removed ? Promise.resolve() : this.add(user).then(() => {}))
+        .catch((e) => this.log(`[${this.name}] adding ${user} after they accepted: ${e}`))
+        .finally(() => this.addingAccepted.delete(user));
+    }, delay);
   }
 
   /**
@@ -1434,7 +1479,7 @@ export class VeilClient {
     const claimed: { user: string; device: string; kp: KeyPackage }[] = [];
     for (const a of toAdd) {
       try {
-        const { kps } = await this.device.claimKeyPackages(a.user, a.devices);
+        const { kps } = await this.device.claimKeyPackages(a.user, a.devices, this.room);
         claimed.push(...kps.map((k) => ({ user: a.user, device: k.device, kp: k.kp })));
       } catch (e) {
         if (!(e instanceof HttpError && e.status === 404)) throw e;

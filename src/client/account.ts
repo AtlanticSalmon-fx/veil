@@ -60,13 +60,17 @@ export interface Account {
  * user once; it is not stored anywhere. Without a username the server picks
  * a random ID (the default); `name` in the result is the account's ID.
  */
-/** `invite`: the code from an invite link, where the deployment requires one (see registrationInfo). */
-export async function register(api: AccountApi, username = "", invite = ""): Promise<Account & { phrase: string }> {
+/**
+ * `invite`: the code from an invite link, where the deployment requires one.
+ * `turnstile`: the token from the human check, where the deployment uses it
+ * (see registrationInfo).
+ */
+export async function register(api: AccountApi, username = "", invite = "", turnstile = ""): Promise<Account & { phrase: string }> {
   const auth = api.authenticator ?? browserAuthenticator;
   const phrase = newRecoveryPhrase();
   const id = await identityFromPhrase(phrase);
   const { flowId, options, name } = await call<{ flowId: string; options: PublicKeyCredentialCreationOptionsJSON; name: string }>(
-    api, "/register/options", { ...(username ? { name: username } : {}), ...(invite ? { invite } : {}) },
+    api, "/register/options", { ...(username ? { name: username } : {}), ...(invite ? { invite } : {}), ...(turnstile ? { turnstile } : {}) },
   );
   const response = await auth.create(options);
   const sig = await sign(id.keyPair, registerMessage(name, id.publicKey));
@@ -75,7 +79,7 @@ export async function register(api: AccountApi, username = "", invite = ""): Pro
 }
 
 /** Whether this deployment needs an invite to register (none for its very first account). */
-export async function registrationInfo(api: AccountApi): Promise<{ mode: "invite" | "open"; needInvite: boolean }> {
+export async function registrationInfo(api: AccountApi): Promise<{ mode: "invite" | "open"; needInvite: boolean; turnstile: string | null }> {
   return call(api, "/registration");
 }
 
@@ -105,8 +109,8 @@ export async function recover(api: AccountApi, phrase: string): Promise<Account>
 }
 
 /** Logged-in user, their identity public key and this session's device (if registered), or null. */
-export async function me(api: AccountApi): Promise<{ name: string; identityKey: string; device?: string | null } | null> {
-  return (await call<{ user: { name: string; identityKey: string; device?: string | null } | null }>(api, "/me")).user;
+export async function me(api: AccountApi): Promise<{ name: string; identityKey: string; device?: string | null; admin?: boolean } | null> {
+  return (await call<{ user: { name: string; identityKey: string; device?: string | null; admin?: boolean } | null }>(api, "/me")).user;
 }
 
 /** Add another passkey to the logged-in account (e.g. on a device linked by QR code). */
