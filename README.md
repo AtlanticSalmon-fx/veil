@@ -106,27 +106,26 @@ You need a **Cloudflare account** (the free plan is enough) and a **GitHub accou
 
 ### 2. Create an API token
 
-Open this link, which pre-fills a token named "Veil GitHub Actions" with most of the permissions:
-**[Create a token with Veil's permissions](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Veil%20GitHub%20Actions)**
+Open this link while logged in. It opens the token form with **all six permissions Veil needs already filled in** (checked in the Cloudflare dashboard in December 2026):
+**[Create the "Veil GitHub Actions" token](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22challenge_widgets%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22user_details%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Veil%20GitHub%20Actions)**
 
-Then on that page:
+On that page you only need to do two things:
 
-1. Under **Permissions**, check the rows below are present, and use **+ Add more** to add the two the link cannot pre-fill (marked *add*). The finished list must be exactly:
+1. In the **Account** policy, click the pencil to edit it, and in the account box change **All accounts** to **your account**. (Skip this if you only have one account.)
+2. Scroll down, click **Continue to summary → Create Token**, and **copy the token**. It is shown only once.
 
-   | First box | Second box | Third box | Why |
-   |---|---|---|---|
-   | Account | Workers Scripts | Edit | Deploy the Worker and set its secrets |
-   | Account | D1 | Edit | Create the database and run migrations |
-   | Account | Workers R2 Storage | Edit | Create the attachment bucket |
-   | Account | Account Settings | Read | Look up the account |
-   | Account | Turnstile | Edit | *add* · Create the sign-up bot check automatically |
-   | User | User Details | Read | *add* · Lets the deploy tool check the token |
+What the link fills in, for reference (two policies):
 
-   Tip: each dropdown has a search box; type `Turnstile` or `User Details` to find them.
-2. Under **Account Resources**, change "All accounts" to **Include → (your account)**.
-3. Leave the rest as it is, click **Continue to summary → Create Token**, and **copy the token**. It is shown only once.
+| Policy | Permission group (where to find it) | Access | Why |
+|---|---|---|---|
+| Account | Workers Scripts (Developer Platform) | Edit | Deploy the Worker and set its secrets |
+| Account | D1 (Developer Platform) | Edit | Create the database and run migrations |
+| Account | Workers R2 Storage (Developer Platform) | Edit | Create the attachment bucket |
+| Account | Account Settings (Account & Billing) | Read | Look up the account |
+| Account | Turnstile (Application Security) | Edit | Create the sign-up bot check automatically (optional) |
+| User | User Details (Account & Billing) | Read | Lets the deploy tool check the token |
 
-If the link opens an empty form, click **Create Custom Token → Get started** at the bottom of [API Tokens](https://dash.cloudflare.com/profile/api-tokens) and add the six rows from the table by hand. Turnstile is optional: without it, deployment still works but sign-up has no bot check (see [docs/deploy.md](docs/deploy.md#人机验证turnstile)).
+To build it by hand instead: [API Tokens](https://dash.cloudflare.com/profile/api-tokens) → **Create Token** → custom token. In the account policy, type each name into **Search permission groups** and click **Read** or **Edit** next to it; then **Add new policy → User** for User Details. Turnstile is optional: without it, deployment still works but sign-up has no bot check (see [docs/deploy.md](docs/deploy.md#人机验证turnstile)).
 
 ### 3. Copy the repository and add two secrets
 
