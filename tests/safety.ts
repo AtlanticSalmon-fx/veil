@@ -15,6 +15,7 @@ import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
 import { fingerprintDigits, parseSafetyLink, safetyGroups, safetyLink, safetyNumber } from "../src/shared/safety.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
+import { confirmPhrase } from "./phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const SHOTS = process.env.VEIL_SHOTS;
@@ -152,8 +153,7 @@ async function browserPart() {
     await ready(p, "auth");
     await p.click("#register");
     await ready(p, "phrase");
-    await p.check("#phraseSaved");
-    await p.click("#phraseDone");
+    await confirmPhrase(p);
     await ready(p, "chat");
     return p.evaluate(() => (window as any).veilApp.ui.me.name as string);
   };

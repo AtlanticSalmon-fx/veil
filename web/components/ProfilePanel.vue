@@ -3,7 +3,8 @@ import { computed, ref } from "vue";
 import { renderSVG } from "uqr";
 import { guard, myInviteLink, setAddPolicy, setDisplayName, toast, ui } from "../session.js";
 import { RANDOM_ID_RE } from "../../src/shared/ids.js";
-import { Copy, EyeOff, Link2, UserRound, X } from "@lucide/vue";
+import { Copy, EyeOff, KeyRound, Link2, UserRound, X } from "@lucide/vue";
+import { dismissBackupReminder, onboarding } from "../onboarding.js";
 import RegisterInvites from "./RegisterInvites.vue";
 
 defineEmits<{ close: [] }>();
@@ -40,6 +41,12 @@ const copy = (text: string, what: string) => navigator.clipboard?.writeText(text
         <h3 class="grow row"><UserRound :size="18" />个人资料</h3>
         <button class="icon-btn" title="关闭" @click="$emit('close')"><X /><span class="sr-only">关闭</span></button>
       </header>
+
+      <div v-if="onboarding.backup === 'unknown'" id="backupReminder" class="warn small">
+        <div class="row head"><KeyRound :size="15" /><b class="grow">恢复密钥收好了吗</b></div>
+        <p>注册时抄下的 24 个词是找回账号的唯一办法，它没法再显示一次。只放在纸上，不要拍照，不要发给任何人或贴进聊天。找不到了的话，趁这台设备还能用，在「我的设备」里再添加一台设备。</p>
+        <button id="backupDismiss" class="small" @click="dismissBackupReminder">收好了，不再提醒</button>
+      </div>
 
       <div class="field">
         <div class="muted small">显示名</div>
@@ -90,6 +97,9 @@ const copy = (text: string, what: string) => navigator.clipboard?.writeText(text
 .dialog { max-width: 440px; }
 .note { gap: .35rem; align-items: flex-start; }
 .note svg { margin-top: .2rem; flex: none; }
+.warn { margin: .6rem 0 .5rem; }
+.warn .head { gap: .35rem; }
+.warn p { margin: .4rem 0; }
 code { font-size: 15px; word-break: break-all; }
 .ico { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; }
 .qr { width: 176px; margin: .6rem auto; }

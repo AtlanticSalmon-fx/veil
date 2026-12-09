@@ -2,6 +2,7 @@
 // and the README. Run: npm run build && npm run dev, then
 //   CHROME_PATH=... npx tsx scripts/ui-shots.ts <output folder>
 import { chromium, type Page, type Route } from "playwright-core";
+import { confirmPhrase } from "../tests/phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const OUT = process.argv[2] ?? "shots";
@@ -51,9 +52,9 @@ async function main() {
     await ready(p, "phrase");
     ids.push((await p.textContent("#newId")) ?? "");
     if (name === people[0]) await p.screenshot({ path: `${OUT}/phrase.png` });
-    await p.check("#phraseSaved");
-    await p.click("#phraseDone");
+    await confirmPhrase(p);
     await ready(p, "chat");
+    await p.click("#guideSkip"); // the first-run guide has its own shots (tests/onboarding.ts)
     pages.push(p);
   }
   const [a, b, c] = pages;
