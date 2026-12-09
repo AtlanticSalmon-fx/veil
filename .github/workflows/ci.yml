@@ -1,0 +1,111 @@
+# 每个 PR 和每次推送到 main 都跑：类型检查、构建、Node 端测试、Chrome 端测试。
+# 分支保护里只要把「ci」这一项设成必须通过（见 docs/development.md「CI」）。
+# 不需要任何 secret：全部在 runner 上的本地 workerd 里跑，Fork 来的 PR 也能跑。
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  check:
+    name: 类型检查、构建、版本记录
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # 本仓库用 SHA-256 对象格式，actions/checkout 拉不了（它先建 SHA-1 仓库）。
+      - name: 拉取代码
+        env:
+          TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
+          if [ -n "$BASE_REF" ]; then git fetch -q --depth 1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"; fi
+          echo "提交 $(git rev-parse HEAD)"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: "@AI 单元测试"
+        run: node scripts/test-all.mjs ai
+      - name: package.json 的版本在 CHANGELOG.md 里有记录
+        run: node scripts/release-notes.mjs --check > /dev/null
+      # 别人的部署已经跑过这些迁移：改动或删除旧文件，他们升级时不会重跑，表结构就对不上了。
+      - name: 已有的 D1 迁移不能改，只能加新的
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          changed=$(git diff --name-status "origin/${BASE_REF}" HEAD -- migrations | grep -v '^A' || true)
+          if [ -n "$changed" ]; then
+            echo "::error::这个 PR 改动或删除了已有的迁移文件。已经部署的实例不会重跑它们，请改成新增一个迁移文件。"
+            echo "$changed"
+            exit 1
+          fi
+          # 新迁移的编号要排在已有的后面，否则已部署的实例会按错误的顺序执行。
+          last=$(git ls-tree --name-only "origin/${BASE_REF}" migrations/ | sort | tail -1)
+          for f in $(git diff --name-only --diff-filter=A "origin/${BASE_REF}" HEAD -- migrations | sort); do
+            if [[ ! "$f" > "$last" ]]; then
+              echo "::error::新迁移 $f 的编号要排在 $last 后面（合并前 main 上有了新的迁移？重新编号）。"
+              exit 1
+            fi
+          done
+
+  test:
+    name: 测试（${{ matrix.group }}）
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [node, browser]
+    steps:
+      - name: 拉取代码
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 跑测试（每套测试用一份全新的本地服务）
+        run: node scripts/test-all.mjs ${{ matrix.group }}
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
+  # 分支保护只认这一项：上面任何一个没过，它就不过。
+  ci:
+    name: ci
+    if: always()
+    needs: [check, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "结果：$RESULTS"
+          for r in $RESULTS; do [ "$r" = "success" ] || exit 1; done
