@@ -126,7 +126,8 @@ async function main() {
     notes(A2).join(" / "),
   );
   check("其他成员看到「alice 的一台新设备加入了群聊」", notes(B1).some((n) => n.includes(`{@${alice.name}} 的一台新设备加入了群聊`)), notes(B1).at(-1));
-  check("群名也同步给了新设备", A2.groupName === "多设备测试", A2.groupName);
+  // The name comes in a message right after the commit that adds the device.
+  check("群名也同步给了新设备", await waitFor(() => A2.groupName === "多设备测试", 5000), A2.groupName);
 
   await A2.sendText("hello from phone");
   await A1.sendText("hello from laptop");

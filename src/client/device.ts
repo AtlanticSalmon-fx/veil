@@ -547,7 +547,11 @@ export class VeilDevice {
     for (const [k, r] of await this.store.list<Saved>("room:")) {
       if (!r.state || r.removed) continue;
       const id = k.slice(5);
-      const messages = (await this.store.list<ChatMessage>(`msg:${id}:`)).map(([, m]) => m);
+      // Messages that disappeared (or are about to: the sweep may not have
+      // run yet) are not sent; the rest keep their deadline.
+      const now = Date.now();
+      const messages = (await this.store.list<ChatMessage>(`msg:${id}:`)).map(([, m]) => m).filter((m) => m.expiresAt === undefined || m.expiresAt > now);
+
       const profiles = (r.profiles ?? []).filter(([, p]) => p.name).map(([u, p]) => [u, p.name] as [string, string]);
       if (messages.length) rooms.push({ id, name: r.name, messages, profiles });
     }

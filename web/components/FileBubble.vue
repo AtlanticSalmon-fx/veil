@@ -6,6 +6,8 @@ import { computed, onMounted, ref } from "vue";
 import type { FileRef, VeilClient } from "../../src/client/veil.js";
 import { formatSize, isInlineImage, safeMime } from "../../src/client/files.js";
 import { FileText, Image as ImageIcon } from "@lucide/vue";
+import { cachedFile } from "../fileCache.js";
+
 
 const props = defineProps<{ client: VeilClient; file: FileRef }>();
 const AUTO_MB = 10;
@@ -16,14 +18,10 @@ const busy = ref(false);
 const error = ref("");
 const image = computed(() => isInlineImage(props.file));
 
-async function load(): Promise<string> {
-  let p = cache.get(props.file.id);
-  if (!p) {
-    p = props.client.fetchFile(props.file).then((bytes) => URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: safeMime(props.file) })));
-    cache.set(props.file.id, p);
-    p.catch(() => cache.delete(props.file.id));
-  }
-  return p;
+function load(): Promise<string> {
+  return cachedFile(props.file.id, () =>
+    props.client.fetchFile(props.file).then((bytes) => URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: safeMime(props.file) }))),
+  );
 }
 
 async function show() {
@@ -52,9 +50,6 @@ onMounted(() => {
 });
 </script>
 
-<script lang="ts">
-const cache = new Map<string, Promise<string>>();
-</script>
 
 <template>
   <div class="file" :data-file="file.id">

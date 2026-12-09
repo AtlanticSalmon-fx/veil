@@ -78,6 +78,45 @@ export interface ChatMessage {
   epoch: number;
   /** Sender's clock (inside the encryption), ms. */
   ts: number;
+  /**
+   * Disappearing messages: when this device deletes it (ms), and the timer
+   * it was sent under (seconds). Absent: kept until someone deletes it.
+   */
+  expiresAt?: number;
+  ttl?: number;
+}
+
+/** Choices offered for the disappearing-message timer (seconds; 0 = off). */
+export const TIMER_CHOICES = [0, 300, 3600, 86400, 7 * 86400, 28 * 86400];
+/** Longest timer a client accepts (anything above counts as this). */
+export const TIMER_MAX = 365 * 86400;
+
+/** A timer as it comes off the wire: whole seconds, 0 (off) to TIMER_MAX. */
+export function cleanTimer(x: unknown): number {
+  const n = Math.floor(Number(x));
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.max(30, Math.min(n, TIMER_MAX));
+}
+
+/** "5 分钟", "1 小时", "1 天", "1 周", "4 周". */
+export function timerText(s: number): string {
+  if (!s) return "关闭";
+  if (s % (7 * 86400) === 0) return `${s / (7 * 86400)} 周`;
+  if (s % 86400 === 0) return `${s / 86400} 天`;
+  if (s % 3600 === 0) return `${s / 3600} 小时`;
+  if (s % 60 === 0) return `${s / 60} 分钟`;
+  return `${s} 秒`;
+}
+
+/**
+ * How long a message lives: the timer it was sent with, but never longer
+ * than the group's (a sender whose client leaves the timer out, or sets a
+ * longer one, still gets the group's).
+ */
+export function effectiveTtl(sent: number | undefined, group: number): number {
+  const s = cleanTimer(sent);
+  if (!group) return s;
+  return s ? Math.min(s, group) : group;
 }
 
 /**
@@ -92,12 +131,17 @@ export interface AiMeta {
   shared: string[];
 }
 
-/** What goes inside an MLS application message. */
+/**
+ * What goes inside an MLS application message. Chat payloads carry `exp`:
+ * the sender's disappearing-message timer (seconds) when they sent it.
+ */
 type Payload =
-  | { type: "text"; text: string; ts: number }
+  | { type: "text"; text: string; ts: number; exp?: number }
   | { type: "meta"; name: string; ts: number }
-  | { type: "file"; file: FileRef; ts: number }
-  | { type: "ai"; text: string; ai: AiMeta; ts: number }
+  | { type: "file"; file: FileRef; ts: number; exp?: number }
+  | { type: "ai"; text: string; ai: AiMeta; ts: number; exp?: number }
+  /** Disappearing messages for the group (0 = off); only the owner's and admins' count. */
+  | { type: "timer"; seconds: number; ts: number; repeat?: boolean }
   /** Group settings; only the owner's count. */
   | { type: "settings"; ai: boolean; team: TeamAi | null; ts: number }
   /** The sender's display name (empty = none, show their ID). Only the group sees it. */
@@ -152,6 +196,8 @@ type SavedRoom = {
   profiles?: [string, Profile][];
   /** ts of the newest display name of ours this group has seen. */
   profileSent?: number;
+  /** Disappearing-message timer (seconds, 0 = off). */
+  timer?: number;
 };
 
 export type VeilClientOptions = {
@@ -174,6 +220,12 @@ export interface Retention {
   /** The owner's setting, or null for the server default. */
   room: number | null;
   server: number;
+  /**
+   * The disappearing-message timer as the server knows it (seconds; 0 =
+   * off): it deletes ciphertext and attachments that much sooner. Clients
+   * go by the encrypted setting (`timer`), not this.
+   */
+  vanish: number;
 }
 
 type Verdict = { ok: true } | { ok: false; error?: string };
@@ -196,6 +248,16 @@ export class VeilClient {
   aiEnabled = false;
   /** The owner's shared AI key for this group, if any. */
   teamAi: TeamAi | null = null;
+  /**
+   * Disappearing messages: new messages are deleted from every device this
+   * many seconds after they reach the room (0 = off). Set by the owner or an
+   * admin in an encrypted message.
+   */
+  timer = 0;
+  private sweepTimer?: ReturnType<typeof setTimeout>;
+  private sweepDue = Infinity;
+  /** Called with the messages that just disappeared (to drop cached attachments). */
+  onExpire?: (gone: ChatMessage[]) => void;
   /** Highest log seq applied; used to resume after reconnect. */
   since = 0;
   messages: ChatMessage[] = [];
@@ -211,7 +273,7 @@ export class VeilClient {
   private profileDueEpoch = -1;
   /** When we joined (Date.now()), for the "earlier messages are hidden" note. */
   joinedAt = 0;
-  stats = { commitsSent: 0, commitRejects: 0, appRejects: 0, processed: 0, skippedPreJoin: 0, undecryptable: 0, fromRevoked: 0 };
+  stats = { commitsSent: 0, commitRejects: 0, appRejects: 0, processed: 0, skippedPreJoin: 0, undecryptable: 0, fromRevoked: 0, expiredOnArrival: 0 };
   /** How long the server keeps this room's messages. */
   retention: Retention | null = null;
   onMessage?: (m: ChatMessage) => void;
@@ -332,13 +394,76 @@ export class VeilClient {
       this.teamAi = saved.teamAi ?? null;
       this.profiles = new Map(saved.profiles ?? []);
       this.profileSent = saved.profileSent ?? 0;
+      this.timer = cleanTimer(saved.timer);
       for (const o of saved.outbox ?? []) {
         this.pendingApp.set(o.id, { payload: o.payload });
         this.restoredOutbox.add(o.id);
       }
     }
     // Also history imported from another of our devices before we joined.
-    this.messages = (await this.device.store.list<ChatMessage>(`msg:${this.room}:`)).map(([, m]) => m);
+    const all = (await this.device.store.list<ChatMessage>(`msg:${this.room}:`)).map(([, m]) => m);
+    // Whatever disappeared while the page was closed goes before anyone sees it.
+    const now = Date.now();
+    const gone = all.filter((m) => m.expiresAt !== undefined && m.expiresAt <= now);
+    for (const m of gone) await this.device.store.del(msgKey(this.room, m));
+    this.messages = all.filter((m) => !gone.includes(m));
+    this.scheduleSweep();
+  }
+
+  // ---- disappearing messages ----------------------------------------------------
+
+  /** Make sure the next message to disappear does so on time. */
+  private scheduleSweep() {
+    let due = Infinity;
+    for (const m of this.messages) if (m.expiresAt !== undefined && m.expiresAt < due) due = m.expiresAt;
+    if (due === this.sweepDue && this.sweepTimer) return;
+    if (this.sweepTimer) clearTimeout(this.sweepTimer);
+    this.sweepTimer = undefined;
+    this.sweepDue = due;
+    if (due === Infinity) return;
+    // setTimeout overflows past ~24.8 days; wake up and look again.
+    const wait = Math.min(Math.max(due - Date.now(), 0), 2 ** 31 - 1);
+    this.sweepTimer = setTimeout(() => {
+      this.sweepTimer = undefined;
+      this.sweepDue = Infinity;
+      this.sweep();
+    }, wait);
+    (this.sweepTimer as { unref?: () => void }).unref?.();
+  }
+
+  /**
+   * Delete every message whose time is up: from the timeline, from the
+   * pending writes and from the device's store. Returns how many went.
+   */
+  sweep(now = Date.now()): number {
+    const gone = this.messages.filter((m) => m.expiresAt !== undefined && m.expiresAt <= now);
+    if (gone.length) {
+      const ids = new Set(gone.map((m) => m.id));
+      this.messages = this.messages.filter((m) => !ids.has(m.id));
+      this.unsaved = this.unsaved.filter((m) => !ids.has(m.id));
+      // After any write of the same messages that is still queued.
+      this.saving = this.saving
+        .then(async () => {
+          for (const m of gone) await this.device.store.del(msgKey(this.room, m));
+        })
+        .catch((e) => this.fail(e));
+      this.onExpire?.(gone);
+      this.onChange?.();
+    }
+    this.scheduleSweep();
+    return gone.length;
+  }
+
+  /**
+   * Owner or admin: turn disappearing messages on (seconds) or off (0). The
+   * server is told too, so it deletes the ciphertext as soon; the setting
+   * that clients follow is the encrypted one.
+   */
+  async setTimer(seconds: number): Promise<void> {
+    if (!this.canManage) throw new Error("只有群主和管理员能设置定时消失");
+    const s = cleanTimer(seconds);
+    await this.op({ t: "vanish", seconds: s });
+    await this.enqueue(() => this.sendAppNow({ type: "timer", seconds: s, ts: Date.now() }));
   }
 
   /**
@@ -356,7 +481,9 @@ export class VeilClient {
       }
       const have = new Set(this.messages.map((m) => m.id));
       const firstSeq = this.messages.length ? Math.min(...this.messages.map((m) => m.seq)) : Infinity;
-      const add = msgs.filter((m) => !have.has(m.id) && (m.kind !== "system" || m.seq < firstSeq));
+      // Messages that disappeared on the other device in the meantime stay gone.
+      const now = Date.now();
+      const add = msgs.filter((m) => !have.has(m.id) && (m.kind !== "system" || m.seq < firstSeq) && !(m.expiresAt !== undefined && m.expiresAt <= now));
       if (!add.length) {
         if (profiles.length) (this.save(), this.onChange?.());
         return 0;
@@ -376,6 +503,7 @@ export class VeilClient {
       if (!this.groupName && name) this.groupName = name;
       this.unsaved.push(...add);
       this.save();
+      this.scheduleSweep();
       this.onChange?.();
       return add.length - 1;
     });
@@ -405,6 +533,7 @@ export class VeilClient {
         teamAi: this.teamAi,
         profiles: [...this.profiles],
         profileSent: this.profileSent,
+        timer: this.timer,
         outbox: [...this.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
       };
       const msgs = this.unsaved.splice(0);
@@ -540,16 +669,19 @@ export class VeilClient {
           .catch(() => {});
         return;
       case "retention":
-        this.retention = { days: Number(msg.days) || 0, room: msg.room ?? null, server: Number(msg.server) || 0 };
+        this.retention = { days: Number(msg.days) || 0, room: msg.room ?? null, server: Number(msg.server) || 0, vanish: Number(msg.vanish) || 0 };
         this.onChange?.();
         return;
       case "backlog":
         if (msg.expired && this.state && this.since > 0) {
           const days = this.retention?.days;
+          const vanish = this.retention?.vanish || this.timer;
           this.system(
             this.since,
             99,
-            `这台设备离线期间，有一部分消息超过了服务器的保留期限${days ? `（${days} 天）` : ""}，已从服务器删除，所以没能收到。其他设备上已经收到的记录不受影响。`,
+            vanish
+              ? `这台设备离线期间，有一部分消息已经到了定时消失的时间（${timerText(vanish)}）或服务器的保留期限，已从服务器删除，所以没能收到。`
+              : `这台设备离线期间，有一部分消息超过了服务器的保留期限${days ? `（${days} 天）` : ""}，已从服务器删除，所以没能收到。其他设备上已经收到的记录不受影响。`,
           );
         }
         for (const item of msg.items) await this.handleLogItem(item);
@@ -638,7 +770,7 @@ export class VeilClient {
     this.scheduleProfile();
   }
 
-  private async handleLogItem(item: { seq: number; kind: string; sender: string; device?: string | null; data: string; id?: string; epoch: number }) {
+  private async handleLogItem(item: { seq: number; kind: string; sender: string; device?: string | null; data: string; id?: string; epoch: number; at?: number }) {
     if (item.seq <= this.since) return;
     if (!this.state || this.removed) return; // not a member (yet / anymore)
 
@@ -670,7 +802,7 @@ export class VeilClient {
       if (app) {
         this.pendingApp.delete(item.id);
         this.since = item.seq;
-        this.applyPayload(item.seq, item.epoch, this.name, app.payload);
+        this.applyPayload(item.seq, item.epoch, this.name, app.payload, item.at);
         this.save();
         return;
       }
@@ -726,7 +858,7 @@ export class VeilClient {
       else if (this.revokedDevices.has(leaf.device)) {
         this.log(`[${this.name}/${this.room}] dropping message #${item.seq} from revoked device ${leaf.device}`);
         this.stats.fromRevoked++;
-      } else this.applyPayload(item.seq, item.epoch, leaf.user, parsePayload(res.message));
+      } else this.applyPayload(item.seq, item.epoch, leaf.user, parsePayload(res.message), item.at);
     } else {
       this.prevLeaves = { epoch: beforeEpoch, leaves: before };
       if (!this.leaves.some((l) => l.device === this.device.id)) this.markRemoved();
@@ -742,7 +874,47 @@ export class VeilClient {
     return leaves.find((l) => l.index === index);
   }
 
-  private applyPayload(seq: number, epoch: number, sender: string, p: Payload) {
+  /**
+   * `at`: when the room received it (server clock). Disappearing messages
+   * count from then, not from the sender's clock, which may be off.
+   */
+  private applyPayload(seq: number, epoch: number, sender: string, p: Payload, at?: number) {
+    if (p.type === "timer") {
+      // Who the owner and admins are comes from the server's member list;
+      // the sender is authenticated by MLS. Anyone else's is ignored.
+      const role = this.roles.get(sender);
+      if (role !== "owner" && role !== "admin") {
+        this.log(`[${this.name}] ignoring timer from ${sender} (${role ?? "not a member"})`);
+        return;
+      }
+      const s = cleanTimer(p.seconds);
+      if (s !== this.timer) {
+        this.timer = s;
+        const who = sender === this.name ? "你" : userToken(sender);
+        // A repeat is for members who joined since (they cannot read the
+        // original); to them it is not news that someone changed it.
+        if (p.repeat) this.system(seq, 0, s ? `本群开启了消息定时消失：新消息送达 ${timerText(s)}后，会从所有成员的设备上删除` : `本群的消息定时消失已关闭`);
+        else if (s) this.system(seq, 0, `${who}把消息定时消失设为 ${timerText(s)}：之后的新消息送达 ${timerText(s)}后，会从所有成员的设备上删除`);
+        else this.system(seq, 0, `${who}关闭了消息定时消失：之后的新消息会一直保留`);
+      }
+      this.save();
+      this.onChange?.();
+      return;
+    }
+    // Chat payloads: when (if ever) they disappear.
+    const exp = p.type === "text" || p.type === "file" || p.type === "ai" ? effectiveTtl(p.exp, this.timer) : 0;
+    const timed: Pick<ChatMessage, "expiresAt" | "ttl"> = {};
+    if (exp) {
+      const now = Date.now();
+      const base = Math.min(Number(at) || now, now);
+      timed.expiresAt = base + exp * 1000;
+      timed.ttl = exp;
+      if (timed.expiresAt <= now) {
+        // Arrived after its time was up (this device was offline): never shown.
+        this.stats.expiredOnArrival++;
+        return;
+      }
+    }
     if (p.type === "meta") {
       if (p.name !== this.groupName) {
         const first = !this.groupName;
@@ -797,14 +969,14 @@ export class VeilClient {
       return;
     }
     if (p.type === "file") {
-      this.push({ id: String(seq), seq, kind: "file", sender, text: p.file.name, file: p.file, epoch, ts: p.ts });
+      this.push({ id: String(seq), seq, kind: "file", sender, text: p.file.name, file: p.file, epoch, ts: p.ts, ...timed });
       return;
     }
     if (p.type === "ai") {
-      this.push({ id: String(seq), seq, kind: "ai", sender, text: p.text, ai: p.ai, epoch, ts: p.ts });
+      this.push({ id: String(seq), seq, kind: "ai", sender, text: p.text, ai: p.ai, epoch, ts: p.ts, ...timed });
       return;
     }
-    this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts });
+    this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts, ...timed });
   }
 
   /** System notes for who (and which devices) joined / left in a commit. */
@@ -829,6 +1001,12 @@ export class VeilClient {
     // in add() and syncDevices()).
     if (added && !byMe && this.role === "owner" && (this.aiEnabled || this.teamAi)) {
       this.updateSettings({}).catch((e) => this.log(`[${this.name}] resend settings: ${e}`));
+    }
+    // Same for the disappearing-message timer. (Their messages would still
+    // disappear: every message carries its own timer, and the server deletes
+    // the ciphertext. This is so they see the setting and follow it too.)
+    if (added && !byMe && this.role === "owner" && this.timer) {
+      this.resendTimer().catch((e) => this.log(`[${this.name}] resend timer: ${e}`));
     }
     // Nor anyone's display name: everyone introduces themselves again
     // (whoever added them already did, in afterAdd()).
@@ -861,7 +1039,13 @@ export class VeilClient {
     this.messages.push(m);
     this.unsaved.push(m);
     this.save();
+    if (m.expiresAt !== undefined && m.expiresAt < this.sweepDue) this.scheduleSweep();
     this.onMessage?.(m);
+  }
+
+  /** Tell the group the timer again, unchanged (new members cannot read the earlier one). */
+  private resendTimer(): Promise<void> {
+    return this.enqueue(() => this.sendAppNow({ type: "timer", seconds: this.timer, ts: Date.now(), repeat: true }));
   }
 
   // ---- outgoing ------------------------------------------------------------
@@ -951,6 +1135,11 @@ export class VeilClient {
   private async sendAppNow(payload: Payload, tries = 0) {
     if (!this.state || this.removed) throw new Error("not in a group");
     if (!this.ws || this.ws.readyState !== 1) throw new Error("没有连上服务器");
+    // Chat messages carry the timer they were sent under (receivers also
+    // apply the group's, whichever is shorter).
+    if ((payload.type === "text" || payload.type === "file" || payload.type === "ai") && payload.exp === undefined && this.timer) {
+      payload = { ...payload, exp: this.timer };
+    }
     const res = await createApplicationMessage({
       context: this.device.ctx,
       state: this.state,
@@ -1096,6 +1285,7 @@ export class VeilClient {
   private async afterAdd() {
     if (this.groupName) await this.rename(this.groupName);
     if (this.role === "owner" && (this.aiEnabled || this.teamAi)) await this.updateSettings({});
+    if (this.canManage && this.timer) await this.resendTimer();
     await this.syncProfile(true);
   }
 
@@ -1350,17 +1540,22 @@ function parsePayload(bytes: Uint8Array): Payload {
       question: String(a.question ?? "").slice(0, AI_QUESTION_MAX),
       shared: Array.isArray(a.shared) ? a.shared.slice(0, AI_SHARED_MAX).map(String) : [],
     };
-    return { type: "ai", text: v.text, ai, ts: Number(v.ts) || 0 };
+    return { type: "ai", text: v.text, ai, ts: Number(v.ts) || 0, ...expOf(v) };
   }
   if (v?.type === "profile") return { type: "profile", name: cleanDisplayName(v.name), ts: Number(v.ts) || 0 };
+  if (v?.type === "timer") return { type: "timer", seconds: cleanTimer(v.seconds), ts: Number(v.ts) || 0, repeat: v.repeat === true };
+
   if (v?.type === "settings") return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: Number(v.ts) || 0 };
   if (v?.type === "file") {
     const file = parseFileRef(v.file);
-    if (file) return { type: "file", file, ts: Number(v.ts) || 0 };
-    return { type: "text", text: "[无法识别的附件]", ts: Number(v.ts) || 0 };
+    if (file) return { type: "file", file, ts: Number(v.ts) || 0, ...expOf(v) };
+    return { type: "text", text: "[无法识别的附件]", ts: Number(v.ts) || 0, ...expOf(v) };
   }
-  return { type: "text", text: String(v?.text ?? ""), ts: Number(v?.ts) || 0 };
+  return { type: "text", text: String(v?.text ?? ""), ts: Number(v?.ts) || 0, ...expOf(v) };
 }
+
+const expOf = (v: any): { exp?: number } => (cleanTimer(v?.exp) ? { exp: cleanTimer(v.exp) } : {});
+
 
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
