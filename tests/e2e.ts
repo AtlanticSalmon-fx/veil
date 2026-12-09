@@ -151,6 +151,9 @@ async function main() {
   const spam = Array.from({ length: 20 }, (_, i) => bob.sendText(`during-join-${i}`));
   await alice.add(N("dave"));
   await Promise.all(spam);
+  // A message bob encrypts before he has processed the Add is (correctly)
+  // not readable by dave, so bob first waits until he sees dave.
+  await waitFor(() => bob.members.includes(dave.name));
   await bob.sendText("welcome dave");
   const daveOk = await waitFor(() => texts(dave).has(`${N("bob")}:welcome dave`) && same([alice, bob, dave]));
   check("新成员在消息洪流中加入", daveOk, `dave 跳过加入前的消息 ${dave.stats.skippedPreJoin} 条，三方一致=${same([alice, bob, dave])}`);
