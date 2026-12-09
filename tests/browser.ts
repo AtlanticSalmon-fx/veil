@@ -89,7 +89,7 @@ async function main() {
     await ev(p, "veilApp.refreshRooms()");
     await p.click(`#rooms li[data-room="${roomId}"]`);
   }
-  await c.waitForFunction(`${cl}?.epoch === 2`, null, { timeout: 15000 });
+  await c.waitForFunction((id) => (window as any).veilApp.client(id)?.epoch === 2, roomId, { timeout: 15000 });
   const fp = () => Promise.all(pages.map((p) => ev<string>(p, `${cl}.epoch + "/" + ${cl}.fingerprint`)));
   const converged = async () => new Set(await fp()).size === 1;
   await sleep(300);
@@ -153,7 +153,7 @@ async function main() {
   const bobNoToggle = !(await b.isVisible("#toggleAi"));
   await b.click("#toggleMembers");
   await a.click("#toggleAi"); // alice is the owner; members panel is open
-  const aiOnAll = await Promise.all(pages.map((p) => p.waitForFunction(`${cl}?.aiEnabled`, null, { timeout: 10000 }).then(() => true, () => false)));
+  const aiOnAll = await Promise.all(pages.map((p) => p.waitForFunction((id) => (window as any).veilApp.client(id)?.aiEnabled, roomId, { timeout: 10000 }).then(() => true, () => false)));
   check("@AI 开关：默认关闭，只有群主看得到开关，开启后所有人同步", offForBob && bobNoToggle && aiOnAll.every(Boolean) && (await b.isEnabled("#mentionAi")));
   // Default: Workers AI through this deployment, no key needed.
   await a.fill("#text", "@AI 默认能用吗");
@@ -221,7 +221,7 @@ async function main() {
     await a.locator("#retentionSection").scrollIntoViewIfNeeded();
     await a.screenshot({ path: `${process.env.VEIL_SHOTS}/retention.png` });
   }
-  const teamSynced = await b.waitForFunction(`${cl}?.teamAi?.apiKey === "sk-ant-team-key"`, null, { timeout: 10000 }).then(() => true, () => false);
+  const teamSynced = await b.waitForFunction((id) => (window as any).veilApp.client(id)?.teamAi?.apiKey === "sk-ant-team-key", roomId, { timeout: 10000 }).then(() => true, () => false);
   await b.fill("#text", "@AI 用共享 Key 问一下");
   await b.press("#text", "Enter");
   await b.waitForSelector("#aiWarning");
@@ -315,7 +315,7 @@ async function main() {
   await a.reload();
   await ready(a, "chat");
   await a.click(`#rooms li[data-room="${roomId}"]`);
-  await a.waitForFunction(`${cl}?.connected`, null, { timeout: 10000 });
+  await a.waitForFunction((id) => (window as any).veilApp.client(id)?.connected, roomId, { timeout: 10000 });
   const after = await ev<number>(a, `${cl}.messages.length`);
   const ownVisible = await a.isVisible("#log li.mine:has-text('perf 99')");
   await a.fill("#text", "刷新之后");
@@ -337,7 +337,7 @@ async function main() {
   // Disappearing messages: the owner turns it on in the members panel.
   await a.click("#toggleMembers");
   await a.selectOption("#timerSelect", "300");
-  const timerSynced = await b.waitForFunction(`${cl}?.timer === 300`, null, { timeout: 10000 }).then(() => true, () => false);
+  const timerSynced = await b.waitForFunction((id) => (window as any).veilApp.client(id)?.timer === 300, roomId, { timeout: 10000 }).then(() => true, () => false);
   const badge = (await b.textContent("#timerBadge").catch(() => "")) ?? "";
   const timerNote = await b.isVisible("#log li.system:has-text('消息定时消失设为 5 分钟')");
   await a.fill("#text", "五分钟后消失");
@@ -357,7 +357,7 @@ async function main() {
     `${badge.trim()} 同步=${timerSynced} 提示=${timerNote} 标记=${timedShown} 消失=${vanished}`,
   );
   await a.selectOption("#timerSelect", "0");
-  await b.waitForFunction(`${cl}?.timer === 0`, null, { timeout: 10000 }).catch(() => {});
+  await b.waitForFunction((id) => (window as any).veilApp.client(id)?.timer === 0, roomId, { timeout: 10000 }).catch(() => {});
   await a.click("#toggleMembers");
 
 
@@ -507,7 +507,7 @@ async function main() {
     const offered = await a.waitForSelector(row, { timeout: 15000 }).then(() => true, () => false);
     if (offered) await a.click(row);
     const added = await a
-      .waitForFunction(([cl, id]) => (eval(cl) as any)?.members.includes(id), [cl, daveId] as const, { timeout: 15000 })
+      .waitForFunction(([room, id]) => (window as any).veilApp.client(room)?.members.includes(id), [roomId, daveId] as const, { timeout: 15000 })
       .then(() => true, () => false);
     check("打开别人的邀请链接，选一个群就把对方加进去", offered && added && !(await a.isVisible("#inviteDialog")), daveId);
     await ctx.close();
