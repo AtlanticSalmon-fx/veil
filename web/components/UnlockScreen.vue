@@ -48,5 +48,5 @@ const out = guard(logout);
 </template>
 
 <style scoped>
-.code { font: 600 30px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; margin: .4rem 0; }
+.code { font-size: 30px; line-height: 1.3; margin: .4rem 0; }
 </style>

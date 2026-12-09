@@ -5,7 +5,7 @@ import {
   approveDevice, createDeviceLink, declineHistoryTo, denyDevice, guard, loadDevices, refreshLinks, requestHistoryAgain, revokeDevice, sendHistoryTo, toast, ui,
 } from "../session.js";
 import type { DeviceLink } from "../../src/client/device.js";
-import { History, MonitorSmartphone } from "@lucide/vue";
+import { History, MonitorSmartphone, Plus, X } from "@lucide/vue";
 
 defineEmits<{ close: [] }>();
 
@@ -83,10 +83,10 @@ const deny = (l: DeviceLink) =>
 
 <template>
   <div class="overlay" @click.self="$emit('close')">
-    <section id="devicesPanel" class="card dialog">
+    <section id="devicesPanel" class="dialog">
       <header class="row">
         <h3 class="grow">我的设备</h3>
-        <button class="link" @click="$emit('close')">关闭</button>
+        <button class="icon-btn" title="关闭" @click="$emit('close')"><X /><span class="sr-only">关闭</span></button>
       </header>
       <p class="muted small">
         每台设备（每个浏览器）都有自己的密钥，单独加入你所在的群。新设备只能看到加入之后的消息：之前的消息只加密给了当时在群里的设备，换设备也解不开。
@@ -142,7 +142,7 @@ const deny = (l: DeviceLink) =>
       </p>
 
       <div class="section">
-        <button v-if="!link" id="addDevice" :disabled="busy" @click="addDevice">＋ 添加新设备</button>
+        <button v-if="!link" id="addDevice" class="ico-btn" :disabled="busy" @click="addDevice"><Plus />添加新设备</button>
         <div v-else id="linkBox">
           <template v-if="!linkUsed">
             <p class="small">用新设备扫这个二维码，或在新设备的浏览器里打开下面的链接（{{ left }} 内有效，只能用一次）：</p>
@@ -168,23 +168,19 @@ const deny = (l: DeviceLink) =>
 </template>
 
 <style scoped>
-.overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 1rem; }
-.dialog { width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto; margin: 0; display: flex; flex-direction: column; gap: .4rem; }
-.dialog h3 { margin: 0; }
+.dialog { max-width: 480px; }
 .list { list-style: none; padding: 0; margin: .3rem 0; }
 .list li { padding: .4rem 0; gap: .6rem; }
-.icon { font-size: 20px; display: flex; color: var(--muted); }
+.icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; background: var(--side-hover); color: var(--muted); font-size: 17px; }
 .badge { margin-left: .4rem; }
-.pending { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding: .7rem .8rem; }
+.pending { border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: var(--accent-soft); border-radius: 12px; padding: .8rem .9rem; }
 .pending p { margin: .3rem 0; }
 .pending b.row { gap: .4rem; }
 .opt { display: flex; gap: .4rem; align-items: flex-start; margin: .2rem 0 .4rem; cursor: pointer; }
 .opt input { margin-top: .25rem; }
-.code { font: 600 26px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; }
+.code { font-size: 26px; line-height: 1.3; }
 .section { border-top: 1px solid var(--line); padding-top: .7rem; margin-top: .3rem; }
-.qr { width: 200px; margin: .4rem auto; background: #fff; }
+.qr { width: 216px; margin: .6rem auto; }
 .qr :deep(svg) { width: 100%; height: auto; display: block; }
 .hint { margin: .5rem 0 0; }
-.warn { background: #fff4e5; color: #6b3d00; border: 1px solid #f5c27a; border-radius: 8px; padding: .5rem .7rem; margin: .2rem 0; }
-@media (prefers-color-scheme: dark) { .warn { background: #3a2a10; color: #ffd9a0; border-color: #7a5418; } }
 </style>

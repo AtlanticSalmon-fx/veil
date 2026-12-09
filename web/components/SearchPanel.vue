@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { jumpTo, room, roomTitle, search, ui } from "../session.js";
 import { highlightParts, terms } from "../../src/client/search.js";
-import { Bot, EyeOff, Paperclip, Search } from "@lucide/vue";
+import { Bot, EyeOff, Paperclip, Search, X } from "@lucide/vue";
 
 const props = defineProps<{ room?: string }>();
 const emit = defineEmits<{ close: [] }>();
@@ -39,10 +39,10 @@ function open(roomId: string, id: string) {
 
 <template>
   <div class="overlay" @click.self="emit('close')" @keydown.esc="emit('close')">
-    <section id="searchPanel" class="card dialog">
+    <section id="searchPanel" class="dialog">
       <header class="row">
         <h3 class="grow row"><Search :size="18" />搜索聊天记录</h3>
-        <button class="link" @click="emit('close')">关闭</button>
+        <button class="icon-btn" title="关闭" @click="emit('close')"><X /><span class="sr-only">关闭</span></button>
       </header>
       <input id="searchInput" ref="input" v-model="q" type="search" placeholder="关键词，空格分开表示同时包含；也可以搜发送者" autocomplete="off" />
       <div v-if="props.room" class="row scope small">
@@ -72,20 +72,18 @@ function open(roomId: string, id: string) {
 </template>
 
 <style scoped>
-.overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: flex; align-items: flex-start; justify-content: center; z-index: 20; padding: 8vh 1rem 1rem; }
-.dialog { width: 100%; max-width: 560px; max-height: 84vh; margin: 0; display: flex; flex-direction: column; gap: .5rem; }
-.dialog h3 { margin: 0; gap: .4rem; }
+.overlay { align-items: flex-start; padding-top: 8vh; }
+.dialog { max-width: 560px; max-height: 84vh; overflow: hidden; }
 .scope { gap: 1rem; }
 .scope label { gap: .3rem; cursor: pointer; }
 .note { gap: .35rem; align-items: flex-start; margin: 0; }
 .note svg { margin-top: .2rem; flex: none; }
 .results { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
-.results li { padding: .5rem .6rem; border-radius: 8px; cursor: pointer; border-top: 1px solid var(--line); }
-.results li:first-child { border-top: none; }
-.results li:hover { background: var(--bg); }
+.results li { padding: .55rem .7rem; border-radius: 10px; cursor: pointer; }
+.results li:hover { background: var(--side-hover); }
 .meta { gap: .6rem; }
 .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snippet { word-break: break-word; }
 .kind { color: var(--muted); margin-right: .25rem; }
-mark { background: var(--accent-soft); color: var(--accent); border-radius: 3px; padding: 0 1px; }
+mark { background: color-mix(in srgb, var(--flash) 30%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 </style>

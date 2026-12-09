@@ -61,5 +61,5 @@ const state = (i: RegInvite) => (i.usedBy ? `已被 ${i.usedBy} 使用` : i.expi
 <style scoped>
 .invites { list-style: none; padding: 0; margin: .4rem 0 0; }
 .invites li { padding: .15rem 0; }
-.ico { display: inline-flex; align-items: center; padding: .35rem .5rem; }
+.ico { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; }
 </style>

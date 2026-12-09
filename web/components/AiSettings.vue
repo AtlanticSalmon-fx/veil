@@ -64,7 +64,7 @@ const forget = guard(async () => {
 
 <template>
   <div class="overlay" @click.self="emit('close')">
-    <form id="aiSettings" class="dialog card" @submit.prevent="save">
+    <form id="aiSettings" class="dialog" @submit.prevent="save">
       <h3>{{ teamRoom ? "本群共享的 AI Key" : "我的 AI 设置" }}</h3>
       <p v-if="teamRoom" class="muted small">
         设置后，群里每个人 @AI 时都用这个 Key，不用自己准备。Key 作为一条 MLS 加密消息发给群成员，Veil 服务器看不到；
@@ -130,13 +130,10 @@ const forget = guard(async () => {
 </template>
 
 <style scoped>
-.overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 1rem; }
-.dialog { width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto; margin: 0; display: flex; flex-direction: column; gap: .35rem; }
+.dialog { max-width: 480px; }
 .dialog > label { font-weight: 600; font-size: 13px; margin-top: .5rem; }
 .opt { display: flex; gap: .35rem; align-items: center; font-weight: normal; cursor: pointer; }
 .remember { margin-top: .5rem; }
 .hint { margin: .1rem 0 0; }
 .actions { margin-top: 1rem; }
-.warn { background: #fff4e5; color: #6b3d00; border: 1px solid #f5c27a; border-radius: 8px; padding: .5rem .7rem; margin: .3rem 0; }
-@media (prefers-color-scheme: dark) { .warn { background: #3a2a10; color: #ffd9a0; border-color: #7a5418; } }
 </style>

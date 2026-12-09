@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { acceptInvite, dismissInvite, guard, roomTitle, sortedRooms, toast, ui } from "../session.js";
-import { UserPlus } from "@lucide/vue";
+import { UserPlus, X } from "@lucide/vue";
 
 const busy = ref(false);
 const self = computed(() => ui.invite === ui.me?.name);
@@ -24,10 +24,10 @@ const pick = (id: string) =>
 
 <template>
   <div class="overlay" @click.self="dismissInvite">
-    <section id="inviteDialog" class="card dialog">
+    <section id="inviteDialog" class="dialog">
       <header class="row">
         <h3 class="grow row"><UserPlus :size="18" />邀请链接</h3>
-        <button class="link" @click="dismissInvite">关闭</button>
+        <button class="icon-btn" title="关闭" @click="dismissInvite"><X /><span class="sr-only">关闭</span></button>
       </header>
       <template v-if="self">
         <p>这是你自己的邀请链接。把它发给群主或管理员，他们打开后就能把你加进群。</p>
@@ -48,9 +48,7 @@ const pick = (id: string) =>
 </template>
 
 <style scoped>
-.overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 1rem; }
-.dialog { width: 100%; max-width: 420px; max-height: 90vh; overflow-y: auto; margin: 0; display: flex; flex-direction: column; gap: .3rem; }
-.dialog h3 { margin: 0; gap: .4rem; }
+.dialog { max-width: 420px; }
 .dialog p { margin: .3rem 0; }
 .list { list-style: none; padding: 0; margin: .3rem 0; }
 .list li { padding: .4rem 0; gap: .6rem; border-top: 1px solid var(--line); }
