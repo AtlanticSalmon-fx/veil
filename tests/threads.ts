@@ -202,6 +202,22 @@ async function main() {
   const selfLog = (await dump(SELF)).log as { kind: string; sender: string }[];
   check("收藏在服务器上只是没有发送者的密文", selfLog.filter((l) => l.kind === "app").every((l) => l.sender === "") && !JSON.stringify(selfLog).includes("预算"));
 
+  // Pins follow edits and recalls (docs/edit.md).
+  await A.sendText("周三上线");
+  await waitFor(() => !!find(C, "周三上线"));
+  const moving = find(C, "周三上线")!.id;
+  await C.pin(moving);
+  await waitFor(() => A.pins.some((p) => p.id === moving));
+  await A.editText(moving, "改到周四上线");
+  await waitFor(() => C.pins.find((p) => p.id === moving)?.text === "改到周四上线");
+  check("置顶的消息被编辑：置顶里的副本跟着变", [A, C].every((x) => x.pins.find((p) => p.id === moving)?.text === "改到周四上线"));
+  await A.recall(moving);
+  await waitFor(() => !C.pins.some((p) => p.id === moving));
+  check("置顶的消息被撤回：置顶一起撤下", [A, C].every((x) => !x.pins.some((p) => p.id === moving)));
+  await A.recall(fileMsg.id);
+  await waitFor(() => C.pins.length === 0);
+  check("后加入的成员只有副本，撤回时副本同样撤下", A.pins.length === 0 && C.pins.length === 0 && !C.messages.some((m) => m.id === fileMsg.id), pinIds(C));
+
   // Lost every device: the old room can be given up for an empty one.
   const fresh = await dA.openDm(a.name, true);
   const other = await dB.openDm(b.name);

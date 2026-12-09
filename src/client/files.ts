@@ -20,7 +20,21 @@ export interface FileRef {
   key: string;
   /** 12-byte IV, base64. */
   iv: string;
+  /** Set when this is a voice message recorded in the app. */
+  voice?: VoiceInfo;
 }
+
+/** What a voice message says about itself (inside MLS, like the file name). */
+export interface VoiceInfo {
+  /** Length in milliseconds, as the recorder measured it. */
+  dur: number;
+  /** Loudness over time for the little waveform: one character 0-9a-v (0..31) per bar. */
+  wave?: string;
+}
+
+/** Longest voice message the recorder makes. */
+export const VOICE_MAX_MS = 5 * 60_000;
+export const VOICE_BARS = 40;
 
 const AAD = new TextEncoder().encode("veil-file-v1");
 const buf = (u: Uint8Array) => u as Uint8Array<ArrayBuffer>;
@@ -57,7 +71,9 @@ export function parseFileRef(v: any): FileRef | null {
     typeof v.iv === "string" && safeLen(v.iv, 12) &&
     Number.isSafeInteger(v.size) && v.size >= 0;
   if (!ok) return null;
+  const voice = cleanVoice(v.voice);
   return {
+    ...(voice ? { voice } : {}),
     id: v.id,
     key: v.key,
     iv: v.iv,
@@ -65,6 +81,40 @@ export function parseFileRef(v: any): FileRef | null {
     name: String(v.name ?? "file").replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 200) || "file",
     mime: String(v.mime ?? "").slice(0, 100),
   };
+}
+
+function cleanVoice(v: any): VoiceInfo | undefined {
+  if (!v || typeof v !== "object" || !Number.isFinite(v.dur) || v.dur < 0) return undefined;
+  const out: VoiceInfo = { dur: Math.min(Math.round(v.dur), VOICE_MAX_MS * 2) };
+  if (typeof v.wave === "string" && /^[0-9a-v]{1,64}$/.test(v.wave)) out.wave = v.wave;
+  return out;
+}
+
+/** Bar heights 0..1 for a voice message (flat when the sender gave none). */
+export function waveBars(voice: VoiceInfo, n = VOICE_BARS): number[] {
+  const src = [...(voice.wave ?? "")].map((ch) => parseInt(ch, 32) / 31);
+  if (!src.length) return Array(n).fill(0.25);
+  return Array.from({ length: n }, (_, i) => src[Math.min(src.length - 1, Math.floor((i * src.length) / n))]);
+}
+
+/** Loudness samples (0..1, any number of them) squeezed into VoiceInfo.wave. */
+export function encodeWave(levels: number[], n = VOICE_BARS): string {
+  if (!levels.length) return "";
+  const peak = Math.max(...levels, 0.05);
+  let out = "";
+  for (let i = 0; i < n; i++) {
+    const from = Math.floor((i * levels.length) / n);
+    const to = Math.max(from + 1, Math.floor(((i + 1) * levels.length) / n));
+    const v = Math.max(...levels.slice(from, to), 0) / peak;
+    out += Math.max(1, Math.min(31, Math.round(v * 31))).toString(32);
+  }
+  return out;
+}
+
+/** "0:07", "1:32". */
+export function formatDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 function safeLen(b64: string, n: number) {
@@ -82,7 +132,17 @@ function safeLen(b64: string, n: number) {
  */
 const INLINE = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
 export const isInlineImage = (ref: Pick<FileRef, "mime">) => INLINE.includes(ref.mime);
-export const safeMime = (ref: Pick<FileRef, "mime">) => (isInlineImage(ref) ? ref.mime : "application/octet-stream");
+/**
+ * Audio a voice message may be played as. The type comes from the sender, so
+ * only these container types are ever given to the browser, and only for a
+ * message that says it is a voice message; an <audio> element runs no script.
+ */
+const AUDIO = ["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/aac", "audio/wav"];
+/** "audio/webm;codecs=opus" -> "audio/webm" */
+export const baseMime = (mime: string) => mime.split(";")[0].trim().toLowerCase();
+export const isVoice = (ref: Pick<FileRef, "mime" | "voice">) => !!ref.voice && AUDIO.includes(baseMime(ref.mime));
+export const safeMime = (ref: Pick<FileRef, "mime" | "voice">) =>
+  isInlineImage(ref) ? ref.mime : isVoice(ref) ? baseMime(ref.mime) : "application/octet-stream";
 
 export function formatSize(n: number) {
   if (n < 1024) return `${n} B`;
