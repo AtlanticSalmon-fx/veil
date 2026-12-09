@@ -10,10 +10,15 @@ import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, LockKeyhole, Megaphone, Paperclip, Pencil, Reply, Search, ShieldAlert, SmilePlus, Timer, MessageSquareX, Users, X } from "@lucide/vue";
+import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, FolderOpen, LockKeyhole, Megaphone, Mic, Paperclip, Pencil, Reply, Search, ShieldAlert, SmilePlus, Timer, MessageSquareX, Users, X } from "@lucide/vue";
 import SearchPanel from "./SearchPanel.vue";
+import FilesPanel from "./FilesPanel.vue";
+import VoiceBubble from "./VoiceBubble.vue";
+import VoiceRecorder from "./VoiceRecorder.vue";
+import { isVoice } from "../../src/client/files.js";
+import { canRecord, voiceFileName, type Recording } from "../voice.js";
 import { notifyUi, setMuted } from "../notify.js";
-import { ALL_TAG, timerText } from "../../src/client/veil.js";
+import { ALL_TAG, fileLabel, timerText } from "../../src/client/veil.js";
 
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
@@ -223,7 +228,7 @@ const whoOf = (sender: string, ai?: boolean) => (ai ? "AI" : sender === ui.me?.n
 function quoteOf(q: Quote) {
   const o = byId.value.get(q.id);
   if (o?.recalled) return { who: whoOf(o.sender), text: "消息已撤回", here: true };
-  if (o && o.kind !== "system") return { who: whoOf(o.sender, o.kind === "ai"), text: shorten(o.kind === "file" ? `[附件] ${o.text}` : o.text, 140), here: true };
+  if (o && o.kind !== "system") return { who: whoOf(o.sender, o.kind === "ai"), text: shorten(o.kind === "file" ? fileLabel(o) : o.text, 140), here: true };
   return { who: whoOf(q.sender, q.ai), text: q.text ?? "原消息不在这台设备上", here: false };
 }
 const replying = computed(() => {
@@ -357,6 +362,25 @@ const sendFiles = guard(async (list: File[]) => {
   for (const f of list) await c.value.sendFile(new Uint8Array(await f.arrayBuffer()), f.name || "image.png", f.type);
 });
 
+// Voice messages: recorded here, then sent like any attachment (encrypted
+// and padded in this browser), with the length and a waveform in the message.
+const showFiles = ref(false);
+const recording = ref(false);
+function startRecording() {
+  if (!canRecord()) return toast("这个浏览器不支持录音");
+  recording.value = true;
+}
+function stopRecording(error?: string) {
+  recording.value = false;
+  if (error) toast(error);
+}
+const sendVoice = guard(async (rec: Recording) => {
+  recording.value = false;
+  if (!c.value) return;
+  scrollDown(true);
+  await c.value.sendFile(rec.data, voiceFileName(rec.mime), rec.mime, { dur: rec.dur, wave: rec.wave });
+});
+
 function onPick() {
   const files = [...(picker.value?.files ?? [])];
   if (picker.value) picker.value.value = "";
@@ -439,6 +463,7 @@ function onKey(e: KeyboardEvent) {
           </div>
         </div>
         <button id="searchRoom" class="icon-btn" title="在这个群里搜索聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
+        <button id="openFiles" class="icon-btn" title="图片、文件和链接（只看本机已解密的记录）" @click="showFiles = true"><FolderOpen /><span class="sr-only">图片、文件和链接</span></button>
         <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
           <BellOff v-if="muted" /><Bell v-else />
         </button>
@@ -498,7 +523,8 @@ function onKey(e: KeyboardEvent) {
                     <a v-if="m.re" href="#" class="re" :class="{ missing: !quoteOf(m.re).here }" title="跳到原消息" @click.prevent.stop="openQuote(m.re)">
                       <b>{{ quoteOf(m.re).who }}</b><span>{{ quoteOf(m.re).text }}</span>
                     </a>
-                    <FileBubble v-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
+                    <VoiceBubble v-if="m.kind === 'file' && m.file && isVoice(m.file)" :client="c" :file="m.file" />
+                    <FileBubble v-else-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
                     <span v-else class="text"><template v-for="(p, k) in parts(m)" :key="k"><span v-if="p.user" class="at" :class="{ me: p.user === ui.me?.name || (p.user === EVERYONE && !isMine(m)) }" :title="p.user === EVERYONE ? '群里每个人' : `ID：${p.user}`">{{ p.text }}</span><template v-else>{{ p.text }}</template></template></span>
                     <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" /><span v-if="m.edited" class="edited" :title="`${time(m.edited)} 编辑过`">已编辑 · </span>{{ clock(m.ts) }}</span>
                     <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
@@ -580,7 +606,8 @@ function onKey(e: KeyboardEvent) {
           <span class="grow"><b>编辑消息</b><span class="muted">{{ byId.get(editing)?.text }}</span></span>
           <button type="button" class="icon-btn" title="取消编辑（Esc）" @click="cancelEdit"><X /><span class="sr-only">取消编辑</span></button>
         </div>
-        <form v-if="!gone" id="form" class="box" @submit.prevent="send">
+        <VoiceRecorder v-if="!gone && recording" @send="sendVoice" @cancel="stopRecording" />
+        <form v-if="!gone" v-show="!recording" id="form" class="box" @submit.prevent="send">
           <input id="filePicker" ref="picker" type="file" multiple hidden @change="onPick" />
           <button
             type="button"
@@ -607,6 +634,7 @@ function onKey(e: KeyboardEvent) {
             @blur="pick = null"
             @paste="onPaste"
           ></textarea>
+          <button v-if="!text.trim()" type="button" id="record" class="icon-btn" title="录一条语音消息（加密后发送）" :disabled="!canSend" @click="startRecording"><Mic /><span class="sr-only">语音消息</span></button>
           <button id="send" class="primary send" title="发送（Enter）" :disabled="!canSend || !text.trim()"><ArrowUp /><span class="sr-only">发送</span></button>
         </form>
       </footer>
@@ -616,6 +644,7 @@ function onKey(e: KeyboardEvent) {
     <AiConfirm v-if="asking" :room-id="id" :typed="asking" :messages="messages" @close="asking = ''" @confirm="askAi" @settings="openAiSettings" />
     <AiSettings v-if="showAiSettings" @close="showAiSettings = false" />
     <SearchPanel v-if="showSearch" :room="id" @close="showSearch = false" />
+    <FilesPanel v-if="showFiles" :room="id" @close="showFiles = false" />
   </section>
 </template>
 

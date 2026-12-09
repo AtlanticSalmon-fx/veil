@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watchEffect } from "vue";
 import { createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
+import { fileLabel } from "../../src/client/veil.js";
 import ScanDialog from "./ScanDialog.vue";
 import RoomView from "./RoomView.vue";
 import AiSettings from "./AiSettings.vue";
@@ -32,7 +33,7 @@ function preview(r: RoomEntry) {
   const m = lastText(r)!;
   if (m.kind === "system") return systemText(r.client, m.text);
   const who = m.sender === ui.me?.name ? "我" : nameOf(r.client, m.sender);
-  return `${who}：${m.kind === "file" ? "[附件] " : m.kind === "ai" ? "[AI] " : ""}${m.text}`;
+  return `${who}：${m.kind === "file" ? fileLabel(m) : m.kind === "ai" ? `[AI] ${m.text}` : m.text}`;
 }
 /** Time of the last message, short: today "14:05", this year "12/3", else the date. */
 function when(r: RoomEntry) {

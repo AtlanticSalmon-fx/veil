@@ -6,7 +6,7 @@ import { markRaw, reactive } from "vue";
 import * as account from "../src/client/account.js";
 import { IdbStore, MemoryStore } from "../src/client/store.js";
 import { shorten } from "../src/shared/chat.js";
-import { USER_TOKEN_RE, VeilClient, VeilDevice, type ChatMessage } from "../src/client/veil.js";
+import { USER_TOKEN_RE, fileLabel, VeilClient, VeilDevice, type ChatMessage } from "../src/client/veil.js";
 import { inviteLink, parseInvite } from "../src/shared/ids.js";
 import { DeviceRevokedError, type DeviceLink, type MyDevice, type RoomInfo } from "../src/client/device.js";
 import { safetyCode } from "../src/shared/identity.js";
@@ -989,7 +989,7 @@ export function describeRoom(id: string, preview: boolean): { title: string; bod
   const m = [...r.client.messages].reverse().find((x) => x.kind !== "system" && x.sender !== r.client.name);
   if (!m) return { title, body: "有新消息" };
   const who = nameOf(r.client, m.sender);
-  const what = m.kind === "file" ? `[附件] ${m.text}` : m.kind === "ai" ? `[AI] ${m.text}` : m.text;
+  const what = m.kind === "file" ? fileLabel(m) : m.kind === "ai" ? `[AI] ${m.text}` : m.text;
   const more = n > 1 ? `（共 ${n} 条）` : "";
   return { title, body: `${who}：${what.length > 120 ? what.slice(0, 120) + "…" : what}${more}` };
 }
