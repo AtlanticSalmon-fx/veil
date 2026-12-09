@@ -4,12 +4,13 @@
 // it to re-render.
 import { markRaw, reactive } from "vue";
 import * as account from "../src/client/account.js";
-import { IdbStore } from "../src/client/store.js";
+import { IdbStore, MemoryStore } from "../src/client/store.js";
 import { VeilClient, VeilDevice, type ChatMessage } from "../src/client/veil.js";
-import type { RoomInfo } from "../src/client/device.js";
+import { DeviceRevokedError, type DeviceLink, type MyDevice, type RoomInfo } from "../src/client/device.js";
+import { safetyCode } from "../src/shared/identity.js";
 import { AI_DEFAULTS, askAI, buildPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
 
-export type View = "loading" | "auth" | "phrase" | "unlock" | "chat";
+export type View = "loading" | "auth" | "phrase" | "unlock" | "link" | "revoked" | "chat";
 
 export interface RoomEntry {
   id: string;
@@ -42,6 +43,18 @@ export const ui = reactive({
   /** Whether this deployment offers Cloudflare Workers AI (the no-key default). */
   workersAi: { available: false, model: "" },
   aiRuns: {} as Record<string, { question: string; text: string; error: string; model: string }>,
+  /** My devices (for the devices panel), and new devices waiting for approval. */
+  devices: { list: [] as MyDevice[], current: "" as string | null, canApprove: false },
+  pendingLinks: [] as (DeviceLink & { code: string })[],
+  /**
+   * This browser, while it is being added as a new device: the safety code
+   * it shows, and how far along it is.
+   */
+  linking: {
+    code: "",
+    status: "" as "" | "claiming" | "waiting" | "approved" | "passkey" | "denied" | "expired" | "error",
+    user: "",
+  },
 });
 
 let device: VeilDevice | undefined;
@@ -82,18 +95,29 @@ export const activeRoom = () => (ui.activeId ? rooms.get(ui.activeId) : undefine
 export async function start() {
   const who = await account.me(api);
   ui.me = who;
+  const linkId = new URLSearchParams(location.hash.slice(1)).get("link");
   if (!who) {
+    if (linkId) {
+      history.replaceState(null, "", location.pathname + location.search);
+      ui.view = "link";
+      setReady("link");
+      linkThisBrowser(linkId).catch(showError);
+      return;
+    }
     ui.view = "auth";
     setReady("auth");
     return;
   }
-  const kp = await account.loadIdentity(who.name);
-  if (!kp) {
-    ui.view = "unlock";
-    setReady("unlock");
-    return;
+  if (linkId) {
+    history.replaceState(null, "", location.pathname + location.search);
+    toast("这个浏览器已经登录了，不需要再扫码添加");
   }
-  await openChat(who.name, kp);
+  const kp = await account.loadIdentity(who.name);
+  if (kp) return openChat(who.name, kp);
+  // Added by another device: no identity key here, but a certified device key.
+  if (await VeilDevice.hasCertifiedKey(await IdbStore.open(who.name), who.identityKey)) return openChat(who.name, undefined);
+  ui.view = "unlock";
+  setReady("unlock");
 }
 
 export async function login() {
@@ -140,12 +164,19 @@ export async function logout() {
 
 // ---- rooms -------------------------------------------------------------------
 
-async function openChat(name: string, identityKey: CryptoKeyPair) {
+async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   ui.me ??= { name, identityKey: "" };
   ui.view = "chat";
   const store = await IdbStore.open(name);
-  device = markRaw(new VeilDevice({ name, baseUrl: location.origin, identityKey, store, log: console.log }));
-  await device.init();
+  device = markRaw(new VeilDevice({ name, baseUrl: location.origin, identityKey, store, label: deviceLabel(), log: console.log }));
+  device.onRevoked = () => void revoked();
+  try {
+    await device.init();
+  } catch (e) {
+    if (e instanceof DeviceRevokedError) return revoked();
+    throw e;
+  }
+  ui.devices.canApprove = device.canApprove;
   ui.lastRead = (await store.get<Record<string, string>>("ui:lastRead")) ?? {};
   await loadAiSettings();
   // Rooms we have local history for, including ones we were removed from.
@@ -153,9 +184,156 @@ async function openChat(name: string, identityKey: CryptoKeyPair) {
   await refreshRooms();
   const fromHash = location.hash.slice(1);
   if (fromHash && rooms.has(fromHash)) select(fromHash);
-  pollTimer = setInterval(() => refreshRooms().catch(() => {}), 15_000);
+  pollTimer = setInterval(() => {
+    refreshRooms().catch(() => {});
+    refreshLinks().catch(() => {});
+  }, 15_000);
   window.addEventListener("focus", () => refreshRooms().catch(() => {}));
+  refreshLinks().catch(() => {});
   setReady("chat");
+}
+
+// ---- devices -----------------------------------------------------------------
+
+/** "Chrome · macOS", for the user's own device list. */
+export function deviceLabel(): string {
+  const ua = navigator.userAgent;
+  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "浏览器";
+  const os = /iPhone|iPad/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : /Mac OS X/.test(ua) ? "macOS" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "";
+  return os ? `${browser} · ${os}` : browser;
+}
+
+export async function loadDevices() {
+  const r = await device!.myDevices();
+  ui.devices.list = r.devices;
+  ui.devices.current = r.current;
+  await refreshLinks();
+}
+
+/** New devices waiting for approval. Tells the user when a new one shows up. */
+export async function refreshLinks() {
+  if (!device) return;
+  const links = await device.pendingLinks();
+  const before = new Set(ui.pendingLinks.filter((l) => l.status === "claimed").map((l) => l.id));
+  ui.pendingLinks = links.map((l) => ({ ...l, code: l.sigKey ? safetyCode(l.sigKey) : "" }));
+  const fresh = ui.pendingLinks.filter((l) => l.status === "claimed" && !before.has(l.id));
+  if (fresh.length && device.canApprove) toast(`有新设备请求加入：「${fresh[0].label}」。在「设备」里确认。`);
+}
+
+export async function revokeDevice(id: string) {
+  await device!.revokeDevice(id);
+  await loadDevices();
+}
+
+/** Start adding a new device by QR code: returns the link it should open. */
+export async function createDeviceLink(): Promise<{ id: string; url: string; expiresAt: number }> {
+  const l = await device!.createLink();
+  await refreshLinks();
+  return { ...l, url: `${location.origin}/#link=${l.id}` };
+}
+
+export async function approveDevice(link: DeviceLink) {
+  if (!link.sigKey) throw new Error("新设备还没有扫码");
+  await device!.approveLink({ id: link.id, sigKey: link.sigKey });
+  await loadDevices();
+}
+
+export async function denyDevice(link: DeviceLink) {
+  await device!.denyLink(link.id);
+  await refreshLinks();
+}
+
+/**
+ * This device was revoked on another device: forget its keys and history
+ * here (an honest browser does what it is told), and say so.
+ */
+async function revoked() {
+  if (ui.view === "revoked") return;
+  if (pollTimer) clearInterval(pollTimer);
+  for (const r of rooms.values()) r.client.disconnect();
+  rooms.clear();
+  ui.roomIds = [];
+  ui.activeId = "";
+  const name = ui.me?.name;
+  if (name) {
+    await VeilDevice.wipe(await IdbStore.open(name)).catch(() => {});
+    await account.deleteIdentity(name).catch(() => {});
+  }
+  await account.logout(api).catch(() => {});
+  ui.view = "revoked";
+  setReady("revoked");
+}
+
+// The new browser's side. Two ways in:
+//   - QR code / link from an existing device (not logged in here), or
+//   - logged in here with a synced passkey but no recovery key: ask.
+// Either way this browser makes its device key first, shows a safety code
+// made from it, and waits for an existing device to approve.
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let linkCancelled = false;
+
+async function waitForApproval(linkId: string, secret?: string): Promise<account.LinkResult> {
+  linkCancelled = false;
+  for (;;) {
+    if (linkCancelled) throw new Error("已取消");
+    const r = await account.pollLink(api, linkId, secret);
+    if (r.status !== "claimed") return r;
+    await sleep(2000);
+  }
+}
+
+async function linkThisBrowser(linkId: string) {
+  ui.linking.status = "claiming";
+  const tmp = new MemoryStore();
+  const sigKey = await VeilDevice.pendingKey(tmp);
+  const { secret, user } = await account.claimLink(api, linkId, sigKey, deviceLabel()).catch((e) => {
+    ui.linking.status = "error";
+    throw e;
+  });
+  // Now we know whose device this will be: keep the key in their store.
+  const store = await IdbStore.open(user);
+  await VeilDevice.movePendingKey(tmp, store);
+  Object.assign(ui.linking, { code: safetyCode(sigKey), status: "waiting", user });
+  const r = await waitForApproval(linkId, secret);
+  if (r.status !== "approved") {
+    ui.linking.status = r.status === "denied" ? "denied" : r.status === "expired" ? "expired" : "error";
+    return;
+  }
+  await VeilDevice.acceptCert(store, r.user, r.identityKey, r.cert);
+  ui.me = { name: r.user, identityKey: r.identityKey };
+  // Logged in now (the approval came with a session); offer a passkey so
+  // this device can log in again after the session ends.
+  ui.linking.status = "passkey";
+}
+
+/** After a QR link: create a passkey for this device (or skip), then open the chat. */
+export async function finishLink(withPasskey: boolean) {
+  if (withPasskey) await account.addPasskey(api);
+  ui.linking.status = "approved";
+  await openChat(ui.me!.name, undefined);
+}
+
+/** Logged in, no recovery key here: ask one of my other devices to approve this one. */
+export async function requestDeviceApproval() {
+  const name = ui.me!.name;
+  const store = await IdbStore.open(name);
+  const sigKey = await VeilDevice.pendingKey(store);
+  const { id } = await account.requestApproval(api, sigKey, deviceLabel());
+  Object.assign(ui.linking, { code: safetyCode(sigKey), status: "waiting", user: name });
+  const r = await waitForApproval(id);
+  if (r.status !== "approved") {
+    ui.linking.status = r.status === "denied" ? "denied" : r.status === "expired" ? "expired" : "error";
+    return;
+  }
+  await VeilDevice.acceptCert(store, r.user, r.identityKey, r.cert);
+  ui.linking.status = "approved";
+  await openChat(name, undefined);
+}
+
+export function cancelLinking() {
+  linkCancelled = true;
+  Object.assign(ui.linking, { code: "", status: "", user: "" });
 }
 
 async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry> {

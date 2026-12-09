@@ -149,3 +149,6 @@ export const saveIdentity = (name: string, kp: CryptoKeyPair) =>
   tx("readwrite", (s) => s.put({ privateKey: kp.privateKey, publicKey: kp.publicKey }, name));
 
 export const loadIdentity = (name: string) => tx<CryptoKeyPair | undefined>("readonly", (s) => s.get(name));
+
+/** Forget the identity key in this browser (e.g. this device was revoked). */
+export const deleteIdentity = (name: string) => tx("readwrite", (s) => s.delete(name));

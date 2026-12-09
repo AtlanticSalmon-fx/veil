@@ -323,6 +323,76 @@ async function main() {
     `bob 有邀请框=${bobCanInvite}；carol 收到新消息=${carolSees}`,
   );
 
+  // Multi-device: a fourth browser that is not logged in becomes one of
+  // alice's devices by QR link, joins her group by itself, then gets revoked.
+  {
+    const ctx = await browser.newContext(process.env.VEIL_SHOTS ? { viewport: { width: 1200, height: 760 }, deviceScaleFactor: 2 } : {});
+    const d = await ctx.newPage();
+    const cdp = await ctx.newCDPSession(d);
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    d.on("pageerror", (e) => consoleErrors.push(`alice#2: ${e.message}`));
+    d.on("console", (m) => m.type() === "error" && consoleErrors.push(`alice#2: ${m.text()}`));
+    t = Date.now();
+    await a.click("#devicesBtn");
+    await a.click("#addDevice");
+    await a.waitForSelector("#linkUrl");
+    if (process.env.VEIL_SHOTS) await a.screenshot({ path: `${process.env.VEIL_SHOTS}/devices-qr.png` });
+    const url = await a.inputValue("#linkUrl");
+    await d.goto(url);
+    await ready(d, "link");
+    await d.waitForSelector("#linkCode");
+    const codeD = (await d.textContent("#linkCode"))?.trim();
+    await a.waitForSelector("#devicesPanel .pending .code", { timeout: 10000 });
+    const codeA = (await a.textContent("#devicesPanel .pending .code"))?.trim();
+    if (process.env.VEIL_SHOTS) {
+      await d.screenshot({ path: `${process.env.VEIL_SHOTS}/device-link-new.png` });
+      await a.screenshot({ path: `${process.env.VEIL_SHOTS}/devices-approve.png` });
+    }
+    await a.click("#devicesPanel .pending .approve");
+    await d.waitForSelector("#linkPasskey", { timeout: 10000 });
+    await d.click("#linkPasskey");
+    await ready(d, "chat");
+    await ev(d, "veilApp.refreshRooms()");
+    await d.click(`#rooms li[data-room="${roomId}"]`);
+    // alice's first browser adds the new device to the group; wait until all three agree.
+    const agree = async () => new Set(await Promise.all([a, b, d].map((p) => ev<string>(p, `${cl}?.state ? ${cl}.epoch + "/" + ${cl}.fingerprint : "-"`)))).size === 1;
+    let together = false;
+    for (let i = 0; i < 100 && !(together = await agree()); i++) await sleep(150);
+    check(
+      "扫码添加新设备：两边安全码一致，确认后新设备自动加入群",
+      !!codeD && codeD === codeA && together,
+      `安全码 ${codeD}，用时 ${Date.now() - t}ms`,
+    );
+    const dLog = (await d.textContent("#log")) ?? "";
+    check("新设备看不到加入前的消息，界面上有说明", !dLog.includes("来自 bob 浏览器的消息") && dLog.includes("这台设备加入了群聊"), dLog.slice(0, 80));
+    await d.fill("#text", "来自 alice 第二台设备");
+    await d.press("#text", "Enter");
+    await b.waitForSelector("#log li:has-text('来自 alice 第二台设备')", { timeout: 10000 });
+    await a.click("#devicesPanel button:has-text('关闭')");
+    await a.waitForSelector("#log li:has-text('来自 alice 第二台设备')", { timeout: 10000 });
+    const mine = await a.locator("#log li.mine:has-text('来自 alice 第二台设备')").count();
+    if (!(await b.isVisible("#membersPanel"))) await b.click("#toggleMembers");
+    const devText = (await b.textContent(`#members li[data-user="${names[0]}"] .devices`)) ?? "";
+    if (process.env.VEIL_SHOTS) await b.screenshot({ path: `${process.env.VEIL_SHOTS}/members-devices.png` });
+    check("第二台设备发的消息：别人收到，第一台设备上显示为自己发的；成员列表显示设备数", mine === 1 && devText.includes("2 台设备"), devText.trim());
+
+    // Revoke it from the first device.
+    await a.click("#devicesBtn");
+    await a.waitForSelector("#deviceList li .revoke");
+    await a.click("#deviceList li .revoke");
+    await a.click("#deviceList li .revoke"); // confirm
+    await ready(d, "revoked");
+    let gone = false;
+    for (let i = 0; i < 100 && !(gone = (await ev<number>(b, `${cl}.deviceCount(${JSON.stringify(names[0])})`)) === 1); i++) await sleep(150);
+    const wiped = await d.evaluate(() => fetch("/api/auth/me").then((r) => r.json()));
+    check("在第一台设备上移除第二台：它立刻退出、显示已移除，并从群里移出", gone && wiped.user === null, `群里 alice 剩 ${await ev<number>(b, `${cl}.deviceCount(${JSON.stringify(names[0])})`)} 台设备`);
+    await a.click("#devicesPanel button:has-text('关闭')");
+    await ctx.close();
+  }
+
   // Log out, log back in with the passkey.
   await a.click("#logout");
   await ready(a, "auth");

@@ -168,10 +168,10 @@ function onKey(e: KeyboardEvent) {
 
       <div ref="scroller" class="scroll">
         <div class="notice small" id="preJoinNotice">
-          🔒 消息在成员的设备上加密，服务器只转发密文。<b>新成员看不到入群之前的消息</b>，那些消息不是加密给他们的。
+          🔒 消息在成员的设备上加密，服务器只转发密文。<b>新成员和新设备看不到加入之前的消息</b>，那些消息不是加密给它们的。
         </div>
         <div v-if="!c.state && !gone" class="notice small">
-          正在等待加入这个群…如果一直停在这里，可能是你换过浏览器：请群主或管理员把你移出再重新邀请。
+          正在等待把这台设备加进群：群里任何一台设备（包括你自己的其他设备）在线时会自动完成。加入之前的消息在这台设备上看不到。
         </div>
         <ul id="log" class="log">
           <li

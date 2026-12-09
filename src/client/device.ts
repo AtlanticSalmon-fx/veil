@@ -164,6 +164,7 @@ export class VeilDevice {
       this.cert = saved.cert ?? "";
     } else if (this.identityKey) {
       // One MLS signature key per device, certified by the user identity key.
+      if (saved?.cert) await VeilDevice.wipe(this.store); // a different identity's device: start clean
       this.deviceKey = await generateSignatureKeyPair(this.impl);
     } else {
       throw new Error("这台设备还没有身份：需要恢复密钥，或由已有设备批准");
@@ -457,10 +458,33 @@ export class VeilDevice {
   static async pendingKey(store: Store): Promise<string> {
     const saved = await store.get<SavedDevice>("device");
     if (saved && !saved.cert) return saved.publicKey;
+    // Replacing a device that lived in this store: its groups were joined
+    // with the old key and are no use to the new one.
+    if (saved) await VeilDevice.wipe(store);
     const kp = await generateSignatureKeyPair(await getCiphersuiteImpl(CIPHERSUITE));
     const rec: SavedDevice = { signKey: toB64(kp.signKey), publicKey: toB64(kp.publicKey), ik: "" };
     await store.put("device", rec);
     return rec.publicKey;
+  }
+
+  /**
+   * Forget this device: its key, key packages, groups and history. Used when
+   * it was revoked, or is being replaced by a new device in the same browser.
+   */
+  static async wipe(store: Store): Promise<void> {
+    for (const prefix of ["kp:", "room:", "msg:", "pin:", "ui:", "ai:"]) {
+      for (const [k] of await store.list(prefix)) await store.del(k);
+    }
+    await store.del("device");
+  }
+
+  /** Copy a pending device key from one store to another (the user name was not known when it was made). */
+  static async movePendingKey(from: Store, to: Store): Promise<void> {
+    const saved = await from.get<SavedDevice>("device");
+    if (!saved || saved.cert) throw new Error("no pending device key");
+    const there = await to.get<SavedDevice>("device");
+    if (there) await VeilDevice.wipe(to);
+    await to.put("device", saved);
   }
 
   /** Store the certificate another device made for our pending key. */
