@@ -15,6 +15,7 @@ import { checkLeaf, deviceId } from "../shared/identity.js";
 import { fromB64, toB64 } from "../shared/b64.js";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { notifyRooms, type NotifyEnv } from "./notify.js";
+import { hit, tooMany } from "./ratelimit.js";
 
 /** MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 */
 const CIPHERSUITE_ID = 1;
@@ -22,6 +23,9 @@ const CIPHERSUITE_ID = 1;
 export const POOL_MAX = 50;
 /** Most key packages per upload request. */
 const UPLOAD_MAX = 20;
+/** Claims of one user's key packages by one claimer, and of anyone's, per hour. */
+const CLAIMS_PER_TARGET = { max: 20, windowMs: 3600_000 };
+const CLAIMS_PER_HOUR = { max: 300, windowMs: 3600_000 };
 
 const te = new TextEncoder();
 
@@ -170,6 +174,13 @@ keypackages.delete("/", async (c) => {
 // `missing` (they cannot be added until they come online).
 keypackages.post("/:user/claim", async (c) => {
   const user = c.req.param("user");
+  // Each claim uses up one of the target's key packages, so an unlimited
+  // claimer could keep someone's pool empty (nobody could add them). Limit
+  // per claimer and target, and per claimer overall.
+  for (const [key, limit] of [[`claim:${c.var.user}:${user.slice(0, 64)}`, CLAIMS_PER_TARGET], [`claim:${c.var.user}`, CLAIMS_PER_HOUR]] as const) {
+    const wait = await hit(c.env.DB, key, limit);
+    if (wait !== null) return tooMany(wait);
+  }
   const body = await c.req.json<{ devices?: string[] }>().catch(() => ({}) as { devices?: string[] });
   let devices = (
     await c.env.DB.prepare("SELECT id FROM devices WHERE user=? AND revoked_at IS NULL ORDER BY created_at").bind(user).all<{ id: string }>()
