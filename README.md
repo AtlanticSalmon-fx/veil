@@ -150,7 +150,7 @@ In about 2 minutes it creates the D1 database and R2 bucket (or reuses them), ru
 1. **Register the first account right away.** The first account on a new server becomes its **admin**. Open your URL, register (your browser creates a passkey), and **write down the 24-word recovery phrase**: the server has no copy, and it is the only way back in if you lose your passkey.
 2. **Find your ID**: it is under your name in the bottom-left corner (full ID in *个人资料 / Profile*). Optionally make more people admins: in your repository go to **Settings → Secrets and variables → Actions → Variables** tab, add `VEIL_ADMINS` with comma-separated IDs, and run the workflow again.
 3. **Create a group** with the `+` button, then invite people from the members panel by their ID or invite link. They register on the same URL first, and accept your invitation.
-4. **Decide about AI.** New accounts cannot use your Workers AI until an admin enables them in the **管理 (Admin)** panel (top left, admins only). Each group owner can then turn on @AI for the group.
+4. **Decide about AI.** New accounts cannot use your Workers AI until an admin enables them from the shield icon in the bottom-left corner (**管理**, "Admin", shown to admins only). Each group owner can then turn on @AI for the group.
 5. **Optional**: switch to invite-only sign-up (`VEIL_REGISTRATION=invite`), change retention, add your own domain. Decide on a custom domain **before** inviting people, because passkeys are tied to the domain.
 
 ### Settings (repository variables)
@@ -179,6 +179,33 @@ The full guide (in Chinese), covering costs, a custom domain, manual Turnstile s
 ### Costs
 
 A small team normally stays inside Cloudflare's free tier (Workers, Durable Objects, D1, R2, and 10,000 Workers AI "neurons" a day). @AI on Workers AI is paid by whoever deploys; if you are worried about it, set `VEIL_WORKERS_AI=off` and let members use their own keys. See the cost table in [docs/deploy.md](docs/deploy.md#费用).
+
+## Using Veil
+
+Once you have deployed and registered, this is how day-to-day use works. The bottom-left corner shows your name and a row of icons (devices, notifications, AI settings, sign out; admins also get a shield). Most things below start there. The interface is in Chinese for now, so the Chinese labels are given in brackets.
+
+> **The one rule that matters most: write the 24-word recovery phrase on paper only.** It is shown once at sign-up and the server has no copy. Do not screenshot it, store it in the cloud, or send it to anyone (including inside Veil). You may need it if you lose your passkey, switch browsers or add a device, and anyone who has it can impersonate you.
+
+1. **Install it.** Click the bell in the bottom-left corner (通知与安装, "Notifications & install"):
+   - iPhone / iPad: open the site in Safari, tap Share → **Add to Home Screen**, then **open it from the home screen icon**. iOS only delivers push notifications to web apps installed this way.
+   - Android / desktop (Chrome, Edge): click **安装 Veil** ("Install Veil") in the panel, or "Install app" in the browser menu.
+2. **Turn on notifications.** In the same panel, 新消息通知 → 打开 ("New message notifications → Turn on"). By default a notification shows only the group name and a count, not the message (others can see your lock screen); you can change that. To silence one group, open it and click the bell in its title bar.
+3. **Invite people.**
+   - They register on the same URL first.
+   - They click their own name in the bottom-left corner (个人资料, "Profile") and send you their **ID, invite link or QR code**.
+   - You click `+` above the group list to create a group, open it, click the members icon in the top-right corner, paste their ID or invite link, and click 邀请 ("Invite").
+   - They see an invitation above their group list and join only after clicking 加入 ("Join").
+   - For a one-to-one chat, make a group with just the two of you.
+   - New members cannot see messages from before they joined.
+4. **Verify safety numbers the first time you chat.** In the members panel click 安全码 ("Safety number") next to the person's name, then compare the 60 digits in person or on a video call, or scan the QR code on one device with the other. If they match, mark the person as verified. This confirms the server did not swap their key; you will be warned if a key ever changes.
+5. **Use another device.** On a device that is already signed in, click the devices icon in the bottom-left corner → 添加新设备 ("Add a device"), scan the QR code with the new device (or open the link), check that both show the same 8-character code, and click 添加 ("Add"). Leave "send chat history" ticked and your history is transferred end-to-end encrypted. Remove devices you no longer use in the same panel.
+6. **Ask the AI in a group.** The group owner first turns on @AI in the members panel (开启 @AI). Then type `@AI your question` in the message box. A dialog appears: by default only the question is sent, you can tick messages to include, and nothing leaves until you confirm.
+   - To use the site's built-in AI, an admin must enable your account from the shield icon in the bottom-left corner (管理, "Admin").
+   - To use your own key, click the robot icon in the bottom-left corner and enter a Claude or OpenAI-compatible API key. Requests go straight from your browser and never pass through the server.
+7. **Disappearing messages.** In the members panel, set 消息定时消失 ("Disappearing messages") to a duration (5 minutes to 4 weeks; owners and admins can set it). New messages are then deleted from every device and the server after that time. This cannot stop someone from taking a screenshot.
+8. **Search.** The magnifier above the group list searches all groups; the one in a group's title bar searches that group. Search runs only on your device, over messages it has already decrypted.
+
+More detail (in Chinese): [notifications and installing](docs/notifications.md), [disappearing messages](docs/vanish.md), [design notes](docs/development.md).
 
 ## Security
 
