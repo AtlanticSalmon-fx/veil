@@ -1,0 +1,27 @@
+{
+  "name": "veil",
+  "version": "0.0.1",
+  "description": "Veil PoC: MLS end-to-end encrypted group chat on Cloudflare Workers + Durable Objects",
+  "scripts": {
+    "test": "tsx tests/e2e.ts",
+    "dev": "wrangler dev --port 8787 --ip 127.0.0.1",
+    "typecheck": "tsc -p .",
+    "build:client": "esbuild src/client/browser.ts --bundle --format=esm --outfile=public/client.js --sourcemap",
+    "test:browser": "tsx tests/browser.ts"
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.4.0",
+    "hono": "^5.0.0",
+    "ts-mls": "^2.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261207.1",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.63.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.172.1"
+  },
+  "type": "module",
+  "private": "true"
+}
