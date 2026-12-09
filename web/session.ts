@@ -11,6 +11,7 @@ import { DeviceRevokedError, type DeviceLink, type MyDevice, type RoomInfo } fro
 import { safetyCode } from "../src/shared/identity.js";
 import { forgetFile } from "./fileCache.js";
 import { forgetPush, localNotify, startNotifications } from "./notify.js";
+import { searchMessages } from "../src/client/search.js";
 
 import { AI_DEFAULTS, askAI, buildPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
 
@@ -42,6 +43,8 @@ export const ui = reactive({
   activeId: "",
   lastRead: {} as Record<string, string>,
   toast: "",
+  /** A message to scroll to and flash once its room is open (from search). */
+  jump: "",
   /** AI settings shown in the UI. The key itself is never put here. */
   ai: {
     provider: "anthropic" as AiProvider,
@@ -625,6 +628,21 @@ export function unread(r: RoomEntry): number {
   let n = 0;
   while (i-- > 0 && msgs[i].id !== mark && msgs[i].seq > markSeq) if (msgs[i].kind !== "system" && msgs[i].sender !== r.client.name) n++;
   return n;
+}
+
+/** Search the chat history on this device: all rooms, or one. */
+export function search(query: string, roomId?: string) {
+  const list = roomId ? [rooms.get(roomId)].filter((r): r is RoomEntry => !!r) : [...rooms.values()];
+  return searchMessages(
+    list.map((r) => ({ room: r.id, title: roomTitle(r), messages: r.client.messages, nameOf: (u: string) => (u === r.client.name ? "我" : nameOf(r.client, u)) })),
+    query,
+  );
+}
+
+/** Open a room at a message (search result). */
+export function jumpTo(roomId: string, messageId: string) {
+  ui.jump = messageId;
+  if (ui.activeId !== roomId) select(roomId);
 }
 
 export function sortedRooms(): RoomEntry[] {
