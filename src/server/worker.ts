@@ -37,6 +37,7 @@ import { files } from "./files.js";
 import { ai, type AiEnv } from "./ai.js";
 import { devices, isDeviceId } from "./devices.js";
 import { history, HISTORY_KEEP_MS } from "./history.js";
+import { push, sendPush, subscriptionsFor, dropSubscription } from "./push.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -54,6 +55,10 @@ const ROOMS_PER_HOUR = { max: 30, windowMs: 3600_000 };
 const SEALED_PER_MINUTE = 600;
 const DAY = 86400_000;
 const HEX64 = /^[0-9a-f]{64}$/;
+/** Wait this long after a message before pushing, so a burst is one push. */
+const PUSH_DELAY_MS = 800;
+/** A device that was pushed for a room is not pushed again for it this soon (unless it came back). */
+const PUSH_GAP_MS = 60_000;
 
 /** How long the server keeps message ciphertext, in days; 0 = forever. */
 export function serverRetentionDays(env: { RETENTION_DAYS?: string }): number {
@@ -137,6 +142,7 @@ app.route("/api/rooms", files);
 app.route("/api", ai);
 app.route("/api", devices);
 app.route("/api", history);
+app.route("/api", push);
 
 // ---- user directory (D1): name -> identity public key ----------------------
 // The identity key is bound to the name at registration and never changes
@@ -208,12 +214,12 @@ app.post("/api/rooms/:room/send", async (c) => {
   const id = c.req.param("room");
   if (!ROOM_RE.test(id)) return c.json({ error: "bad room" }, 400);
   if (Number(c.req.header("content-length")) > MAX_FRAME * 1.5) return c.json({ error: "frame too large" }, 413);
-  const b = await c.req.json<{ id?: unknown; epoch?: unknown; data?: unknown; token?: unknown }>().catch(() => null);
+  const b = await c.req.json<{ id?: unknown; epoch?: unknown; data?: unknown; token?: unknown; quiet?: unknown }>().catch(() => null);
   if (!b || typeof b.data !== "string" || typeof b.token !== "string" || typeof b.id !== "string" || !Number.isSafeInteger(b.epoch)) {
     return c.json({ error: "bad request" }, 400);
   }
   if (b.data.length > MAX_FRAME || b.token.length > 64) return c.json({ error: "frame too large" }, 413);
-  const r = (await room(c.env, id).sealed({ id: b.id.slice(0, 64), epoch: b.epoch as number, data: b.data, token: b.token })) as unknown as SealedResult;
+  const r = (await room(c.env, id).sealed({ id: b.id.slice(0, 64), epoch: b.epoch as number, data: b.data, token: b.token, quiet: b.quiet === true })) as unknown as SealedResult;
   return c.json(r.body, r.status as 200);
 });
 
@@ -305,11 +311,13 @@ type ClientMsg =
   /** Owner: keep messages for this many days (null = the server's default). */
   | { t: "retention"; id: string; days: number | null }
   /** Owner or admin: disappearing-message timer in seconds (0 = off). */
-  | { t: "vanish"; id: string; seconds: number };
+  | { t: "vanish"; id: string; seconds: number }
+  /** This device's page went to the background (true) or came back. Away devices get push notifications. */
+  | { t: "away"; away: boolean };
 
 type SealedResult = { status: number; body: { ok?: boolean; seq?: number; error?: string; reason?: string; epoch?: number } };
 
-type Attachment = { user: string; device: string; ready: boolean };
+type Attachment = { user: string; device: string; ready: boolean; away?: boolean };
 
 export class Room extends DurableObject<Env> {
   sql: SqlStorage;
@@ -363,6 +371,8 @@ export class Room extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS log_app_at ON log(kind, at);
       INSERT OR IGNORE INTO meta VALUES ('pruned', 0);
       INSERT OR IGNORE INTO meta VALUES ('sealed', 0);
+      -- Push notifications: when each device was last pushed for this room.
+      CREATE TABLE IF NOT EXISTS push_sent (device TEXT PRIMARY KEY, at INTEGER NOT NULL);
     `);
     // Before sealed sender, chat messages were stored with their sender.
     // Forget it: nobody needs it (members read the sender from MLS).
@@ -473,7 +483,7 @@ export class Room extends DurableObject<Env> {
    * Losing a race with a commit is normal, so that answers 200 with ok:false
    * and a reason (the client re-encrypts), not an HTTP error.
    */
-  async sealed(m: { id: string; epoch: number; data: string; token: string }): Promise<SealedResult> {
+  async sealed(m: { id: string; epoch: number; data: string; token: string; quiet?: boolean }): Promise<SealedResult> {
     if (!this.infoGet("id")) return { status: 404, body: { error: "no such room" } };
     const now = Date.now();
     if (now - this.sealedWindow.start > 60_000) this.sealedWindow = { start: now, n: 0 };
@@ -503,8 +513,53 @@ export class Room extends DurableObject<Env> {
       )
       .one().seq;
     this.broadcast({ t: "msg", seq, kind: "app", epoch: m.epoch, data: m.data, id: m.id, at: now });
+    if (!m.quiet) this.queuePush();
     await this.scheduleExpiry();
     return { status: 200, body: { ok: true, seq } };
+  }
+
+  private pushQueued = false;
+
+  /**
+   * Someone posted a chat message: send a push to members' devices that are
+   * not here (no open page, or the page is in the background). A short pause
+   * folds a burst into one push. The push carries only this room's id,
+   * encrypted to the device (push.ts); a device that was pushed is left
+   * alone for PUSH_GAP_MS unless it comes back in between. The server does
+   * not know who sent the message (sealed sender), so the sender's own
+   * other devices are notified too, if they are away.
+   */
+  private queuePush() {
+    if (this.pushQueued) return;
+    this.pushQueued = true;
+    const run = new Promise((r) => setTimeout(r, PUSH_DELAY_MS))
+      .then(() => this.pushNow())
+      .catch((e) => console.error("push", e))
+      .finally(() => (this.pushQueued = false));
+    this.ctx.waitUntil(run);
+  }
+
+  private async pushNow() {
+    const id = this.infoGet("id");
+    if (!id) return;
+    const users = this.memberList().map((m) => m.user);
+    const here = new Set(this.sockets((a) => !a.away).map((ws) => (ws.deserializeAttachment() as Attachment).device));
+    const subs = (await subscriptionsFor(this.env.DB, users, id)).filter((s) => !here.has(s.device));
+    const now = Date.now();
+    const due = subs.filter((s) => {
+      const last = this.sql.exec<{ at: number }>("SELECT at FROM push_sent WHERE device=?", s.device).toArray()[0]?.at;
+      return !last || now - last >= PUSH_GAP_MS;
+    });
+    for (const s of due) this.sql.exec("INSERT OR REPLACE INTO push_sent VALUES (?, ?)", s.device, now);
+    await Promise.all(
+      due.map((s) =>
+        sendPush(this.env.DB, s, { r: id })
+          .then(async (ok) => {
+            if (!ok) await dropSubscription(this.env.DB, s.device);
+          })
+          .catch((e) => console.warn("push send", e)),
+      ),
+    );
   }
 
   get epoch(): number {
@@ -642,6 +697,8 @@ export class Room extends DurableObject<Env> {
 
     if (msg.t === "hello") {
       ws.serializeAttachment({ user, device, ready: true } satisfies Attachment);
+      // Back online: the next message may notify again.
+      this.sql.exec("DELETE FROM push_sent WHERE device=?", device);
       this.send(ws, { t: "members", members: this.memberList() });
       this.send(ws, this.retentionInfo());
       // Pending welcome first, so a new device knows where to start reading.
@@ -667,6 +724,11 @@ export class Room extends DurableObject<Env> {
     }
     if (!att.ready) return this.send(ws, { t: "error", error: "say hello first" });
 
+    if (msg.t === "away") {
+      ws.serializeAttachment({ ...att, away: msg.away === true } satisfies Attachment);
+      if (msg.away !== true) this.sql.exec("DELETE FROM push_sent WHERE device=?", device);
+      return;
+    }
     if (msg.t === "role") return this.setRole(ws, user, me.role, msg);
     if (msg.t === "retention") return this.setRetention(ws, me.role, msg);
     if (msg.t === "vanish") return this.setVanish(ws, me.role, msg);
@@ -775,6 +837,7 @@ export class Room extends DurableObject<Env> {
         )
         .one().seq;
       this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, data: msg.data, id: msg.id, at });
+      this.queuePush();
       await this.scheduleExpiry();
     }
   }
