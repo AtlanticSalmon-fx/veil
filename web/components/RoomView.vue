@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import NoticeDialog from "./NoticeDialog.vue";
 import { askAiInRoom, cancelAi, dismissAiRun, dmPeer, guard, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, systemText, toast, trustOf, ui } from "../session.js";
 import { mentionParts, mentionQuery, shorten, type Quote } from "../../src/shared/chat.js";
 import { isAiMention } from "../../src/client/ai.js";
@@ -9,7 +10,7 @@ import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, FolderOpen, LockKeyhole, Mic, Paperclip, Reply, Search, ShieldAlert, SmilePlus, Timer, Users, X } from "@lucide/vue";
+import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, FolderOpen, LockKeyhole, Megaphone, Mic, Paperclip, Pencil, Reply, Search, ShieldAlert, SmilePlus, Timer, MessageSquareX, Users, X } from "@lucide/vue";
 import SearchPanel from "./SearchPanel.vue";
 import FilesPanel from "./FilesPanel.vue";
 import VoiceBubble from "./VoiceBubble.vue";
@@ -17,7 +18,7 @@ import VoiceRecorder from "./VoiceRecorder.vue";
 import { isVoice } from "../../src/client/files.js";
 import { canRecord, voiceFileName, type Recording } from "../voice.js";
 import { notifyUi, setMuted } from "../notify.js";
-import { fileLabel, timerText } from "../../src/client/veil.js";
+import { ALL_TAG, fileLabel, timerText } from "../../src/client/veil.js";
 
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
@@ -160,6 +161,14 @@ const send = guard(async () => {
   const v = text.value.trim();
   if (!v || !c.value) return;
   if (containsRecoveryPhrase(v)) throw new Error("这条消息里有一整串恢复密钥，已经拦下，没有发出。恢复密钥只抄在纸上，不要发给任何人。");
+  if (editing.value) {
+    const m = byId.value.get(editing.value);
+    const at = [...mentioned].filter(([, n]) => v.includes("@" + n)).map(([u]) => u);
+    const id = editing.value;
+    cancelEdit();
+    if (m && v !== m.text) await c.value.editText(id, v, at);
+    return;
+  }
   if (isAiMention(v)) {
     if (!aiOn.value) throw new Error(c.value.role === "owner" ? "本群还没开启 @AI：在「成员」里打开" : "群主没有开启本群的 @AI");
     asking.value = v; // confirm first: this leaves the encryption
@@ -172,8 +181,40 @@ const send = guard(async () => {
   replyTo.value = "";
   mentioned.clear();
   scrollDown(true);
-  await c.value.sendText(v, { re: re || undefined, at });
+  // "@所有人" from the owner or an admin reaches everyone (others' is plain text).
+  const all = c.value.canManage && !peer.value && v.includes(ALL_TAG);
+  await c.value.sendText(v, { re: re || undefined, at, all });
 });
+
+// ---- edit and recall ------------------------------------------------------------------
+
+/** Id of my message being edited: its text is in the input until sent or cancelled. */
+const editing = ref("");
+function startEdit(m: Msg) {
+  editing.value = m.id;
+  replyTo.value = "";
+  tapped.value = "";
+  text.value = m.text;
+  mentioned.clear();
+  for (const u of m.at ?? []) mentioned.set(u, c.value!.displayName(u));
+  input.value?.focus();
+}
+function cancelEdit() {
+  editing.value = "";
+  text.value = "";
+  mentioned.clear();
+}
+const recall = guard(async (m: Msg) => {
+  tapped.value = "";
+  await c.value!.recall(m.id);
+});
+/** Checked when drawn: the time limit runs out without anything else changing. */
+const can = (what: "edit" | "recall", m: Msg) => canSend.value && !!c.value?.can(what, m);
+
+// ---- announcement ---------------------------------------------------------------------
+
+const notice = computed(() => (void ui.tick, peer.value ? null : c.value?.notice?.text ? c.value.notice : null));
+const showNotice = ref(false);
 
 // ---- replies ------------------------------------------------------------------------
 
@@ -186,13 +227,16 @@ const whoOf = (sender: string, ai?: boolean) => (ai ? "AI" : sender === ui.me?.n
 /** What a quote shows: the original if this device has it, else what the replier attached. */
 function quoteOf(q: Quote) {
   const o = byId.value.get(q.id);
+  if (o?.recalled) return { who: whoOf(o.sender), text: "消息已撤回", here: true };
   if (o && o.kind !== "system") return { who: whoOf(o.sender, o.kind === "ai"), text: shorten(o.kind === "file" ? fileLabel(o) : o.text, 140), here: true };
   return { who: whoOf(q.sender, q.ai), text: q.text ?? "原消息不在这台设备上", here: false };
 }
 const replying = computed(() => {
   const m = replyTo.value && byId.value.get(replyTo.value);
-  return m ? quoteOf({ id: m.id, sender: m.sender }) : null;
+  return m && m.kind !== "system" ? quoteOf({ id: m.id, sender: m.sender }) : null;
 });
+// The message being edited was recalled or disappeared meanwhile.
+watch(() => !editing.value || byId.value.get(editing.value)?.kind === "text", (ok) => !ok && cancelEdit());
 // The answered message disappeared (timer) before the reply was sent.
 watch(replying, (r) => !r && (replyTo.value = ""));
 function reply(m: Msg) {
@@ -210,7 +254,7 @@ function openQuote(q: Quote) {
 /** Members picked from the list for the message being typed: ID -> the name inserted. */
 const mentioned = new Map<string, string>();
 const pick = ref<{ start: number; query: string; index: number } | null>(null);
-type Cand = { user: string; name: string; ai?: boolean };
+type Cand = { user: string; name: string; ai?: boolean; all?: boolean };
 const cands = computed<Cand[]>(() => {
   void ui.tick;
   const p = pick.value;
@@ -219,6 +263,8 @@ const cands = computed<Cand[]>(() => {
   const out: Cand[] = [];
   // @AI only works at the start of a message.
   if (aiOn.value && p.start === 0 && "ai".startsWith(q)) out.push({ user: "", name: "AI", ai: true });
+  // Everyone: the owner's and admins' to use.
+  if (c.value.canManage && !peer.value && !editing.value && ("所有人".includes(q) || "all".startsWith(q))) out.push({ user: "", name: "所有人", all: true });
   for (const u of c.value.members) {
     if (u === ui.me?.name) continue;
     const name = c.value.displayName(u);
@@ -238,16 +284,19 @@ async function choose(cand: Cand) {
   const caret = el.selectionStart ?? text.value.length;
   const insert = `@${cand.name} `;
   text.value = text.value.slice(0, p.start) + insert + text.value.slice(caret);
-  if (!cand.ai) mentioned.set(cand.user, cand.name);
+  if (!cand.ai && !cand.all) mentioned.set(cand.user, cand.name);
   pick.value = null;
   await nextTick();
   el.focus();
   el.setSelectionRange(p.start + insert.length, p.start + insert.length);
 }
+const EVERYONE = "*";
 /** A message's text cut at its mentions (most messages: one plain part). */
 function parts(m: Msg) {
-  if (!m.at?.length || !c.value) return [{ text: m.text }];
-  return mentionParts(m.text, m.at.map((u) => ({ user: u, names: [c.value!.displayName(u), u] })));
+  if ((!m.at?.length && !m.all) || !c.value) return [{ text: m.text }];
+  const who = (m.at ?? []).map((u) => ({ user: u, names: [c.value!.displayName(u), u] }));
+  if (m.all) who.push({ user: EVERYONE, names: [ALL_TAG.slice(1)] });
+  return mentionParts(m.text, who);
 }
 
 // ---- read receipts ------------------------------------------------------------------------
@@ -380,6 +429,7 @@ function onKey(e: KeyboardEvent) {
     }
   }
   if (e.key === "Escape" && replyTo.value) replyTo.value = "";
+  if (e.key === "Escape" && editing.value) cancelEdit();
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     send();
@@ -420,6 +470,10 @@ function onKey(e: KeyboardEvent) {
         <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" :title="peer ? '聊天设置' : '成员和群设置'" @click="showMembers = !showMembers"><Users /><span class="sr-only">成员</span></button>
       </header>
 
+      <button v-if="notice" type="button" id="noticeBar" class="notice-bar" title="查看群公告" @click="showNotice = true">
+        <Megaphone :size="15" /><b>群公告</b><span>{{ notice.text }}</span>
+      </button>
+
       <div ref="scroller" class="scroll">
         <div class="notice" id="preJoinNotice">
           <LockKeyhole class="lead" :size="14" /><span>消息在成员的设备上加密，服务器只转发密文。<b>新成员和新设备看不到加入之前的消息</b>，那些消息不是加密给它们的。</span>
@@ -455,6 +509,7 @@ function onKey(e: KeyboardEvent) {
                     <span>{{ m.sender === ui.me?.name ? "你" : nameOf(c, m.sender) }} 把提问<template v-if="m.ai.shared.length">和 </template></span>
                     <a v-if="m.ai.shared.length" href="#" class="shared-link" @click.prevent="showShared(m.ai.shared)">{{ m.ai.shared.length }} 条消息</a>
                     <span>发给了 AI（离开了加密范围）</span>
+                    <button v-if="can('recall', m)" type="button" class="link recall-btn" @click="recall(m)">撤回</button>
                     <span class="ts"><Timer v-if="m.expiresAt" class="vanish" :size="11" :title="`${until(m.expiresAt)} 消失`" />{{ clock(m.ts) }}</span>
                   </div>
                   <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
@@ -470,11 +525,13 @@ function onKey(e: KeyboardEvent) {
                     </a>
                     <VoiceBubble v-if="m.kind === 'file' && m.file && isVoice(m.file)" :client="c" :file="m.file" />
                     <FileBubble v-else-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
-                    <span v-else class="text"><template v-for="(p, k) in parts(m)" :key="k"><span v-if="p.user" class="at" :class="{ me: p.user === ui.me?.name }" :title="`ID：${p.user}`">{{ p.text }}</span><template v-else>{{ p.text }}</template></template></span>
-                    <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" />{{ clock(m.ts) }}</span>
+                    <span v-else class="text"><template v-for="(p, k) in parts(m)" :key="k"><span v-if="p.user" class="at" :class="{ me: p.user === ui.me?.name || (p.user === EVERYONE && !isMine(m)) }" :title="p.user === EVERYONE ? '群里每个人' : `ID：${p.user}`">{{ p.text }}</span><template v-else>{{ p.text }}</template></template></span>
+                    <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" /><span v-if="m.edited" class="edited" :title="`${time(m.edited)} 编辑过`">已编辑 · </span>{{ clock(m.ts) }}</span>
                     <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
                   </div>
                   <button v-if="canSend" type="button" class="icon-btn act reply-btn" title="回复" @click="reply(m)"><Reply /><span class="sr-only">回复</span></button>
+                  <button v-if="can('edit', m)" type="button" class="icon-btn act edit-btn" title="编辑" @click="startEdit(m)"><Pencil /><span class="sr-only">编辑</span></button>
+                  <button v-if="can('recall', m)" type="button" class="icon-btn act recall-btn" :title="isMine(m) ? '撤回' : '撤回这条消息（群主和管理员可以）'" @click="recall(m)"><MessageSquareX /><span class="sr-only">撤回</span></button>
                 </div>
                 <button
                   v-if="receiptAt.has(m.id)"
@@ -529,11 +586,13 @@ function onKey(e: KeyboardEvent) {
       <footer class="composer">
         <div v-if="gone" class="muted small gone-note">你已经不在这个群里了，只能查看以前的记录。</div>
         <ul v-if="!gone && pick && cands.length" id="mentionList" class="mentions">
-          <li v-for="(m, k) in cands" :key="m.user || 'ai'" :class="{ on: k === pick.index }" @mousedown.prevent="choose(m)" @mousemove="pick.index = k">
+          <li v-for="(m, k) in cands" :key="m.user || (m.ai ? 'ai' : 'all')" :class="{ on: k === pick.index }" @mousedown.prevent="choose(m)" @mousemove="pick.index = k">
             <span v-if="m.ai" class="ai-dot"><Bot /></span>
+            <span v-else-if="m.all" class="ai-dot"><Users /></span>
             <Avatar v-else :id="m.user" :name="m.name" :size="24" />
             <b>{{ m.name }}</b>
             <span v-if="m.ai" class="muted small">向 AI 提问</span>
+            <span v-else-if="m.all" class="muted small">提醒群里每个人，免打扰的也会收到</span>
             <span v-else-if="m.name !== m.user" class="muted small id">{{ m.user }}</span>
           </li>
         </ul>
@@ -541,6 +600,11 @@ function onKey(e: KeyboardEvent) {
           <Reply :size="15" />
           <span class="grow"><b>回复 {{ replying.who }}</b><span class="muted">{{ replying.text }}</span></span>
           <button type="button" class="icon-btn" title="取消回复" @click="replyTo = ''"><X /><span class="sr-only">取消回复</span></button>
+        </div>
+        <div v-if="!gone && editing" id="editBar" class="reply-bar">
+          <Pencil :size="15" />
+          <span class="grow"><b>编辑消息</b><span class="muted">{{ byId.get(editing)?.text }}</span></span>
+          <button type="button" class="icon-btn" title="取消编辑（Esc）" @click="cancelEdit"><X /><span class="sr-only">取消编辑</span></button>
         </div>
         <VoiceRecorder v-if="!gone && recording" @send="sendVoice" @cancel="stopRecording" />
         <form v-if="!gone" v-show="!recording" id="form" class="box" @submit.prevent="send">
@@ -575,7 +639,8 @@ function onKey(e: KeyboardEvent) {
         </form>
       </footer>
     </div>
-    <MembersPanel v-if="showMembers" :id="id" @close="showMembers = false" />
+    <MembersPanel v-if="showMembers" :id="id" @close="showMembers = false" @notice="showNotice = true" />
+    <NoticeDialog v-if="showNotice" :id="id" @close="showNotice = false" />
     <AiConfirm v-if="asking" :room-id="id" :typed="asking" :messages="messages" @close="asking = ''" @confirm="askAi" @settings="openAiSettings" />
     <AiSettings v-if="showAiSettings" @close="showAiSettings = false" />
     <SearchPanel v-if="showSearch" :room="id" @close="showSearch = false" />
@@ -596,6 +661,13 @@ function onKey(e: KeyboardEvent) {
 .timer-badge svg { vertical-align: -1px; margin-right: .15rem; }
 
 .scroll { flex: 1; overflow-y: auto; padding: 1.1rem 1.25rem 1rem; }
+/* 群公告：标题栏下面的一行，点开看全文 */
+.notice-bar { display: flex; align-items: center; gap: .45rem; width: 100%; min-height: 0; padding: .45rem 1.1rem; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--accent-soft); box-shadow: none; color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.5; text-align: left; cursor: pointer; }
+.notice-bar svg { flex: none; color: var(--accent); }
+.notice-bar b { flex: none; font-weight: 600; color: var(--accent); }
+.notice-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edited { opacity: .9; }
+.ai-foot .recall-btn { font-size: 12px; }
 .notice {
   display: flex; gap: .45rem; align-items: flex-start; justify-content: center;
   max-width: 540px; margin: 0 auto .6rem; padding: .5rem .8rem;
