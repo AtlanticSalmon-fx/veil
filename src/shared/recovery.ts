@@ -31,6 +31,20 @@ export function isValidPhrase(phrase: string): boolean {
   return p.split(" ").length === 24 && validateMnemonic(p, wordlist);
 }
 
+/**
+ * Does this text contain a complete recovery key (24 words in a row with a
+ * correct checksum)? Used to stop one from being sent as a chat message.
+ * Ordinary English cannot match by accident: all 24 words must be from the
+ * 2048-word list and the 8-bit checksum must fit.
+ */
+export function containsRecoveryPhrase(text: string): boolean {
+  const words = text.toLowerCase().match(/[a-z]+/g) ?? [];
+  for (let i = 0; i + 24 <= words.length; i++) {
+    if (validateMnemonic(words.slice(i, i + 24).join(" "), wordlist)) return true;
+  }
+  return false;
+}
+
 // PKCS#8 wrapper for a raw 32-byte Ed25519 seed (RFC 8410).
 const PKCS8_ED25519_PREFIX = new Uint8Array([
   0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
