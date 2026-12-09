@@ -4,6 +4,7 @@ import { renderSVG } from "uqr";
 import { guard, myInviteLink, setDisplayName, toast, ui } from "../session.js";
 import { RANDOM_ID_RE } from "../../src/shared/ids.js";
 import { Copy, EyeOff, Link2, UserRound, X } from "@lucide/vue";
+import RegisterInvites from "./RegisterInvites.vue";
 
 defineEmits<{ close: [] }>();
 
@@ -64,6 +65,8 @@ const copy = (text: string, what: string) => navigator.clipboard?.writeText(text
         </div>
         <p class="muted small">发给群主或管理员：他们登录后打开这个链接，选一个群就能把你加进去。链接里只有你的 ID，没有显示名。</p>
       </div>
+
+      <RegisterInvites />
     </section>
   </div>
 </template>
