@@ -414,10 +414,12 @@ export class VeilDevice {
 
   /**
    * Claim key packages of `user` to add them to a group: one per device (or
-   * only for `devices`). `missing`: devices that have none waiting.
+   * only for `devices`). `missing`: devices that have none waiting. `room`:
+   * the group they are for (the server hands them out only if the person is
+   * in it, accepted an invite to it, or lets anyone add them).
    */
-  async claimKeyPackages(user: string, devices?: string[]): Promise<{ kps: { device: string; kp: KeyPackage }[]; missing: string[] }> {
-    const res = await this.http("POST", `/api/keypackages/${encodeURIComponent(user)}/claim`, devices ? { devices } : {});
+  async claimKeyPackages(user: string, devices?: string[], room?: string): Promise<{ kps: { device: string; kp: KeyPackage }[]; missing: string[] }> {
+    const res = await this.http("POST", `/api/keypackages/${encodeURIComponent(user)}/claim`, { ...(devices ? { devices } : {}), ...(room ? { room } : {}) });
     const body = (await res.json().catch(() => ({}))) as { error?: string; keyPackages?: { device: string; data: string }[]; missing?: string[] };
     if (!res.ok) throw new HttpError(res.status, body.error ?? `${user} 没有可用的 KeyPackage`);
     const kps: { device: string; kp: KeyPackage }[] = [];

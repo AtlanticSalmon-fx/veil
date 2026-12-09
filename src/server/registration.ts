@@ -8,8 +8,13 @@ export const hashInvite = sha256b64;
 
 export interface InviteEnv {
   DB: D1Database;
-  /** "open": anyone may register. Anything else (default): invite only. */
+  /** "invite": only with an invite from an existing user. Default: anyone may register. */
   REGISTRATION?: string;
+  /** Cloudflare Turnstile: both set = new accounts must pass the challenge. */
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET?: string;
+  /** Accounts one IP may create per hour (default 10; 0 = no limit). */
+  REGISTER_PER_HOUR?: string;
   /** Set only by `npm run dev`; lets tests pick the mode per request. */
   VEIL_DEBUG?: string;
 }
@@ -19,12 +24,64 @@ const CODE_RE = /^[A-Za-z0-9_-]{22}$/;
 
 type Ctx = { env: InviteEnv; req: { header(name: string): string | undefined } };
 
+/**
+ * Tests run against one dev server and need several setups, so with
+ * VEIL_DEBUG=1 (local `npm run dev` only) a request may override settings
+ * with x-veil-* headers. Never in production.
+ */
+export const debugHeader = (c: Ctx, name: string) => (c.env.VEIL_DEBUG === "1" ? c.req.header(`x-veil-${name}`) : undefined);
+
 /** Whether this deployment requires an invite to register. */
 export function inviteOnly(c: Ctx): boolean {
-  // Tests run against one dev server and need both modes.
-  const forced = c.env.VEIL_DEBUG === "1" ? c.req.header("x-veil-registration") : undefined;
-  const mode = (forced ?? c.env.REGISTRATION ?? "").trim().toLowerCase();
-  return mode !== "open";
+  const mode = (debugHeader(c, "registration") ?? c.env.REGISTRATION ?? "").trim().toLowerCase();
+  return mode === "invite";
+}
+
+/** Turnstile settings, or null when this deployment does not use it. */
+export function turnstile(c: Ctx): { siteKey: string; secret: string; verifyUrl: string } | null {
+  // Test override: "<site key>|<secret>|<verify url>".
+  const d = debugHeader(c, "turnstile");
+  if (d) {
+    const [siteKey, secret, verifyUrl] = d.split("|");
+    return { siteKey, secret, verifyUrl };
+  }
+  const siteKey = c.env.TURNSTILE_SITE_KEY?.trim();
+  const secret = c.env.TURNSTILE_SECRET?.trim();
+  return siteKey && secret ? { siteKey, secret, verifyUrl: "https://challenges.cloudflare.com/turnstile/v0/siteverify" } : null;
+}
+
+/**
+ * Check a Turnstile token (single use, from the widget on the register
+ * page). Returns an error message, or null if it passed or is not needed.
+ */
+export async function checkTurnstile(c: Ctx & { req: { url: string } }, token: unknown, ip: string): Promise<string | null> {
+  const t = turnstile(c);
+  if (!t) return null;
+  if (typeof token !== "string" || !token || token.length > 4096) return "请先完成人机验证";
+  try {
+    const form = new FormData();
+    form.append("secret", t.secret);
+    form.append("response", token);
+    if (ip && ip !== "local") form.append("remoteip", ip);
+    const res = await fetch(t.verifyUrl, { method: "POST", body: form });
+    const r = (await res.json()) as { success?: boolean; hostname?: string; action?: string; "error-codes"?: string[] };
+    if (!r.success) return "人机验证没有通过，请重试";
+    // A token made for another site or another form does not count.
+    if (r.hostname && r.hostname !== new URL(c.req.url).hostname) return "人机验证没有通过，请重试";
+    if (r.action && r.action !== "register") return "人机验证没有通过，请重试";
+    return null;
+  } catch (e) {
+    console.log(`turnstile verify failed: ${(e as Error)?.message ?? e}`);
+    return "人机验证服务暂时不可用，请稍后再试";
+  }
+}
+
+/** Accounts one IP may create per hour (0 = no limit). */
+export function registerPerHour(c: Ctx): number {
+  const v = debugHeader(c, "register-limit") ?? c.env.REGISTER_PER_HOUR;
+  if (v === undefined || v.trim() === "") return 10;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 10;
 }
 
 /** No accounts yet: the first one may register without an invite. */
@@ -35,7 +92,7 @@ async function noUsers(db: D1Database): Promise<boolean> {
 /** What a new visitor needs to register here. */
 export async function registrationInfo(c: Ctx & { env: { DB: D1Database } }) {
   const invite = inviteOnly(c) && !(await noUsers(c.env.DB));
-  return { mode: inviteOnly(c) ? "invite" : "open", needInvite: invite };
+  return { mode: inviteOnly(c) ? "invite" : "open", needInvite: invite, turnstile: turnstile(c)?.siteKey ?? null };
 }
 
 /**

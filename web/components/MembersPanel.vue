@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { guard, nameOf, room, toast, ui } from "../session.js";
+import { computed, onMounted, ref, watch } from "vue";
+import { guard, invitedText, nameOf, room, roomInvitesOf, toast, ui } from "../session.js";
 import { parseInvite } from "../../src/shared/ids.js";
 import { TIMER_CHOICES, timerText, type Role } from "../../src/client/veil.js";
 import AiSettings from "./AiSettings.vue";
@@ -25,6 +25,15 @@ const members = computed(() => {
     .sort((a, b) => order[a.role] - order[b.role] || a.name.localeCompare(b.name));
 });
 const myRole = computed(() => (void ui.tick, c.value?.role));
+/** Invited, not in the group yet (they have to accept first). */
+const invited = ref<{ user: string; status: "pending" | "accepted" }[]>([]);
+const loadInvited = () =>
+  roomInvitesOf(props.id).then(
+    (l) => (invited.value = l.filter((i) => !c.value?.members.includes(i.user))),
+    () => {},
+  );
+onMounted(loadInvited);
+watch(() => c.value?.members.length, loadInvited);
 const active = computed(() => (void ui.tick, !!c.value?.state && !c.value.removed && c.value.connected));
 
 const canRemove = (u: string, role: Role) =>
@@ -46,9 +55,10 @@ const add = () =>
     if (!addName.value.trim()) return;
     const u = parseInvite(addName.value);
     if (!u) throw new Error("这不是一个 Veil ID 或邀请链接");
-    const r = await c.value!.add(u);
+    const r = await c.value!.invite(u);
     addName.value = "";
-    toast(r.missing ? `已邀请 ${u}，还有 ${r.missing} 台设备等它上线后自动加入` : `已邀请 ${u}`);
+    toast(invitedText(u, r));
+    loadInvited();
   });
 const remove = (u: string) => {
   if (!confirmRemove.value || confirmRemove.value !== u) {
@@ -123,7 +133,14 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
       <input id="addName" v-model="addName" class="grow" placeholder="对方的 ID 或邀请链接" autocomplete="off" />
       <button id="add" class="primary" :disabled="busy || !addName.trim()">邀请</button>
     </form>
-    <p v-if="c.canManage && active" class="muted small hint">对方在「个人资料」里能找到自己的 ID 和邀请链接。TA 需要至少登录过一次 Veil，所有设备会一起加入。新成员看不到入群之前的消息。</p>
+    <p v-if="c.canManage && active" class="muted small hint">对方在「个人资料」里能找到自己的 ID 和邀请链接。TA 需要至少登录过一次 Veil，所有设备会一起加入。新成员看不到入群之前的消息。除非对方设了「允许直接拉我进群」，要等 TA 同意才会加入。</p>
+    <ul v-if="invited.length" id="invited" class="members">
+      <li v-for="i in invited" :key="i.user" :data-user="i.user" class="row">
+        <Avatar :id="i.user" :name="i.user" :size="34" />
+        <span class="grow who muted">{{ i.user }}</span>
+        <span class="muted small">{{ i.status === "accepted" ? "已同意，正在加入" : "等待对方同意" }}</span>
+      </li>
+    </ul>
 
     <ul id="members" class="members">
       <li v-for="m in members" :key="m.user" :data-user="m.user" class="row">

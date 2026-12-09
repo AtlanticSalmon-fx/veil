@@ -78,6 +78,10 @@ const forget = guard(async () => {
         不填也可以用：本站自带 Cloudflare Workers AI（{{ ui.workersAi.model }}），但提问会以明文经过本站服务器。
         填了自己的 Key，请求就从你的浏览器直接发给 AI 服务商，不经过服务器。群主设置了共享 Key 的群会优先用共享 Key。
       </p>
+      <p v-else-if="!teamRoom && ui.workersAi.offered" id="workersAiNotAllowed" class="muted small">
+        本站自带 AI（Cloudflare Workers AI）要管理员给你开通后才能用。没开通之前，填自己的 API Key 就能 @AI：
+        请求从你的浏览器直接发给 AI 服务商，Veil 服务器看不到 Key，也看不到问题和回答的明文。
+      </p>
       <p v-else-if="!teamRoom" class="muted small">
         在群里输入 <b>@AI 问题</b> 就能问 AI。请求从你的浏览器直接发给 AI 服务商，用的是你自己的 API Key，
         Veil 服务器看不到 Key，也看不到问题和回答的明文。
