@@ -5,6 +5,7 @@
 import { markRaw, reactive } from "vue";
 import * as account from "../src/client/account.js";
 import { IdbStore, MemoryStore } from "../src/client/store.js";
+import { shorten } from "../src/shared/chat.js";
 import { USER_TOKEN_RE, fileLabel, VeilClient, VeilDevice, type ChatMessage } from "../src/client/veil.js";
 import { inviteLink, parseInvite } from "../src/shared/ids.js";
 import { DeviceRevokedError, type DeviceLink, type MyDevice, type RoomInfo } from "../src/client/device.js";
@@ -58,6 +59,8 @@ export const ui = reactive({
   roomIds: [] as string[],
   activeId: "",
   lastRead: {} as Record<string, string>,
+  /** Group announcements this device has shown: room id -> the announcement's log seq. */
+  noticeSeen: {} as Record<string, number>,
   toast: "",
   /** Read receipts: tell groups what I have read, and see who read mine. This device's setting. */
   receipts: true,
@@ -390,6 +393,7 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   ui.historyWaiting = await device.wantsHistory();
   ui.lastRead = (await store.get<Record<string, string>>("ui:lastRead")) ?? {};
   ui.receipts = (await store.get<boolean>("ui:receipts")) !== false;
+  ui.noticeSeen = (await store.get<Record<string, number>>("ui:noticeSeen")) ?? {};
   // Back in front: what is on screen now counts as read.
   document.addEventListener("visibilitychange", () => ui.activeId && queueReceipt(ui.activeId));
   await loadAiSettings();
@@ -657,6 +661,12 @@ async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry> {
       // A mention gets through even when the room is muted.
       if (m.kind !== "system" && m.sender !== client.name && m.ts > Date.now() - 60_000) localNotify(id, mentionsMe(m)).catch(() => {});
     };
+    // A new announcement is for everyone: it gets through like a mention.
+    client.onNotice = () => {
+      bump();
+      if (ui.activeId === id && document.visibilityState === "visible") markRead(id);
+      else localNotify(id, true).catch(() => {});
+    };
     // Another device of mine read this far: it is read here too.
     client.onSelfRead = (upTo) => {
       if (upTo <= (parseInt(ui.lastRead[id] ?? "", 10) || 0)) return;
@@ -712,6 +722,12 @@ export function markRead(id: string) {
   const c = rooms.get(id)?.client;
   const last = c?.messages.at(-1);
   queueReceipt(id);
+  // The announcement sits at the top of the open room: it has been shown.
+  const n = c?.notice?.seq ?? 0;
+  if (n > (ui.noticeSeen[id] ?? 0)) {
+    ui.noticeSeen[id] = n;
+    device?.store.put("ui:noticeSeen", { ...ui.noticeSeen }).catch(() => {});
+  }
   if (!last || ui.lastRead[id] === last.id) return;
   ui.lastRead[id] = last.id;
   device?.store.put("ui:lastRead", { ...ui.lastRead }).catch(() => {});
@@ -753,15 +769,26 @@ export function readersOf(c: VeilClient, m: ChatMessage): string[] {
 
 // ---- @mentions ------------------------------------------------------------------------
 
-export const mentionsMe = (m: ChatMessage) => !!ui.me && m.kind === "text" && m.sender !== ui.me.name && !!m.at?.includes(ui.me.name);
+export const mentionsMe = (m: ChatMessage) => !!ui.me && m.kind === "text" && m.sender !== ui.me.name && (!!m.at?.includes(ui.me.name) || !!m.all);
 
-/** An unread message in this room mentions me. */
-export function unreadMention(r: RoomEntry): boolean {
+/** An unread message in this room mentions me ("me"), or everyone ("all"). */
+export function unreadMention(r: RoomEntry): "" | "me" | "all" {
   const mark = ui.lastRead[r.id];
   const markSeq = mark ? parseInt(mark, 10) : -1;
   const msgs = r.client.messages;
-  for (let i = msgs.length; i-- > 0 && msgs[i].id !== mark && msgs[i].seq > markSeq; ) if (mentionsMe(msgs[i])) return true;
-  return false;
+  let all = false;
+  for (let i = msgs.length; i-- > 0 && msgs[i].id !== mark && msgs[i].seq > markSeq; ) {
+    if (!mentionsMe(msgs[i])) continue;
+    if (msgs[i].at?.includes(ui.me!.name)) return "me";
+    all = true;
+  }
+  return all ? "all" : "";
+}
+
+/** The group has an announcement (someone else's) that this device has not shown yet. */
+export function unseenNotice(r: RoomEntry): boolean {
+  const n = r.client.notice;
+  return !!n?.text && n.by !== r.client.name && n.seq > (ui.noticeSeen[r.id] ?? 0);
 }
 
 // ---- IDs, invite links and display names ------------------------------------------
@@ -956,7 +983,9 @@ export function describeRoom(id: string, preview: boolean): { title: string; bod
   const n = unread(r);
   const title = roomTitle(r);
   const at = unreadMention(r);
-  if (!preview) return { title, body: at ? (n > 1 ? `有人提到了你（${n} 条新消息）` : "有人提到了你") : n > 1 ? `${n} 条新消息` : "有新消息" };
+  if (unseenNotice(r) && !at) return { title, body: preview ? `群公告：${shorten(r.client.notice!.text, 120)}` : "有新的群公告" };
+  const atText = at === "all" ? "有人@所有人" : "有人提到了你";
+  if (!preview) return { title, body: at ? (n > 1 ? `${atText}（${n} 条新消息）` : atText) : n > 1 ? `${n} 条新消息` : "有新消息" };
   const m = [...r.client.messages].reverse().find((x) => x.kind !== "system" && x.sender !== r.client.name);
   if (!m) return { title, body: "有新消息" };
   const who = nameOf(r.client, m.sender);

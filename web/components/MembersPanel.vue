@@ -3,13 +3,13 @@ import { computed, onMounted, ref, watch } from "vue";
 import { dmPeer, guard, invitedText, nameOf, recheckKeys, room, roomInvitesOf, startDm, toast, trustOf, ui } from "../session.js";
 import GroupLinks from "./GroupLinks.vue";
 import { parseInvite } from "../../src/shared/ids.js";
-import { TIMER_CHOICES, timerText, type Role } from "../../src/client/veil.js";
+import { EDIT_WINDOW_CHOICES, TIMER_CHOICES, editWindowText, timerText, type Role } from "../../src/client/veil.js";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { Bot, Clock, Fingerprint, MessageCircle, ShieldAlert, ShieldCheck, Timer, TriangleAlert, X } from "@lucide/vue";
+import { Bot, Clock, Fingerprint, Megaphone, MessageCircle, ShieldAlert, ShieldCheck, Timer, TriangleAlert, Undo2, X } from "@lucide/vue";
 
 const props = defineProps<{ id: string }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; notice: [] }>();
 const c = computed(() => (void ui.tick, room(props.id)?.client));
 /** A one-to-one chat: nobody to add, nothing to rename. */
 const dm = computed(() => (void ui.tick, dmPeer(room(props.id))));
@@ -128,6 +128,21 @@ const setTimer = (ev: Event) =>
     toast(s ? `新消息将在送达 ${timerText(s)}后消失` : "已关闭消息定时消失");
   });
 
+// How long members may edit or recall their own messages: the owner's setting.
+const editWindow = computed(() => (void ui.tick, c.value?.editWindow ?? 0));
+const editWindowChoices = computed(() => {
+  const opts = EDIT_WINDOW_CHOICES.map((s) => ({ value: s, label: editWindowText(s) }));
+  if (!EDIT_WINDOW_CHOICES.includes(editWindow.value)) opts.push({ value: editWindow.value, label: editWindowText(editWindow.value) });
+  return opts;
+});
+const setEditWindow = (ev: Event) =>
+  busyRun(async () => {
+    const s = Number((ev.target as HTMLSelectElement).value);
+    await c.value!.setEditWindow(s);
+    toast(s ? `消息发出 ${editWindowText(s)}内可以撤回和编辑` : "撤回和编辑不再限时");
+  });
+const hasNotice = computed(() => (void ui.tick, !!c.value?.notice?.text));
+
 const rename = () =>
   busyRun(async () => {
     const n = newName.value.trim();
@@ -203,6 +218,30 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
         <input id="renameInput" v-model="newName" class="grow" :placeholder="c.groupName || '未命名'" maxlength="100" />
         <button :disabled="busy || !newName.trim()">改名</button>
       </form>
+    </div>
+
+    <div v-if="c.state && !dm && (hasNotice || (c.canManage && active))" id="noticeSection" class="section small">
+      <div class="row">
+        <Megaphone :size="16" class="sec-ico" />
+        <b class="grow">群公告</b>
+        <button id="openNotice" class="small" @click="emit('notice')">{{ hasNotice ? "查看" : "发布" }}</button>
+      </div>
+      <p class="muted">显示在聊天顶部，和消息一样加密，新成员进群后也能看到。群主和管理员可以发布。</p>
+    </div>
+
+    <div v-if="c.state" id="editWindowSection" class="section small">
+      <div class="row">
+        <Undo2 :size="16" class="sec-ico" />
+        <b class="grow">撤回和编辑</b>
+        <span id="editWindowStatus" class="badge">{{ editWindow ? `${editWindowText(editWindow)}内` : "不限时" }}</span>
+      </div>
+      <p class="muted">
+        消息发出后这段时间内，发的人可以撤回或编辑（编辑过的会标「已编辑」）。<template v-if="!dm">群主和管理员可以随时撤回成员的消息；时限由群主设置。</template>
+        撤回只是让各台设备删掉原文：对方可能已经看过，改过的客户端也可以不删。
+      </p>
+      <select v-if="myRole === 'owner' && active" id="editWindowSelect" :disabled="busy" :value="String(editWindow)" @change="setEditWindow">
+        <option v-for="o in editWindowChoices" :key="o.value" :value="String(o.value)">{{ o.label }}</option>
+      </select>
     </div>
 
     <div v-if="c.state" id="aiSection" class="section small">
