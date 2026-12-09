@@ -6,7 +6,8 @@ import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
-import { Bot, ChevronLeft, LockKeyhole, Paperclip } from "@lucide/vue";
+import { Bot, ChevronLeft, LockKeyhole, Paperclip, Timer } from "@lucide/vue";
+import { timerText } from "../../src/client/veil.js";
 
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
@@ -36,6 +37,13 @@ const asking = ref(""); // the @AI text waiting for confirmation
 const showAiSettings = ref(false);
 const highlight = ref<string[]>([]);
 const memberCount = computed(() => (void ui.tick, c.value?.members.length ?? 0));
+const timer = computed(() => (void ui.tick, c.value?.timer ?? 0));
+const until = (ts: number) => {
+  const d = new Date(ts);
+  return new Date().toDateString() === d.toDateString()
+    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+};
 
 const time = (ts: number) => {
   if (!ts) return "";
@@ -162,6 +170,7 @@ function onKey(e: KeyboardEvent) {
             <span v-if="!c.connected && !gone"> · 连接中…</span>
             <span v-if="c.role === 'owner'"> · 你是群主</span>
             <span v-else-if="c.role === 'admin'"> · 你是管理员</span>
+            <span v-if="timer" id="timerBadge" class="timer-badge" :title="`新消息送达 ${timerText(timer)}后从所有设备上删除`"> · <Timer :size="12" />{{ timerText(timer) }}后消失</span>
           </div>
         </div>
         <button id="toggleMembers" @click="showMembers = !showMembers">成员</button>
@@ -170,6 +179,10 @@ function onKey(e: KeyboardEvent) {
       <div ref="scroller" class="scroll">
         <div class="notice small" id="preJoinNotice">
           <LockKeyhole class="lead" />消息在成员的设备上加密，服务器只转发密文。<b>新成员和新设备看不到加入之前的消息</b>，那些消息不是加密给它们的。
+        </div>
+        <div v-if="timer" id="timerNotice" class="notice small">
+          <Timer class="lead" :size="14" />本群开启了消息定时消失：新消息送达 {{ timerText(timer) }}后，从所有成员的设备上删除。
+          对方仍然可以截图或用改过的客户端保存，这一点防不住。
         </div>
         <div v-if="!c.state && !gone" class="notice small">
           正在等待把这台设备加进群：群里任何一台设备（包括你自己的其他设备）在线时会自动完成。加入之前的消息在这台设备上看不到。
@@ -192,7 +205,7 @@ function onKey(e: KeyboardEvent) {
                     <span>{{ m.sender === ui.me?.name ? "你" : nameOf(c, m.sender) }} 把提问<template v-if="m.ai.shared.length">和 </template></span>
                     <a v-if="m.ai.shared.length" href="#" class="shared-link" @click.prevent="showShared(m.ai.shared)">{{ m.ai.shared.length }} 条消息</a>
                     <span>发给了 AI（离开了加密范围）</span>
-                    <span class="ts">{{ time(m.ts) }}</span>
+                    <span class="ts"><Timer v-if="m.expiresAt" class="vanish" :size="11" :title="`${until(m.expiresAt)} 消失`" />{{ time(m.ts) }}</span>
                   </div>
                 </div>
               </template>
@@ -201,7 +214,7 @@ function onKey(e: KeyboardEvent) {
                 <div class="bubble" :title="time(m.ts)">
                   <FileBubble v-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
                   <span v-else class="text">{{ m.text }}</span>
-                  <span class="ts">{{ time(m.ts) }}</span>
+                  <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" />{{ time(m.ts) }}</span>
                 </div>
                 <div v-if="sharedWithAi.has(m.id)" class="shared-tag small muted">已发给 AI</div>
               </template>
@@ -295,6 +308,10 @@ function onKey(e: KeyboardEvent) {
 .sending .bubble { opacity: .6; }
 .ts { font-size: 11px; opacity: .6; margin-left: .6rem; float: right; margin-top: .3rem; }
 .composer { border-top: 1px solid var(--line); padding: .7rem 1rem; background: var(--panel); }
+.timer-badge { white-space: nowrap; }
+.timer-badge svg { vertical-align: -1px; margin-right: .15rem; }
+.ts .vanish { vertical-align: -1px; margin-right: .2rem; }
+
 .composer textarea { resize: none; max-height: 8rem; }
 @media (max-width: 720px) {
   .back { display: inline-flex; align-items: center; }

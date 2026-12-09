@@ -15,7 +15,8 @@
     "test:ai": "tsx tests/ai.ts",
     "typecheck": "tsc -p .",
     "deploy": "wrangler d1 migrations apply veil --remote && vite build && wrangler deploy",
-    "deploy:auto": "node scripts/deploy.mjs"
+    "deploy:auto": "node scripts/deploy.mjs",
+    "test:vanish": "tsx tests/vanish.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
