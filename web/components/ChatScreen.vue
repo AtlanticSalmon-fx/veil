@@ -4,6 +4,8 @@ import { createRoom, guard, lastText, logout, roomTitle, select, sortedRooms, ui
 import RoomView from "./RoomView.vue";
 import AiSettings from "./AiSettings.vue";
 import DevicesPanel from "./DevicesPanel.vue";
+import VeilLogo from "./VeilLogo.vue";
+import { Bot, MonitorSmartphone, Plus } from "@lucide/vue";
 
 const showAi = ref(false);
 const showDevices = ref(false);
@@ -33,19 +35,19 @@ const out = guard(logout);
   <div class="shell" :class="{ 'has-room': !!ui.activeId }">
     <aside class="side">
       <header class="me row">
-        <span class="logo">◐</span>
+        <VeilLogo class="logo" :size="30" />
         <div class="grow">
           <div id="who"><b>{{ ui.me?.name }}</b></div>
           <div class="muted small">端到端加密</div>
         </div>
-        <button id="devicesBtn" class="link" title="我的设备：添加新设备、移除旧设备" @click="showDevices = true">
-          💻<span v-if="waitingDevices" class="unread">{{ waitingDevices }}</span>
+        <button id="devicesBtn" class="link ico-btn" title="我的设备：添加新设备、移除旧设备" @click="showDevices = true">
+          <MonitorSmartphone /><span v-if="waitingDevices" class="unread">{{ waitingDevices }}</span>
         </button>
-        <button id="aiSettingsBtn" class="link" title="设置 @AI 用的模型和 API Key" @click="showAi = true">🤖 AI</button>
+        <button id="aiSettingsBtn" class="link ico-btn" title="设置 @AI 用的模型和 API Key" @click="showAi = true"><Bot />AI</button>
         <button id="logout" class="link" @click="out">退出</button>
       </header>
       <div class="new">
-        <button v-if="!creating" id="newRoom" class="primary" style="width: 100%" @click="creating = true">＋ 新建群</button>
+        <button v-if="!creating" id="newRoom" class="primary" style="width: 100%" @click="creating = true"><Plus /> 新建群</button>
         <form v-else class="row" @submit.prevent="create">
           <input id="newRoomName" v-model="newName" class="grow" placeholder="群名（只有成员能看到）" maxlength="100" autofocus />
           <button id="createRoom" class="primary" :disabled="busy || !newName.trim()">建</button>
@@ -68,7 +70,7 @@ const out = guard(logout);
             <template v-if="r.client.removed || !r.info">已不在这个群里</template>
             <template v-else-if="!r.client.state">等待把这台设备加进群…</template>
             <template v-else-if="lastText(r)">
-              {{ lastText(r)!.kind === "system" ? "" : (lastText(r)!.sender === ui.me?.name ? "我" : lastText(r)!.sender) + "：" }}{{ lastText(r)!.kind === "file" ? "[附件] " : lastText(r)!.kind === "ai" ? "🤖 " : "" }}{{ lastText(r)!.text }}
+              {{ lastText(r)!.kind === "system" ? "" : (lastText(r)!.sender === ui.me?.name ? "我" : lastText(r)!.sender) + "：" }}{{ lastText(r)!.kind === "file" ? "[附件] " : lastText(r)!.kind === "ai" ? "[AI] " : "" }}{{ lastText(r)!.text }}
             </template>
             <template v-else>还没有消息</template>
           </div>
@@ -92,7 +94,10 @@ const out = guard(logout);
 .shell { display: grid; grid-template-columns: 300px 1fr; height: 100%; }
 .side { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 .me { padding: .8rem 1rem; border-bottom: 1px solid var(--line); }
-.me .logo { font-size: 26px; }
+.me { gap: .5rem; }
+.me .grow { min-width: 0; }
+#who, .me .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me button { white-space: nowrap; padding-left: .25rem; padding-right: .25rem; }
 .new { padding: .7rem 1rem; }
 .rooms { list-style: none; margin: 0; padding: 0 .5rem .5rem; overflow-y: auto; flex: 1; }
 .rooms li { padding: .55rem .7rem; border-radius: 8px; cursor: pointer; }

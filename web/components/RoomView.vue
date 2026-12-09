@@ -6,6 +6,7 @@ import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
+import { Bot, ChevronLeft, LockKeyhole, Paperclip } from "@lucide/vue";
 
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
@@ -153,7 +154,7 @@ function onKey(e: KeyboardEvent) {
       @drop.prevent="onDrop"
     >
       <header class="head row">
-        <button class="link back" @click="select('')">‹</button>
+        <button class="link back" title="返回" @click="select('')"><ChevronLeft /></button>
         <div class="grow">
           <div class="name" id="roomTitle">{{ entry ? roomTitle(entry) : "" }}</div>
           <div class="muted small">
@@ -168,7 +169,7 @@ function onKey(e: KeyboardEvent) {
 
       <div ref="scroller" class="scroll">
         <div class="notice small" id="preJoinNotice">
-          🔒 消息在成员的设备上加密，服务器只转发密文。<b>新成员和新设备看不到加入之前的消息</b>，那些消息不是加密给它们的。
+          <LockKeyhole class="lead" />消息在成员的设备上加密，服务器只转发密文。<b>新成员和新设备看不到加入之前的消息</b>，那些消息不是加密给它们的。
         </div>
         <div v-if="!c.state && !gone" class="notice small">
           正在等待把这台设备加进群：群里任何一台设备（包括你自己的其他设备）在线时会自动完成。加入之前的消息在这台设备上看不到。
@@ -183,7 +184,7 @@ function onKey(e: KeyboardEvent) {
             <template v-if="m.kind === 'system'">{{ m.text }}</template>
             <template v-else>
               <template v-if="m.kind === 'ai' && m.ai">
-                <div class="sender small muted">🤖 {{ m.ai.model }} · {{ m.sender === ui.me?.name ? "你" : m.sender }} 问的</div>
+                <div class="sender small muted ai-label"><Bot />{{ m.ai.model }} · {{ m.sender === ui.me?.name ? "你" : m.sender }} 问的</div>
                 <div class="bubble ai-bubble" :title="time(m.ts)">
                   <div v-if="m.ai.question" class="quote small">{{ m.ai.question }}</div>
                   <span class="text">{{ m.text }}</span>
@@ -208,12 +209,12 @@ function onKey(e: KeyboardEvent) {
           </li>
           <li v-for="(t, i) in outbox" :key="'out' + i" class="mine sending" :class="t.kind">
             <div class="bubble">
-              <span class="text">{{ t.kind === "file" ? "📎 " + t.text : t.kind === "ai" ? "🤖 " + t.text : t.text }}</span>
+              <span class="text"><Paperclip v-if="t.kind === 'file'" class="lead" /><Bot v-else-if="t.kind === 'ai'" class="lead" />{{ t.text }}</span>
               <span class="ts">{{ t.uploading ? "加密上传中" : "发送中" }}</span>
             </div>
           </li>
           <li v-if="aiRun" id="aiRun" class="ai">
-            <div class="sender small muted">🤖 {{ aiRun.model }} · 只有你看得到，完成后加密发到群里</div>
+            <div class="sender small muted ai-label"><Bot />{{ aiRun.model }} · 只有你看得到，完成后加密发到群里</div>
             <div class="bubble ai-bubble">
               <div v-if="aiRun.question" class="quote small">{{ aiRun.question }}</div>
               <span v-if="aiRun.error" class="err">{{ aiRun.error }}</span>
@@ -238,8 +239,8 @@ function onKey(e: KeyboardEvent) {
             :title="aiOn ? '问 AI（会先让你确认要发出去的内容）' : '群主没有开启本群的 @AI'"
             :disabled="!canSend || !aiOn"
             @click="mentionAi"
-          >🤖</button>
-          <button type="button" id="attach" class="attach" title="发送文件或图片（加密后上传）" :disabled="!canSend" @click="picker?.click()">📎</button>
+          ><Bot /></button>
+          <button type="button" id="attach" class="attach" title="发送文件或图片（加密后上传）" :disabled="!canSend" @click="picker?.click()"><Paperclip /></button>
           <textarea
             id="text"
             v-model="text"
@@ -266,7 +267,7 @@ function onKey(e: KeyboardEvent) {
 .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .head { padding: .7rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); }
 .name { font-weight: 600; }
-.back { display: none; font-size: 22px; }
+.back { display: none; font-size: 22px; padding: 0 .2rem; }
 .scroll { flex: 1; overflow-y: auto; padding: 1rem; }
 .notice { background: var(--accent-soft); border-radius: 8px; padding: .5rem .8rem; margin: 0 auto .6rem; max-width: 560px; text-align: center; }
 .log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; }
@@ -274,7 +275,10 @@ function onKey(e: KeyboardEvent) {
 .log li.text, .log li.file { align-self: flex-start; max-width: 75%; }
 .log li.file .bubble { padding: .45rem; }
 .log li.file .ts { margin-right: .3rem; }
-.attach { font-size: 18px; padding: 0 .5rem; }
+.attach { font-size: 18px; padding: 0 .5rem; display: inline-flex; align-items: center; color: var(--muted); }
+.attach:hover:not(:disabled) { color: var(--accent); }
+.lead { margin-right: .3rem; }
+.ai-label { display: flex; align-items: center; gap: .3rem; }
 .main.dragging { outline: 2px dashed var(--mine); outline-offset: -6px; }
 .log li.mine { align-self: flex-end; }
 .log li.ai { align-self: flex-start; max-width: 85%; }
@@ -293,7 +297,7 @@ function onKey(e: KeyboardEvent) {
 .composer { border-top: 1px solid var(--line); padding: .7rem 1rem; background: var(--panel); }
 .composer textarea { resize: none; max-height: 8rem; }
 @media (max-width: 720px) {
-  .back { display: inline; }
+  .back { display: inline-flex; align-items: center; }
   .room.with-members { grid-template-columns: 1fr; }
   .room.with-members .main { display: none; }
 }
