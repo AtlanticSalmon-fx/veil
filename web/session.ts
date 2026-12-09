@@ -28,7 +28,9 @@ const api = { baseUrl: location.origin };
 export const ui = reactive({
   view: "loading" as View,
   /** me.name is the account's ID (random by default, or a chosen username). */
-  me: null as { name: string; identityKey: string } | null,
+  me: null as { name: string; identityKey: string; admin?: boolean; addPolicy?: "ask" | "anyone" } | null,
+  /** Invitations to groups, waiting for my answer. */
+  roomInvites: [] as RoomInvite[],
   /** My display name (only group members see it). Empty = they see my ID. */
   displayName: "",
   /** Someone's personal invite link was opened: their ID, until handled. */
@@ -36,7 +38,7 @@ export const ui = reactive({
   /** A registration invite (#join=<code>) was opened: the code, until used. */
   joinCode: "",
   /** What registering here needs (registration.ts on the server). */
-  registration: { mode: "open" as "open" | "invite", needInvite: false },
+  registration: { mode: "open" as "open" | "invite", needInvite: false, turnstile: null as string | null },
   /** The ID of an account just registered (shown with the recovery key). */
   newId: "",
   error: "",
@@ -59,7 +61,8 @@ export const ui = reactive({
   },
   /** AI answers being generated in this browser, by room id. */
   /** Whether this deployment offers Cloudflare Workers AI (the no-key default). */
-  workersAi: { available: false, model: "" },
+  /** available: I may use it; offered: the deployment has it (an admin may turn it on for me). */
+  workersAi: { available: false, offered: false, model: "" },
   aiRuns: {} as Record<string, { question: string; text: string; error: string; model: string }>,
   /** My devices (for the devices panel), and new devices waiting for approval. */
   devices: { list: [] as MyDevice[], current: "" as string | null, canApprove: false },
@@ -183,10 +186,11 @@ export async function login() {
 let pendingDisplayName = "";
 
 /** New account. No username = a random ID (the default). */
-export async function register(username: string, displayName = "", invite = "") {
+export async function register(username: string, displayName = "", invite = "", turnstile = "") {
   const code = parseJoinCode(invite || ui.joinCode);
   if (ui.registration.needInvite && !code) throw new Error("这个部署只接受邀请注册：请向已有账号的人要一个邀请链接");
-  const acct = await account.register(api, username, ui.registration.needInvite ? code : "");
+  if (ui.registration.turnstile && !turnstile) throw new Error("请先完成人机验证");
+  const acct = await account.register(api, username, ui.registration.needInvite ? code : "", turnstile);
   sessionStorage.removeItem("veil:join");
   ui.joinCode = "";
   await account.saveIdentity(acct.name, acct.keyPair);
@@ -538,6 +542,7 @@ export async function refreshRooms() {
   for (const r of rooms.values()) {
     if (!ids.has(r.id)) r.info = undefined;
   }
+  refreshRoomInvites().catch(() => {});
   bump();
 }
 
@@ -592,10 +597,58 @@ export async function acceptInvite(roomId: string) {
   const id = ui.invite;
   const c = rooms.get(roomId)?.client;
   if (!id || !c) return;
-  const r = await c.add(id);
+  const r = await c.invite(id);
   dismissInvite();
   select(roomId);
   return r;
+}
+
+/** Toast text after inviting someone to a group (VeilClient.invite). */
+export function invitedText(who: string, r: Awaited<ReturnType<VeilClient["invite"]>>): string {
+  if (!r.added) return r.accepted ? `${who} 已经同意过，正在把对方加进群` : `已向 ${who} 发出邀请，对方同意后会自动加入`;
+  if (!r.devices) return `${who} 已经在群里了`;
+  return r.missing ? `已把 ${who} 加进群，还有 ${r.missing} 台设备等它上线后自动加入` : `已把 ${who} 加进群`;
+}
+
+// ---- invitations to groups, waiting for me (src/server/consent.ts) ----------------
+
+export interface RoomInvite {
+  room: string;
+  by: string;
+  createdAt: number;
+  memberCount: number;
+}
+
+async function consentApi<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data;
+}
+
+export async function refreshRoomInvites() {
+  ui.roomInvites = (await consentApi<{ invites: RoomInvite[] }>("GET", "/room-invites")).invites;
+}
+
+export async function answerRoomInvite(room: string, accept: boolean) {
+  await consentApi("POST", `/room-invites/${encodeURIComponent(room)}/${accept ? "accept" : "decline"}`);
+  ui.roomInvites = ui.roomInvites.filter((i) => i.room !== room);
+  toast(accept ? "已同意。群主或管理员在线时会把你加进去，群会出现在列表里" : "已拒绝邀请");
+}
+
+/** People invited to a group, waiting to accept (or accepted, not added yet). */
+export const roomInvitesOf = (room: string) =>
+  consentApi<{ invites: { user: string; by: string; status: "pending" | "accepted"; createdAt: number }[] }>("GET", `/rooms/${encodeURIComponent(room)}/invites`).then((r) => r.invites);
+
+/** Who may add me to a group directly: "anyone", or "ask" (I accept each invitation). */
+export async function setAddPolicy(policy: "ask" | "anyone") {
+  await consentApi("PUT", "/me/add-policy", { policy });
+  if (ui.me) ui.me.addPolicy = policy;
 }
 
 /**
@@ -697,8 +750,8 @@ type SavedAi = { provider: AiProvider; baseUrl: string; model: string; apiKey?: 
 async function loadAiSettings() {
   fetch("/api/ai", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : null))
-    .then((j: { available?: boolean; model?: string } | null) => {
-      ui.workersAi = { available: !!j?.available, model: j?.model ?? "" };
+    .then((j: { available?: boolean; offered?: boolean; model?: string } | null) => {
+      ui.workersAi = { available: !!j?.available, offered: !!(j?.offered ?? j?.available), model: j?.model ?? "" };
     })
     .catch(() => {});
   const saved = await device?.store.get<SavedAi>("ai:settings");
@@ -828,3 +881,27 @@ export async function createRegInvite(): Promise<{ id: string; url: string; expi
 }
 
 export const revokeRegInvite = (id: string) => inviteApi("DELETE", `/invites/${encodeURIComponent(id)}`);
+
+// ---- admin (src/server/admin.ts) ---------------------------------------------------
+
+export interface AdminUser {
+  name: string;
+  createdAt: number;
+  admin: boolean;
+  ai: boolean;
+}
+
+async function adminApi<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api/admin${path}`, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data;
+}
+
+export const adminUsers = (q = "") => adminApi<{ total: number; users: AdminUser[] }>("GET", `/users?q=${encodeURIComponent(q)}`);
+export const setUserAi = (name: string, ai: boolean) => adminApi("PUT", `/users/${encodeURIComponent(name)}`, { ai });

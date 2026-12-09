@@ -1,0 +1,42 @@
+<script setup lang="ts">
+// Invitations to groups waiting for my answer (src/server/consent.ts). The
+// server does not know group names, so this says who invited and how big
+// the group is; the name shows once I am in.
+import { ref } from "vue";
+import { answerRoomInvite, guard, ui } from "../session.js";
+import { Check, UsersRound, X } from "@lucide/vue";
+
+const busy = ref("");
+const answer = (room: string, yes: boolean) =>
+  guard(async () => {
+    busy.value = room;
+    try {
+      await answerRoomInvite(room, yes);
+    } finally {
+      busy.value = "";
+    }
+  })();
+</script>
+
+<template>
+  <ul v-if="ui.roomInvites.length" id="roomInvites" class="invites">
+    <li v-for="i in ui.roomInvites" :key="i.room" :data-room="i.room">
+      <div class="row text"><UsersRound :size="16" /><span class="grow"><code>{{ i.by }}</code> 邀请你加入一个 {{ i.memberCount }} 人的群</span></div>
+      <div class="muted small">群名加入后才能看到。同意之前，你不会被加进去。</div>
+      <div class="row buttons">
+        <button class="primary small accept" :disabled="busy === i.room" @click="answer(i.room, true)"><Check :size="14" />加入</button>
+        <button class="small decline" :disabled="busy === i.room" @click="answer(i.room, false)"><X :size="14" />拒绝</button>
+      </div>
+    </li>
+  </ul>
+</template>
+
+<style scoped>
+.invites { list-style: none; margin: 0; padding: .4rem .6rem; display: flex; flex-direction: column; gap: .4rem; }
+.invites li { border: 1px solid var(--line); border-radius: 12px; padding: .6rem .7rem; }
+.text { gap: .4rem; align-items: flex-start; }
+.text svg { margin-top: .15rem; flex: none; }
+code { word-break: break-all; }
+.buttons { gap: .4rem; margin-top: .45rem; }
+.buttons button { display: inline-flex; align-items: center; gap: .25rem; }
+</style>

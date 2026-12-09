@@ -39,6 +39,8 @@ import { devices, isDeviceId } from "./devices.js";
 import { history, HISTORY_KEEP_MS } from "./history.js";
 import { push, sendPush, subscriptionsFor, dropSubscription } from "./push.js";
 import { invites } from "./invites.js";
+import { admin } from "./admin.js";
+import { consent, mayAdd } from "./consent.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -116,7 +118,7 @@ function frameHeader(b64: string): { epoch: number; kind: "commit" | "app" } | n
   }
 }
 
-export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_PER_HOUR" | "AI_FAKE"> {
+export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_PER_HOUR" | "AI_PER_DAY" | "AI_FAKE" | "ADMINS" | "AI_NEW_USERS"> {
   ROOM: DurableObjectNamespace<Room>;
   DB: D1Database;
   /** "1" turns on /debug routes. Set only by `npm run dev`, never in production. */
@@ -130,8 +132,10 @@ export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_
   FILE_QUOTA_MB?: string;
   /** Days to keep message ciphertext and attachments. Default 30; "0" keeps them forever. */
   RETENTION_DAYS?: string;
-  /** "open": anyone may register. Default: invite only (registration.ts). */
+  /** "invite": only with an invite. Default: anyone may register (registration.ts). */
   REGISTRATION?: string;
+  /** Add policy of new accounts (consent.ts): "anyone", or (default) "ask". */
+  ADD_POLICY?: string;
 }
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -164,6 +168,8 @@ app.route("/api", devices);
 app.route("/api", history);
 app.route("/api", push);
 app.route("/api", invites);
+app.route("/api/admin", admin);
+app.route("/api", consent);
 
 // ---- user directory (D1): name -> identity public key ----------------------
 // The identity key is bound to the name at registration and never changes
@@ -691,6 +697,15 @@ export class Room extends DurableObject<Env> {
     this.broadcast({ t: "devices", user });
   }
 
+  /** Someone accepted an invite to this room: owners and admins (online) add them. */
+  async inviteAccepted(user: string, by: string) {
+    for (const ws of this.sockets()) {
+      const a = ws.deserializeAttachment() as Attachment;
+      const m = this.member(a.user);
+      if (m && m.role !== "member") this.send(ws, { t: "accepted", user, by });
+    }
+  }
+
   /** Who owns these devices, and are they revoked (D1). */
   private async deviceOwners(ids: string[]): Promise<Map<string, { user: string; revoked: boolean }>> {
     const out = new Map<string, { user: string; revoked: boolean }>();
@@ -750,6 +765,13 @@ export class Room extends DurableObject<Env> {
       // Messages this device should have got but that expired meanwhile.
       const expired = msg.joined !== false && from < this.metaGet("pruned");
       this.send(ws, { t: "backlog", epoch: this.epoch, items: backlog, expired });
+      // Owners and admins: people who accepted an invite while nobody could add them.
+      if (me.role !== "member") {
+        const ok = await this.env.DB.prepare("SELECT user, by FROM room_invites WHERE room=? AND status='accepted'")
+          .bind(this.infoGet("id") ?? "")
+          .all<{ user: string; by: string }>();
+        for (const r of ok.results) this.send(ws, { t: "accepted", user: r.user, by: r.by });
+      }
       return;
     }
     if (!att.ready) return this.send(ws, { t: "error", error: "say hello first" });
@@ -793,6 +815,11 @@ export class Room extends DurableObject<Env> {
       // Device ownership lives in D1. Look it up before the ordering step
       // below, which must not await.
       const owners = await this.deviceOwners([...adds, ...removeDevices].map((r) => r.device));
+      // New members must have agreed to join (consent.ts).
+      const roomId = this.infoGet("id") ?? "";
+      for (const u of new Set(adds.map((a) => a.user).filter((u) => !this.member(u)))) {
+        if (!(await mayAdd(this.env.DB, roomId, u))) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: `${u} 还没有同意加入这个群` });
+      }
       const meNow = this.member(user);
       if (!meNow) return ws.close(4003, "not a member");
       const forbidden = this.checkMembershipChange(user, meNow.role, adds, removes, removeDevices, owners);
@@ -853,6 +880,10 @@ export class Room extends DurableObject<Env> {
       if (newUsers.size || removes.length) {
         this.broadcast({ t: "members", members: this.memberList() });
         await this.mirror();
+      }
+      // Their invitations to this room are done with.
+      if (newUsers.size) {
+        await this.env.DB.batch([...newUsers].map((u) => this.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND user=?").bind(roomId, u)));
       }
       return;
     }

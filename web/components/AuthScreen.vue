@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { onBeforeUnmount, ref, watch } from "vue";
 import { guard, login, recover, register, ui } from "../session.js";
 import { ChevronRight, KeyRound, MonitorSmartphone, UserPlus } from "@lucide/vue";
+import { mountTurnstile } from "../turnstile.js";
 
 const displayName = ref("");
 const username = ref("");
@@ -9,6 +10,20 @@ const recPhrase = ref("");
 const joinCode = ref(ui.joinCode);
 watch(() => ui.joinCode, (v) => v && (joinCode.value = v));
 const busy = ref(false);
+
+// Human check (only where the deployment uses Turnstile).
+const tsBox = ref<HTMLElement | null>(null);
+const tsToken = ref("");
+let widget: { reset(): void; remove(): void } | undefined;
+watch(
+  [tsBox, () => ui.registration.turnstile],
+  ([el, key]) => {
+    if (!el || !key || widget) return;
+    mountTurnstile(el, key, (t) => (tsToken.value = t)).then((w) => (widget = w), (e) => (ui.error = e.message));
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => widget?.remove());
 
 const run = (fn: () => Promise<unknown>) =>
   guard(async () => {
@@ -21,7 +36,15 @@ const run = (fn: () => Promise<unknown>) =>
   })();
 
 const doLogin = () => run(login);
-const doRegister = () => run(() => register(username.value.trim().toLowerCase(), displayName.value, joinCode.value));
+const doRegister = () =>
+  run(async () => {
+    try {
+      await register(username.value.trim().toLowerCase(), displayName.value, joinCode.value, tsToken.value);
+    } catch (e) {
+      widget?.reset(); // each token works once
+      throw e;
+    }
+  });
 const doRecover = () =>
   run(async () => {
     await recover(recPhrase.value);
@@ -52,7 +75,8 @@ const doRecover = () =>
           <input id="regName" v-model="username" class="wide" placeholder="用户名（小写字母、数字、- _，3 到 32 位）" autocomplete="username" />
           <p class="muted">用户名好记，但别人也能猜到、试出来；随机 ID 不会暴露你是谁。留空就用随机 ID。</p>
         </details>
-        <button id="register" class="block" :disabled="busy || (ui.registration.needInvite && !joinCode.trim())">创建账号</button>
+        <div v-if="ui.registration.turnstile" id="turnstileBox" ref="tsBox" class="turnstile"></div>
+        <button id="register" class="block" :disabled="busy || (ui.registration.needInvite && !joinCode.trim()) || (!!ui.registration.turnstile && !tsToken)">创建账号</button>
         <p class="muted small">
           不需要用户名：系统会给你一个随机 ID，别人用它（或你的邀请链接）把你加进群。显示名只在群里加密传递，服务器看不到。
         </p>
@@ -76,6 +100,7 @@ const doRecover = () =>
 
 <style scoped>
 .wide { width: 100%; min-height: 42px; }
+.turnstile { min-height: 65px; display: flex; justify-content: center; }
 form > * + * { margin-top: .6rem; }
 form .fold { margin: .6rem 0; }
 .fold > summary { list-style: none; display: flex; align-items: center; gap: .3rem; font-weight: 500; }
