@@ -16,6 +16,7 @@
 //   VEIL_R2_BUCKET          optional, default: bucket_name in wrangler.jsonc
 //   VEIL_WORKERS_AI         optional, "off" turns off the built-in Workers AI for @AI
 //   VEIL_AI_MODEL           optional, Workers AI model id for @AI
+//   VEIL_RETENTION_DAYS     optional, days the server keeps messages and attachments (default 30, 0 = forever)
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -133,6 +134,7 @@ const deployCfg = {
     ...cfg.vars,
     ...(process.env.VEIL_WORKERS_AI?.trim() ? { WORKERS_AI: process.env.VEIL_WORKERS_AI.trim() } : {}),
     ...(process.env.VEIL_AI_MODEL?.trim() ? { AI_MODEL: process.env.VEIL_AI_MODEL.trim() } : {}),
+    ...(process.env.VEIL_RETENTION_DAYS?.trim() ? { RETENTION_DAYS: process.env.VEIL_RETENTION_DAYS.trim() } : {}),
   },
 };
 if (!Object.keys(deployCfg.vars).length) delete deployCfg.vars;
@@ -163,6 +165,7 @@ if (process.env.GITHUB_STEP_SUMMARY) {
       `| Worker | \`${workerName}\` |`,
       `| D1 | \`${d1Name}\` (\`${databaseId}\`) |`,
       `| R2 | \`${bucket}\` |`,
+      `| 服务器保留消息 | ${deployCfg.vars?.RETENTION_DAYS === "0" ? "永久" : `${deployCfg.vars?.RETENTION_DAYS ?? 30} 天`} |`,
       `| @AI 内置 Workers AI | ${deployCfg.vars?.WORKERS_AI === "off" ? "关" : "开"} |`,
       "",
     ].join("\n"),

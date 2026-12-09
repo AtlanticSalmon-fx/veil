@@ -15,6 +15,14 @@
 //   7. Keeps each user's list of devices (devices.ts). Every device is its own
 //      MLS member; Welcomes go to one device, and rooms are told when a
 //      user's devices change so members can add or remove the device.
+//
+// Metadata protection (docs/metadata.md):
+//   - Sealed sender: chat messages are posted without a login (POST
+//     /api/rooms/:room/send, no cookie) and authorised by a send token that
+//     only current group members can derive from MLS. The room stores and
+//     forwards them with no sender; members learn the sender from MLS.
+//   - Retention: message ciphertext is deleted after RETENTION_DAYS (default
+//     30; owners can pick less per room). Attachments too (cron, below).
 import { Hono } from "hono";
 import { DurableObject } from "cloudflare:workers";
 import { decode, mlsMessageDecoder, wireformats, contentTypes } from "ts-mls";
@@ -25,7 +33,7 @@ import { hit, tooMany } from "./ratelimit.js";
 import { files } from "./files.js";
 import { ai, type AiEnv } from "./ai.js";
 import { devices, isDeviceId } from "./devices.js";
-import { history } from "./history.js";
+import { history, HISTORY_KEEP_MS } from "./history.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -39,6 +47,29 @@ const MAX_FRAME = 256 * 1024;
 /** Most members one commit may add or remove. */
 const MAX_CHANGES = 50;
 const ROOMS_PER_HOUR = { max: 30, windowMs: 3600_000 };
+/** Sealed sends one room accepts per minute (no user to count them against). */
+const SEALED_PER_MINUTE = 600;
+const DAY = 86400_000;
+const HEX64 = /^[0-9a-f]{64}$/;
+
+/** How long the server keeps message ciphertext, in days; 0 = forever. */
+export function serverRetentionDays(env: { RETENTION_DAYS?: string }): number {
+  const v = env.RETENTION_DAYS?.trim();
+  if (!v) return 30;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 30;
+}
+
+/** A room's own setting (owner's choice) may only be shorter than the server's. */
+export function effectiveRetention(server: number, room: number | null): number {
+  if (room === null) return server;
+  return server === 0 ? room : Math.min(room, server);
+}
+
+async function sha256Hex(b64: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", fromB64(b64) as Uint8Array<ArrayBuffer>));
+  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export type Role = "owner" | "admin" | "member";
 export interface Member {
@@ -74,6 +105,8 @@ export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_
   FILES: R2Bucket;
   FILE_MAX_MB?: string;
   FILE_QUOTA_MB?: string;
+  /** Days to keep message ciphertext and attachments. Default 30; "0" keeps them forever. */
+  RETENTION_DAYS?: string;
 }
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -129,6 +162,37 @@ app.get("/api/rooms/:room/debug/dump", async (c) => {
   return c.json(await room(c.env, c.req.param("room")).dump());
 });
 
+// Debug only: pretend `days` days have passed for this room (messages and
+// attachments), then run the expiry the alarm and the daily cron would run.
+app.post("/api/rooms/:room/debug/age", async (c) => {
+  if (c.env.VEIL_DEBUG !== "1") return c.notFound();
+  const days = Number(c.req.query("days")) || 0;
+  const id = c.req.param("room");
+  await c.env.DB.prepare("UPDATE files SET created_at = created_at - ? WHERE room=?").bind(days * DAY, id).run();
+  const pruned = await room(c.env, id).debugAge(days);
+  const expired = await expireFiles(c.env);
+  return c.json({ pruned, ...expired });
+});
+
+// Sealed sender: post a chat message without logging in. The body carries a
+// send token derived from the group's MLS exporter secret, which proves
+// "some current member" without saying which. The browser sends this with
+// credentials: "omit", so there is no cookie to tie it to an account.
+// (Cross-site pages cannot call it either: a JSON POST needs a CORS
+// preflight, which this route never answers.)
+app.post("/api/rooms/:room/send", async (c) => {
+  const id = c.req.param("room");
+  if (!ROOM_RE.test(id)) return c.json({ error: "bad room" }, 400);
+  if (Number(c.req.header("content-length")) > MAX_FRAME * 1.5) return c.json({ error: "frame too large" }, 413);
+  const b = await c.req.json<{ id?: unknown; epoch?: unknown; data?: unknown; token?: unknown }>().catch(() => null);
+  if (!b || typeof b.data !== "string" || typeof b.token !== "string" || typeof b.id !== "string" || !Number.isSafeInteger(b.epoch)) {
+    return c.json({ error: "bad request" }, 400);
+  }
+  if (b.data.length > MAX_FRAME || b.token.length > 64) return c.json({ error: "frame too large" }, 413);
+  const r = (await room(c.env, id).sealed({ id: b.id.slice(0, 64), epoch: b.epoch as number, data: b.data, token: b.token })) as unknown as SealedResult;
+  return c.json(r.body, r.status as 200);
+});
+
 // The WebSocket is bound to the session's user: the DO takes the sender name
 // from here, never from what the client says inside the socket, and refuses
 // anyone who is not a member.
@@ -143,7 +207,47 @@ app.get("/api/rooms/:room/ws", sameOrigin, requireUser, async (c) => {
   return room(c.env, c.req.param("room")).fetch(req);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  // Daily: delete attachments older than their room's retention, and
+  // history packages nobody collected.
+  async scheduled(_ev: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(expireFiles(env));
+  },
+} satisfies ExportedHandler<Env>;
+
+/** Attachments follow their room's retention (the message that holds their key is gone by then too). */
+export async function expireFiles(env: Env, now = Date.now()): Promise<{ files: number; history: number }> {
+  const server = serverRetentionDays(env);
+  let files = 0;
+  for (;;) {
+    // Effective days per room: the room's own setting, capped by the server's.
+    const rows = await env.DB.prepare(
+      `SELECT f.id, f.room FROM files f LEFT JOIN rooms r ON r.id = f.room
+       WHERE (CASE
+                WHEN r.retention_days IS NULL THEN ?1
+                WHEN ?1 = 0 THEN r.retention_days
+                ELSE MIN(r.retention_days, ?1) END) > 0
+         AND f.created_at < ?2 - (CASE
+                WHEN r.retention_days IS NULL THEN ?1
+                WHEN ?1 = 0 THEN r.retention_days
+                ELSE MIN(r.retention_days, ?1) END) * ?3
+       LIMIT 500`,
+    )
+      .bind(server, now, DAY)
+      .all<{ id: string; room: string }>();
+    if (!rows.results.length) break;
+    await env.FILES.delete(rows.results.map((r) => `${r.room}/${r.id}`));
+    await env.DB.batch(rows.results.map((r) => env.DB.prepare("DELETE FROM files WHERE id=?").bind(r.id)));
+    files += rows.results.length;
+    if (rows.results.length < 500) break;
+  }
+  const old = await env.DB.prepare("DELETE FROM history_blobs WHERE created_at < ? RETURNING id, to_device")
+    .bind(now - HISTORY_KEEP_MS)
+    .all<{ id: string; to_device: string }>();
+  if (old.results.length) await env.FILES.delete(old.results.map((r) => `history/${r.to_device}/${r.id}`));
+  return { files, history: old.results.length };
+}
 
 // ---------------------------------------------------------------------------
 
@@ -165,9 +269,17 @@ type ClientMsg =
       removes?: string[];
       /** Single devices this commit removes (revoked devices, mostly). */
       removeDevices?: DeviceRef[];
+      /** SHA-256 (hex) of the send token of the epoch this commit starts. */
+      token?: string;
     }
   | { t: "app"; id: string; epoch: number; data: string }
-  | { t: "role"; id: string; user: string; role: "admin" | "member" };
+  | { t: "role"; id: string; user: string; role: "admin" | "member" }
+  /** Register the send token (its SHA-256) for the current epoch, if nobody has. */
+  | { t: "token"; id?: string; epoch: number; hash: string }
+  /** Owner: keep messages for this many days (null = the server's default). */
+  | { t: "retention"; id: string; days: number | null };
+
+type SealedResult = { status: number; body: { ok?: boolean; seq?: number; error?: string; reason?: string; epoch?: number } };
 
 type Attachment = { user: string; device: string; ready: boolean };
 
@@ -211,6 +323,124 @@ export class Room extends DurableObject<Env> {
     if (!this.sql.exec("SELECT name FROM pragma_table_info('welcome') WHERE name='device'").toArray().length) {
       this.sql.exec("ALTER TABLE welcome ADD COLUMN device TEXT");
     }
+    // Retention: when each entry arrived. Entries from before this column get
+    // the time of the upgrade, so they expire one retention period later.
+    if (!this.sql.exec("SELECT name FROM pragma_table_info('log') WHERE name='at'").toArray().length) {
+      this.sql.exec("ALTER TABLE log ADD COLUMN at INTEGER");
+      this.sql.exec("UPDATE log SET at=?", Date.now());
+    }
+    // Sealed sender: send tokens per epoch (SHA-256 of the token, hex).
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS send_tokens (epoch INTEGER PRIMARY KEY, hash TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS log_app_at ON log(kind, at);
+      INSERT OR IGNORE INTO meta VALUES ('pruned', 0);
+      INSERT OR IGNORE INTO meta VALUES ('sealed', 0);
+    `);
+    // Before sealed sender, chat messages were stored with their sender.
+    // Forget it: nobody needs it (members read the sender from MLS).
+    if (!this.metaGet("sealed")) {
+      this.sql.exec("UPDATE log SET sender='', device=NULL WHERE kind='app'");
+      this.sql.exec("UPDATE meta SET v=1 WHERE k='sealed'");
+    }
+  }
+
+  private metaGet(k: string): number {
+    return this.sql.exec<{ v: number }>("SELECT v FROM meta WHERE k=?", k).toArray()[0]?.v ?? 0;
+  }
+
+  private infoGet(k: string): string | undefined {
+    return this.sql.exec<{ v: string }>("SELECT v FROM info WHERE k=?", k).toArray()[0]?.v;
+  }
+
+  /** The owner's choice for this room, or null for the server default. */
+  private roomRetention(): number | null {
+    const v = this.infoGet("retention");
+    return v === undefined ? null : Number(v);
+  }
+
+  private retentionDays(): number {
+    return effectiveRetention(serverRetentionDays(this.env), this.roomRetention());
+  }
+
+  private retentionInfo() {
+    return { t: "retention", days: this.retentionDays(), room: this.roomRetention(), server: serverRetentionDays(this.env) };
+  }
+
+  /** Delete chat messages older than the retention period. Commits stay (see docs/metadata.md). */
+  private prune(now = Date.now()) {
+    const days = this.retentionDays();
+    if (!days) return;
+    const cutoff = now - days * DAY;
+    const max = this.sql.exec<{ m: number | null }>("SELECT MAX(seq) AS m FROM log WHERE kind='app' AND at < ?", cutoff).one().m;
+    if (max === null) return;
+    this.sql.exec("DELETE FROM log WHERE kind='app' AND at < ?", cutoff);
+    if (max > this.metaGet("pruned")) this.sql.exec("UPDATE meta SET v=? WHERE k='pruned'", max);
+  }
+
+  /** Make sure an alarm fires when the oldest message expires. */
+  private async scheduleExpiry() {
+    const days = this.retentionDays();
+    if (!days) return;
+    const oldest = this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind='app'").one().a;
+    if (oldest === null) return;
+    const due = Math.max(oldest + days * DAY, Date.now() + 1000);
+    const cur = await this.ctx.storage.getAlarm();
+    if (cur === null || cur > due) await this.ctx.storage.setAlarm(due);
+  }
+
+  /** Debug: move every entry `days` back in time, then expire. Returns the pruned mark. */
+  async debugAge(days: number) {
+    this.sql.exec("UPDATE log SET at = at - ?", days * DAY);
+    this.prune();
+    return this.metaGet("pruned");
+  }
+
+  async alarm() {
+    this.prune();
+    await this.scheduleExpiry();
+  }
+
+  private sealedWindow = { start: 0, n: 0 };
+
+  /**
+   * A chat message posted without login (sealed sender). The token proves
+   * the poster can derive this epoch's send token from MLS, so is in the
+   * group; nothing says who. Returns an HTTP status and body for the worker.
+   * Losing a race with a commit is normal, so that answers 200 with ok:false
+   * and a reason (the client re-encrypts), not an HTTP error.
+   */
+  async sealed(m: { id: string; epoch: number; data: string; token: string }): Promise<SealedResult> {
+    if (!this.infoGet("id")) return { status: 404, body: { error: "no such room" } };
+    const now = Date.now();
+    if (now - this.sealedWindow.start > 60_000) this.sealedWindow = { start: now, n: 0 };
+    if (++this.sealedWindow.n > SEALED_PER_MINUTE) return { status: 429, body: { error: "发得太快了" } };
+    const h = frameHeader(m.data);
+    if (!h || h.kind !== "app" || h.epoch !== m.epoch) return { status: 400, body: { error: "frame header does not match" } };
+    let hash: string;
+    try {
+      hash = await sha256Hex(m.token);
+    } catch {
+      return { status: 400, body: { error: "bad token" } };
+    }
+    // No awaits from here to the insert.
+    const current = this.epoch;
+    if (m.epoch > current || m.epoch < current - APP_EPOCH_GRACE) {
+      return { status: 200, body: { ok: false, reason: "stale-epoch", epoch: current } };
+    }
+    const want = this.sql.exec<{ hash: string }>("SELECT hash FROM send_tokens WHERE epoch=?", m.epoch).toArray()[0]?.hash;
+    // No token for an older epoch: a commit removed someone, so the old
+    // epoch is closed. For the current one: nobody registered it yet.
+    if (!want) return { status: 200, body: { ok: false, reason: m.epoch === current ? "no-token" : "stale-epoch", epoch: current } };
+    if (want !== hash) return { status: 403, body: { reason: "bad-token", epoch: current } };
+    const seq = this.sql
+      .exec<{ seq: number }>(
+        "INSERT INTO log (kind, epoch, sender, device, data, cid, at) VALUES ('app', ?, '', NULL, ?, ?, ?) RETURNING seq",
+        m.epoch, m.data, m.id, now,
+      )
+      .one().seq;
+    this.broadcast({ t: "msg", seq, kind: "app", epoch: m.epoch, data: m.data, id: m.id });
+    await this.scheduleExpiry();
+    return { status: 200, body: { ok: true, seq } };
   }
 
   get epoch(): number {
@@ -250,7 +480,10 @@ export class Room extends DurableObject<Env> {
     return {
       epoch: this.epoch,
       members: this.memberList(),
-      log: this.sql.exec("SELECT seq, kind, epoch, sender, data FROM log ORDER BY seq").toArray(),
+      log: this.sql.exec("SELECT seq, kind, epoch, sender, device, data, at FROM log ORDER BY seq").toArray(),
+      tokens: this.sql.exec("SELECT epoch, hash FROM send_tokens ORDER BY epoch").toArray(),
+      pruned: this.metaGet("pruned"),
+      retention: this.retentionInfo(),
       welcome: this.sql.exec("SELECT user, device, seq, data FROM welcome").toArray(),
     };
   }
@@ -346,6 +579,7 @@ export class Room extends DurableObject<Env> {
     if (msg.t === "hello") {
       ws.serializeAttachment({ user, device, ready: true } satisfies Attachment);
       this.send(ws, { t: "members", members: this.memberList() });
+      this.send(ws, this.retentionInfo());
       // Pending welcome first, so a new device knows where to start reading.
       // (Rows without a device are from before multi-device.)
       const welcomes = this.sql
@@ -362,12 +596,24 @@ export class Room extends DurableObject<Env> {
       const backlog = this.sql
         .exec("SELECT seq, kind, epoch, sender, device, data, cid AS id FROM log WHERE seq > ? ORDER BY seq", from)
         .toArray();
-      this.send(ws, { t: "backlog", epoch: this.epoch, items: backlog });
+      // Messages this device should have got but that expired meanwhile.
+      const expired = msg.joined !== false && from < this.metaGet("pruned");
+      this.send(ws, { t: "backlog", epoch: this.epoch, items: backlog, expired });
       return;
     }
     if (!att.ready) return this.send(ws, { t: "error", error: "say hello first" });
 
     if (msg.t === "role") return this.setRole(ws, user, me.role, msg);
+    if (msg.t === "retention") return this.setRetention(ws, me.role, msg);
+    if (msg.t === "token") {
+      // Normally the committer registers the token with its commit; this is
+      // for epoch 0 and for rooms from before sealed sender. First one wins.
+      if (msg.epoch === this.epoch && typeof msg.hash === "string" && HEX64.test(msg.hash)) {
+        this.sql.exec("INSERT OR IGNORE INTO send_tokens VALUES (?, ?)", msg.epoch, msg.hash);
+      }
+      if (msg.id) this.send(ws, { t: "ok", id: msg.id });
+      return;
+    }
 
     if (msg.t === "commit" || msg.t === "app") {
       if (typeof msg.data !== "string" || msg.data.length > MAX_FRAME) {
@@ -403,11 +649,19 @@ export class Room extends DurableObject<Env> {
       }
       const seq = this.sql
         .exec<{ seq: number }>(
-          "INSERT INTO log (kind, epoch, sender, device, data, cid) VALUES ('commit', ?, ?, ?, ?, ?) RETURNING seq",
-          msg.epoch, user, device, msg.data, String(msg.id).slice(0, 64),
+          "INSERT INTO log (kind, epoch, sender, device, data, cid, at) VALUES ('commit', ?, ?, ?, ?, ?, ?) RETURNING seq",
+          msg.epoch, user, device, msg.data, String(msg.id).slice(0, 64), Date.now(),
         )
         .one().seq;
       this.sql.exec("UPDATE meta SET v=? WHERE k='epoch'", current + 1);
+      // Send tokens: the new epoch's comes with the commit. After a removal
+      // the previous epoch closes at once, so a removed member cannot post
+      // within the grace window; otherwise it stays open for APP_EPOCH_GRACE.
+      if (typeof msg.token === "string" && HEX64.test(msg.token)) {
+        this.sql.exec("INSERT OR REPLACE INTO send_tokens VALUES (?, ?)", current + 1, msg.token);
+      }
+      const removing = removes.length > 0 || removeDevices.length > 0;
+      this.sql.exec("DELETE FROM send_tokens WHERE epoch < ?", removing ? current + 1 : current + 1 - APP_EPOCH_GRACE);
       const now = Date.now();
       const newUsers = new Set<string>();
       for (const a of adds) {
@@ -445,13 +699,17 @@ export class Room extends DurableObject<Env> {
       if (msg.epoch > current || msg.epoch < current - APP_EPOCH_GRACE) {
         return this.send(ws, { t: "reject", id: msg.id, reason: "stale-epoch", epoch: current });
       }
+      // Older clients still send over the socket. Store and forward these
+      // without the sender too; only the sealed route keeps it from the
+      // server altogether.
       const seq = this.sql
         .exec<{ seq: number }>(
-          "INSERT INTO log (kind, epoch, sender, device, data, cid) VALUES ('app', ?, ?, ?, ?, ?) RETURNING seq",
-          msg.epoch, user, device, msg.data, String(msg.id).slice(0, 64),
+          "INSERT INTO log (kind, epoch, sender, device, data, cid, at) VALUES ('app', ?, '', NULL, ?, ?, ?) RETURNING seq",
+          msg.epoch, msg.data, String(msg.id).slice(0, 64), Date.now(),
         )
         .one().seq;
-      this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, sender: user, device, data: msg.data, id: msg.id });
+      this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, data: msg.data, id: msg.id });
+      await this.scheduleExpiry();
     }
   }
 
@@ -514,6 +772,26 @@ export class Room extends DurableObject<Env> {
     this.send(ws, { t: "ok", id: msg.id });
     this.broadcast({ t: "members", members: this.memberList() });
     await this.mirror();
+  }
+
+  /** Owner only: how long this room's messages stay on the server. */
+  private async setRetention(ws: WebSocket, myRole: Role, msg: { id: string; days: unknown }) {
+    const server = serverRetentionDays(this.env);
+    const d = msg.days;
+    const err =
+      myRole !== "owner" ? "只有群主能设置消息保留时间"
+      : d !== null && (!Number.isSafeInteger(d) || (d as number) < 1 || (d as number) > 3650) ? "bad days"
+      : d !== null && server > 0 && (d as number) > server ? `这台服务器最多保留 ${server} 天`
+      : null;
+    if (err) return this.send(ws, { t: "error", id: msg.id, error: err });
+    if (d === null) this.sql.exec("DELETE FROM info WHERE k='retention'");
+    else this.sql.exec("INSERT OR REPLACE INTO info VALUES ('retention', ?)", String(d));
+    this.prune();
+    this.send(ws, { t: "ok", id: msg.id });
+    this.broadcast(this.retentionInfo());
+    const id = this.infoGet("id");
+    if (id) await this.env.DB.prepare("UPDATE rooms SET retention_days=? WHERE id=?").bind(d, id).run();
+    await this.scheduleExpiry();
   }
 
   async webSocketClose(ws: WebSocket, code: number) {

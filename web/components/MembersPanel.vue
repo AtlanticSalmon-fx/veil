@@ -4,6 +4,7 @@ import { guard, nameOf, room, toast, ui } from "../session.js";
 import { parseInvite } from "../../src/shared/ids.js";
 import type { Role } from "../../src/client/veil.js";
 import AiSettings from "./AiSettings.vue";
+import { Clock, ShieldCheck } from "@lucide/vue";
 
 const props = defineProps<{ id: string }>();
 defineEmits<{ close: [] }>();
@@ -66,6 +67,24 @@ const toggleAi = () =>
     const on = !aiOn.value;
     await c.value!.setAiEnabled(on);
     toast(on ? "已开启本群的 @AI" : "已关闭本群的 @AI");
+  });
+
+// How long the server keeps this room's messages (ciphertext) and attachments.
+const retention = computed(() => (void ui.tick, c.value?.retention));
+const daysText = (d: number) => (d === 0 ? "永久" : d % 365 === 0 ? `${d / 365} 年` : `${d} 天`);
+const retentionChoices = computed(() => {
+  const r = retention.value;
+  if (!r) return [];
+  const opts: { value: string; label: string }[] = [{ value: "", label: `服务器默认（${daysText(r.server)}）` }];
+  for (const d of [1, 7, 30, 90, 365]) if (r.server === 0 || d < r.server) opts.push({ value: String(d), label: daysText(d) });
+  return opts;
+});
+const setRetention = (ev: Event) =>
+  busyRun(async () => {
+    const v = (ev.target as HTMLSelectElement).value;
+    const days = v ? Number(v) : null;
+    await c.value!.setRetention(days);
+    toast(`服务器上的消息改为保留 ${daysText(days ?? retention.value!.server)}`);
   });
 
 const rename = () =>
@@ -140,6 +159,20 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
         <button v-if="myRole === 'owner' && active" id="editTeamKey" @click="editTeam = true">{{ team ? "更换 / 移除共享 Key" : "设置共享 Key" }}</button>
       </template>
     </div>
+    <div v-if="c.state && retention" id="retentionSection" class="section small">
+      <div class="row">
+        <Clock :size="15" />
+        <b class="grow">服务器保留消息</b>
+        <span id="retentionDays" class="badge">{{ daysText(retention.days) }}</span>
+      </div>
+      <p class="muted">
+        服务器上只有密文，过了这个时间连同附件一起删除。已经收到的设备上的记录不受影响；离线超过这个时间的设备会缺这段消息。
+      </p>
+      <select v-if="myRole === 'owner' && active" id="retentionSelect" :disabled="busy" :value="retention.room === null ? '' : String(retention.room)" @change="setRetention">
+        <option v-for="o in retentionChoices" :key="o.value" :value="o.value">{{ o.label }}</option>
+      </select>
+      <p class="muted row privacy"><ShieldCheck :size="14" /> 消息匿名送达：服务器只知道发到了这个群，不记录是谁发的；长度按档位补齐。</p>
+    </div>
     <AiSettings v-if="editTeam" :team-room="id" @close="editTeam = false" />
     <div v-if="c.state" class="section small">
       <div class="muted">群指纹（所有成员应看到相同的值）</div>
@@ -164,4 +197,8 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 .section { border-top: 1px solid var(--line); padding-top: .7rem; margin-top: .7rem; }
 .section form { margin-top: .3rem; }
 code { word-break: break-all; }
+.section .row { gap: .4rem; }
+.privacy { align-items: flex-start; }
+.privacy svg { flex: none; margin-top: 2px; }
+select { font: inherit; padding: .3rem .4rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg, #fff); color: inherit; }
 </style>

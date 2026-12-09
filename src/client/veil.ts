@@ -32,7 +32,10 @@ import {
   clientStateDecoder,
   wireformats,
   zeroOutUint8Array,
+  mlsExporter,
 } from "ts-mls";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { pad, unpad } from "../shared/pad.js";
 import { toB64, fromB64 } from "../shared/b64.js";
 import { decodeIdentity, deviceId } from "../shared/identity.js";
 import { VeilDevice, HttpError, type VeilDeviceOptions } from "./device.js";
@@ -165,6 +168,14 @@ export type VeilClientOptions = {
   deviceSyncDelay?: (user: string | undefined, me: VeilClient) => number;
 } & ({ device: VeilDevice } | VeilDeviceOptions);
 
+/** How long the server keeps this room's messages (days; 0 = forever). */
+export interface Retention {
+  days: number;
+  /** The owner's setting, or null for the server default. */
+  room: number | null;
+  server: number;
+}
+
 type Verdict = { ok: true } | { ok: false; error?: string };
 type Pending = { resolve: (v: Verdict) => void; newState: ClientState; consumed: Uint8Array[]; before: Leaf[] };
 type Built = { proposals: Proposal[]; adds?: { user: string; device: string; kp: KeyPackage }[]; removes?: string[]; removeDevices?: DeviceRef[] };
@@ -200,7 +211,9 @@ export class VeilClient {
   private profileDueEpoch = -1;
   /** When we joined (Date.now()), for the "earlier messages are hidden" note. */
   joinedAt = 0;
-  stats = { commitsSent: 0, commitRejects: 0, appRejects: 0, processed: 0, skippedPreJoin: 0 };
+  stats = { commitsSent: 0, commitRejects: 0, appRejects: 0, processed: 0, skippedPreJoin: 0, undecryptable: 0, fromRevoked: 0 };
+  /** How long the server keeps this room's messages. */
+  retention: Retention | null = null;
   onMessage?: (m: ChatMessage) => void;
   onChange?: () => void;
   errors: unknown[] = [];
@@ -211,7 +224,15 @@ export class VeilClient {
   private retryMs = 1000;
   private queue: Promise<unknown> = Promise.resolve();
   private pending = new Map<string, Pending>();
-  private pendingApp = new Map<string, { payload: Payload }>();
+  private pendingApp = new Map<string, { payload: Payload; tries?: number }>();
+  /** Sealed sends go out one after another, so they reach the room in order. */
+  private postChain: Promise<unknown> = Promise.resolve();
+  /** Send token per epoch (sealed sender), derived from the MLS exporter. */
+  private tokenCache?: { epoch: number; token: string; hash: string };
+  /** The group's devices in the epoch before the current one (for messages sent in the grace window). */
+  private prevLeaves?: { epoch: number; leaves: Leaf[] };
+  /** Devices their owners revoked: their messages are dropped even before a commit removes them. */
+  private revokedDevices = new Set<string>();
   /** Attachments being encrypted and uploaded (before their message goes out). */
   private uploading = new Map<string, string>();
   /** Outbox entries loaded from disk; any not in the backlog never reached the server. */
@@ -512,8 +533,25 @@ export class VeilClient {
       case "devices":
         // Someone's devices changed: add the new one / remove the revoked one.
         this.scheduleDeviceSync(msg.user);
+        // Stop accepting messages from a revoked device right away.
+        this.device
+          .devicesOf(msg.user, true)
+          .then((d) => d.revoked.forEach((id) => this.revokedDevices.add(id)))
+          .catch(() => {});
+        return;
+      case "retention":
+        this.retention = { days: Number(msg.days) || 0, room: msg.room ?? null, server: Number(msg.server) || 0 };
+        this.onChange?.();
         return;
       case "backlog":
+        if (msg.expired && this.state && this.since > 0) {
+          const days = this.retention?.days;
+          this.system(
+            this.since,
+            99,
+            `这台设备离线期间，有一部分消息超过了服务器的保留期限${days ? `（${days} 天）` : ""}，已从服务器删除，所以没能收到。其他设备上已经收到的记录不受影响。`,
+          );
+        }
         for (const item of msg.items) await this.handleLogItem(item);
         // Saved outbox entries the server never stored: send them again.
         for (const id of this.restoredOutbox) {
@@ -604,11 +642,11 @@ export class VeilClient {
     if (item.seq <= this.since) return;
     if (!this.state || this.removed) return; // not a member (yet / anymore)
 
-    // Ours = sent by this device. (Old log entries have no device; then the
-    // user name is all we have.) Messages from our other devices are not
-    // ours here: this device decrypts them like anyone else's.
-    const mine = item.device ? item.device === this.device.id : item.sender === this.name;
-    // Our own messages come back with the id we sent.
+    // Commits are sent over our logged-in socket, so the server says which
+    // device sent them. Chat messages are sealed (no sender on the server):
+    // we recognise our own by the random id we sent with them, and learn
+    // everyone else's sender from MLS when decrypting.
+    const mine = item.kind === "commit" && (item.device ? item.device === this.device.id : item.sender === this.name);
     if (mine && item.id) {
       const p = this.pending.get(item.id);
       if (p) {
@@ -619,12 +657,15 @@ export class VeilClient {
         // from, so zeroing them now would corrupt its previous-epoch keys.
         this.deferredWipe = [];
         this.since = item.seq;
+        this.prevLeaves = { epoch: this.epoch - 1, leaves: p.before };
         this.noteMembership(item.seq, item.sender, p.before, true);
         this.save();
         p.resolve({ ok: true });
         this.onChange?.();
         return;
       }
+    }
+    if (item.kind === "app" && item.id) {
       const app = this.pendingApp.get(item.id);
       if (app) {
         this.pendingApp.delete(item.id);
@@ -642,9 +683,9 @@ export class VeilClient {
       this.save();
       return;
     }
-    if (mine && item.kind === "app") {
-      // Our own message whose echo we missed (e.g. reload while in flight):
-      // MLS does not let us decrypt our own ciphertext, and we kept no copy.
+    if (item.kind === "app" && item.device === this.device.id) {
+      // (Logs from before sealed sender.) Our own message whose echo we
+      // missed: MLS does not let us decrypt our own ciphertext.
       this.since = item.seq;
       this.save();
       return;
@@ -655,10 +696,22 @@ export class VeilClient {
       throw new Error("bad frame");
     }
     const before = this.leaves;
+    const beforeEpoch = this.epoch;
     let res;
     try {
       res = await processMessage({ context: this.device.ctx, state: this.state, message: m });
     } catch (e) {
+      if (item.kind === "app") {
+        // A chat message we cannot open: one of our own whose echo we
+        // missed (MLS never lets the sender decrypt it), or one whose keys
+        // are gone (sent long ago, the messages before it expired on the
+        // server). Skip it rather than get stuck; the group state is fine.
+        this.log(`[${this.name}/${this.room}] skipping message #${item.seq} (epoch ${item.epoch}): ${e}`);
+        this.since = item.seq;
+        this.stats.undecryptable++;
+        this.save();
+        return;
+      }
       throw new Error(
         `${this.name} @epoch ${this.epoch}: cannot process ${item.kind} #${item.seq} from ${item.sender} (epoch ${item.epoch}): ${e}`,
       );
@@ -668,13 +721,25 @@ export class VeilClient {
     this.since = item.seq;
     this.stats.processed++;
     if (res.kind === "applicationMessage") {
-      this.applyPayload(item.seq, item.epoch, item.sender, parsePayload(res.message));
+      const leaf = this.leafAt(item.epoch, res.senderLeafIndex);
+      if (!leaf) this.log(`[${this.name}/${this.room}] message #${item.seq} from unknown leaf ${res.senderLeafIndex}`);
+      else if (this.revokedDevices.has(leaf.device)) {
+        this.log(`[${this.name}/${this.room}] dropping message #${item.seq} from revoked device ${leaf.device}`);
+        this.stats.fromRevoked++;
+      } else this.applyPayload(item.seq, item.epoch, leaf.user, parsePayload(res.message));
     } else {
+      this.prevLeaves = { epoch: beforeEpoch, leaves: before };
       if (!this.leaves.some((l) => l.device === this.device.id)) this.markRemoved();
       this.noteMembership(item.seq, item.sender, before, false);
       this.onChange?.();
     }
     this.save();
+  }
+
+  /** Who held a leaf in a given epoch (the current one, or the one before). */
+  private leafAt(epoch: number, index: number): Leaf | undefined {
+    const leaves = epoch !== this.epoch && this.prevLeaves?.epoch === epoch ? this.prevLeaves.leaves : this.leaves;
+    return leaves.find((l) => l.index === index);
   }
 
   private applyPayload(seq: number, epoch: number, sender: string, p: Payload) {
@@ -868,11 +933,12 @@ export class VeilClient {
     const res = await this.device.fetch(this.api(`/files/${encodeURIComponent(file.id)}`), { credentials: "same-origin" });
     if (!res.ok) {
       const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
-      throw new HttpError(res.status, res.status === 404 ? "附件不存在（可能已被删除）" : err ?? `下载失败（HTTP ${res.status}）`);
+      throw new HttpError(res.status, res.status === 404 ? "附件不存在（可能已过期或被删除）" : err ?? `下载失败（HTTP ${res.status}）`);
     }
     const plain = await decryptFile(file, new Uint8Array(await res.arrayBuffer()));
-    if (plain.byteLength !== file.size) throw new Error("附件大小不对");
-    return plain;
+    // Padded to a size bucket (files.ts); older files are exactly their size.
+    if (plain.byteLength < file.size) throw new Error("附件大小不对");
+    return plain.subarray(0, file.size);
   }
 
   /** Rename the group. The name is encrypted like any message. */
@@ -882,21 +948,132 @@ export class VeilClient {
     });
   }
 
-  private async sendAppNow(payload: Payload) {
+  private async sendAppNow(payload: Payload, tries = 0) {
     if (!this.state || this.removed) throw new Error("not in a group");
     if (!this.ws || this.ws.readyState !== 1) throw new Error("没有连上服务器");
     const res = await createApplicationMessage({
       context: this.device.ctx,
       state: this.state,
-      message: te.encode(JSON.stringify(payload)),
+      // Padded to a size bucket, so the ciphertext does not give away the length.
+      message: pad(te.encode(JSON.stringify(payload))),
     });
     this.state = res.newState;
     this.wipe(res.consumed);
     const id = crypto.randomUUID();
-    this.pendingApp.set(id, { payload });
-    this.send({ t: "app", id, epoch: this.epoch, data: toB64(encode(mlsMessageEncoder, res.message)) });
+    this.pendingApp.set(id, { payload, tries });
+    const { token } = await this.sendToken();
+    this.postSealed(id, this.epoch, toB64(encode(mlsMessageEncoder, res.message)), token);
     this.save();
     this.onChange?.();
+  }
+
+  /**
+   * This epoch's send token: any member can derive it from MLS, the server
+   * only knows its hash. Posting with it proves membership without saying
+   * who is posting.
+   */
+  private async sendToken(state = this.state!): Promise<{ token: string; hash: string }> {
+    const epoch = Number(state.groupContext.epoch);
+    if (state === this.state && this.tokenCache?.epoch === epoch) return this.tokenCache;
+    const raw = await mlsExporter(state.keySchedule.exporterSecret, "veil send token", new Uint8Array(), 32, this.device.impl);
+    const t = { epoch, token: toB64(raw), hash: hex(sha256(raw)) };
+    if (state === this.state) this.tokenCache = t;
+    return t;
+  }
+
+  /**
+   * Sealed sender: post the ciphertext without our login cookie. Our echo
+   * comes back over the socket like everyone's; failures are handled here.
+   */
+  private postSealed(id: string, epoch: number, data: string, token: string, attempt = 0) {
+    this.postChain = this.postChain.then(async () => {
+      let status = 0;
+      let body: { ok?: boolean; reason?: string; epoch?: number; error?: string } = {};
+      try {
+        const r = await fetch(this.api("/send"), {
+          method: "POST",
+          credentials: "omit",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id, epoch, data, token }),
+        });
+        status = r.status;
+        body = (await r.json().catch(() => ({}))) as typeof body;
+        if (r.ok && body.ok) return;
+      } catch (e) {
+        // Network trouble: try the same ciphertext again a few times.
+        if (attempt < 4 && this.pendingApp.has(id)) {
+          setTimeout(() => this.postSealed(id, epoch, data, token, attempt + 1), 500 * 2 ** attempt);
+          return;
+        }
+        this.log(`[${this.name}/${this.room}] sealed send failed: ${e}`);
+      }
+      await this.enqueue(() => this.sealedFailed(id, epoch, data, status, body));
+    });
+  }
+
+  private async sealedFailed(id: string, epoch: number, data: string, status: number, body: { reason?: string; epoch?: number; error?: string }) {
+    const p = this.pendingApp.get(id);
+    if (!p) return;
+    const tries = (p.tries ?? 0) + 1;
+    if (body.reason === "no-token" && body.epoch === epoch && epoch === this.epoch && tries < 5) {
+      // Nobody registered this epoch's token yet (a new room, or one from
+      // before sealed sender). Register it over our socket, then post again.
+      p.tries = tries;
+      const t = await this.sendToken();
+      // Not awaited here: the "ok" comes through this same queue.
+      this.op({ t: "token", epoch, hash: t.hash }).then(
+        () => this.postSealed(id, epoch, data, t.token),
+        () => this.enqueue(() => this.sealedFailed(id, epoch, data, 0, {})),
+      );
+      return;
+    }
+    this.pendingApp.delete(id);
+    if (body.reason === "stale-epoch" || body.reason === "no-token") {
+      // The epoch moved on: re-encrypt once we have caught up.
+      this.stats.appRejects++;
+      if (tries < 10) this.enqueue(() => this.sendAppNow(p.payload, tries)).catch((e) => this.fail(e));
+      return;
+    }
+    if (body.reason === "bad-token" && tries < 3) {
+      // Someone registered a wrong token for this epoch. Start a new epoch
+      // (our commit carries the right token) and send again after it.
+      this.rotate()
+        .catch((e) => this.fail(e))
+        .finally(() => this.enqueue(() => this.sendAppNow(p.payload, tries)).catch((e) => this.fail(e)));
+      return;
+    }
+    // Could not reach the server: keep it in the outbox, resent on the next connect.
+    if (status === 0) {
+      this.pendingApp.set(id, p);
+      this.restoredOutbox.add(id);
+      return;
+    }
+    this.save();
+    this.onChange?.();
+    this.fail(new Error(body.error ?? `发送失败（HTTP ${status}）`));
+  }
+
+  /** Send a request over the socket and wait for its "ok". */
+  private op(msg: Record<string, unknown>): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const id = crypto.randomUUID();
+      this.pendingOps.set(id, { resolve, reject });
+      try {
+        this.send({ ...msg, id });
+      } catch (e) {
+        this.pendingOps.delete(id);
+        reject(e);
+      }
+    });
+  }
+
+  /**
+   * Owner only: keep this room's messages on the server for `days` days
+   * (null: the server's default). Can only be shorter than the server's.
+   */
+  setRetention(days: number | null): Promise<void> {
+    if (this.role !== "owner") return Promise.reject(new Error("只有群主能设置消息保留时间"));
+    return this.op({ t: "retention", days });
   }
 
   /**
@@ -1013,7 +1190,10 @@ export class VeilClient {
       const d = await this.device.devicesOf(u);
       const missing = [...d.active.keys()].filter((id) => !have.has(id));
       if (missing.length) toAdd.push({ user: u, devices: missing });
-      for (const id of d.revoked) if (have.has(id)) revoked.add(id);
+      for (const id of d.revoked) {
+        this.revokedDevices.add(id);
+        if (have.has(id)) revoked.add(id);
+      }
     }
     if (!toAdd.length && !revoked.size) return;
     const claimed: { user: string; device: string; kp: KeyPackage }[] = [];
@@ -1078,16 +1258,7 @@ export class VeilClient {
 
   /** Owner only: make someone an admin (may add / remove people) or a plain member again. */
   setRole(user: string, role: "admin" | "member"): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const id = crypto.randomUUID();
-      this.pendingOps.set(id, { resolve, reject });
-      try {
-        this.send({ t: "role", id, user, role });
-      } catch (e) {
-        this.pendingOps.delete(id);
-        reject(e);
-      }
-    });
+    return this.op({ t: "role", user, role });
   }
 
   /**
@@ -1122,6 +1293,8 @@ export class VeilClient {
           );
           const adds = (b.adds ?? []).map(({ user, device }) => ({ user, device }));
           const welcome = adds.length && r.welcome ? toB64(encode(mlsMessageEncoder, r.welcome)) : undefined;
+          // The new epoch's send token (its hash), so members can post sealed right away.
+          const { hash: token } = await this.sendToken(r.newState);
           this.stats.commitsSent++;
           try {
             this.send({
@@ -1133,6 +1306,7 @@ export class VeilClient {
               adds,
               removes: b.removes ?? [],
               removeDevices: b.removeDevices ?? [],
+              token,
             });
           } catch (e) {
             this.pending.delete(id);
@@ -1167,7 +1341,7 @@ export class VeilClient {
 }
 
 function parsePayload(bytes: Uint8Array): Payload {
-  const v = JSON.parse(td.decode(bytes));
+  const v = JSON.parse(td.decode(unpad(bytes)));
   if (v?.type === "meta" && typeof v.name === "string") return { type: "meta", name: v.name.slice(0, 100), ts: Number(v.ts) || 0 };
   if (v?.type === "ai" && typeof v.text === "string") {
     const a = v.ai ?? {};
@@ -1187,6 +1361,8 @@ function parsePayload(bytes: Uint8Array): Payload {
   }
   return { type: "text", text: String(v?.text ?? ""), ts: Number(v?.ts) || 0 };
 }
+
+const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
 function cleanTeamAi(t: any): TeamAi | null {
   if (!t || typeof t !== "object") return null;
