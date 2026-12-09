@@ -81,11 +81,12 @@ if (selected.some((s) => s.chrome)) {
     console.error(`找不到 Chrome：${chrome}。用 CHROME_PATH 指定路径，或只跑 Node 端测试：npm run test:all -- node`);
     process.exit(2);
   }
-  if (!noBuild) {
-    console.log("▶ 构建网页（vite build）");
-    const r = spawnSync(bin("vite"), ["build"], { cwd: root, stdio: "inherit" });
-    if (r.status !== 0) process.exit(r.status ?? 1);
-  }
+}
+// The local Worker serves dist/ (wrangler refuses to start without it), so Node-side suites need it too.
+if (selected.some((s) => s.server) && !noBuild) {
+  console.log("▶ 构建网页（vite build）");
+  const r = spawnSync(bin("vite"), ["build"], { cwd: root, stdio: "inherit" });
+  if (r.status !== 0) process.exit(r.status ?? 1);
 }
 
 async function up() {
