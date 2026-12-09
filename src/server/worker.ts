@@ -38,6 +38,7 @@ import { ai, type AiEnv } from "./ai.js";
 import { devices, isDeviceId } from "./devices.js";
 import { history, HISTORY_KEEP_MS } from "./history.js";
 import { push, sendPush, subscriptionsFor, dropSubscription } from "./push.js";
+import { invites } from "./invites.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -129,6 +130,8 @@ export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_
   FILE_QUOTA_MB?: string;
   /** Days to keep message ciphertext and attachments. Default 30; "0" keeps them forever. */
   RETENTION_DAYS?: string;
+  /** "open": anyone may register. Default: invite only (registration.ts). */
+  REGISTRATION?: string;
 }
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -160,6 +163,7 @@ app.route("/api", ai);
 app.route("/api", devices);
 app.route("/api", history);
 app.route("/api", push);
+app.route("/api", invites);
 
 // ---- user directory (D1): name -> identity public key ----------------------
 // The identity key is bound to the name at registration and never changes

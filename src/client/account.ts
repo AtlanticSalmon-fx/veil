@@ -60,17 +60,23 @@ export interface Account {
  * user once; it is not stored anywhere. Without a username the server picks
  * a random ID (the default); `name` in the result is the account's ID.
  */
-export async function register(api: AccountApi, username = ""): Promise<Account & { phrase: string }> {
+/** `invite`: the code from an invite link, where the deployment requires one (see registrationInfo). */
+export async function register(api: AccountApi, username = "", invite = ""): Promise<Account & { phrase: string }> {
   const auth = api.authenticator ?? browserAuthenticator;
   const phrase = newRecoveryPhrase();
   const id = await identityFromPhrase(phrase);
   const { flowId, options, name } = await call<{ flowId: string; options: PublicKeyCredentialCreationOptionsJSON; name: string }>(
-    api, "/register/options", username ? { name: username } : {},
+    api, "/register/options", { ...(username ? { name: username } : {}), ...(invite ? { invite } : {}) },
   );
   const response = await auth.create(options);
   const sig = await sign(id.keyPair, registerMessage(name, id.publicKey));
-  await call(api, "/register/verify", { flowId, response, identityKey: id.publicKey, sig });
+  await call(api, "/register/verify", { flowId, response, identityKey: id.publicKey, sig, ...(invite ? { invite } : {}) });
   return { name, keyPair: id.keyPair, phrase };
+}
+
+/** Whether this deployment needs an invite to register (none for its very first account). */
+export async function registrationInfo(api: AccountApi): Promise<{ mode: "invite" | "open"; needInvite: boolean }> {
+  return call(api, "/registration");
 }
 
 /** Log in with any passkey for this site. Returns the account name. */
