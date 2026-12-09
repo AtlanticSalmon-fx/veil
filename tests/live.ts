@@ -10,22 +10,28 @@
 // keychain. Creates 3 test accounts and one test group; user data is not
 // touched.
 //
-// With VEIL_MANUAL=1 the person does the human check in plain Chrome windows that
-// the script is not connected to yet (Turnstile fails under automation); see below.
+// Turnstile refuses a browser under automation even when a person clicks, so
+// against production only the checks before registration run. For the full
+// run, deploy the same code to a test deployment without Turnstile:
+//   VEIL_WORKER_NAME=veil-deploy-test VEIL_D1_NAME=veil-deploy-test VEIL_R2_BUCKET=veil-deploy-test-files \
+//   VEIL_TURNSTILE=off VEIL_REGISTER_PER_HOUR=0 VEIL_ADMINS=<name> npm run deploy:auto
+//   VEIL_URL=https://veil-deploy-test.<subdomain>.workers.dev VEIL_EXPECT_TURNSTILE=0 VEIL_ADMIN_NAME=<name> npx tsx tests/live.ts
 //
 // Run (on a machine that can reach the deployment):
 //   VEIL_URL=https://veil-poc.akndink.workers.dev VEIL_OUT=~/veil/live-run npx tsx tests/live.ts
 // Optional: CHROME_PATH (default: Google Chrome on macOS), VEIL_ADMIN_WAIT=minutes
 // to wait for an admin to turn on Workers AI for the first test account (default 0 = skip).
-import { spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 
 const BASE = (process.env.VEIL_URL ?? "https://veil-poc.akndink.workers.dev").replace(/\/$/, "");
 const OUT = (process.env.VEIL_OUT ?? "./live-run").replace(/^~/, process.env.HOME ?? "~");
 const USERNAME_A = process.env.VEIL_TEST_NAME ?? `livetest-${Math.random().toString(36).slice(2, 6)}`;
+// On a test deployment: an account name listed in its ADMINS. The script registers it
+// and uses its admin panel to turn Workers AI on for test account A.
+const ADMIN_NAME = process.env.VEIL_ADMIN_NAME ?? "";
+// "0" on a test deployment that has no Turnstile.
+const EXPECT_TS = process.env.VEIL_EXPECT_TURNSTILE !== "0";
 const ADMIN_WAIT = Number(process.env.VEIL_ADMIN_WAIT ?? "0");
 mkdirSync(OUT, { recursive: true });
 const LOG = `${OUT}/log.txt`;
@@ -94,47 +100,9 @@ async function newUserContext(browser: Browser, label: string, opts: Parameters<
   return { ctx, p };
 }
 
-// ---- VEIL_MANUAL=1: the person passes Turnstile in ordinary Chrome windows ----------
-// Turnstile refuses a browser that is under automation, even when a person
-// clicks. So each test user gets its own plain Chrome (own profile folder,
-// started without Playwright) showing the register page; the person does the
-// human check in each; when the file <VEIL_OUT>/go appears, the script
-// connects to those windows and carries on from the "创建账号" button.
-const MANUAL = process.env.VEIL_MANUAL === "1";
-const children: ChildProcess[] = [];
-const attached: Browser[] = [];
-function launchPlainChrome(i: number) {
-  const port = 9341 + i;
-  const dir = mkdtempSync(join(tmpdir(), `veil-live-${i}-`));
-  const child = spawn(
-    chromePath!,
-    [`--user-data-dir=${dir}`, `--remote-debugging-port=${port}`, "--no-first-run", "--no-default-browser-check", ...(process.env.VEIL_CHROME_ARGS?.split(" ").filter(Boolean) ?? []), `--window-size=1240,900`, `--window-position=${40 + i * 60},${40 + i * 40}`, `${BASE}/`],
-    { stdio: "ignore", detached: false },
-  );
-  children.push(child);
-  return port;
-}
-async function attach(port: number, label: string) {
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-  attached.push(browser);
-  const ctx = browser.contexts()[0];
-  const p = ctx.pages().find((x) => x.url().startsWith(BASE)) ?? ctx.pages()[0];
-  const cdp = await ctx.newCDPSession(p);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
-  });
-  p.on("pageerror", (e) => consoleErrors.push(`${label}: ${e.message}`));
-  p.on("console", (m) => m.type() === "error" && consoleErrors.push(`${label}: ${m.text()}`));
-  p.on("dialog", (d) => (consoleErrors.push(`${label} dialog: ${d.message()}`), d.dismiss()));
-  if (process.env.VEIL_EXTRA_HEADERS) await ctx.setExtraHTTPHeaders(JSON.parse(process.env.VEIL_EXTRA_HEADERS));
-  await p.setViewportSize({ width: 1200, height: 780 });
-  return { ctx, p };
-}
-
 /** Register through the page. Waits for a person to pass Turnstile if it shows. */
-async function register(p: Page, label: string, displayName: string, username = "", stay = false) {
-  if (!stay) await p.goto(`${BASE}/`);
+async function register(p: Page, label: string, displayName: string, username = "") {
+  await p.goto(`${BASE}/`);
   await ready(p, "auth");
   if (displayName) await p.fill("#regDisplayName", displayName);
   if (username) {
@@ -144,9 +112,9 @@ async function register(p: Page, label: string, displayName: string, username = 
   const hasTs = await p.waitForSelector("#turnstileBox", { timeout: 5000 }).then(() => true, () => false);
   if (hasTs) {
     await p.bringToFront();
-    if (!MANUAL) log(`WAITING_TURNSTILE ${label}：请在弹出的 Chrome 窗口里完成「请验证您是真人」`);
+    log(`WAITING_TURNSTILE ${label}：请在弹出的 Chrome 窗口里完成「请验证您是真人」`);
     const t0 = Date.now();
-    await p.waitForFunction(() => !(document.querySelector("#register") as HTMLButtonElement)?.disabled, null, { timeout: MANUAL ? 30_000 : 10 * 60_000 });
+    await p.waitForFunction(() => !(document.querySelector("#register") as HTMLButtonElement)?.disabled, null, { timeout: 10 * 60_000 });
     log(`Turnstile 通过（${Math.round((Date.now() - t0) / 1000)} 秒）`);
   }
   await p.click("#register");
@@ -161,13 +129,24 @@ async function register(p: Page, label: string, displayName: string, username = 
 
 async function main() {
   log(`Chrome: ${chromePath}`);
-  const browser = await chromium.launch({ executablePath: chromePath, headless: MANUAL || process.env.VEIL_HEADLESS === "1", args: ["--window-size=1240,900"] });
+  const browser = await chromium.launch({ executablePath: chromePath, headless: process.env.VEIL_HEADLESS === "1", args: ["--window-size=1240,900"] });
   log(`浏览器: ${browser.version()}`);
   if (process.env.VEIL_WARMUP === "1") {
     // A fresh local database makes its first account the admin; use one up.
     const { ctx, p } = await newUserContext(browser, "warmup");
     await register(p, "warmup", "");
     await ctx.close();
+  }
+  let admin: Page | null = null;
+  if (ADMIN_NAME) {
+    await step("管理员账号", async () => {
+      const { p } = await newUserContext(browser, "admin");
+      const r = await register(p, "admin", "", ADMIN_NAME);
+      const isAdmin = await p.isVisible("#adminBtn");
+      check("ADMINS 里列出的账号注册后有「管理」入口", r.id === ADMIN_NAME && isAdmin, r.id);
+      if (isAdmin) admin = p;
+      open.push(p);
+    });
   }
   const labels = ["A", "B", "C"];
   const displayNames = ["线上测试A", "线上测试B", ""];
@@ -183,7 +162,7 @@ async function main() {
     check("首页可访问，有 CSP 等安全头", res?.status() === 200 && !!h["content-security-policy"] && !!h["x-content-type-options"], `status=${res?.status()} csp=${(h["content-security-policy"] ?? "").slice(0, 60)}…`);
     await ready(p, "auth");
     const info = await ev<any>(p, `fetch("/api/auth/registration").then(r => r.ok ? r.json() : r.status).catch(e => String(e))`);
-    check("注册方式：开放注册 + Turnstile", typeof info === "object" ? info.mode === "open" && !!info.turnstile : true, JSON.stringify(info));
+    check(EXPECT_TS ? "注册方式：开放注册 + Turnstile" : "注册方式：开放注册（测试实例，没有 Turnstile）", typeof info === "object" ? info.mode === "open" && !!info.turnstile === EXPECT_TS : true, JSON.stringify(info));
     const manifestHref = await p.getAttribute("link[rel=manifest]", "href");
     const manifest = await p.evaluate((h) => fetch(h!).then((r) => r.json()), manifestHref);
     check("PWA manifest：独立窗口 + 图标", manifest.display === "standalone" && manifest.icons?.length >= 2, `${manifest.name} · ${manifest.icons?.length} 个图标`);
@@ -205,28 +184,17 @@ async function main() {
 
   // ---------------------------------------------------------------- register
   await step("注册 3 个测试账号（Turnstile + passkey + 24 词）", async () => {
-    const ports = MANUAL ? labels.map((_, i) => launchPlainChrome(i)) : [];
-    if (MANUAL) {
-      const go = `${OUT}/go`;
-      rmSync(go, { force: true });
-      log(`WAITING_TURNSTILE 已打开 ${labels.length} 个普通 Chrome 窗口（脚本现在没有连接它们）。请在每个窗口里完成「请验证您是真人」，都通过后创建文件 ${go}`);
-      const t0 = Date.now();
-      while (!existsSync(go)) {
-        if (Date.now() - t0 > 20 * 60_000) throw new Error("等了 20 分钟也没有 go 文件");
-        await sleep(1000);
-      }
-    }
     for (const [i, label] of labels.entries()) {
-      const { ctx, p } = MANUAL ? await attach(ports[i], label) : await newUserContext(browser, label);
+      const { ctx, p } = await newUserContext(browser, label);
       const t = Date.now();
       // A picks a username (easy for the admin to find); B and C get random IDs.
-      const r = await register(p, label, displayNames[i], i === 0 ? USERNAME_A : "", MANUAL);
+      const r = await register(p, label, displayNames[i], i === 0 ? USERNAME_A : "");
       users.push({ ...r, p, ctx });
       open.push(p);
       log(`TEST_ACCOUNT ${label} ${r.id}`);
       check(
-        `注册账号 ${label}：${i === 0 ? "自选用户名" : "随机 ID"} + 24 词恢复密钥${r.hasTs ? "（经过 Turnstile）" : "（没有出现 Turnstile！）"}`,
-        (i === 0 ? r.id === USERNAME_A : /^([0-9a-z]{4}-){4}[0-9a-z]{4}$/.test(r.id)) && r.phrase.split(" ").length === 24 && r.hasTs,
+        `注册账号 ${label}：${i === 0 ? "自选用户名" : "随机 ID"} + 24 词恢复密钥${r.hasTs ? "（经过 Turnstile）" : EXPECT_TS ? "（没有出现 Turnstile！）" : ""}`,
+        (i === 0 ? r.id === USERNAME_A : /^([0-9a-z]{4}-){4}[0-9a-z]{4}$/.test(r.id)) && r.phrase.split(" ").length === 24 && r.hasTs === EXPECT_TS,
         `${r.id}，用时 ${Math.round((Date.now() - t) / 1000)} 秒`,
       );
     }
@@ -488,7 +456,10 @@ async function main() {
     await shot(b, "60-notify");
     const vapid = await b.evaluate(() => fetch("/api/push/key").then((r) => r.status).catch(() => 0));
     check("通知面板能打开，服务器给出 VAPID 公钥", panelText.includes("通知") && vapid === 200, `vapid=${vapid}`);
-    if (!on && consoleErrors.some((e) => /Push API in incognito/.test(e))) {
+    const toastText = ((await b.textContent("#authError").catch(() => "")) ?? "").trim();
+    if (!on) await b.click("#authError").catch(() => {});
+    if (!on && toastText.includes("连不上它的推送服务")) {
+      check("推送订阅不可用时给出中文说明（不是浏览器的英文报错）", true, toastText.slice(0, 40));
       return skip("打开通知并登记推送订阅", "测试用的是 Chrome 无痕式窗口，Chrome 不允许在里面订阅推送；需要在普通浏览器里手动确认");
     }
     const endpoint = await b.evaluate(() => navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((s) => s?.endpoint ?? ""));
@@ -621,10 +592,61 @@ async function main() {
     const overflow = await b.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     check("手机宽度下没有横向溢出", !overflow);
     await b.setViewportSize({ width: 1200, height: 780 });
+    await b.click(`#rooms li[data-room="${roomId}"]`).catch(() => {});
   });
 
   // ---------------------------------------------------------------- Workers AI (admin)
-  if (ADMIN_WAIT > 0) {
+  const askWorkersAi = async () => {
+    await a.click(`#rooms li[data-room="${roomId}"]`);
+    await a.waitForFunction((id) => (window as any).veilApp.client(id)?.connected, roomId, { timeout: 15000 });
+    // A's only device was wiped and recovered above: it came back as a new device,
+    // and group settings only come from the owner (A itself), so @AI reads "off" here.
+    const kept = await ev<boolean>(a, `${cl()}.aiEnabled`);
+    log(`恢复后的群主设备上 @AI 开关：${kept ? "还开着" : "变回关闭（已知限制：群主唯一的设备恢复后要重新打开）"}`);
+    if (!kept) {
+      if (!(await a.isVisible("#membersPanel"))) await a.click("#toggleMembers");
+      await a.click("#toggleAi");
+      await a.waitForFunction((id) => (window as any).veilApp.client(id)?.aiEnabled, roomId, { timeout: 15000 });
+      await a.click("#toggleMembers");
+    }
+    await a.fill("#text", "@AI 用一句话介绍你自己");
+    await a.press("#text", "Enter");
+    await a.waitForSelector("#aiWarning");
+    const src = (await a.textContent("#aiKeySource")) ?? "";
+    const warn = (await a.textContent("#aiWarning")) ?? "";
+    await shot(a, "90-workers-ai-confirm");
+    await a.click("#aiSend");
+    const sel = "#log li.ai[data-id]:has(.quote:has-text('介绍你自己'))";
+    const answered = await b.waitForSelector(sel, { timeout: 120000 }).then(() => true, () => false);
+    const text = ((await b.textContent(sel).catch(() => "")) ?? "").replace(/\s+/g, " ");
+    await shot(b, "91-workers-ai-answer");
+    check("开通后 @AI 走本站 Workers AI，确认框提示经过本站服务器，回答发到群里", src.includes("Workers AI") && warn.includes("本站的 Veil 服务器") && answered, text.slice(0, 160));
+  };
+  if (admin) {
+    await step("管理员面板 + 本站 Workers AI", async () => {
+      const m = admin!;
+      await m.click("#adminBtn");
+      await m.waitForSelector("#adminPanel");
+      await m.fill("#adminSearch", A.id);
+      await m.press("#adminSearch", "Enter");
+      const row = `#adminUsers li[data-user="${A.id}"]`;
+      await m.waitForSelector(row, { timeout: 10000 });
+      const text = ((await m.textContent("#adminPanel")) ?? "").replace(/\s+/g, " ");
+      const was = await m.isChecked(`${row} .ai-toggle`);
+      await shot(m, "89-admin-panel");
+      await m.check(`${row} .ai-toggle`);
+      await sleep(1000);
+      await a.reload();
+      await ready(a, "chat");
+      const now = (await ev<any>(a, "veilApp.ui.workersAi")).available;
+      check("管理面板：按 ID 搜到账号（只显示 ID 和注册日期），开通本站 AI 后对方可用", !was && now && text.includes("注册"), `开通前=${was} 开通后=${now}`);
+      if (now) await askWorkersAi();
+      // B was never given it: still not available.
+      await b.reload();
+      await ready(b, "chat");
+      check("没被开通的账号仍然不能用本站 AI", !(await ev<any>(b, "veilApp.ui.workersAi")).available);
+    });
+  } else if (ADMIN_WAIT > 0) {
     await step("本站 Workers AI（需管理员开通）", async () => {
       log(`WAITING_ADMIN ${A.id}：请用管理员账号在「管理」面板给这个 ID 开通本站 AI（最多等 ${ADMIN_WAIT} 分钟）`);
       const t0 = Date.now();
@@ -636,25 +658,14 @@ async function main() {
         ok = (await ev<any>(a, "veilApp.ui.workersAi")).available;
       }
       if (!ok) return skip("本站 Workers AI", "管理员没有在时限内开通");
-      await a.click(`#rooms li[data-room="${roomId}"]`);
-      await a.waitForFunction((id) => (window as any).veilApp.client(id)?.connected, roomId, { timeout: 15000 });
-      await a.fill("#text", "@AI 用一句话介绍你自己");
-      await a.press("#text", "Enter");
-      await a.waitForSelector("#aiWarning");
-      const src = (await a.textContent("#aiKeySource")) ?? "";
-      const warn = (await a.textContent("#aiWarning")) ?? "";
-      await shot(a, "90-workers-ai-confirm");
-      await a.click("#aiSend");
-      const answered = await b.waitForSelector("#log li.ai[data-id]:has(.quote:has-text('介绍你自己'))", { timeout: 120000 }).then(() => true, () => false);
-      const text = ((await b.textContent("#log li.ai[data-id]:has(.quote:has-text('介绍你自己'))").catch(() => "")) ?? "").replace(/\s+/g, " ");
-      await shot(b, "91-workers-ai-answer");
-      check("开通后 @AI 走本站 Workers AI，确认框提示经过本站服务器，回答发到群里", src.includes("Workers AI") && warn.includes("本站的 Veil 服务器") && answered, text.slice(0, 120));
+      await askWorkersAi();
     });
   } else {
-    skip("本站 Workers AI", "没设 VEIL_ADMIN_WAIT，需要管理员开通后另跑");
+    skip("本站 Workers AI", "没设 VEIL_ADMIN_NAME / VEIL_ADMIN_WAIT");
   }
 
   // ---------------------------------------------------------------- errors
+  await b.click(`#rooms li[data-room="${roomId}"]`).catch(() => {});
   const roomErrs = (await Promise.all([a, b].map((p) => ev<string[]>(p, `[...veilApp.rooms.values()].flatMap((r) => r.client.errors.map(String))`).catch(() => [] as string[])))).flat();
   const unexpected = consoleErrors.filter((x) => !/WebSocket connection to .* failed|challenges\.cloudflare\.com|Push API in incognito|Failed to load resource: the server responded with a status of 40[134]/.test(x));
   check("页面无意外报错", unexpected.length === 0 && roomErrs.length === 0, [...unexpected, ...roomErrs].slice(0, 8).join(" | ").slice(0, 600));
@@ -666,9 +677,7 @@ async function finish(browser: Browser) {
   writeFileSync(`${OUT}/results.json`, JSON.stringify(results, null, 2));
   const fail = results.filter((r) => r.ok === false).length;
   log(`\nDONE ${results.filter((r) => r.ok).length} 通过，${fail} 失败，${results.filter((r) => r.ok === null).length} 跳过`);
-  await browser.close().catch(() => {});
-  for (const b of attached) await b.close().catch(() => {});
-  for (const c of children) c.kill();
+  await browser.close();
   process.exit(fail ? 1 : 0);
 }
 

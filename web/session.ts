@@ -255,7 +255,10 @@ export async function logout() {
 // ---- rooms -------------------------------------------------------------------
 
 async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
-  ui.me ??= { name, identityKey: "" };
+  // Straight after registering or recovering, start() has not run with the new
+  // session: ask the server who we are, or the admin entry and the add policy
+  // would be missing until the next reload.
+  ui.me ??= (await account.me(api).catch(() => null)) ?? { name, identityKey: "" };
   ui.view = "chat";
   const store = await IdbStore.open(name);
   device = markRaw(new VeilDevice({ name, baseUrl: location.origin, identityKey, store, label: deviceLabel(), log: console.log }));
