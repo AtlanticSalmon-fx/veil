@@ -5,6 +5,7 @@
 import { computed, onMounted, ref } from "vue";
 import type { FileRef, VeilClient } from "../../src/client/veil.js";
 import { formatSize, isInlineImage, safeMime } from "../../src/client/files.js";
+import { FileText, Image as ImageIcon } from "@lucide/vue";
 
 const props = defineProps<{ client: VeilClient; file: FileRef }>();
 const AUTO_MB = 10;
@@ -61,7 +62,7 @@ const cache = new Map<string, Promise<string>>();
       <img :src="url" :alt="file.name" class="img" />
     </a>
     <button v-else class="card" type="button" :disabled="busy" @click="image ? show() : download()">
-      <span class="icon">{{ image ? "🖼" : "📄" }}</span>
+      <span class="icon"><ImageIcon v-if="image" /><FileText v-else /></span>
       <span class="meta">
         <span class="fname">{{ file.name }}</span>
         <span class="small muted">
@@ -79,7 +80,7 @@ const cache = new Map<string, Promise<string>>();
 .img-link { display: block; }
 .img { display: block; max-width: 100%; max-height: 320px; border-radius: 10px; }
 .card { display: flex; gap: .6rem; align-items: center; text-align: left; background: transparent; border: 0; padding: 0; color: inherit; cursor: pointer; font: inherit; }
-.icon { font-size: 26px; }
+.icon { font-size: 26px; display: flex; color: var(--accent); }
 .meta { display: flex; flex-direction: column; min-width: 0; }
 .fname { font-weight: 600; word-break: break-all; }
 .err { color: #c0392b; margin-top: .2rem; }

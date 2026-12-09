@@ -132,7 +132,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
         <p id="teamKeyStatus" class="muted">
           <template v-if="team">共享 Key：已由群主设置（{{ team.model }}），大家直接 @AI 就行。</template>
           <template v-else-if="ui.workersAi.available">共享 Key：没有。默认用本站自带的 Workers AI（提问会经过本站服务器），成员也可以填自己的 Key。</template>
-          <template v-else>共享 Key：没有。每个人要在「🤖 AI」里填自己的 Key。</template>
+          <template v-else>共享 Key：没有。每个人要在左上角的「AI」里填自己的 Key。</template>
         </p>
         <button v-if="myRole === 'owner' && active" id="editTeamKey" @click="editTeam = true">{{ team ? "更换 / 移除共享 Key" : "设置共享 Key" }}</button>
       </template>
