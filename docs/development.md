@@ -65,6 +65,7 @@ npm run test:push           # 推送通知：内容加密只有群编号、在�
 npm run test:pwa            # Chrome：可安装、断网打开、推送显示为通知（先 npm run build）
 npm run test:search         # 本地搜索：匹配规则 + Chrome 里搜索、高亮、跳转（先 npm run build）
 npm run test:safety         # 安全码：两边一致、已验证、密钥异常提醒；Chrome 里核对、打开链接、摄像头扫码（先 npm run build）
+npm run test:onboarding     # 新手引导、个人资料里的恢复密钥提醒、恢复密钥贴进聊天被拦下（先 npm run build）
 npm run test:invites        # 邀请制注册：邀请码只能用一次、撤销、抢用；Chrome 里用邀请链接注册（先 npm run build）
 npm run test:links          # 群邀请链接（生成、进群、撤销、邀请制下注册）、私聊、表情回应；Chrome 里走一遍（先 npm run build）
 npm run test:abuse          # 防滥用：Turnstile、每 IP 注册上限、本站 AI 按人开通 + 每日上限、拉人进群要本人同意（先 npm run build）

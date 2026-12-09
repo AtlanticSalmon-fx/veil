@@ -4,6 +4,7 @@
 import { chromium, type Page } from "playwright-core";
 import { fold, highlightParts, searchMessages, snippet, terms, type SearchSource } from "../src/client/search.ts";
 import type { ChatMessage } from "../src/client/veil.ts";
+import { confirmPhrase } from "./phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const SHOTS = process.env.VEIL_SHOTS;
@@ -70,8 +71,7 @@ async function browserPart() {
   await ready("auth");
   await p.click("#register");
   await ready("phrase");
-  await p.check("#phraseSaved");
-  await p.click("#phraseDone");
+  await confirmPhrase(p);
   await ready("chat");
 
   const rooms: string[] = [];

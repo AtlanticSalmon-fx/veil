@@ -10,6 +10,7 @@
 import { chromium, type Page } from "playwright-core";
 import * as account from "../src/client/account.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
+import { confirmPhrase } from "./phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const INVITE_MODE = { "x-veil-registration": "invite" };
@@ -120,8 +121,7 @@ async function main() {
   check("网页：需要邀请时注册按钮不可用；打开邀请链接后邀请码自动填好", blocked && prefilled === inv4.body.code, prefilled);
   await p.click("#register");
   await ready("phrase");
-  await p.check("#phraseSaved");
-  await p.click("#phraseDone");
+  await confirmPhrase(p);
   await ready("chat");
   check("网页：用邀请链接注册成功", true);
 
