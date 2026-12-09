@@ -5,7 +5,7 @@
   "scripts": {
     "build": "vite build",
     "build:watch": "vite build --watch",
-    "dev": "wrangler d1 migrations apply veil --local && wrangler dev --local --port 8787 --ip 127.0.0.1 --var VEIL_DEBUG:1 --var AI_FAKE:1 --var REGISTRATION:open",
+    "dev": "wrangler d1 migrations apply veil --local && wrangler dev --local --port 8787 --ip 127.0.0.1 --var VEIL_DEBUG:1 --var AI_FAKE:1 --var REGISTER_PER_HOUR:0 --var AI_NEW_USERS:on --var ADD_POLICY:anyone",
     "test": "tsx tests/e2e.ts",
     "test:devices": "tsx tests/devices.ts",
     "test:ids": "tsx tests/ids.ts",
@@ -21,7 +21,8 @@
     "test:pwa": "tsx tests/pwa.ts",
     "test:search": "tsx tests/search.ts",
     "test:security": "tsx tests/security.ts",
-    "test:invites": "tsx tests/invites.ts"
+    "test:invites": "tsx tests/invites.ts",
+    "test:abuse": "tsx tests/abuse.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",

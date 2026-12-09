@@ -17,7 +17,13 @@
 //   VEIL_WORKERS_AI         optional, "off" turns off the built-in Workers AI for @AI
 //   VEIL_AI_MODEL           optional, Workers AI model id for @AI
 //   VEIL_RETENTION_DAYS     optional, days the server keeps messages and attachments (default 30, 0 = forever)
-//   VEIL_REGISTRATION       optional, "open" lets anyone register (default: invite only)
+//   VEIL_REGISTRATION       optional, "invite": only people with an invite may register (default: anyone)
+//   VEIL_REGISTER_PER_HOUR  optional, accounts one IP may create per hour (default 10, 0 = no limit)
+//   VEIL_TURNSTILE          optional, "off" = no human check on registration. Default "auto": find or
+//                           create a Turnstile widget for the Worker's address (needs the API token to
+//                           have Account > Turnstile > Edit; skipped with a note if it does not)
+//   VEIL_TURNSTILE_SITE_KEY / VEIL_TURNSTILE_SECRET  optional, use this widget instead of "auto"
+//   VEIL_TURNSTILE_DOMAINS  optional, extra hostnames for the widget (custom domains), comma separated
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -33,8 +39,8 @@ const fail = (msg) => {
 };
 const step = (msg) => console.log(`\n▶ ${msg}`);
 
-function run(cmd, args, { quiet = false, allowFail = false } = {}) {
-  const r = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8", maxBuffer: 64 << 20 });
+function run(cmd, args, { quiet = false, allowFail = false, input = undefined } = {}) {
+  const r = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8", maxBuffer: 64 << 20, input });
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   if (!quiet) process.stdout.write(out);
   if (r.status !== 0 && !allowFail) {
@@ -43,6 +49,8 @@ function run(cmd, args, { quiet = false, allowFail = false } = {}) {
   }
   return { ok: r.status === 0, out, stdout: r.stdout ?? "" };
 }
+/** A Worker secret, never printed. */
+const putSecret = (name, value) => run("npx", ["--no-install", "wrangler", "secret", "put", name, "-c", OUT], { quiet: true, input: `${value}\n` });
 const wrangler = (args, opts) => run("npx", ["--no-install", "wrangler", ...args], opts);
 
 // Turn the usual Cloudflare errors into something a first-time deployer can act on.
@@ -137,6 +145,9 @@ const deployCfg = {
     ...(process.env.VEIL_AI_MODEL?.trim() ? { AI_MODEL: process.env.VEIL_AI_MODEL.trim() } : {}),
     ...(process.env.VEIL_RETENTION_DAYS?.trim() ? { RETENTION_DAYS: process.env.VEIL_RETENTION_DAYS.trim() } : {}),
     ...(process.env.VEIL_REGISTRATION?.trim() ? { REGISTRATION: process.env.VEIL_REGISTRATION.trim() } : {}),
+    ...(process.env.VEIL_REGISTER_PER_HOUR?.trim() ? { REGISTER_PER_HOUR: process.env.VEIL_REGISTER_PER_HOUR.trim() } : {}),
+    ...(process.env.VEIL_AI_NEW_USERS?.trim() ? { AI_NEW_USERS: process.env.VEIL_AI_NEW_USERS.trim() } : {}),
+    ...(process.env.VEIL_AI_PER_DAY?.trim() ? { AI_PER_DAY: process.env.VEIL_AI_PER_DAY.trim() } : {}),
   },
 };
 if (!Object.keys(deployCfg.vars).length) delete deployCfg.vars;
@@ -152,6 +163,10 @@ run("npx", ["--no-install", "vite", "build"]);
 step("部署 Worker");
 const { out } = wrangler(["deploy", "-c", OUT]);
 const url = out.match(/https:\/\/[a-z0-9.-]+\.workers\.dev/)?.[0];
+
+step("人机验证（Turnstile）");
+const turnstileState = await setUpTurnstile(url);
+console.log(turnstileState.note);
 
 console.log(`\n部署完成${url ? `：${url}` : ""}`);
 if (process.env.GITHUB_STEP_SUMMARY) {
@@ -171,9 +186,66 @@ if (process.env.GITHUB_STEP_SUMMARY) {
       `| R2 | \`${bucket}\` |`,
       `| 服务器保留消息 | ${deployCfg.vars?.RETENTION_DAYS === "0" ? "永久" : `${deployCfg.vars?.RETENTION_DAYS ?? 30} 天`} |`,
       `| @AI 内置 Workers AI | ${deployCfg.vars?.WORKERS_AI === "off" ? "关" : "开"} |`,
-      `| 注册 | ${deployCfg.vars?.REGISTRATION?.toLowerCase() === "open" ? "任何人都能注册" : "只限邀请"} |`,
+      `| 注册 | ${deployCfg.vars?.REGISTRATION?.toLowerCase() === "invite" ? "只限邀请" : "任何人都能注册"} |`,
+      `| 注册人机验证（Turnstile） | ${turnstileState.on ? "开" : "关"} |`,
+      ...(turnstileState.on ? [] : ["", `> ${turnstileState.note}`]),
       "",
     ].join("\n"),
   );
 }
 if (process.env.GITHUB_OUTPUT && url) appendFileSync(process.env.GITHUB_OUTPUT, `url=${url}\n`);
+
+/**
+ * Turnstile for the register page. Keys given: use them. Otherwise find or
+ * make a widget named veil-<worker> for this address through the Cloudflare
+ * API. Both keys go in as Worker secrets (secrets apply without a redeploy).
+ */
+async function setUpTurnstile(url) {
+  const mode = (process.env.VEIL_TURNSTILE ?? "auto").trim().toLowerCase() || "auto";
+  const given = { siteKey: process.env.VEIL_TURNSTILE_SITE_KEY?.trim(), secret: process.env.VEIL_TURNSTILE_SECRET?.trim() };
+  const install = (siteKey, secret) => {
+    const a = putSecret("TURNSTILE_SITE_KEY", siteKey);
+    const b = putSecret("TURNSTILE_SECRET", secret);
+    if (!a.ok || !b.ok) return { on: false, note: `写入 Turnstile 密钥失败，注册暂时没有人机验证。\n${hint(a.out + b.out)}` };
+    return { on: true, note: "已开启：注册时要先通过 Cloudflare Turnstile 人机验证。" };
+  };
+  if (mode === "off") {
+    for (const n of ["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET"]) run("npx", ["--no-install", "wrangler", "secret", "delete", n, "-c", OUT], { quiet: true, allowFail: true, input: "y\n" });
+    return { on: false, note: "已关闭（VEIL_TURNSTILE=off）：注册没有人机验证，只有按 IP 的频率限制。" };
+  }
+  if (given.siteKey && given.secret) return install(given.siteKey, given.secret);
+  const manual = "要开启：给 API 令牌加上「账户 → Turnstile → 编辑」权限后重新部署；或者在 Cloudflare 控制台 → Turnstile 里自己添加一个小组件（主机名填这个 Worker 的地址），把站点密钥和密钥填到仓库的 VEIL_TURNSTILE_SITE_KEY（变量）和 VEIL_TURNSTILE_SECRET（Secret）。";
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  if (!token) return { on: false, note: `注册没有人机验证：自动设置需要 CLOUDFLARE_API_TOKEN。${manual}` };
+  const host = url ? new URL(url).hostname : "";
+  const domains = [host, ...(process.env.VEIL_TURNSTILE_DOMAINS ?? "").split(",").map((d) => d.trim()).filter(Boolean)].filter(Boolean);
+  if (!domains.length) return { on: false, note: `注册没有人机验证：不知道这个 Worker 的地址。${manual}` };
+  const api = async (method, path, body) => {
+    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/challenges/widgets${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || !j.success) throw new Error(`${res.status} ${(j.errors ?? []).map((e) => e.message).join("; ")}`);
+    return j.result;
+  };
+  try {
+    const name = `veil-${workerName}`;
+    const list = await api("GET", "?per_page=100");
+    let w = list.find((x) => x.name === name);
+    if (!w) {
+      w = await api("POST", "", { name, domains, mode: "managed" });
+      console.log(`已创建 Turnstile 小组件「${name}」`);
+    } else {
+      const missing = domains.filter((d) => !w.domains?.includes(d));
+      if (missing.length) await api("PUT", `/${w.sitekey}`, { name, domains: [...new Set([...(w.domains ?? []), ...domains])], mode: w.mode ?? "managed" });
+      w = await api("GET", `/${w.sitekey}`);
+      console.log(`复用 Turnstile 小组件「${name}」`);
+    }
+    if (!w.secret) throw new Error("没拿到小组件的密钥");
+    return install(w.sitekey, w.secret);
+  } catch (e) {
+    return { on: false, note: `注册没有人机验证：自动设置 Turnstile 失败（${e.message}）。${manual}` };
+  }
+}

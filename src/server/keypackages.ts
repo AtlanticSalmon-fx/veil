@@ -16,6 +16,7 @@ import { fromB64, toB64 } from "../shared/b64.js";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { notifyRooms, type NotifyEnv } from "./notify.js";
 import { hit, tooMany } from "./ratelimit.js";
+import { mayAdd } from "./consent.js";
 
 /** MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 */
 const CIPHERSUITE_ID = 1;
@@ -181,7 +182,12 @@ keypackages.post("/:user/claim", async (c) => {
     const wait = await hit(c.env.DB, key, limit);
     if (wait !== null) return tooMany(wait);
   }
-  const body = await c.req.json<{ devices?: string[] }>().catch(() => ({}) as { devices?: string[] });
+  const body = await c.req.json<{ devices?: string[]; room?: string }>().catch(() => ({}) as { devices?: string[]; room?: string });
+  // Consent (consent.ts): someone else's key packages only for a room they
+  // are in, or have accepted an invite to, unless they let anyone add them.
+  if (user !== c.var.user && !(await mayAdd(c.env.DB, typeof body.room === "string" ? body.room : "", user))) {
+    return c.json({ error: `${user} 还没有同意加入这个群`, consent: true }, 403);
+  }
   let devices = (
     await c.env.DB.prepare("SELECT id FROM devices WHERE user=? AND revoked_at IS NULL ORDER BY created_at").bind(user).all<{ id: string }>()
   ).results.map((r) => r.id);

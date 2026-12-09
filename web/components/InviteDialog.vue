@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { acceptInvite, dismissInvite, guard, roomTitle, sortedRooms, toast, ui } from "../session.js";
+import { acceptInvite, dismissInvite, guard, invitedText, roomTitle, sortedRooms, toast, ui } from "../session.js";
 import { UserPlus, X } from "@lucide/vue";
 
 const busy = ref(false);
@@ -15,7 +15,7 @@ const pick = (id: string) =>
     try {
       const who = ui.invite;
       const r = await acceptInvite(id);
-      if (r) toast(r.missing ? `已邀请 ${who}，还有 ${r.missing} 台设备等它上线后自动加入` : `已邀请 ${who}`);
+      if (r) toast(invitedText(who, r));
     } finally {
       busy.value = false;
     }

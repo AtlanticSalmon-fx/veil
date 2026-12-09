@@ -21,9 +21,10 @@ import {
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { recoverMessage, registerMessage, verify } from "../shared/identity.js";
-import { hit, limitByIp, tooMany } from "./ratelimit.js";
+import { clientIp, hit, limitByIp, tooMany } from "./ratelimit.js";
 import { checkUsername, randomId } from "../shared/ids.js";
-import { checkInvite, registrationInfo, releaseInvite, takeInvite } from "./registration.js";
+import { isAdmin, newAccountFlags, newAccountPolicy } from "./accounts.js";
+import { checkInvite, checkTurnstile, registerPerHour, registrationInfo, releaseInvite, takeInvite } from "./registration.js";
 
 export interface AuthEnv {
   DB: D1Database;
@@ -32,9 +33,15 @@ export interface AuthEnv {
   ORIGIN?: string;
   /** Passkey ceremonies one IP may start per minute (default 30). */
   AUTH_RATE_LIMIT?: string;
-  /** "open": anyone may register; otherwise an invite is needed (registration.ts). */
+  /** "invite": only with an invite; default open (registration.ts). */
   REGISTRATION?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET?: string;
+  REGISTER_PER_HOUR?: string;
   VEIL_DEBUG?: string;
+  ADMINS?: string;
+  AI_NEW_USERS?: string;
+  ADD_POLICY?: string;
 }
 export type Vars = {
   user: string;
@@ -201,10 +208,13 @@ const RECOVER_PER_NAME = { max: 5, windowMs: 15 * 60_000 };
 auth.get("/registration", async (c) => c.json(await registrationInfo(c)));
 
 auth.post("/register/options", async (c) => {
-  const body = await c.req.json<{ name?: string; invite?: string }>().catch(() => ({}) as { name?: string; invite?: string });
+  const body = await c.req.json<{ name?: string; invite?: string; turnstile?: string }>().catch(() => ({}) as { name?: string; invite?: string; turnstile?: string });
   // Checked here so nobody makes a passkey for nothing; used up in /verify.
   const noInvite = await checkInvite(c, body.invite);
   if (noInvite) return c.json({ error: noInvite, invite: true }, 403);
+  // Bots: a human check (if the deployment set up Turnstile).
+  const human = await checkTurnstile(c, body.turnstile, clientIp(c.req.raw));
+  if (human) return c.json({ error: human, turnstile: true }, 403);
   const wanted = typeof body.name === "string" ? body.name.trim() : "";
   let name: string;
   if (wanted) {
@@ -233,14 +243,23 @@ auth.post("/register/verify", async (c) => {
   }
   const cred = await verifyNewPasskey(c, flow.challenge, body.response);
   if (!cred) return c.json({ error: "passkey 验证失败" }, 400);
+  // New accounts per IP per hour: counted only when one is really made.
+  const perHour = registerPerHour(c);
+  if (perHour > 0) {
+    const wait = await hit(c.env.DB, `register:ip:${clientIp(c.req.raw)}`, { max: perHour, windowMs: 3600_000 });
+    if (wait !== null) return tooMany(wait);
+  }
   // Single use: whoever takes the invite first registers with it.
   const inv = await takeInvite(c, body.invite, name);
   if (!inv.ok) return c.json({ error: "这个邀请已经被用过或已过期", invite: true }, 403);
+  // The very first account of a deployment is its admin (admin.ts).
+  const first = !(await c.env.DB.prepare("SELECT 1 AS x FROM users LIMIT 1").first("x"));
+  const flags = newAccountFlags(c, first);
   try {
     // One batch = one transaction: no account without a passkey or vice versa.
     await c.env.DB.batch([
-      c.env.DB.prepare("INSERT INTO users (name, identity_key, user_handle, created_at) VALUES (?, ?, ?, ?)").bind(
-        name, body.identityKey, flow.user_handle, Date.now(),
+      c.env.DB.prepare("INSERT INTO users (name, identity_key, user_handle, created_at, admin, ai_allowed, add_policy) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(
+        name, body.identityKey, flow.user_handle, Date.now(), flags.admin, flags.ai, newAccountPolicy(c as never),
       ),
       insertPasskey(c, name, cred),
     ]);
@@ -405,8 +424,8 @@ auth.post("/passkey/verify", requireUser, async (c) => {
 auth.get("/me", async (c) => {
   const s = await session(c);
   if (!s) return c.json({ user: null });
-  const ik = await c.env.DB.prepare("SELECT identity_key FROM users WHERE name=?").bind(s.user).first<string>("identity_key");
-  return c.json({ user: { name: s.user, identityKey: ik, device: s.device } });
+  const u = await c.env.DB.prepare("SELECT identity_key, add_policy FROM users WHERE name=?").bind(s.user).first<{ identity_key: string; add_policy: string }>();
+  return c.json({ user: { name: s.user, identityKey: u?.identity_key ?? null, device: s.device, admin: await isAdmin(c.env, s.user, c), addPolicy: u?.add_policy ?? "ask" } });
 });
 
 auth.post("/logout", async (c) => {

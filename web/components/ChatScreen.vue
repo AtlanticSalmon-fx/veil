@@ -7,17 +7,20 @@ import DevicesPanel from "./DevicesPanel.vue";
 import ProfilePanel from "./ProfilePanel.vue";
 import NotifyPanel from "./NotifyPanel.vue";
 import SearchPanel from "./SearchPanel.vue";
+import AdminPanel from "./AdminPanel.vue";
+import RoomInvites from "./RoomInvites.vue";
 import { notifyUi, setBadge } from "../notify.js";
 import InviteDialog from "./InviteDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
 import Avatar from "./Avatar.vue";
-import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, Search, X } from "@lucide/vue";
+import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, Search, ShieldCheck, X } from "@lucide/vue";
 
 const showAi = ref(false);
 const showDevices = ref(false);
 const showProfile = ref(false);
 const showNotify = ref(false);
 const showSearch = ref(false);
+const showAdmin = ref(false);
 const notifyOn = computed(() => notifyUi.push || (notifyUi.permission === "granted" && !notifyUi.pushSupported));
 /** "Sender: text" for the room list. */
 function preview(r: RoomEntry) {
@@ -74,6 +77,7 @@ const out = guard(logout);
         <button id="createRoom" class="primary" :disabled="busy || !newName.trim()">创建</button>
         <button type="button" class="icon-btn" title="取消" @click="creating = false"><X /></button>
       </form>
+      <RoomInvites />
       <ul id="rooms" class="rooms">
         <li
           v-for="r in list"
@@ -121,6 +125,7 @@ const out = guard(logout);
           <Bell v-if="notifyOn" /><BellOff v-else />
         </button>
         <button id="aiSettingsBtn" class="icon-btn" title="设置 @AI 用的模型和 API Key" @click="showAi = true"><Bot /></button>
+        <button v-if="ui.me?.admin" id="adminBtn" class="icon-btn" title="管理：给谁开通本站 AI" @click="showAdmin = true"><ShieldCheck /></button>
         <button id="logout" class="icon-btn" title="退出登录" @click="out"><LogOut /><span class="sr-only">退出</span></button>
       </footer>
     </aside>
@@ -135,6 +140,7 @@ const out = guard(logout);
     <ProfilePanel v-if="showProfile" @close="showProfile = false" />
     <NotifyPanel v-if="showNotify" @close="showNotify = false" />
     <SearchPanel v-if="showSearch" @close="showSearch = false" />
+    <AdminPanel v-if="showAdmin" @close="showAdmin = false" />
     <InviteDialog v-if="ui.invite" />
     <div v-if="ui.toast" class="toast">{{ ui.toast }}</div>
     <div v-if="ui.error" id="authError" class="toast err" @click="ui.error = ''">{{ ui.error }}</div>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { renderSVG } from "uqr";
-import { guard, myInviteLink, setDisplayName, toast, ui } from "../session.js";
+import { guard, myInviteLink, setAddPolicy, setDisplayName, toast, ui } from "../session.js";
 import { RANDOM_ID_RE } from "../../src/shared/ids.js";
 import { Copy, EyeOff, Link2, UserRound, X } from "@lucide/vue";
 import RegisterInvites from "./RegisterInvites.vue";
@@ -23,6 +23,12 @@ const save = guard(async () => {
   } finally {
     busy.value = false;
   }
+});
+const policy = computed(() => ui.me?.addPolicy ?? "ask");
+const changePolicy = guard(async (e: Event) => {
+  const v = (e.target as HTMLSelectElement).value as "ask" | "anyone";
+  await setAddPolicy(v);
+  toast(v === "ask" ? "以后别人拉你进群要先经过你同意" : "群主和管理员可以直接把你拉进群");
 });
 const copy = (text: string, what: string) => navigator.clipboard?.writeText(text).then(() => toast(`${what}已复制`));
 </script>
@@ -64,6 +70,15 @@ const copy = (text: string, what: string) => navigator.clipboard?.writeText(text
           <button class="small ico" title="复制链接" @click="copy(link, '邀请链接')"><Copy :size="14" /></button>
         </div>
         <p class="muted small">发给群主或管理员：他们登录后打开这个链接，选一个群就能把你加进去。链接里只有你的 ID，没有显示名。</p>
+      </div>
+
+      <div class="field">
+        <div class="muted small">谁能把我拉进群</div>
+        <select id="addPolicy" :value="policy" @change="changePolicy">
+          <option value="ask">需要我同意（推荐）</option>
+          <option value="anyone">群主和管理员可以直接拉我</option>
+        </select>
+        <p class="muted small">选「需要我同意」时，别人邀请你会在群列表上方出现一条邀请，你点了加入才会进群，防止被陌生人随便拉进群。</p>
       </div>
 
       <RegisterInvites />
