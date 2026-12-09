@@ -7,7 +7,7 @@
 // that on); with no page open it says "new message" and nothing else.
 // Nothing about messages is ever cached here: /api is never touched.
 
-const CACHE = "veil-shell-v1";
+const CACHE = "veil-shell-v2";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/badge-96.png", "/icons/favicon.svg"];
 
 self.addEventListener("install", (ev) => {
