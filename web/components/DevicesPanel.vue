@@ -171,7 +171,7 @@ const deny = (l: DeviceLink) =>
 .dialog { max-width: 480px; }
 .list { list-style: none; padding: 0; margin: .3rem 0; }
 .list li { padding: .4rem 0; gap: .6rem; }
-.icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--bg); color: var(--muted); font-size: 17px; }
+.icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; background: var(--side-hover); color: var(--muted); font-size: 17px; }
 .badge { margin-left: .4rem; }
 .pending { border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: var(--accent-soft); border-radius: 12px; padding: .8rem .9rem; }
 .pending p { margin: .3rem 0; }

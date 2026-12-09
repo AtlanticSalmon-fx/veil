@@ -113,7 +113,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 </script>
 
 <template>
-  <aside v-if="c" id="membersPanel" class="panel">
+  <aside v-if="c" id="membersPanel" class="panel glass">
     <header class="row">
       <b class="grow heading">成员<span class="muted n">{{ members.length }}</span></b>
       <button class="icon-btn" title="关闭" @click="$emit('close')"><X /><span class="sr-only">关闭</span></button>
@@ -222,7 +222,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 </template>
 
 <style scoped>
-.panel { border-left: 1px solid var(--line); background: var(--panel); padding: .6rem 1.1rem 1.5rem; overflow-y: auto; min-height: 0; padding-top: calc(.6rem + env(safe-area-inset-top)); }
+.panel { padding: .6rem 1.1rem 1.5rem; overflow-y: auto; min-height: 0; padding-top: calc(.6rem + env(safe-area-inset-top)); }
 .panel > header { min-height: 42px; margin-right: -.45rem; }
 .heading { font-size: 16px; }
 .n { font-weight: 500; margin-left: .4rem; }
@@ -234,7 +234,8 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 .member-name { font-weight: 500; }
 .member-name.is-id { font-family: var(--mono); font-size: 12px; word-break: break-all; }
 .member-id { font-family: var(--mono); font-size: 11px; word-break: break-all; }
-.actions { display: flex; }
+.actions { display: flex; flex-basis: 100%; padding-left: 40px; margin-top: -.2rem; }
+.actions:empty { display: none; }
 .section { border-top: 1px solid var(--line); padding-top: .9rem; margin-top: .9rem; }
 .section p { margin: .4rem 0 .6rem; }
 .section form { margin-top: .4rem; }
@@ -243,9 +244,9 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 .label { font-size: 13px; font-weight: 600; }
 .label .muted { font-weight: 400; }
 .sec-ico { color: var(--muted); }
-#fingerprint { display: block; word-break: break-all; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .4rem .6rem; margin-bottom: .6rem; font-size: 12.5px; }
+#fingerprint { display: block; word-break: break-all; background: var(--side-hover); border-radius: 10px; padding: .45rem .65rem; margin-bottom: .6rem; font-size: 12.5px; }
 .privacy { align-items: flex-start; }
 .privacy svg { flex: none; margin-top: 2px; }
 select { width: 100%; }
-@media (max-width: 720px) { .panel { border-left: 0; } }
+@media (max-width: 720px) { .panel { border: 0; border-radius: 0; } }
 </style>

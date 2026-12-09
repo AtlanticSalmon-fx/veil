@@ -201,7 +201,7 @@ function onKey(e: KeyboardEvent) {
 <template>
   <section v-if="c" class="room" :class="{ 'with-members': showMembers }">
     <div
-      class="main"
+      class="main glass"
       :class="{ dragging }"
       @dragover.prevent="dragging = canSend"
       @dragleave.self="dragging = false"
@@ -333,10 +333,10 @@ function onKey(e: KeyboardEvent) {
 </template>
 
 <style scoped>
-.room { display: grid; grid-template-columns: 1fr; min-height: 0; height: 100%; }
+.room { display: grid; grid-template-columns: 1fr; gap: var(--gap); min-height: 0; height: 100%; }
 .room.with-members { grid-template-columns: 1fr 340px; }
-.main { display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; }
-.head { padding: .6rem .75rem .6rem 1.1rem; border-bottom: 1px solid var(--line); background: var(--panel); gap: .25rem; padding-top: calc(.6rem + env(safe-area-inset-top)); }
+.main { display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; background: var(--surface); }
+.head { padding: .6rem .75rem .6rem 1.1rem; border-bottom: 1px solid var(--line); background: var(--head); gap: .25rem; padding-top: calc(.6rem + env(safe-area-inset-top)); }
 .head .avatar { margin-right: .5rem; }
 .name { font-weight: 600; font-size: 16px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta { font-size: 12.5px; line-height: 1.4; }
@@ -349,7 +349,7 @@ function onKey(e: KeyboardEvent) {
   display: flex; gap: .45rem; align-items: flex-start; justify-content: center;
   max-width: 540px; margin: 0 auto .6rem; padding: .5rem .8rem;
   font-size: 12.5px; line-height: 1.5; color: var(--muted);
-  background: color-mix(in srgb, var(--panel) 70%, transparent); border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel); border: 1px solid var(--glass-line); border-radius: 14px;
 }
 .notice b { color: var(--text); font-weight: 600; }
 .notice .lead { margin-top: 2px; color: var(--accent); }
@@ -361,20 +361,20 @@ function onKey(e: KeyboardEvent) {
 .log li.mine { align-items: flex-end; padding-left: 0; }
 .log li.system { align-items: center; padding-left: 0; margin: 12px 0 2px; }
 .sys { color: var(--muted); font-size: 12px; text-align: center; padding: .05rem .7rem; }
-.day { align-self: center; margin: 6px 0 12px; margin-left: -40px; font-size: 12px; font-weight: 500; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: .05rem .7rem; }
+.day { align-self: center; margin: 6px 0 12px; margin-left: -40px; font-size: 12px; font-weight: 500; color: var(--muted); background: var(--panel); border: 1px solid var(--glass-line); border-radius: 999px; padding: .05rem .7rem; }
 .mine .day, .system .day { margin-left: 0; }
 .who { position: absolute; left: 0; bottom: 0; }
 .log li:has(.shared-tag) .who { bottom: 20px; }
 .sender { font-size: 12.5px; font-weight: 500; color: var(--muted); margin: 0 0 3px 12px; }
 .bubble {
-  max-width: min(78%, 620px); background: var(--bubble); border: 1px solid var(--line); border-radius: 18px;
+  max-width: min(78%, 620px); background: var(--bubble); border: 1px solid var(--glass-line); border-radius: 20px;
   padding: .42rem .8rem; white-space: pre-wrap; word-break: break-word; box-shadow: var(--shadow-1);
 }
-.log li:not(.mine):not(.first) .bubble { border-top-left-radius: 6px; }
-.log li:not(.mine):not(.last) .bubble { border-bottom-left-radius: 6px; }
-.log li.mine:not(.first) .bubble { border-top-right-radius: 6px; }
-.log li.mine:not(.last) .bubble { border-bottom-right-radius: 6px; }
-.mine .bubble { background: var(--mine); color: var(--mine-text); border-color: transparent; }
+.log li:not(.mine):not(.first) .bubble { border-top-left-radius: 7px; }
+.log li:not(.mine):not(.last) .bubble { border-bottom-left-radius: 7px; }
+.log li.mine:not(.first) .bubble { border-top-right-radius: 7px; }
+.log li.mine:not(.last) .bubble { border-bottom-right-radius: 7px; }
+.mine .bubble { background: var(--mine); color: var(--mine-text); border-color: transparent; box-shadow: 0 6px 18px var(--accent-glow); }
 .sending .bubble { opacity: .6; }
 .log li.file .bubble { padding: .45rem; }
 .log li.file .ts { margin-right: .3rem; }
@@ -385,24 +385,24 @@ function onKey(e: KeyboardEvent) {
 
 /* AI 的回答：和成员的气泡明显不同，一眼看得出不是人说的 */
 .log li.ai { margin-top: 12px; }
-.ai-avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--on-accent); top: 0; bottom: auto; }
+.ai-avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--fill); color: var(--on-accent); top: 0; bottom: auto; box-shadow: 0 4px 12px var(--accent-glow); }
 .ai-avatar svg { width: 17px; height: 17px; }
-.ai-label b { color: var(--accent); font-weight: 600; margin-right: .4rem; }
+.ai-label b { color: var(--accent); font-weight: 700; margin-right: .4rem; }
 .ai-label .model { font-family: var(--mono); font-size: 11.5px; }
-.bubble.ai-bubble { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 6px 18px 18px 18px; max-width: min(88%, 680px); padding: .6rem .85rem; box-shadow: none; }
-.quote { border-left: 2px solid var(--accent); padding-left: .55rem; margin-bottom: .45rem; color: var(--muted); white-space: pre-wrap; }
-.ai-foot { display: flex; flex-wrap: wrap; gap: .25rem; align-items: baseline; margin-top: .5rem; padding-top: .4rem; border-top: 1px solid color-mix(in srgb, var(--accent) 16%, transparent); color: var(--muted); font-size: 12px; }
+.bubble.ai-bubble { background: var(--panel); border-color: color-mix(in srgb, var(--fill) 30%, transparent); border-radius: 7px 20px 20px 20px; max-width: min(88%, 680px); padding: .65rem .9rem; box-shadow: 0 8px 30px color-mix(in srgb, var(--fill) 14%, transparent); }
+.quote { border-left: 2px solid var(--fill); padding-left: .55rem; margin-bottom: .45rem; color: var(--muted); white-space: pre-wrap; }
+.ai-foot { display: flex; flex-wrap: wrap; gap: .25rem; align-items: baseline; margin-top: .5rem; padding-top: .4rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .ai-foot .ts { margin-left: auto; margin-top: 0; float: none; }
 
-.main.dragging::after { content: "松开，加密后发送"; position: absolute; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--accent-soft) 85%, transparent); color: var(--accent); font-weight: 600; pointer-events: none; }
+.main.dragging::after { content: "松开，加密后发送"; position: absolute; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: var(--sheet); color: var(--accent); z-index: 2; font-weight: 600; pointer-events: none; }
 
 .composer { padding: .2rem 1.25rem 1rem; padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
 .box {
   display: flex; align-items: flex-end; gap: .1rem; max-width: 880px; margin: 0 auto; padding: 5px;
-  background: var(--raised); border: 1px solid var(--line-strong); border-radius: 22px; box-shadow: var(--shadow-1);
+  background: var(--raised); border: 1px solid var(--glass-line); border-radius: 26px; box-shadow: 0 6px 24px rgba(30, 35, 90, .1);
   transition: border-color .12s, box-shadow .12s;
 }
-.box:focus-within { border-color: var(--accent); box-shadow: var(--ring); }
+.box:focus-within { box-shadow: var(--ring), 0 6px 24px rgba(30, 35, 90, .1); }
 .box .icon-btn { border-radius: 50%; }
 .box textarea { resize: none; max-height: 160px; border: 0 !important; background: none; box-shadow: none !important; padding: .4rem .45rem; min-height: 36px; line-height: 1.45; }
 .send { width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 50%; display: inline-grid; place-items: center; flex: none; }
@@ -411,6 +411,7 @@ function onKey(e: KeyboardEvent) {
 
 @media (max-width: 720px) {
   .back { display: inline-grid; }
+  .main { border-radius: 0; border: 0; }
   .head { padding-left: .75rem; }
   .scroll { padding: .9rem .7rem .8rem; }
   .composer { padding: .2rem .6rem .6rem; padding-bottom: calc(.6rem + env(safe-area-inset-bottom)); }

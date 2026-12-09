@@ -25,7 +25,7 @@ const done = guard(phraseDone);
   display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; padding: 0; margin: 1rem 0;
   list-style: none; font-family: var(--mono); font-size: 14px; counter-reset: w;
 }
-#phrase li { display: flex; gap: .5rem; align-items: baseline; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .35rem .6rem; min-width: 0; }
+#phrase li { display: flex; gap: .5rem; align-items: baseline; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: .35rem .6rem; min-width: 0; }
 #phrase li::before { counter-increment: w; content: counter(w); color: var(--faint); font-size: 11px; min-width: 1.2em; text-align: right; }
 label { cursor: pointer; margin: 1rem 0 .2rem; }
 @media (max-width: 400px) { #phrase { grid-template-columns: repeat(2, 1fr); } }
