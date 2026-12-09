@@ -39,7 +39,9 @@ export const ui = reactive({
     remember: false,
   },
   /** AI answers being generated in this browser, by room id. */
-  aiRuns: {} as Record<string, { question: string; text: string; error: string }>,
+  /** Whether this deployment offers Cloudflare Workers AI (the no-key default). */
+  workersAi: { available: false, model: "" },
+  aiRuns: {} as Record<string, { question: string; text: string; error: string; model: string }>,
 });
 
 let device: VeilDevice | undefined;
@@ -255,6 +257,12 @@ const aiAborts = new Map<string, AbortController>();
 type SavedAi = { provider: AiProvider; baseUrl: string; model: string; apiKey?: string };
 
 async function loadAiSettings() {
+  fetch("/api/ai", { credentials: "same-origin" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j: { available?: boolean; model?: string } | null) => {
+      ui.workersAi = { available: !!j?.available, model: j?.model ?? "" };
+    })
+    .catch(() => {});
   const saved = await device?.store.get<SavedAi>("ai:settings");
   if (!saved) return;
   ui.ai.provider = saved.provider === "openai" ? "openai" : "anthropic";
@@ -286,8 +294,25 @@ export async function forgetAiKey() {
   await device?.store.put("ai:settings", { provider: ui.ai.provider, baseUrl: ui.ai.baseUrl, model: ui.ai.model } satisfies SavedAi);
 }
 
-function aiConfig(): AiConfig {
+function personalAiConfig(): AiConfig {
   return { provider: ui.ai.provider, baseUrl: ui.ai.baseUrl, model: ui.ai.model, apiKey: aiKey };
+}
+
+/**
+ * Which key an @AI question in this room would use: the group's shared key
+ * (set by the owner) if there is one, otherwise the member's own.
+ */
+export function aiSourceFor(roomId: string): { source: "team" | "personal" | "workers" | "none"; cfg: AiConfig } {
+  const team = rooms.get(roomId)?.client.teamAi;
+  if (team) return { source: "team", cfg: { ...team, baseUrl: team.baseUrl || AI_DEFAULTS[team.provider].baseUrl } };
+  if (aiKey) return { source: "personal", cfg: personalAiConfig() };
+  if (ui.workersAi.available) {
+    return {
+      source: "workers",
+      cfg: { provider: "workers", baseUrl: `${location.origin}/api/rooms/${encodeURIComponent(roomId)}/ai`, model: ui.workersAi.model, apiKey: "" },
+    };
+  }
+  return { source: "none", cfg: personalAiConfig() };
 }
 
 /** Max length of an answer we post (the server limits frame size). */
@@ -302,7 +327,8 @@ export async function askAiInRoom(roomId: string, typed: string, sharedIds: stri
   const r = rooms.get(roomId);
   if (!r) throw new Error("没有这个群");
   const c = r.client;
-  const cfg = aiConfig();
+  if (!c.aiEnabled) throw new Error("群主没有开启本群的 @AI");
+  const { cfg } = aiSourceFor(roomId);
   checkConfig(cfg);
   if (aiAborts.has(roomId)) throw new Error("AI 还在回答上一个问题");
   const byId = new Map(c.messages.map((m) => [m.id, m]));
@@ -314,7 +340,7 @@ export async function askAiInRoom(roomId: string, typed: string, sharedIds: stri
   await c.sendText(typed);
   const ctl = new AbortController();
   aiAborts.set(roomId, ctl);
-  ui.aiRuns[roomId] = { question, text: "", error: "" };
+  ui.aiRuns[roomId] = { question, text: "", error: "", model: cfg.model };
   try {
     const res = await askAI(cfg, prompt, (t) => ui.aiRuns[roomId] && (ui.aiRuns[roomId].text = t), ctl.signal);
     if (!res.text) throw new Error("AI 没有返回内容");

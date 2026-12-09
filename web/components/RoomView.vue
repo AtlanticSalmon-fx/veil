@@ -22,6 +22,7 @@ const messages = computed(() => (void ui.tick, c.value?.messages ?? []));
 const outbox = computed(() => (void ui.tick, c.value?.outbox ?? []));
 const gone = computed(() => (void ui.tick, !!c.value && (c.value.removed || !entry.value?.info)));
 const canSend = computed(() => (void ui.tick, !!c.value?.state && !gone.value && c.value.connected));
+const aiOn = computed(() => (void ui.tick, !!c.value?.aiEnabled));
 const aiRun = computed(() => ui.aiRuns[props.id]);
 /** Ids of messages someone has shared with an AI (marked in the log). */
 const sharedWithAi = computed(() => {
@@ -70,6 +71,7 @@ const send = guard(async () => {
   const v = text.value.trim();
   if (!v || !c.value) return;
   if (isAiMention(v)) {
+    if (!aiOn.value) throw new Error(c.value.role === "owner" ? "本群还没开启 @AI：在「成员」里打开" : "群主没有开启本群的 @AI");
     asking.value = v; // confirm first: this leaves the encryption
     return;
   }
@@ -211,7 +213,7 @@ function onKey(e: KeyboardEvent) {
             </div>
           </li>
           <li v-if="aiRun" id="aiRun" class="ai">
-            <div class="sender small muted">🤖 {{ ui.ai.model }} · 只有你看得到，完成后加密发到群里</div>
+            <div class="sender small muted">🤖 {{ aiRun.model }} · 只有你看得到，完成后加密发到群里</div>
             <div class="bubble ai-bubble">
               <div v-if="aiRun.question" class="quote small">{{ aiRun.question }}</div>
               <span v-if="aiRun.error" class="err">{{ aiRun.error }}</span>
@@ -229,14 +231,21 @@ function onKey(e: KeyboardEvent) {
         <div v-if="gone" class="muted small">你已经不在这个群里了，只能查看以前的记录。</div>
         <form v-else id="form" class="row" @submit.prevent="send">
           <input id="filePicker" ref="picker" type="file" multiple hidden @change="onPick" />
-          <button type="button" id="mentionAi" class="attach" title="问 AI（会先让你确认要发出去的内容）" :disabled="!canSend" @click="mentionAi">🤖</button>
+          <button
+            type="button"
+            id="mentionAi"
+            class="attach"
+            :title="aiOn ? '问 AI（会先让你确认要发出去的内容）' : '群主没有开启本群的 @AI'"
+            :disabled="!canSend || !aiOn"
+            @click="mentionAi"
+          >🤖</button>
           <button type="button" id="attach" class="attach" title="发送文件或图片（加密后上传）" :disabled="!canSend" @click="picker?.click()">📎</button>
           <textarea
             id="text"
             v-model="text"
             class="grow"
             rows="1"
-            :placeholder="canSend ? '说点什么（Enter 发送，Shift+Enter 换行，@AI 提问）' : '连接中…'"
+            :placeholder="canSend ? `说点什么（Enter 发送，Shift+Enter 换行${aiOn ? '，@AI 提问' : ''}）` : '连接中…'"
             :disabled="!c.state"
             @keydown="onKey"
             @paste="onPaste"
@@ -246,7 +255,7 @@ function onKey(e: KeyboardEvent) {
       </footer>
     </div>
     <MembersPanel v-if="showMembers" :id="id" @close="showMembers = false" />
-    <AiConfirm v-if="asking" :typed="asking" :messages="messages" @close="asking = ''" @confirm="askAi" @settings="openAiSettings" />
+    <AiConfirm v-if="asking" :room-id="id" :typed="asking" :messages="messages" @close="asking = ''" @confirm="askAi" @settings="openAiSettings" />
     <AiSettings v-if="showAiSettings" @close="showAiSettings = false" />
   </section>
 </template>

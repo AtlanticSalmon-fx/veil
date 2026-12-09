@@ -77,7 +77,20 @@ type Payload =
   | { type: "text"; text: string; ts: number }
   | { type: "meta"; name: string; ts: number }
   | { type: "file"; file: FileRef; ts: number }
-  | { type: "ai"; text: string; ai: AiMeta; ts: number };
+  | { type: "ai"; text: string; ai: AiMeta; ts: number }
+  /** Group settings; only the owner's count. */
+  | { type: "settings"; ai: boolean; team: TeamAi | null; ts: number };
+
+/**
+ * The group's shared AI key, set by the owner and sent to members inside MLS
+ * (the server never sees it). Any member can technically read it.
+ */
+export interface TeamAi {
+  provider: "anthropic" | "openai";
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
 
 /** Something we are sending that the server has not confirmed yet (for the UI). */
 export interface OutgoingItem {
@@ -94,6 +107,8 @@ type SavedRoom = {
   removed: boolean;
   name: string;
   joinedAt?: number;
+  aiEnabled?: boolean;
+  teamAi?: TeamAi | null;
   /** Sent but not yet confirmed: kept so a reload neither loses nor duplicates them. */
   outbox?: { id: string; payload: Payload }[];
 };
@@ -117,6 +132,13 @@ export class VeilClient {
   connected = false;
   /** Group name, as members set it (encrypted, the server never sees it). */
   groupName = "";
+  /**
+   * Whether the owner allows @AI in this group (off by default). Set by an
+   * encrypted message from the owner; clients refuse to ask the AI while off.
+   */
+  aiEnabled = false;
+  /** The owner's shared AI key for this group, if any. */
+  teamAi: TeamAi | null = null;
   /** Highest log seq applied; used to resume after reconnect. */
   since = 0;
   messages: ChatMessage[] = [];
@@ -214,6 +236,8 @@ export class VeilClient {
       this.removed = saved.removed;
       this.groupName = saved.name;
       this.joinedAt = saved.joinedAt ?? 0;
+      this.aiEnabled = !!saved.aiEnabled;
+      this.teamAi = saved.teamAi ?? null;
       for (const o of saved.outbox ?? []) {
         this.pendingApp.set(o.id, { payload: o.payload });
         this.restoredOutbox.add(o.id);
@@ -242,6 +266,8 @@ export class VeilClient {
         removed: this.removed,
         name: this.groupName,
         joinedAt: this.joinedAt,
+        aiEnabled: this.aiEnabled,
+        teamAi: this.teamAi,
         outbox: [...this.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
       };
       const msgs = this.unsaved.splice(0);
@@ -513,6 +539,30 @@ export class VeilClient {
       }
       return;
     }
+    if (p.type === "settings") {
+      // Who the owner is comes from the server's member list; the sender is
+      // authenticated by MLS. Anyone else's settings are ignored.
+      if (this.roles.get(sender) !== "owner") {
+        this.log(`[${this.name}] ignoring settings from non-owner ${sender}`);
+        return;
+      }
+      const who = sender === this.name ? "你" : "群主";
+      let n = 0;
+      if (p.ai !== this.aiEnabled) {
+        this.aiEnabled = p.ai;
+        this.system(seq, n++, `${who}${p.ai ? "开启" : "关闭"}了本群的 @AI`);
+      }
+      const before = this.teamAi;
+      if (JSON.stringify(p.team) !== JSON.stringify(before)) {
+        this.teamAi = p.team;
+        if (!p.team) this.system(seq, n++, `${who}移除了本群共享的 AI Key`);
+        else if (!before || before.apiKey !== p.team.apiKey) this.system(seq, n++, `${who}设置了本群共享的 AI Key（${p.team.model}），大家 @AI 时不用自己准备 Key`);
+        else this.system(seq, n++, `${who}把本群的 AI 模型改成了 ${p.team.model}`);
+      }
+      this.save();
+      this.onChange?.();
+      return;
+    }
     if (p.type === "file") {
       this.push({ id: String(seq), seq, kind: "file", sender, text: p.file.name, file: p.file, epoch, ts: p.ts });
       return;
@@ -529,7 +579,13 @@ export class VeilClient {
     const after = this.members;
     const who = (u: string) => (u === this.name ? "你" : u);
     let n = 1;
-    for (const u of after) if (!before.includes(u)) this.system(seq, n++, `${who(by)} 邀请 ${who(u)} 加入了群聊`);
+    let added = false;
+    for (const u of after) if (!before.includes(u)) (added = true), this.system(seq, n++, `${who(by)} 邀请 ${who(u)} 加入了群聊`);
+    // New members can't read earlier settings. When an admin added them, the
+    // owner tells them again (the owner's own adds do this in add()).
+    if (added && by !== this.name && this.role === "owner" && this.aiEnabled) {
+      this.updateSettings({}).catch((e) => this.log(`[${this.name}] resend settings: ${e}`));
+    }
     for (const u of before) if (!after.includes(u)) this.system(seq, n++, `${who(by)} 把 ${who(u)} 移出了群聊`);
   }
 
@@ -587,6 +643,7 @@ export class VeilClient {
    * the answer is encrypted like any other message.
    */
   sendAiAnswer(text: string, ai: AiMeta): Promise<void> {
+    if (!this.aiEnabled) return Promise.reject(new Error("群主没有开启本群的 @AI"));
     const meta: AiMeta = { model: ai.model.slice(0, 100), question: ai.question.slice(0, AI_QUESTION_MAX), shared: ai.shared.slice(0, AI_SHARED_MAX) };
     return this.enqueue(() => this.sendAppNow({ type: "ai", text, ai: meta, ts: Date.now() }));
   }
@@ -667,6 +724,28 @@ export class VeilClient {
     // New members cannot read anything from before they joined, so tell them
     // the group's name again (encrypted, now also to them).
     if (this.groupName) await this.rename(this.groupName);
+    if (this.role === "owner" && (this.aiEnabled || this.teamAi)) await this.updateSettings({});
+  }
+
+  /** Owner only: allow or forbid @AI in this group. */
+  setAiEnabled(on: boolean): Promise<void> {
+    return this.updateSettings({ ai: on });
+  }
+
+  /** Owner only: set (or with null, remove) the key the whole group uses for @AI. */
+  setTeamAi(team: TeamAi | null): Promise<void> {
+    return this.updateSettings({ team });
+  }
+
+  /**
+   * Owner only: send the group's settings (current values, with any changes).
+   * Sending them unchanged is how new members learn them.
+   */
+  updateSettings(change: { ai?: boolean; team?: TeamAi | null }): Promise<void> {
+    if (this.role !== "owner") return Promise.reject(new Error("只有群主能改 @AI 设置"));
+    const team = change.team === undefined ? this.teamAi : change.team && cleanTeamAi(change.team);
+    if (change.team && !team) return Promise.reject(new Error("共享 Key 的设置不完整"));
+    return this.enqueue(() => this.sendAppNow({ type: "settings", ai: change.ai ?? this.aiEnabled, team, ts: Date.now() }));
   }
 
   async remove(user: string) {
@@ -775,12 +854,25 @@ function parsePayload(bytes: Uint8Array): Payload {
     };
     return { type: "ai", text: v.text, ai, ts: Number(v.ts) || 0 };
   }
+  if (v?.type === "settings") return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: Number(v.ts) || 0 };
   if (v?.type === "file") {
     const file = parseFileRef(v.file);
     if (file) return { type: "file", file, ts: Number(v.ts) || 0 };
     return { type: "text", text: "[无法识别的附件]", ts: Number(v.ts) || 0 };
   }
   return { type: "text", text: String(v?.text ?? ""), ts: Number(v?.ts) || 0 };
+}
+
+function cleanTeamAi(t: any): TeamAi | null {
+  if (!t || typeof t !== "object") return null;
+  const str = (x: unknown, max: number) => (typeof x === "string" ? x.trim().slice(0, max) : "");
+  const team: TeamAi = {
+    provider: t.provider === "openai" ? "openai" : "anthropic",
+    baseUrl: str(t.baseUrl, 300),
+    model: str(t.model, 100),
+    apiKey: str(t.apiKey, 500),
+  };
+  return team.model && team.apiKey ? team : null;
 }
 
 const msgKey = (room: string, m: ChatMessage) => `msg:${room}:${String(m.seq).padStart(12, "0")}.${m.id.split(".")[1] ?? ""}`;

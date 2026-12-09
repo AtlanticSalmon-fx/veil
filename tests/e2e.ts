@@ -244,6 +244,20 @@ async function main() {
   // @AI answers: posted by the asker, encrypted like any message, and they
   // carry which messages were shared with the model.
   const bobMsg = alice.messages.find((m) => m.kind === "text" && m.sender === N("bob"))!;
+  const offErr = await alice.sendAiAnswer("x", { model: "m", question: "", shared: [] }).then(() => "ok", (e) => e.message);
+  const bobToggle = await bob.setAiEnabled(true).then(() => "ok", (e) => e.message);
+  // A modified client sending the settings anyway is ignored by everyone.
+  await (bob as any).enqueue(() => (bob as any).sendAppNow({ type: "settings", ai: true, ts: Date.now() }));
+  await bob.sendText("after forged settings");
+  await waitFor(() => texts(carol).has(`${N("bob")}:after forged settings`) && texts(alice).has(`${N("bob")}:after forged settings`));
+  const forgedIgnored = all.every((c) => !c.aiEnabled);
+  await alice.setAiEnabled(true);
+  const enabled = await waitFor(() => all.every((c) => c.aiEnabled));
+  check(
+    "@AI 开关：默认关闭、关闭时发不出；只有群主能开，别人伪造的设置被忽略",
+    offErr.includes("没有开启") && bobToggle.includes("只有群主") && forgedIgnored && enabled && carol.messages.some((m) => m.text === "群主开启了本群的 @AI"),
+    `${offErr} / ${bobToggle}`,
+  );
   await alice.sendAiAnswer("AI-ANSWER-MARKER 这是回答", { model: "claude-opus-5-5", question: "总结一下", shared: [bobMsg.id] });
   const gotAi = await waitFor(() => all.every((c) => c.messages.some((m) => m.kind === "ai" && m.text.startsWith("AI-ANSWER-MARKER"))));
   const aiAt = (c: VeilClient) => c.messages.find((m) => m.kind === "ai");
@@ -252,6 +266,37 @@ async function main() {
     gotAi && all.every((c) => aiAt(c)?.sender === N("alice") && aiAt(c)?.ai?.model === "claude-opus-5-5" && aiAt(c)?.ai?.question === "总结一下" && aiAt(c)?.ai?.shared[0] === bobMsg.id) &&
       [bob, carol].every((c) => c.messages.some((m) => m.id === bobMsg.id)),
     `被分享的消息 id ${bobMsg.id}`,
+  );
+
+  // Workers AI through this deployment (dev answers from a canned stream).
+  const info = await (await pBob.http.fetch(`${BASE}/api/ai`)).json();
+  const aiPost = (who: Person, headers: Record<string, string> = {}) =>
+    who.http.fetch(`${BASE}/api/rooms/${ROOM}/ai`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ system: "s", user: "bob asks:\n你好" }),
+    });
+  const wres = await aiPost(pBob);
+  const wbody = await wres.text();
+  const streamed = wbody.split("\n").filter((l) => l.startsWith("data: {")).map((l) => JSON.parse(l.slice(6)).text).join("");
+  const eveAi = (await aiPost(pEve)).status;
+  const anonAi = await fetch(`${BASE}/api/rooms/${ROOM}/ai`, { method: "POST", body: "{}" }).then((r) => r.status);
+  check(
+    "Workers AI：群成员不用 Key 就能问（流式），非成员和未登录被拒",
+    (info.available ? wres.ok && (process.env.VEIL_EXPECT_DEBUG === "0" ? streamed.length > 0 : streamed.includes("收到「你好」")) && eveAi === 403 : wres.status === 404) && anonAi === 401,
+    `available=${info.available} model=${info.model} 回答「${streamed}」 eve=${eveAi} 未登录=${anonAi}`,
+  );
+
+  // Shared key: the owner sets it once, members receive it inside MLS.
+  const bobTeam = await bob.setTeamAi({ provider: "anthropic", baseUrl: "", model: "m", apiKey: "sk-x" }).then(() => "ok", (e) => e.message);
+  await alice.setTeamAi({ provider: "anthropic", baseUrl: "", model: "claude-sonnet-5-5", apiKey: "sk-team-1-SECRET" });
+  const teamGot = await waitFor(() => [bob, carol].every((c) => c.teamAi?.apiKey === "sk-team-1-SECRET" && c.teamAi.model === "claude-sonnet-5-5"));
+  await alice.setTeamAi({ provider: "openai", baseUrl: "https://api.openai.com/v1", model: "gpt-6.2-sol", apiKey: "sk-team-2" });
+  const teamChanged = await waitFor(() => [bob, carol].every((c) => c.teamAi?.apiKey === "sk-team-2" && c.teamAi.provider === "openai"));
+  check(
+    "群主设置共享 AI Key：加密发给所有成员，可以更换；别人不能设",
+    bobTeam.includes("只有群主") && teamGot && teamChanged && carol.messages.some((m) => m.text.includes("设置了本群共享的 AI Key")),
+    bobTeam,
   );
 
   // 3. Concurrent commits: everybody rotates keys at the same moment.
@@ -351,7 +396,7 @@ async function main() {
   const dump = dumpRes.ok ? await dumpRes.json() : { log: backlog };
   const blob = JSON.stringify(dump);
   const decoded = (dump.log as { data: string }[]).map((r) => atob(r.data)).join("");
-  const leaks = ["hi from", "chaos-", "while-bob-away", "after reload", "测试群", "AI-ANSWER-MARKER"].filter((s) => blob.includes(s) || decoded.includes(s));
+  const leaks = ["hi from", "chaos-", "while-bob-away", "after reload", "测试群", "AI-ANSWER-MARKER", "sk-team-1-SECRET"].filter((s) => blob.includes(s) || decoded.includes(s));
   check(
     "服务端只存密文（群名也是加密的）",
     leaks.length === 0 && dump.log.length > 0,
@@ -423,6 +468,8 @@ async function main() {
   await bob.sendText("welcome dave");
   const daveOk = await waitFor(() => texts(dave).has(`${N("bob")}:welcome dave`) && same([alice2, bob, dave]));
   const daveSawOld = [...texts(dave)].some((s) => s.includes("hi from") || s.includes("chaos-"));
+  const daveAi = await waitFor(() => dave.aiEnabled && dave.teamAi?.apiKey === "sk-team-2", 5000);
+  check("新成员入群后也拿到 @AI 开关和共享 Key（群主重新加密发送；群主刷新后设置仍在）", daveAi && alice2.teamAi?.apiKey === "sk-team-2", `dave 的共享 Key 模型 ${dave.teamAi?.model}`);
   check(
     "新成员在消息洪流中加入，看不到入群前的消息",
     daveOk && !daveSawOld && dave.groupName === "测试群",
