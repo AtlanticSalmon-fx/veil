@@ -86,6 +86,8 @@ export interface RoomInfo {
   addedAt: number;
   owner: string;
   memberCount: number;
+  /** A one-to-one chat: the other person's ID (absent for groups). */
+  dm?: string | null;
 }
 
 export interface VeilDeviceOptions {
@@ -303,6 +305,14 @@ export class VeilDevice {
   /** New empty room on the server; we are its owner. */
   async createRoom(): Promise<string> {
     return (await this.json<{ id: string }>("POST", "/api/rooms")).id;
+  }
+
+  /**
+   * The one-to-one room with `user`: the existing one, or a new empty one
+   * we own (created: true; the caller starts its MLS group and adds them).
+   */
+  openDm(user: string): Promise<{ id: string; created: boolean }> {
+    return this.json("POST", "/api/dm", { user });
   }
 
   // ---- directory --------------------------------------------------------------
