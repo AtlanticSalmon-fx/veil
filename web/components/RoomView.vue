@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { guard, markRead, room, roomTitle, select, ui } from "../session.js";
 import MembersPanel from "./MembersPanel.vue";
+import FileBubble from "./FileBubble.vue";
 
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
@@ -9,6 +10,10 @@ const c = computed(() => entry.value?.client);
 const text = ref("");
 const showMembers = ref(false);
 const scroller = ref<HTMLElement>();
+const picker = ref<HTMLInputElement>();
+const dragging = ref(false);
+/** Matches the server's default FILE_MAX_MB; the server has the final say. */
+const MAX_MB = 25;
 
 const messages = computed(() => (void ui.tick, c.value?.messages ?? []));
 const outbox = computed(() => (void ui.tick, c.value?.outbox ?? []));
@@ -29,7 +34,7 @@ const time = (ts: number) => {
 const showSender = (i: number) => {
   const m = messages.value[i];
   const prev = messages.value[i - 1];
-  return m.kind === "text" && m.sender !== ui.me?.name && (!prev || prev.kind !== "text" || prev.sender !== m.sender);
+  return m.kind !== "system" && m.sender !== ui.me?.name && (!prev || prev.kind === "system" || prev.sender !== m.sender);
 };
 
 function atBottom() {
@@ -55,6 +60,35 @@ const send = guard(async () => {
   await c.value.sendText(v);
 });
 
+// Attachments: picked, pasted or dropped. Each is encrypted in this browser
+// before it is uploaded; the key goes to the group inside an MLS message.
+const sendFiles = guard(async (list: File[]) => {
+  if (!c.value) return;
+  const tooBig = list.filter((f) => f.size > MAX_MB * 1024 * 1024);
+  if (tooBig.length) throw new Error(`${tooBig.map((f) => f.name).join("、")} 超过 ${MAX_MB} MB，没有发送`);
+  scrollDown(true);
+  for (const f of list) await c.value.sendFile(new Uint8Array(await f.arrayBuffer()), f.name || "image.png", f.type);
+});
+
+function onPick() {
+  const files = [...(picker.value?.files ?? [])];
+  if (picker.value) picker.value.value = "";
+  if (files.length) sendFiles(files);
+}
+
+function onPaste(e: ClipboardEvent) {
+  const files = [...(e.clipboardData?.files ?? [])];
+  if (!files.length || !canSend.value) return;
+  e.preventDefault();
+  sendFiles(files);
+}
+
+function onDrop(e: DragEvent) {
+  dragging.value = false;
+  const files = [...(e.dataTransfer?.files ?? [])];
+  if (files.length && canSend.value) sendFiles(files);
+}
+
 function onKey(e: KeyboardEvent) {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
@@ -65,7 +99,13 @@ function onKey(e: KeyboardEvent) {
 
 <template>
   <section v-if="c" class="room" :class="{ 'with-members': showMembers }">
-    <div class="main">
+    <div
+      class="main"
+      :class="{ dragging }"
+      @dragover.prevent="dragging = canSend"
+      @dragleave.self="dragging = false"
+      @drop.prevent="onDrop"
+    >
       <header class="head row">
         <button class="link back" @click="select('')">‹</button>
         <div class="grow">
@@ -88,18 +128,22 @@ function onKey(e: KeyboardEvent) {
           正在等待加入这个群…如果一直停在这里，可能是你换过浏览器：请群主或管理员把你移出再重新邀请。
         </div>
         <ul id="log" class="log">
-          <li v-for="(m, i) in messages" :key="m.id" :class="[m.kind, { mine: m.kind === 'text' && m.sender === ui.me?.name }]">
+          <li v-for="(m, i) in messages" :key="m.id" :class="[m.kind, { mine: m.kind !== 'system' && m.sender === ui.me?.name }]">
             <template v-if="m.kind === 'system'">{{ m.text }}</template>
             <template v-else>
               <div v-if="showSender(i)" class="sender small muted">{{ m.sender }}</div>
               <div class="bubble" :title="time(m.ts)">
-                <span class="text">{{ m.text }}</span>
+                <FileBubble v-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
+                <span v-else class="text">{{ m.text }}</span>
                 <span class="ts">{{ time(m.ts) }}</span>
               </div>
             </template>
           </li>
-          <li v-for="(t, i) in outbox" :key="'out' + i" class="text mine sending">
-            <div class="bubble"><span class="text">{{ t }}</span><span class="ts">发送中</span></div>
+          <li v-for="(t, i) in outbox" :key="'out' + i" class="mine sending" :class="t.kind">
+            <div class="bubble">
+              <span class="text">{{ t.kind === "file" ? "📎 " + t.text : t.text }}</span>
+              <span class="ts">{{ t.uploading ? "加密上传中" : "发送中" }}</span>
+            </div>
           </li>
         </ul>
       </div>
@@ -107,6 +151,8 @@ function onKey(e: KeyboardEvent) {
       <footer class="composer">
         <div v-if="gone" class="muted small">你已经不在这个群里了，只能查看以前的记录。</div>
         <form v-else id="form" class="row" @submit.prevent="send">
+          <input id="filePicker" ref="picker" type="file" multiple hidden @change="onPick" />
+          <button type="button" id="attach" class="attach" title="发送文件或图片（加密后上传）" :disabled="!canSend" @click="picker?.click()">📎</button>
           <textarea
             id="text"
             v-model="text"
@@ -115,6 +161,7 @@ function onKey(e: KeyboardEvent) {
             :placeholder="canSend ? '说点什么（Enter 发送，Shift+Enter 换行）' : '连接中…'"
             :disabled="!c.state"
             @keydown="onKey"
+            @paste="onPaste"
           ></textarea>
           <button id="send" class="primary" :disabled="!canSend || !text.trim()">发送</button>
         </form>
@@ -135,7 +182,11 @@ function onKey(e: KeyboardEvent) {
 .notice { background: var(--accent-soft); border-radius: 8px; padding: .5rem .8rem; margin: 0 auto .6rem; max-width: 560px; text-align: center; }
 .log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; }
 .log li.system { align-self: center; color: var(--muted); font-size: 12px; margin: .4rem 0; text-align: center; }
-.log li.text { align-self: flex-start; max-width: 75%; }
+.log li.text, .log li.file { align-self: flex-start; max-width: 75%; }
+.log li.file .bubble { padding: .45rem; }
+.log li.file .ts { margin-right: .3rem; }
+.attach { font-size: 18px; padding: 0 .5rem; }
+.main.dragging { outline: 2px dashed var(--mine); outline-offset: -6px; }
 .log li.mine { align-self: flex-end; }
 .sender { margin: .4rem 0 .1rem .3rem; }
 .bubble { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: .4rem .75rem; white-space: pre-wrap; word-break: break-word; }

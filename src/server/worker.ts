@@ -1,6 +1,6 @@
 // Veil server: a Hono worker in front of one Durable Object per room.
 //
-// The server never sees plaintext. It does five things:
+// The server never sees plaintext. It does six things:
 //   1. Accounts: passkey login, cookie sessions, and a directory of each
 //      user's public identity key (D1, see auth.ts).
 //   2. Stores key packages (public, single use) in D1 so members can add each
@@ -11,6 +11,7 @@
 //      told to catch up and retry.
 //   5. Stores and fans out ciphertext (commits, application messages,
 //      welcomes) over WebSockets, with a sequence number for catch-up.
+//   6. Stores encrypted attachments in R2 for room members (files.ts).
 import { Hono } from "hono";
 import { DurableObject } from "cloudflare:workers";
 import { decode, mlsMessageDecoder, wireformats, contentTypes } from "ts-mls";
@@ -18,6 +19,7 @@ import { fromB64 } from "../shared/b64.js";
 import { auth, requireUser, sameOrigin, type Vars } from "./auth.js";
 import { keypackages, lookupUser } from "./keypackages.js";
 import { hit, tooMany } from "./ratelimit.js";
+import { files } from "./files.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -62,6 +64,10 @@ export interface Env {
   RP_ID?: string;
   ORIGIN?: string;
   AUTH_RATE_LIMIT?: string;
+  /** Encrypted attachments (see files.ts). */
+  FILES: R2Bucket;
+  FILE_MAX_MB?: string;
+  FILE_QUOTA_MB?: string;
 }
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -71,6 +77,7 @@ const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 app.route("/api/auth", auth);
 app.route("/api/keypackages", keypackages);
+app.route("/api/rooms", files);
 
 // ---- user directory (D1): name -> identity public key ----------------------
 // The identity key is bound to the name at registration and never changes
