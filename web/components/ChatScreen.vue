@@ -10,7 +10,8 @@ import SearchPanel from "./SearchPanel.vue";
 import { notifyUi, setBadge } from "../notify.js";
 import InviteDialog from "./InviteDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
-import { Bell, BellOff, Bot, MonitorSmartphone, Plus, Search, UserRound } from "@lucide/vue";
+import Avatar from "./Avatar.vue";
+import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, Search, X } from "@lucide/vue";
 
 const showAi = ref(false);
 const showDevices = ref(false);
@@ -24,6 +25,16 @@ function preview(r: RoomEntry) {
   if (m.kind === "system") return systemText(r.client, m.text);
   const who = m.sender === ui.me?.name ? "我" : nameOf(r.client, m.sender);
   return `${who}：${m.kind === "file" ? "[附件] " : m.kind === "ai" ? "[AI] " : ""}${m.text}`;
+}
+/** Time of the last message, short: today "14:05", this year "12/3", else the date. */
+function when(r: RoomEntry) {
+  const ts = lastText(r)?.ts;
+  if (!ts) return "";
+  const d = new Date(ts);
+  const now = new Date();
+  if (now.toDateString() === d.toDateString()) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (now.getFullYear() === d.getFullYear()) return d.toLocaleDateString([], { month: "numeric", day: "numeric" });
+  return d.toLocaleDateString();
 }
 const waitingDevices = computed(() => ui.pendingLinks.filter((l) => l.status === "claimed").length);
 
@@ -52,33 +63,17 @@ const out = guard(logout);
 <template>
   <div class="shell" :class="{ 'has-room': !!ui.activeId }">
     <aside class="side">
-      <header class="me row">
-        <VeilLogo class="logo" :size="30" />
-        <button id="profileBtn" class="grow who-btn" title="个人资料：显示名、我的 ID、邀请链接" @click="showProfile = true">
-          <div id="who"><b>{{ ui.displayName || ui.me?.name }}</b></div>
-          <div class="muted small" id="whoId">{{ ui.displayName ? ui.me?.name : "端到端加密" }}</div>
-        </button>
-        <button class="link ico-btn" title="个人资料：显示名、我的 ID、邀请链接" @click="showProfile = true"><UserRound /></button>
-        <button id="devicesBtn" class="link ico-btn" title="我的设备：添加新设备、移除旧设备" @click="showDevices = true">
-          <MonitorSmartphone /><span v-if="waitingDevices" class="unread">{{ waitingDevices }}</span>
-        </button>
-        <button id="notifyBtn" class="link ico-btn" title="通知与安装到桌面" @click="showNotify = true">
-          <Bell v-if="notifyOn" /><BellOff v-else />
-        </button>
-        <button id="aiSettingsBtn" class="link ico-btn" title="设置 @AI 用的模型和 API Key" @click="showAi = true"><Bot />AI</button>
-        <button id="logout" class="link" @click="out">退出</button>
+      <header class="top row">
+        <VeilLogo class="logo" :size="28" />
+        <b class="wordmark grow">Veil</b>
+        <button id="searchAll" class="icon-btn" title="搜索所有群的聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
+        <button id="newRoom" class="icon-btn" :class="{ on: creating }" title="新建群" @click="creating = !creating"><Plus /></button>
       </header>
-      <div class="new">
-        <div v-if="!creating" class="row">
-          <button id="newRoom" class="primary grow" @click="creating = true"><Plus /> 新建群</button>
-          <button id="searchAll" class="ico-btn" title="搜索所有群的聊天记录（只在本机搜索）" @click="showSearch = true"><Search />搜索</button>
-        </div>
-        <form v-else class="row" @submit.prevent="create">
-          <input id="newRoomName" v-model="newName" class="grow" placeholder="群名（只有成员能看到）" maxlength="100" autofocus />
-          <button id="createRoom" class="primary" :disabled="busy || !newName.trim()">建</button>
-          <button type="button" class="link" @click="creating = false">取消</button>
-        </form>
-      </div>
+      <form v-if="creating" class="new row" @submit.prevent="create">
+        <input id="newRoomName" v-model="newName" class="grow" placeholder="群名（只有成员能看到）" maxlength="100" autofocus />
+        <button id="createRoom" class="primary" :disabled="busy || !newName.trim()">创建</button>
+        <button type="button" class="icon-btn" title="取消" @click="creating = false"><X /></button>
+      </form>
       <ul id="rooms" class="rooms">
         <li
           v-for="r in list"
@@ -87,25 +82,53 @@ const out = guard(logout);
           :class="{ active: r.id === ui.activeId, gone: r.client.removed || !r.info }"
           @click="select(r.id)"
         >
-          <div class="row">
-            <b class="grow title">{{ roomTitle(r) }}</b>
-            <BellOff v-if="notifyUi.muted.includes(r.id)" class="muted" :size="13" title="免打扰" />
-            <span v-if="unread(r)" class="unread">{{ unread(r) }}</span>
-          </div>
-          <div class="muted small preview">
-            <template v-if="r.client.removed || !r.info">已不在这个群里</template>
-            <template v-else-if="!r.client.state">等待把这台设备加进群…</template>
-            <template v-else-if="lastText(r)">{{ preview(r) }}</template>
-            <template v-else>还没有消息</template>
+          <Avatar :id="r.id" :name="roomTitle(r)" :size="42" square />
+          <div class="grow">
+            <div class="row line">
+              <b class="grow title">{{ roomTitle(r) }}</b>
+              <span class="when">{{ when(r) }}</span>
+            </div>
+            <div class="row line">
+              <span class="grow preview">
+                <template v-if="r.client.removed || !r.info">已不在这个群里</template>
+                <template v-else-if="!r.client.state">等待把这台设备加进群…</template>
+                <template v-else-if="lastText(r)">{{ preview(r) }}</template>
+                <template v-else>还没有消息</template>
+              </span>
+              <BellOff v-if="notifyUi.muted.includes(r.id)" class="mute" :size="13" title="免打扰" />
+              <span v-if="unread(r)" class="count unread">{{ unread(r) }}</span>
+            </div>
           </div>
         </li>
-        <li v-if="!list.length" class="empty muted small">还没有群。新建一个，或者等别人邀请你。</li>
+        <li v-if="!list.length" class="empty">
+          <p>还没有群</p>
+          <p class="small">新建一个，或者把你的 ID 发给别人，等对方邀请你。</p>
+          <button v-if="!creating" class="primary ico-btn" @click="creating = true"><Plus />新建群</button>
+        </li>
       </ul>
+      <footer class="me row">
+        <button id="profileBtn" class="grow who-btn row" title="个人资料：显示名、我的 ID、邀请链接" @click="showProfile = true">
+          <Avatar :id="ui.me?.name ?? ''" :name="ui.displayName || ui.me?.name || ''" :size="34" />
+          <span class="grow">
+            <span id="who"><b>{{ ui.displayName || ui.me?.name }}</b></span>
+            <span id="whoId" :class="{ id: !!ui.displayName }">{{ ui.displayName ? ui.me?.name : "端到端加密" }}</span>
+          </span>
+        </button>
+        <button id="devicesBtn" class="icon-btn" title="我的设备：添加新设备、移除旧设备" @click="showDevices = true">
+          <MonitorSmartphone /><span v-if="waitingDevices" class="count dot">{{ waitingDevices }}</span>
+        </button>
+        <button id="notifyBtn" class="icon-btn" title="通知与安装到桌面" @click="showNotify = true">
+          <Bell v-if="notifyOn" /><BellOff v-else />
+        </button>
+        <button id="aiSettingsBtn" class="icon-btn" title="设置 @AI 用的模型和 API Key" @click="showAi = true"><Bot /></button>
+        <button id="logout" class="icon-btn" title="退出登录" @click="out"><LogOut /><span class="sr-only">退出</span></button>
+      </footer>
     </aside>
     <RoomView v-if="ui.activeId" :key="ui.activeId" :id="ui.activeId" />
-    <section v-else class="placeholder muted">
-      <p>选一个群开始聊天</p>
-      <p class="small">消息在你的浏览器里加密，服务器只转发密文。</p>
+    <section v-else class="placeholder">
+      <VeilLogo class="mark" :size="56" />
+      <p class="lead">选一个群开始聊天</p>
+      <p class="small muted"><LockKeyhole :size="13" /> 消息在你的浏览器里加密，服务器只转发密文。</p>
     </section>
     <AiSettings v-if="showAi" @close="showAi = false" />
     <DevicesPanel v-if="showDevices" @close="showDevices = false" />
@@ -119,30 +142,54 @@ const out = guard(logout);
 </template>
 
 <style scoped>
-.shell { display: grid; grid-template-columns: 320px 1fr; height: 100%; }
-.side { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
-.me { padding: .8rem 1rem; border-bottom: 1px solid var(--line); }
-.me { gap: .5rem; }
-.me .grow { min-width: 0; }
-.who-btn { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; }
-#who, .me .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.me button { white-space: nowrap; padding-left: .25rem; padding-right: .25rem; }
-.new { padding: .7rem 1rem; }
-.rooms { list-style: none; margin: 0; padding: 0 .5rem .5rem; overflow-y: auto; flex: 1; }
-.rooms li { padding: .55rem .7rem; border-radius: 8px; cursor: pointer; }
-.rooms li:hover { background: var(--bg); }
-.rooms li.active { background: var(--accent-soft); }
-.rooms li.gone .title { color: var(--muted); text-decoration: line-through; }
-.rooms li.empty { cursor: default; background: none; }
+.shell { display: grid; grid-template-columns: 332px 1fr; height: 100%; }
+.side { border-right: 1px solid var(--side-line); background: var(--side-bg); color: var(--side-text); display: flex; flex-direction: column; min-height: 0; }
+.side .icon-btn { color: var(--side-muted); }
+.side .icon-btn:hover:not(:disabled) { background: var(--side-hover); color: var(--side-text); }
+.side .icon-btn.on { background: var(--side-active); color: var(--side-accent); }
+.top { padding: .85rem .75rem .6rem 1rem; gap: .35rem; padding-top: calc(.85rem + env(safe-area-inset-top)); }
+.top .logo { color: var(--side-accent); margin-right: .25rem; }
+.wordmark { font-size: 19px; font-weight: 650; letter-spacing: -.02em; }
+.new { padding: .15rem .75rem .6rem 1rem; gap: .4rem; }
+.new input { background: var(--side-hover); border-color: var(--side-line); color: var(--side-text); }
+.rooms { list-style: none; margin: 0; padding: .15rem .5rem .5rem; overflow-y: auto; flex: 1; }
+.rooms li { display: flex; gap: .7rem; align-items: center; padding: .55rem .6rem; border-radius: 12px; cursor: pointer; transition: background .1s; }
+.rooms li:hover { background: var(--side-hover); }
+.rooms li.active { background: var(--side-active); }
+.rooms li.gone { opacity: .55; }
+.rooms li.gone .title { text-decoration: line-through; }
+.rooms li.empty { display: block; cursor: default; background: none; text-align: center; padding: 3rem 1.2rem; color: var(--side-muted); }
+.rooms li.empty p { margin: 0 0 .35rem; }
+.rooms li.empty p:first-child { color: var(--side-text); font-weight: 600; }
+.rooms li.empty button { margin-top: .9rem; }
+.line { gap: .4rem; min-height: 22px; }
+.title { font-weight: 600; }
 .title, .preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.unread { background: var(--accent); color: #fff; border-radius: 999px; font-size: 12px; padding: 0 .45rem; }
-.placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.placeholder p { margin: .2rem; }
-.toast { position: fixed; bottom: 1.2rem; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line);
-  box-shadow: 0 4px 16px rgba(0,0,0,.12); border-radius: 8px; padding: .5rem 1rem; max-width: 90vw; cursor: pointer; z-index: 10; }
+.preview, .when { color: var(--side-muted); font-size: 13px; }
+.when { font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
+.mute { color: var(--side-muted); flex: none; }
+.me { padding: .55rem .5rem; padding-bottom: calc(.55rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--side-line); gap: .1rem; }
+.who-btn { border: 0; background: none; padding: .3rem .45rem; text-align: left; gap: .6rem; min-width: 0; color: inherit; border-radius: 12px; font-weight: 400; }
+.who-btn:hover { background: var(--side-hover); }
+#who, #whoId { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+#whoId { color: var(--side-muted); font-size: 12px; }
+#whoId.id { font-family: var(--mono); font-size: 11px; }
+.dot { position: absolute; top: 1px; right: 0; font-size: 10.5px; line-height: 16px; min-width: 16px; padding: 0 4px; }
+.placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; }
+.placeholder .mark { color: var(--line-strong); margin-bottom: .8rem; }
+.placeholder p { margin: 0; }
+.placeholder .lead { font-size: 17px; font-weight: 600; }
+.toast {
+  position: fixed; bottom: 1.4rem; left: 50%; transform: translateX(-50%); z-index: 30; max-width: 90vw; cursor: pointer;
+  background: var(--text); color: var(--bg); border-radius: 999px; padding: .5rem 1.1rem; font-size: 14px; box-shadow: var(--shadow-2);
+  animation: toast-in .18s ease-out;
+}
+.toast.err { background: var(--danger); color: #fff; border-radius: 14px; }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
 @media (max-width: 720px) {
   .shell { grid-template-columns: 1fr; }
   .shell.has-room .side { display: none; }
   .shell:not(.has-room) .placeholder { display: none; }
+  .rooms li { padding: .65rem .6rem; }
 }
 </style>

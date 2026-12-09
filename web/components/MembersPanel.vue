@@ -4,7 +4,8 @@ import { guard, nameOf, room, toast, ui } from "../session.js";
 import { parseInvite } from "../../src/shared/ids.js";
 import { TIMER_CHOICES, timerText, type Role } from "../../src/client/veil.js";
 import AiSettings from "./AiSettings.vue";
-import { Clock, ShieldCheck, Timer, TriangleAlert } from "@lucide/vue";
+import Avatar from "./Avatar.vue";
+import { Bot, Clock, Fingerprint, ShieldCheck, Timer, TriangleAlert, X } from "@lucide/vue";
 
 const props = defineProps<{ id: string }>();
 defineEmits<{ close: [] }>();
@@ -114,8 +115,8 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 <template>
   <aside v-if="c" id="membersPanel" class="panel">
     <header class="row">
-      <b class="grow">成员（{{ members.length }}）</b>
-      <button class="link" @click="$emit('close')">关闭</button>
+      <b class="grow heading">成员<span class="muted n">{{ members.length }}</span></b>
+      <button class="icon-btn" title="关闭" @click="$emit('close')"><X /><span class="sr-only">关闭</span></button>
     </header>
 
     <form v-if="c.canManage && active" class="row add" @submit.prevent="add">
@@ -126,7 +127,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 
     <ul id="members" class="members">
       <li v-for="m in members" :key="m.user" :data-user="m.user" class="row">
-        <span class="avatar">{{ m.name.slice(0, 1).toUpperCase() }}</span>
+        <Avatar :id="m.user" :name="m.name" :size="34" />
         <span class="grow who">
           <span class="member-name" :class="{ 'is-id': m.name === m.user }">{{ m.name }}</span><span v-if="m.user === ui.me?.name" class="muted">（我）</span>
           <span v-if="m.devices > 1" class="muted small devices" :title="`${m.devices} 台设备都在群里，各有各的密钥`"> · {{ m.devices }} 台设备</span>
@@ -148,7 +149,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
     </ul>
 
     <div v-if="active" class="section">
-      <div class="muted small">群名（加密，只有成员能看到）</div>
+      <div class="label">群名<span class="muted">（加密，只有成员能看到）</span></div>
       <form class="row" @submit.prevent="rename">
         <input id="renameInput" v-model="newName" class="grow" :placeholder="c.groupName || '未命名'" maxlength="100" />
         <button :disabled="busy || !newName.trim()">改名</button>
@@ -157,6 +158,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 
     <div v-if="c.state" id="aiSection" class="section small">
       <div class="row">
+        <Bot :size="16" class="sec-ico" />
         <b class="grow">@AI</b>
         <span id="aiStatus" class="badge">{{ aiOn ? "已开启" : "已关闭" }}</span>
       </div>
@@ -168,14 +170,14 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
         <p id="teamKeyStatus" class="muted">
           <template v-if="team">共享 Key：已由群主设置（{{ team.model }}），大家直接 @AI 就行。</template>
           <template v-else-if="ui.workersAi.available">共享 Key：没有。默认用本站自带的 Workers AI（提问会经过本站服务器），成员也可以填自己的 Key。</template>
-          <template v-else>共享 Key：没有。每个人要在左上角的「AI」里填自己的 Key。</template>
+          <template v-else>共享 Key：没有。每个人要在左下角的 AI 设置（机器人图标）里填自己的 Key。</template>
         </p>
         <button v-if="myRole === 'owner' && active" id="editTeamKey" @click="editTeam = true">{{ team ? "更换 / 移除共享 Key" : "设置共享 Key" }}</button>
       </template>
     </div>
     <div v-if="c.state" id="timerSection" class="section small">
       <div class="row">
-        <Timer :size="15" />
+        <Timer :size="16" class="sec-ico" />
         <b class="grow">消息定时消失</b>
         <span id="timerStatus" class="badge">{{ timerText(timer) }}</span>
       </div>
@@ -197,7 +199,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
     <div v-if="c.state && retention" id="retentionSection" class="section small">
 
       <div class="row">
-        <Clock :size="15" />
+        <Clock :size="16" class="sec-ico" />
         <b class="grow">服务器保留消息</b>
         <span id="retentionDays" class="badge">{{ daysText(retention.days) }}</span>
       </div>
@@ -211,30 +213,39 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
     </div>
     <AiSettings v-if="editTeam" :team-room="id" @close="editTeam = false" />
     <div v-if="c.state" class="section small">
-      <div class="muted">群指纹（所有成员应看到相同的值）</div>
+      <div class="row"><Fingerprint :size="16" class="sec-ico" /><b class="grow">群指纹</b><span class="muted">epoch {{ c.epoch }}</span></div>
+      <p class="muted">所有成员应看到相同的值。</p>
       <code id="fingerprint">{{ c.fingerprint }}</code>
-      <div class="muted">epoch {{ c.epoch }}</div>
-      <button v-if="active" id="rotate" class="small" :disabled="busy" style="margin-top: .5rem" @click="rotate">更新我的密钥</button>
+      <button v-if="active" id="rotate" class="small" :disabled="busy" @click="rotate">更新我的密钥</button>
     </div>
   </aside>
 </template>
 
 <style scoped>
-.panel { border-left: 1px solid var(--line); background: var(--panel); padding: .8rem 1rem; overflow-y: auto; min-height: 0; }
-.add { margin: .8rem 0 .3rem; }
+.panel { border-left: 1px solid var(--line); background: var(--panel); padding: .6rem 1.1rem 1.5rem; overflow-y: auto; min-height: 0; padding-top: calc(.6rem + env(safe-area-inset-top)); }
+.panel > header { min-height: 42px; margin-right: -.45rem; }
+.heading { font-size: 16px; }
+.n { font-weight: 500; margin-left: .4rem; }
+.add { margin: .6rem 0 .4rem; }
 .hint { margin: 0 0 .5rem; }
-.members { list-style: none; padding: 0; margin: .5rem 0; }
-.members li { padding: .35rem 0; gap: .5rem; flex-wrap: wrap; }
-.who { min-width: 0; }
-.member-name.is-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
-.member-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; }
-.avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-weight: 600; font-size: 13px; }
+.members { list-style: none; padding: 0; margin: .4rem 0 0; }
+.members li { padding: .4rem 0; gap: .6rem; flex-wrap: wrap; }
+.who { min-width: 0; line-height: 1.35; }
+.member-name { font-weight: 500; }
+.member-name.is-id { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+.member-id { font-family: var(--mono); font-size: 11px; word-break: break-all; }
 .actions { display: flex; }
-.section { border-top: 1px solid var(--line); padding-top: .7rem; margin-top: .7rem; }
-.section form { margin-top: .3rem; }
-code { word-break: break-all; }
-.section .row { gap: .4rem; }
+.section { border-top: 1px solid var(--line); padding-top: .9rem; margin-top: .9rem; }
+.section p { margin: .4rem 0 .6rem; }
+.section form { margin-top: .4rem; }
+.section .row { gap: .45rem; }
+.section b { font-size: 14px; }
+.label { font-size: 13px; font-weight: 600; }
+.label .muted { font-weight: 400; }
+.sec-ico { color: var(--muted); }
+#fingerprint { display: block; word-break: break-all; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .4rem .6rem; margin-bottom: .6rem; font-size: 12.5px; }
 .privacy { align-items: flex-start; }
 .privacy svg { flex: none; margin-top: 2px; }
-select { font: inherit; padding: .3rem .4rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg, #fff); color: inherit; }
+select { width: 100%; }
+@media (max-width: 720px) { .panel { border-left: 0; } }
 </style>
