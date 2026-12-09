@@ -60,7 +60,7 @@ async function main() {
     `用时 ${Date.now() - t}ms，ID ${names.join(" / ")}`,
   );
   const whoA = await pages[0].textContent("#who");
-  check("左上角显示自己的显示名", whoA?.trim() === displayNames[0], whoA ?? "");
+  check("左下角显示自己的显示名", whoA?.trim() === displayNames[0], whoA ?? "");
   const [a, b, c] = pages;
   const ev = <T>(p: Page, fn: string) => p.evaluate(fn) as Promise<T>;
 

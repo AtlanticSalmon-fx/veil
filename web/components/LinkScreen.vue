@@ -40,13 +40,13 @@ const restart = () => (location.href = location.pathname);
       <button @click="restart">返回</button>
     </template>
     <template v-else-if="ui.linking.status === 'expired' || ui.linking.status === 'error'">
-      <p class="err">链接无效或已过期。请在已有设备的点左上角的设备图标，再点「添加新设备」，重新生成二维码。</p>
+      <p class="err">链接无效或已过期。请在已有设备上点左下角的设备图标，再点「添加新设备」，重新生成二维码。</p>
       <button @click="restart">返回</button>
     </template>
   </section>
 </template>
 
 <style scoped>
-.ok { display: flex; align-items: center; gap: .4rem; color: #1e8e3e; font-weight: 600; }
-.code { font: 600 34px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; margin: .5rem 0; }
+.ok { display: flex; align-items: center; gap: .4rem; color: var(--ok); font-weight: 600; }
+.code { font-size: 34px; line-height: 1.3; margin: .5rem 0; }
 </style>
