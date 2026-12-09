@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { askAiInRoom, cancelAi, dismissAiRun, guard, markRead, room, roomTitle, select, ui } from "../session.js";
+import { askAiInRoom, cancelAi, dismissAiRun, guard, markRead, nameOf, room, roomTitle, select, systemText, ui } from "../session.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
@@ -181,15 +181,15 @@ function onKey(e: KeyboardEvent) {
             :data-id="m.id"
             :class="[m.kind, { mine: m.kind !== 'system' && m.kind !== 'ai' && m.sender === ui.me?.name, flash: highlight.includes(m.id) }]"
           >
-            <template v-if="m.kind === 'system'">{{ m.text }}</template>
+            <template v-if="m.kind === 'system'">{{ systemText(c, m.text) }}</template>
             <template v-else>
               <template v-if="m.kind === 'ai' && m.ai">
-                <div class="sender small muted ai-label"><Bot />{{ m.ai.model }} · {{ m.sender === ui.me?.name ? "你" : m.sender }} 问的</div>
+                <div class="sender small muted ai-label"><Bot />{{ m.ai.model }} · {{ m.sender === ui.me?.name ? "你" : nameOf(c, m.sender) }} 问的</div>
                 <div class="bubble ai-bubble" :title="time(m.ts)">
                   <div v-if="m.ai.question" class="quote small">{{ m.ai.question }}</div>
                   <span class="text">{{ m.text }}</span>
                   <div class="ai-foot small">
-                    <span>{{ m.sender === ui.me?.name ? "你" : m.sender }} 把提问<template v-if="m.ai.shared.length">和 </template></span>
+                    <span>{{ m.sender === ui.me?.name ? "你" : nameOf(c, m.sender) }} 把提问<template v-if="m.ai.shared.length">和 </template></span>
                     <a v-if="m.ai.shared.length" href="#" class="shared-link" @click.prevent="showShared(m.ai.shared)">{{ m.ai.shared.length }} 条消息</a>
                     <span>发给了 AI（离开了加密范围）</span>
                     <span class="ts">{{ time(m.ts) }}</span>
@@ -197,7 +197,7 @@ function onKey(e: KeyboardEvent) {
                 </div>
               </template>
               <template v-else>
-                <div v-if="showSender(i)" class="sender small muted">{{ m.sender }}</div>
+                <div v-if="showSender(i)" class="sender small muted" :title="`ID：${m.sender}`">{{ nameOf(c, m.sender) }}</div>
                 <div class="bubble" :title="time(m.ts)">
                   <FileBubble v-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
                   <span v-else class="text">{{ m.text }}</span>

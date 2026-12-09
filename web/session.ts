@@ -5,7 +5,8 @@
 import { markRaw, reactive } from "vue";
 import * as account from "../src/client/account.js";
 import { IdbStore, MemoryStore } from "../src/client/store.js";
-import { VeilClient, VeilDevice, type ChatMessage } from "../src/client/veil.js";
+import { USER_TOKEN_RE, VeilClient, VeilDevice, type ChatMessage } from "../src/client/veil.js";
+import { inviteLink, parseInvite } from "../src/shared/ids.js";
 import { DeviceRevokedError, type DeviceLink, type MyDevice, type RoomInfo } from "../src/client/device.js";
 import { safetyCode } from "../src/shared/identity.js";
 import { AI_DEFAULTS, askAI, buildPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
@@ -22,7 +23,14 @@ const api = { baseUrl: location.origin };
 
 export const ui = reactive({
   view: "loading" as View,
+  /** me.name is the account's ID (random by default, or a chosen username). */
   me: null as { name: string; identityKey: string } | null,
+  /** My display name (only group members see it). Empty = they see my ID. */
+  displayName: "",
+  /** Someone's personal invite link was opened: their ID, until handled. */
+  invite: "",
+  /** The ID of an account just registered (shown with the recovery key). */
+  newId: "",
   error: "",
   /** The 24 words, only while the "write this down" screen is up. */
   phrase: [] as string[],
@@ -96,10 +104,23 @@ export const activeRoom = () => (ui.activeId ? rooms.get(ui.activeId) : undefine
 
 // ---- account -----------------------------------------------------------------
 
+/** A personal invite link (#u=<id>): remember it across login / register. */
+function takeInviteFromHash() {
+  const invited = new URLSearchParams(location.hash.slice(1)).get("u") && parseInvite(location.href);
+  if (invited) {
+    sessionStorage.setItem("veil:invite", invited);
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  ui.invite = sessionStorage.getItem("veil:invite") ?? "";
+}
+// Also when the link is opened in a tab where Veil is already open.
+window.addEventListener("hashchange", takeInviteFromHash);
+
 export async function start() {
   const who = await account.me(api);
   ui.me = who;
   const linkId = new URLSearchParams(location.hash.slice(1)).get("link");
+  takeInviteFromHash();
   if (!who) {
     if (linkId) {
       history.replaceState(null, "", location.pathname + location.search);
@@ -129,10 +150,15 @@ export async function login() {
   await start();
 }
 
-export async function register(name: string) {
-  const acct = await account.register(api, name);
+let pendingDisplayName = "";
+
+/** New account. No username = a random ID (the default). */
+export async function register(username: string, displayName = "") {
+  const acct = await account.register(api, username);
   await account.saveIdentity(acct.name, acct.keyPair);
   pendingAccount = { name: acct.name, keyPair: acct.keyPair };
+  pendingDisplayName = displayName.trim();
+  ui.newId = acct.name;
   ui.phrase = acct.phrase.split(" ");
   ui.view = "phrase";
   setReady("phrase");
@@ -142,11 +168,15 @@ export async function phraseDone() {
   ui.phrase = []; // don't keep it around
   const a = pendingAccount!;
   pendingAccount = undefined;
+  ui.newId = "";
   await openChat(a.name, a.keyPair);
+  if (pendingDisplayName) await setDisplayName(pendingDisplayName);
+  pendingDisplayName = "";
 }
 
-export async function recover(name: string, phrase: string) {
-  const { name: n, keyPair } = await account.recover(api, name, phrase);
+/** The 24 words alone find the account: no ID needed. */
+export async function recover(phrase: string) {
+  const { name: n, keyPair } = await account.recover(api, phrase);
   await account.saveIdentity(n, keyPair);
   await openChat(n, keyPair);
 }
@@ -174,12 +204,17 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   const store = await IdbStore.open(name);
   device = markRaw(new VeilDevice({ name, baseUrl: location.origin, identityKey, store, label: deviceLabel(), log: console.log }));
   device.onRevoked = () => void revoked();
+  device.onProfile = () => {
+    ui.displayName = device!.profile.name;
+    bump();
+  };
   try {
     await device.init();
   } catch (e) {
     if (e instanceof DeviceRevokedError) return revoked();
     throw e;
   }
+  ui.displayName = device.profile.name;
   ui.devices.canApprove = device.canApprove;
   // A brand-new device: ask my other devices for the history they have.
   if (device.isNew) await device.requestHistory().catch((e) => console.warn("history request", e));
@@ -284,7 +319,7 @@ async function collectHistory() {
     for (const p of payloads) {
       for (const r of p.rooms) {
         const entry = await ensureRoom(r.id);
-        const n = await entry.client.importHistory(r.messages, r.name, p.from);
+        const n = await entry.client.importHistory(r.messages, r.name, p.from, r.profiles);
         if (n) rooms++, (msgs += n);
         const last = entry.client.messages.at(-1);
         if (last && !ui.lastRead[r.id]) ui.lastRead[r.id] = last.id;
@@ -482,6 +517,55 @@ export function markRead(id: string) {
   device?.store.put("ui:lastRead", { ...ui.lastRead }).catch(() => {});
 }
 
+// ---- IDs, invite links and display names ------------------------------------------
+
+/** My personal invite link: whoever opens it while logged in can add me to a group. */
+export const myInviteLink = () => inviteLink(location.origin, ui.me?.name ?? "");
+
+/**
+ * Set my display name and tell every group I am in (inside MLS; the server
+ * never sees it). Groups that are offline get it when they reconnect.
+ */
+export async function setDisplayName(name: string) {
+  await device!.setProfile(name);
+  ui.displayName = device!.profile.name;
+  await Promise.all([...rooms.values()].map((r) => r.client.syncProfile().catch((e) => console.warn("profile", r.id, e))));
+  bump();
+}
+
+export function dismissInvite() {
+  sessionStorage.removeItem("veil:invite");
+  ui.invite = "";
+}
+
+/** Add whoever's invite link was opened to one of my groups. */
+export async function acceptInvite(roomId: string) {
+  const id = ui.invite;
+  const c = rooms.get(roomId)?.client;
+  if (!id || !c) return;
+  const r = await c.add(id);
+  dismissInvite();
+  select(roomId);
+  return r;
+}
+
+/**
+ * What to call a member in a group: their display name, else their ID. If
+ * two members show the same name, the start of the ID tells them apart.
+ */
+export function nameOf(c: VeilClient, user: string): string {
+  const n = c.displayName(user);
+  if (n === user) return user;
+  const others = new Set([...c.members, ...c.roles.keys()]);
+  others.delete(user);
+  for (const o of others) if (c.displayName(o) === n) return `${n}（${user.slice(0, 4)}）`;
+  return n;
+}
+
+/** System notes name members by token; show their current names. */
+export const systemText = (c: VeilClient, text: string) =>
+  text.replace(USER_TOKEN_RE, (_, u: string) => (u === c.name ? "你" : nameOf(c, u)));
+
 // ---- derived, for the views ----------------------------------------------------
 
 export function roomTitle(r: RoomEntry): string {
@@ -602,9 +686,9 @@ export async function askAiInRoom(roomId: string, typed: string, sharedIds: stri
   if (aiAborts.has(roomId)) throw new Error("AI 还在回答上一个问题");
   const byId = new Map(c.messages.map((m) => [m.id, m]));
   const shared = sharedIds.map((id) => byId.get(id)).filter((m) => !!m && (m.kind === "text" || m.kind === "ai"));
-  const context: ContextLine[] = shared.map((m) => ({ sender: m!.sender, text: m!.text, ts: m!.ts, ai: m!.kind === "ai" }));
+  const context: ContextLine[] = shared.map((m) => ({ sender: nameOf(c, m!.sender), text: m!.text, ts: m!.ts, ai: m!.kind === "ai" }));
   const question = stripMention(typed);
-  const prompt = buildPrompt({ asker: c.name, question, context, groupName: c.groupName });
+  const prompt = buildPrompt({ asker: nameOf(c, c.name), question, context, groupName: c.groupName });
 
   await c.sendText(typed);
   const ctl = new AbortController();

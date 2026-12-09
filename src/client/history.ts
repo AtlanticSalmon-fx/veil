@@ -14,6 +14,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { fromB64, toB64 } from "../shared/b64.js";
 import { parseFileRef } from "./files.js";
 import type { ChatMessage } from "./veil.js";
+import { ID_RE, cleanDisplayName } from "../shared/ids.js";
 
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -31,7 +32,8 @@ function concat(...parts: Uint8Array[]) {
 export interface HistoryPayload {
   /** Sender's device label, for "synced from …". */
   from: string;
-  rooms: { id: string; name: string; messages: ChatMessage[] }[];
+  /** profiles: members' display names as this device knows them (user id, name). */
+  rooms: { id: string; name: string; messages: ChatMessage[]; profiles?: [string, string][] }[];
 }
 
 // ---- the request (new device) ---------------------------------------------------
@@ -156,6 +158,11 @@ function cleanPayload(v: any): HistoryPayload {
         id: r.id,
         name: str(r.name, 100),
         messages: (Array.isArray(r.messages) ? r.messages : []).map(cleanMessage).filter(Boolean) as ChatMessage[],
+        profiles: (Array.isArray(r.profiles) ? r.profiles : [])
+          .filter((x: any) => Array.isArray(x) && typeof x[0] === "string" && ID_RE.test(x[0]) && typeof x[1] === "string")
+          .slice(0, 1000)
+          .map((x: any) => [x[0], cleanDisplayName(x[1])] as [string, string])
+          .filter((x: [string, string]) => x[1]),
       })),
   };
 }

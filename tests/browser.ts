@@ -20,15 +20,17 @@ async function main() {
     headless: true,
   });
   console.log("浏览器:", browser.version());
-  const run = Date.now().toString(36); // user names are global in the directory
-  const names = ["alice", "bob", "carol"].map((n) => `${n}-${run}`);
+  // Accounts get random IDs (no username); names[] holds them once registered.
+  const labels = ["alice", "bob", "carol"];
+  const displayNames = ["Alice 爱丽丝", "Bob 鲍勃", ""]; // carol sets none: others see her ID
+  const names: string[] = [];
   const pages: Page[] = [];
   const phrases: string[] = [];
   const consoleErrors: string[] = [];
   const ready = (p: Page, v: string) =>
     p.waitForFunction((v) => (window as any).veilReady === v || (window as any).veilError, v, { timeout: 20000 });
   let t = Date.now();
-  for (const n of names) {
+  for (const [i, n] of labels.entries()) {
     const ctx = await browser.newContext(process.env.VEIL_SHOTS ? { viewport: { width: 1200, height: 760 }, deviceScaleFactor: 2 } : {}); // separate storage = separate user
     const p = await ctx.newPage();
     // A platform passkey with fingerprint/PIN, always approved.
@@ -42,9 +44,10 @@ async function main() {
     p.on("dialog", (d) => { consoleErrors.push(`${n} dialog: ${d.message()}`); d.dismiss(); });
     await p.goto(`${BASE}/`);
     await ready(p, "auth");
-    await p.fill("#regName", n);
+    if (displayNames[i]) await p.fill("#regDisplayName", displayNames[i]);
     await p.click("#register");
     await ready(p, "phrase");
+    names.push((await p.textContent("#newId")) ?? "");
     phrases.push((await p.locator("#phrase li").allTextContents()).join(" "));
     await p.check("#phraseSaved");
     await p.click("#phraseDone");
@@ -52,10 +55,12 @@ async function main() {
     pages.push(p);
   }
   check(
-    "浏览器里注册 3 个账号（passkey + 显示 24 词恢复密钥）",
-    phrases.every((ph) => ph.split(" ").length === 24),
-    `用时 ${Date.now() - t}ms`,
+    "浏览器里注册 3 个账号（passkey + 显示 24 词恢复密钥 + 随机 ID）",
+    phrases.every((ph) => ph.split(" ").length === 24) && names.every((n) => /^([0-9a-z]{4}-){4}[0-9a-z]{4}$/.test(n)),
+    `用时 ${Date.now() - t}ms，ID ${names.join(" / ")}`,
   );
+  const whoA = await pages[0].textContent("#who");
+  check("左上角显示自己的显示名", whoA?.trim() === displayNames[0], whoA ?? "");
   const [a, b, c] = pages;
   const ev = <T>(p: Page, fn: string) => p.evaluate(fn) as Promise<T>;
 
@@ -68,8 +73,14 @@ async function main() {
   const roomId = await ev<string>(a, "veilApp.ui.activeId");
   const cl = `veilApp.client(${JSON.stringify(roomId)})`;
   await a.click("#toggleMembers");
-  for (const n of names.slice(1)) {
-    await a.fill("#addName", n);
+  // bob by his ID, carol by pasting her invite link (from her profile panel).
+  await c.click("#profileBtn");
+  const carolLink = await c.inputValue("#inviteLink");
+  const carolIdShown = await c.textContent("#myId");
+  await c.click("#profilePanel button:has-text('关闭')");
+  check("个人资料里有自己的 ID 和邀请链接", carolIdShown === names[2] && carolLink.endsWith(`/#u=${names[2]}`), carolLink);
+  for (const [n, typed] of [[names[1], names[1]], [names[2], carolLink]]) {
+    await a.fill("#addName", typed);
     await a.click("#add");
     await a.waitForSelector(`#members li[data-user="${n}"]`, { timeout: 10000 });
   }
@@ -98,6 +109,22 @@ async function main() {
   await a.waitForSelector("#log li:has-text('来自 bob 浏览器的消息')", { timeout: 10000 });
   await c.waitForSelector("#log li:has-text('来自 bob 浏览器的消息')", { timeout: 10000 });
   check("输入框回车发送，另外两个浏览器解密显示", true);
+  // Display names, sent inside the group: the sender line and the member list.
+  const senderSeen = await a
+    .waitForFunction((n) => [...document.querySelectorAll("#log li .sender")].some((e) => e.textContent?.trim() === n), displayNames[1], { timeout: 10000 })
+    .then(() => true, () => false);
+  await b.click("#toggleMembers");
+  const bobRow = await b
+    .waitForSelector(`#members li[data-user="${names[0]}"] .member-name:has-text("${displayNames[0]}")`, { timeout: 10000 })
+    .then(() => true, () => false);
+  const bobIdLine = (await b.textContent(`#members li[data-user="${names[0]}"] .member-id`).catch(() => "")) ?? "";
+  const carolPlain = (await b.textContent(`#members li[data-user="${names[2]}"] .member-name`)) ?? "";
+  await b.click("#toggleMembers");
+  check(
+    "群里显示对方的显示名（成员列表附带 ID）；没设显示名的显示 ID",
+    senderSeen && bobRow && bobIdLine.includes(names[0]) && carolPlain === names[2],
+    `alice 看到发送者「${displayNames[1]}」=${senderSeen}；成员列表 ${bobIdLine} / ${carolPlain}`,
+  );
 
   // @AI: alice asks Claude (a fake api.anthropic.com), sharing bob's message.
   const aiRequests: any[] = [];
@@ -424,6 +451,55 @@ async function main() {
   await a.click("#unlock");
   await ready(a, "chat");
   check("浏览器数据被清空：输入 24 词恢复身份（别人的词被拒）", (await ev<string>(a, "veilApp.device.name")) === names[0], `错误提示：${wrongMsg}`);
+
+  // Personal invite link opened while logged in: pick a group, the person is added.
+  {
+    const ctx = await browser.newContext();
+    const p = await ctx.newPage();
+    const cdp = await ctx.newCDPSession(p);
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    p.on("pageerror", (e) => consoleErrors.push(`dave: ${e.message}`));
+    await p.goto(`${BASE}/`);
+    await ready(p, "auth");
+    await p.click("#register");
+    await ready(p, "phrase");
+    const daveId = (await p.textContent("#newId")) ?? "";
+    await p.check("#phraseSaved");
+    await p.click("#phraseDone");
+    await ready(p, "chat");
+    await a.goto(`${BASE}/#u=${daveId}`);
+    await ready(a, "chat");
+    const row = `#inviteDialog li[data-room="${roomId}"] .invite-to`;
+    const offered = await a.waitForSelector(row, { timeout: 15000 }).then(() => true, () => false);
+    if (offered) await a.click(row);
+    const added = await a
+      .waitForFunction(([cl, id]) => (eval(cl) as any)?.members.includes(id), [cl, daveId] as const, { timeout: 15000 })
+      .then(() => true, () => false);
+    check("打开别人的邀请链接，选一个群就把对方加进去", offered && added && !(await a.isVisible("#inviteDialog")), daveId);
+    await ctx.close();
+  }
+
+  // Lost passkey: the 24 words alone find the account (no ID to type).
+  {
+    const ctx = await browser.newContext();
+    const p = await ctx.newPage();
+    const cdp = await ctx.newCDPSession(p);
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    await p.goto(`${BASE}/`);
+    await ready(p, "auth");
+    await p.click("#authView summary:has-text('恢复密钥')");
+    await p.fill("#recPhrase", phrases[2]);
+    await p.click("#recover");
+    await ready(p, "chat");
+    check("丢了 passkey：只输入 24 词就找回账号", (await ev<string>(p, "veilApp.device.name")) === names[2]);
+    await ctx.close();
+  }
 
   const errs = (await Promise.all(pages.map((p) => ev<string[]>(p, `[...veilApp.rooms.values()].flatMap((r) => r.client.errors.map(String))`)))).flat();
   // Chrome logs failed WebSocket handshakes (carol after removal) as console errors; those are expected.

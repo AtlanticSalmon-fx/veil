@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { guard, room, toast, ui } from "../session.js";
+import { guard, nameOf, room, toast, ui } from "../session.js";
+import { parseInvite } from "../../src/shared/ids.js";
 import type { Role } from "../../src/client/veil.js";
 import AiSettings from "./AiSettings.vue";
 
@@ -18,8 +19,8 @@ const members = computed(() => {
   if (!cl) return [];
   const order: Record<string, number> = { owner: 0, admin: 1, member: 2 };
   return cl.members
-    .map((u) => ({ user: u, role: (cl.roles.get(u) ?? "member") as Role, devices: cl.deviceCount(u) }))
-    .sort((a, b) => order[a.role] - order[b.role] || a.user.localeCompare(b.user));
+    .map((u) => ({ user: u, name: nameOf(cl, u), role: (cl.roles.get(u) ?? "member") as Role, devices: cl.deviceCount(u) }))
+    .sort((a, b) => order[a.role] - order[b.role] || a.name.localeCompare(b.name));
 });
 const myRole = computed(() => (void ui.tick, c.value?.role));
 const active = computed(() => (void ui.tick, !!c.value?.state && !c.value.removed && c.value.connected));
@@ -40,11 +41,12 @@ function busyRun(fn: () => Promise<unknown>) {
 
 const add = () =>
   busyRun(async () => {
-    const u = addName.value.trim().toLowerCase();
-    if (!u) return;
-    await c.value!.add(u);
+    if (!addName.value.trim()) return;
+    const u = parseInvite(addName.value);
+    if (!u) throw new Error("这不是一个 Veil ID 或邀请链接");
+    const r = await c.value!.add(u);
     addName.value = "";
-    toast(`已邀请 ${u}`);
+    toast(r.missing ? `已邀请 ${u}，还有 ${r.missing} 台设备等它上线后自动加入` : `已邀请 ${u}`);
   });
 const remove = (u: string) => {
   if (!confirmRemove.value || confirmRemove.value !== u) {
@@ -84,17 +86,18 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
     </header>
 
     <form v-if="c.canManage && active" class="row add" @submit.prevent="add">
-      <input id="addName" v-model="addName" class="grow" placeholder="用户名" autocomplete="off" />
+      <input id="addName" v-model="addName" class="grow" placeholder="对方的 ID 或邀请链接" autocomplete="off" />
       <button id="add" class="primary" :disabled="busy || !addName.trim()">邀请</button>
     </form>
-    <p v-if="c.canManage && active" class="muted small hint">对方需要至少登录过一次 Veil，他的所有设备会一起加入。新成员看不到入群之前的消息。</p>
+    <p v-if="c.canManage && active" class="muted small hint">对方在「个人资料」里能找到自己的 ID 和邀请链接。TA 需要至少登录过一次 Veil，所有设备会一起加入。新成员看不到入群之前的消息。</p>
 
     <ul id="members" class="members">
       <li v-for="m in members" :key="m.user" :data-user="m.user" class="row">
-        <span class="avatar">{{ m.user.slice(0, 1).toUpperCase() }}</span>
-        <span class="grow">
-          {{ m.user }}<span v-if="m.user === ui.me?.name" class="muted">（我）</span>
+        <span class="avatar">{{ m.name.slice(0, 1).toUpperCase() }}</span>
+        <span class="grow who">
+          <span class="member-name" :class="{ 'is-id': m.name === m.user }">{{ m.name }}</span><span v-if="m.user === ui.me?.name" class="muted">（我）</span>
           <span v-if="m.devices > 1" class="muted small devices" :title="`${m.devices} 台设备都在群里，各有各的密钥`"> · {{ m.devices }} 台设备</span>
+          <div v-if="m.name !== m.user" class="muted small member-id">ID {{ m.user }}</div>
         </span>
         <span v-if="roleLabel[m.role]" class="badge">{{ roleLabel[m.role] }}</span>
         <span class="actions">
@@ -153,6 +156,9 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 .hint { margin: 0 0 .5rem; }
 .members { list-style: none; padding: 0; margin: .5rem 0; }
 .members li { padding: .35rem 0; gap: .5rem; flex-wrap: wrap; }
+.who { min-width: 0; }
+.member-name.is-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
+.member-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; }
 .avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-weight: 600; font-size: 13px; }
 .actions { display: flex; }
 .section { border-top: 1px solid var(--line); padding-top: .7rem; margin-top: .7rem; }

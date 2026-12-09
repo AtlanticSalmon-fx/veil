@@ -37,6 +37,7 @@ import { toB64, fromB64 } from "../shared/b64.js";
 import { decodeIdentity, deviceId } from "../shared/identity.js";
 import { VeilDevice, HttpError, type VeilDeviceOptions } from "./device.js";
 import { type FileRef, encryptFile, decryptFile, parseFileRef } from "./files.js";
+import { cleanDisplayName } from "../shared/ids.js";
 
 export { CIPHERSUITE, VeilDevice, HttpError } from "./device.js";
 export type { FileRef } from "./files.js";
@@ -95,7 +96,25 @@ type Payload =
   | { type: "file"; file: FileRef; ts: number }
   | { type: "ai"; text: string; ai: AiMeta; ts: number }
   /** Group settings; only the owner's count. */
-  | { type: "settings"; ai: boolean; team: TeamAi | null; ts: number };
+  | { type: "settings"; ai: boolean; team: TeamAi | null; ts: number }
+  /** The sender's display name (empty = none, show their ID). Only the group sees it. */
+  | { type: "profile"; name: string; ts: number };
+
+/** A member's display name as last announced in this group. */
+export interface Profile {
+  name: string;
+  /** Log seq of the announcement. */
+  seq: number;
+  /** Sender's clock when they set it (orders changes made on different devices). */
+  ts: number;
+}
+
+/**
+ * In system notes, a member is written as this token; the UI shows their
+ * current display name in its place (so a later rename shows up there too).
+ */
+export const userToken = (u: string) => `{@${u}}`;
+export const USER_TOKEN_RE = /\{@([a-z0-9_-]{1,32})\}/g;
 
 /**
  * The group's shared AI key, set by the owner and sent to members inside MLS
@@ -127,6 +146,9 @@ type SavedRoom = {
   teamAi?: TeamAi | null;
   /** Sent but not yet confirmed: kept so a reload neither loses nor duplicates them. */
   outbox?: { id: string; payload: Payload }[];
+  profiles?: [string, Profile][];
+  /** ts of the newest display name of ours this group has seen. */
+  profileSent?: number;
 };
 
 export type VeilClientOptions = {
@@ -168,6 +190,14 @@ export class VeilClient {
   messages: ChatMessage[] = [];
   /** Server-side roles (who may add / remove). */
   roles = new Map<string, Role>();
+  /** Display names members announced in this group (encrypted; the server never sees them). */
+  profiles = new Map<string, Profile>();
+  private profileSent = 0;
+  private profileTimer?: ReturnType<typeof setTimeout>;
+  /** Epoch of the last announcement of my display name (from any device of mine). */
+  private profileEpoch = -1;
+  /** Members or devices joined at this epoch and have not heard my name yet. */
+  private profileDueEpoch = -1;
   /** When we joined (Date.now()), for the "earlier messages are hidden" note. */
   joinedAt = 0;
   stats = { commitsSent: 0, commitRejects: 0, appRejects: 0, processed: 0, skippedPreJoin: 0 };
@@ -279,6 +309,8 @@ export class VeilClient {
       this.joinedAt = saved.joinedAt ?? 0;
       this.aiEnabled = !!saved.aiEnabled;
       this.teamAi = saved.teamAi ?? null;
+      this.profiles = new Map(saved.profiles ?? []);
+      this.profileSent = saved.profileSent ?? 0;
       for (const o of saved.outbox ?? []) {
         this.pendingApp.set(o.id, { payload: o.payload });
         this.restoredOutbox.add(o.id);
@@ -294,12 +326,20 @@ export class VeilClient {
    * we already have are skipped; the other device's own notes only fill the
    * time before our first message. Returns how many were added.
    */
-  async importHistory(msgs: ChatMessage[], name: string, fromLabel: string): Promise<number> {
+  async importHistory(msgs: ChatMessage[], name: string, fromLabel: string, profiles: [string, string][] = []): Promise<number> {
     return this.enqueue(async () => {
+      // Display names my other device knew; ones announced here win.
+      for (const [u, n] of profiles) {
+        if (!this.profiles.has(u)) this.profiles.set(u, { name: n, seq: 0, ts: 0 });
+        if (u === this.name && !this.device.profile.ts) await this.device.adoptProfile({ name: n, ts: 1 });
+      }
       const have = new Set(this.messages.map((m) => m.id));
       const firstSeq = this.messages.length ? Math.min(...this.messages.map((m) => m.seq)) : Infinity;
       const add = msgs.filter((m) => !have.has(m.id) && (m.kind !== "system" || m.seq < firstSeq));
-      if (!add.length) return 0;
+      if (!add.length) {
+        if (profiles.length) (this.save(), this.onChange?.());
+        return 0;
+      }
       const lastSeq = Math.max(...add.map((m) => m.seq));
       add.push({
         id: `${lastSeq}.h`,
@@ -342,6 +382,8 @@ export class VeilClient {
         joinedAt: this.joinedAt,
         aiEnabled: this.aiEnabled,
         teamAi: this.teamAi,
+        profiles: [...this.profiles],
+        profileSent: this.profileSent,
         outbox: [...this.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
       };
       const msgs = this.unsaved.splice(0);
@@ -409,6 +451,8 @@ export class VeilClient {
             resolve();
             // Devices may have come or gone while we were away.
             this.scheduleDeviceSync();
+            // My display name changed while this group was offline.
+            this.syncProfile().catch((e) => this.log(`[${this.name}/${this.room}] profile: ${e}`));
           });
         }
       };
@@ -419,6 +463,8 @@ export class VeilClient {
     this.wantOpen = false;
     if (this.syncTimer) clearTimeout(this.syncTimer);
     this.syncTimer = undefined;
+    if (this.profileTimer) clearTimeout(this.profileTimer);
+    this.profileTimer = undefined;
     this.ws?.close();
     this.ws = undefined;
     this.connected = false;
@@ -550,6 +596,8 @@ export class VeilClient {
     this.log(`[${this.name}] joined ${this.room} at epoch ${this.epoch}`);
     this.onChange?.();
     this.scheduleDeviceSync();
+    // Introduce myself: nobody here has seen my display name yet.
+    this.scheduleProfile();
   }
 
   private async handleLogItem(item: { seq: number; kind: string; sender: string; device?: string | null; data: string; id?: string; epoch: number }) {
@@ -635,9 +683,28 @@ export class VeilClient {
         const first = !this.groupName;
         this.groupName = p.name;
         // The adder re-sends the name for each new member; only note real renames.
-        if (!first) this.system(seq, 0, `${sender === this.name ? "你" : sender} 把群名改成了「${p.name}」`);
+        if (!first) this.system(seq, 0, `${sender === this.name ? "你" : userToken(sender)} 把群名改成了「${p.name}」`);
         this.onChange?.();
       }
+      return;
+    }
+    if (p.type === "profile") {
+      const before = this.profiles.get(sender);
+      this.profiles.set(sender, { name: p.name, seq, ts: p.ts });
+      // Renames are noted, so nobody can quietly take on someone else's name.
+      if (before && before.name !== p.name && sender !== this.name) {
+        const was = before.name ? `「${before.name}」` : userToken(sender);
+        this.system(seq, 0, p.name ? `${was}把显示名改成了「${p.name}」` : `${was}去掉了显示名`);
+      }
+      if (sender === this.name) {
+        this.profileEpoch = Math.max(this.profileEpoch, epoch);
+        // Mine, from this device or another of mine: this group has it, and
+        // a newer one from another device becomes this device's name too.
+        this.profileSent = Math.max(this.profileSent, p.ts);
+        this.device.adoptProfile({ name: p.name, ts: p.ts }).catch((e) => this.fail(e));
+      }
+      this.save();
+      this.onChange?.();
       return;
     }
     if (p.type === "settings") {
@@ -682,8 +749,8 @@ export class VeilClient {
     const usersAfter = new Set(after.map((l) => l.user));
     const devBefore = new Set(before.map((l) => l.device));
     const devAfter = new Set(after.map((l) => l.device));
-    const who = (u: string) => (u === this.name ? "你" : u);
-    const whose = (u: string) => (u === this.name ? "你的" : `${u} 的`);
+    const who = (u: string) => (u === this.name ? "你" : userToken(u));
+    const whose = (u: string) => (u === this.name ? "你的" : `${userToken(u)} 的`);
     let n = 1;
     let added = false;
     for (const u of usersAfter) if (!usersBefore.has(u)) (added = true), this.system(seq, n++, `${who(by)} 邀请 ${who(u)} 加入了群聊`);
@@ -698,6 +765,9 @@ export class VeilClient {
     if (added && !byMe && this.role === "owner" && (this.aiEnabled || this.teamAi)) {
       this.updateSettings({}).catch((e) => this.log(`[${this.name}] resend settings: ${e}`));
     }
+    // Nor anyone's display name: everyone introduces themselves again
+    // (whoever added them already did, in afterAdd()).
+    if (added && !byMe) this.scheduleProfile();
     for (const u of usersBefore) if (!usersAfter.has(u)) this.system(seq, n++, `${who(by)} 把 ${who(u)} 移出了群聊`);
     for (const l of before) {
       if (devAfter.has(l.device) || !usersAfter.has(l.user)) continue;
@@ -849,6 +919,50 @@ export class VeilClient {
   private async afterAdd() {
     if (this.groupName) await this.rename(this.groupName);
     if (this.role === "owner" && (this.aiEnabled || this.teamAi)) await this.updateSettings({});
+    await this.syncProfile(true);
+  }
+
+  // ---- display names ----------------------------------------------------------
+
+  /** What to call a member here: their display name, else their ID. */
+  displayName(user: string): string {
+    return this.profiles.get(user)?.name || user;
+  }
+
+  /**
+   * Tell this group my display name (the device's current one), if it has
+   * not seen it yet, or with force, again (new members cannot read the
+   * earlier announcement). Nothing if I never set one.
+   */
+  async syncProfile(force = false): Promise<void> {
+    const p = this.device.profile;
+    if (!p.ts || !this.state || this.removed || !this.connected) return;
+    if (!force && this.profileSent >= p.ts) return;
+    const before = this.profileSent;
+    this.profileSent = Math.max(this.profileSent, p.ts);
+    try {
+      await this.enqueue(() => this.sendAppNow({ type: "profile", name: p.name, ts: p.ts }));
+    } catch (e) {
+      this.profileSent = before; // not sent: try again on the next connect
+      throw e;
+    }
+  }
+
+  /**
+   * Someone new (a member or a device) just joined: introduce myself again,
+   * soon, encrypted for the group as it is now. Several of my devices may be
+   * online; if one of them already did it at this epoch or later, the
+   * others skip it.
+   */
+  private scheduleProfile() {
+    if (!this.device.profile.ts) return;
+    this.profileDueEpoch = Math.max(this.profileDueEpoch, this.epoch);
+    if (this.profileTimer) return;
+    this.profileTimer = setTimeout(() => {
+      this.profileTimer = undefined;
+      if (this.profileEpoch >= this.profileDueEpoch) return;
+      this.syncProfile(true).catch((e) => this.log(`[${this.name}/${this.room}] profile: ${e}`));
+    }, 200 + Math.random() * 1500);
   }
 
   // ---- devices -------------------------------------------------------------
@@ -1064,6 +1178,7 @@ function parsePayload(bytes: Uint8Array): Payload {
     };
     return { type: "ai", text: v.text, ai, ts: Number(v.ts) || 0 };
   }
+  if (v?.type === "profile") return { type: "profile", name: cleanDisplayName(v.name), ts: Number(v.ts) || 0 };
   if (v?.type === "settings") return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: Number(v.ts) || 0 };
   if (v?.type === "file") {
     const file = parseFileRef(v.file);
