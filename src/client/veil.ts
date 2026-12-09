@@ -47,6 +47,8 @@ import { type Quote, QUOTE_MAX, cleanMentions, cleanQuote, shorten } from "../sh
 export { CIPHERSUITE, VeilDevice, HttpError } from "./device.js";
 export type { FileRef } from "./files.js";
 export type { Quote } from "../shared/chat.js";
+export type { Task } from "../shared/tasks.js";
+import { cleanTaskOp, makeRoom, sortTasks, TASKS_SYNC_MAX, type Task, type TaskOp } from "../shared/tasks.js";
 
 const te = new TextEncoder();
 const AI_QUESTION_MAX = 300;
@@ -180,6 +182,8 @@ type Payload =
   | { type: "read"; upTo: number; ts: number }
   /** Add (on) or take back the sender's emoji reaction to the message with id `target`. */
   | { type: "react"; target: string; emoji: string; on: boolean; ts: number }
+  /** A to-do created, changed or removed (shared/tasks.ts). */
+  | ({ type: "task"; ts: number; exp?: number } & TaskOp)
   /** Something a newer client sent that this one does not know: ignored. */
   | { type: "unknown" };
 
@@ -236,6 +240,8 @@ type SavedRoom = {
   timer?: number;
   /** Read receipts: how far each member said they have read (log seq). */
   reads?: [string, number][];
+  /** The group's to-dos. */
+  tasks?: Task[];
 };
 
 export type VeilClientOptions = {
@@ -308,6 +314,8 @@ export class VeilClient {
    * group inside MLS. The server cannot tell a receipt from any other message.
    */
   reads = new Map<string, number>();
+  /** The group's to-dos, by id (the log seq that created each). */
+  tasks = new Map<string, Task>();
   /** Another device of mine read up to here (log seq). */
   onSelfRead?: (upTo: number) => void;
   private profileSent = 0;
@@ -443,6 +451,8 @@ export class VeilClient {
       this.profileSent = saved.profileSent ?? 0;
       this.timer = cleanTimer(saved.timer);
       this.reads = new Map(saved.reads ?? []);
+      const nowT = Date.now();
+      this.tasks = new Map((saved.tasks ?? []).filter((t) => !(t.expiresAt && t.expiresAt <= nowT)).map((t) => [t.id, t]));
       for (const o of saved.outbox ?? []) {
         this.pendingApp.set(o.id, { payload: o.payload });
         this.restoredOutbox.add(o.id);
@@ -464,6 +474,7 @@ export class VeilClient {
   private scheduleSweep() {
     let due = Infinity;
     for (const m of this.messages) if (m.expiresAt !== undefined && m.expiresAt < due) due = m.expiresAt;
+    for (const t of this.tasks.values()) if (t.expiresAt !== undefined && t.expiresAt < due) due = t.expiresAt;
     if (due === this.sweepDue && this.sweepTimer) return;
     if (this.sweepTimer) clearTimeout(this.sweepTimer);
     this.sweepTimer = undefined;
@@ -496,6 +507,13 @@ export class VeilClient {
         })
         .catch((e) => this.fail(e));
       this.onExpire?.(gone);
+      this.onChange?.();
+    }
+    // To-dos made while a timer was on go the same way.
+    const before = this.tasks.size;
+    for (const t of [...this.tasks.values()]) if (t.expiresAt !== undefined && t.expiresAt <= now) this.tasks.delete(t.id);
+    if (this.tasks.size !== before) {
+      this.save();
       this.onChange?.();
     }
     this.scheduleSweep();
@@ -583,6 +601,7 @@ export class VeilClient {
         profileSent: this.profileSent,
         timer: this.timer,
         reads: [...this.reads],
+        tasks: [...this.tasks.values()],
         outbox: [...this.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
       };
       const msgs = this.unsaved.splice(0);
@@ -996,6 +1015,7 @@ export class VeilClient {
       return;
     }
     if (p.type === "unknown") return;
+    if (p.type === "task") return this.applyTask(seq, sender, p, at);
     if (p.type === "react") {
       // On a message this device has (not one from before it joined, or one
       // that has disappeared). The reaction goes when the message does.
@@ -1095,6 +1115,68 @@ export class VeilClient {
     if (p.re) extra.re = p.re;
     if (p.at?.length) extra.at = p.at;
     this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts, ...timed, ...extra });
+  }
+
+  /**
+   * A to-do message. Any member may create a task, tick it and hand it on;
+   * removing one is for whoever created it, the owner and admins. Changes
+   * apply in log order, so all devices agree.
+   */
+  private applyTask(seq: number, sender: string, p: Extract<Payload, { type: "task" }>, at?: number) {
+    const who = sender === this.name ? "你" : userToken(sender);
+    const whom = (u: string) => (u === sender ? "自己" : u === this.name ? "你" : userToken(u));
+    // The note stays in the chat for good, so it names the task only when the task does too.
+    const title = (t: Task) => (t.expiresAt ? "一条待办" : `待办「${shorten(t.text, 40)}」`);
+    if (p.op === "add") {
+      const t: Task = { id: String(seq), text: p.text, by: sender, ts: p.ts };
+      if (p.to) t.to = p.to;
+      if (p.src) t.src = p.src;
+      // With a timer on, a to-do lives as long as a message would.
+      const exp = effectiveTtl(p.exp, this.timer);
+      if (exp) {
+        const now = Date.now();
+        t.expiresAt = Math.min(Number(at) || now, now) + exp * 1000;
+        if (t.expiresAt <= now) return;
+      }
+      if (this.tasks.has(t.id) || !makeRoom(this.tasks)) return;
+      this.tasks.set(t.id, t);
+      this.system(seq, 0, `${who}创建了${title(t)}${t.to ? `，交给${whom(t.to)}` : ""}`);
+      this.scheduleSweep();
+    } else if (p.op === "set") {
+      const t = this.tasks.get(p.id);
+      if (!t) return;
+      let n = 0;
+      if (p.done !== undefined && p.done !== !!t.done) {
+        if (p.done) t.done = { by: sender, ts: p.ts };
+        else delete t.done;
+        this.system(seq, n++, `${who}${p.done ? "完成了" : "重新打开了"}${title(t)}`);
+      }
+      if (p.to !== undefined && (p.to ?? undefined) !== t.to) {
+        if (p.to) t.to = p.to;
+        else delete t.to;
+        this.system(seq, n++, p.to ? `${who}把${title(t)}交给了${whom(p.to)}` : `${who}取消了${title(t)}的负责人`);
+      }
+      if (!n) return;
+    } else if (p.op === "del") {
+      const t = this.tasks.get(p.id);
+      const role = this.roles.get(sender);
+      if (!t || (t.by !== sender && role !== "owner" && role !== "admin")) return;
+      this.tasks.delete(t.id);
+      this.system(seq, 0, `${who}删除了${title(t)}`);
+    } else {
+      // From whoever added new members: only tasks this device has never
+      // heard of, and none that claim to be newer than this very message.
+      let n = 0;
+      for (const t of p.tasks) {
+        if (this.tasks.has(t.id) || Number(t.id) >= seq || (t.expiresAt && t.expiresAt <= Date.now()) || !makeRoom(this.tasks)) continue;
+        this.tasks.set(t.id, t);
+        n++;
+      }
+      if (!n) return;
+      this.scheduleSweep();
+    }
+    this.save();
+    this.onChange?.();
   }
 
   /** System notes for who (and which devices) joined / left in a commit. */
@@ -1204,6 +1286,49 @@ export class VeilClient {
       if (!this.timer && !orig.expiresAt) p.re.text = shorten(orig.kind === "file" ? `[附件] ${orig.text}` : orig.text, QUOTE_MAX);
     }
     return this.enqueue(() => this.sendAppNow(p));
+  }
+
+  // ---- to-dos ------------------------------------------------------------------
+
+  /** Open tasks first, then finished ones. */
+  get taskList(): Task[] {
+    return sortTasks(this.tasks.values());
+  }
+
+  /**
+   * Create a to-do, optionally for a member (`to`) and from a chat message
+   * (`src`: its id). Encrypted like any message.
+   */
+  addTask(text: string, opts: { to?: string; src?: string } = {}): Promise<void> {
+    const op = cleanTaskOp({ op: "add", text, to: opts.to, src: opts.src });
+    if (!op) return Promise.reject(new Error("待办内容不能为空"));
+    // Made from a message that will disappear: the to-do goes when it does.
+    const left = this.messages.find((m) => m.id === opts.src)?.expiresAt;
+    const exp = left ? { exp: Math.max(30, Math.ceil((left - Date.now()) / 1000)) } : {};
+    return this.enqueue(() => this.sendAppNow({ type: "task", ts: Date.now(), ...exp, ...op }));
+  }
+
+  /** Tick or untick a to-do, or give it to someone (`to: null` = nobody). */
+  setTask(id: string, change: { done?: boolean; to?: string | null }): Promise<void> {
+    const op = cleanTaskOp({ op: "set", id, ...change });
+    if (!op || !this.tasks.has(id)) return Promise.reject(new Error("这条待办已经不在了"));
+    return this.enqueue(() => this.sendAppNow({ type: "task", ts: Date.now(), ...op }));
+  }
+
+  /** Remove a to-do (its creator, the owner or an admin). */
+  delTask(id: string): Promise<void> {
+    const t = this.tasks.get(id);
+    if (!t) return Promise.reject(new Error("这条待办已经不在了"));
+    if (t.by !== this.name && !this.canManage) return Promise.reject(new Error("只有创建人、群主和管理员能删除待办"));
+    return this.enqueue(() => this.sendAppNow({ type: "task", ts: Date.now(), op: "del", id }));
+  }
+
+  /** Hand the open to-dos to members who just joined (they cannot read the messages that created them). */
+  private async syncTasks(): Promise<void> {
+    let tasks = this.taskList.filter((t) => !t.done).slice(-TASKS_SYNC_MAX);
+    while (tasks.length > 1 && JSON.stringify(tasks).length > 30_000) tasks = tasks.slice(1);
+    if (!tasks.length) return;
+    await this.enqueue(() => this.sendAppNow({ type: "task", ts: Date.now(), op: "sync", tasks }));
   }
 
   // ---- read receipts ------------------------------------------------------------
@@ -1319,6 +1444,7 @@ export class VeilClient {
     if ((payload.type === "text" || payload.type === "file" || payload.type === "ai") && payload.exp === undefined && this.timer) {
       payload = { ...payload, exp: this.timer };
     }
+    if (payload.type === "task" && payload.op === "add" && payload.exp === undefined && this.timer) payload = { ...payload, exp: this.timer };
     const res = await createApplicationMessage({
       context: this.device.ctx,
       state: this.state,
@@ -1507,6 +1633,7 @@ export class VeilClient {
     if (this.groupName) await this.rename(this.groupName);
     if (this.role === "owner" && (this.aiEnabled || this.teamAi)) await this.updateSettings({});
     if (this.canManage && this.timer) await this.resendTimer();
+    await this.syncTasks();
     await this.syncProfile(true);
   }
 
@@ -1768,6 +1895,10 @@ function parsePayload(bytes: Uint8Array): Payload {
   if (v?.type === "timer") return { type: "timer", seconds: cleanTimer(v.seconds), ts: Number(v.ts) || 0, repeat: v.repeat === true };
 
   if (v?.type === "settings") return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: Number(v.ts) || 0 };
+  if (v?.type === "task") {
+    const op = cleanTaskOp(v);
+    return op ? { type: "task", ts: Number(v.ts) || 0, ...expOf(v), ...op } : { type: "unknown" };
+  }
   if (v?.type === "react") {
     const emoji = cleanReaction(v.emoji);
     if (!emoji || typeof v.target !== "string" || !/^\d{1,16}$/.test(v.target)) return { type: "unknown" };

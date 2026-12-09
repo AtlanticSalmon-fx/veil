@@ -42,6 +42,7 @@ Small, privacy-minded teams (a few people up to a few dozen) who want:
 - One-to-one chats, started from the member list.
 - Emoji reactions, end-to-end encrypted like messages.
 - Encrypted file and image attachments (stored as ciphertext in R2).
+- To-dos: turn a message into a task, assign it to a member, tick it off; synced end-to-end encrypted like messages.
 - Local full-text search over your decrypted history, on your device only.
 - Installable as an app (PWA) with push notifications that carry no message content.
 - Light and dark themes, desktop and phone layouts.
@@ -49,6 +50,7 @@ Small, privacy-minded teams (a few people up to a few dozen) who want:
 **@AI in group chats**
 - Type `@AI` in a group. Before anything is sent, a dialog shows the question and lets you tick which recent messages to include as context (none by default), and says plainly that this content leaves the encryption.
 - Works out of the box with **Cloudflare Workers AI** on your own account (no API key needed, the deployer pays). Members can also use their own Claude or OpenAI-compatible API key, which is called **directly from the browser** and never goes through your server; group owners can share a key with the group over MLS.
+- **AI summary**: one click to have the AI summarize what you have not read; keep the summary to yourself or post it to the group, encrypted ([docs/tasks.md](docs/tasks.md)).
 - Off by default in every group; only the group owner can turn it on. Admins decide which accounts may use the site's Workers AI, with a daily limit.
 
 **Running a server**

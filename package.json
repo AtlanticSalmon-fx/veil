@@ -32,6 +32,8 @@
     "test:chat": "tsx tests/chat.ts",
     "test:chat-ui": "tsx tests/chat-ui.ts",
     "test:ops": "tsx tests/ops.ts",
+    "test:tasks": "tsx tests/tasks.ts",
+    "test:tasks-ui": "tsx tests/tasks-ui.ts",
     "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
