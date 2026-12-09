@@ -4,6 +4,7 @@
 // members, reload, log out and back in.
 // Run: npm run build && npm run dev, then npm run test:browser
 import { chromium, type Page } from "playwright-core";
+import { confirmPhrase } from "./phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 let failures = 0;
@@ -49,8 +50,7 @@ async function main() {
     await ready(p, "phrase");
     names.push((await p.textContent("#newId")) ?? "");
     phrases.push((await p.locator("#phrase li").allTextContents()).join(" "));
-    await p.check("#phraseSaved");
-    await p.click("#phraseDone");
+    await confirmPhrase(p);
     await ready(p, "chat");
     pages.push(p);
   }
@@ -498,8 +498,7 @@ async function main() {
     await p.click("#register");
     await ready(p, "phrase");
     const daveId = (await p.textContent("#newId")) ?? "";
-    await p.check("#phraseSaved");
-    await p.click("#phraseDone");
+    await confirmPhrase(p);
     await ready(p, "chat");
     await a.goto(`${BASE}/#u=${daveId}`);
     await ready(a, "chat");

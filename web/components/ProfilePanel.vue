@@ -3,7 +3,8 @@ import { computed, ref } from "vue";
 import { renderSVG } from "uqr";
 import { guard, myInviteLink, setAddPolicy, setDisplayName, toast, ui } from "../session.js";
 import { RANDOM_ID_RE } from "../../src/shared/ids.js";
-import { Copy, EyeOff, Link2, UserRound, X } from "@lucide/vue";
+import { Check, Copy, EyeOff, KeyRound, Link2, UserRound, X } from "@lucide/vue";
+import { checkBackup, dismissBackupReminder, onboarding } from "../onboarding.js";
 import RegisterInvites from "./RegisterInvites.vue";
 
 defineEmits<{ close: [] }>();
@@ -30,6 +31,25 @@ const changePolicy = guard(async (e: Event) => {
   await setAddPolicy(v);
   toast(v === "ask" ? "以后别人拉你进群要先经过你同意" : "群主和管理员可以直接把你拉进群");
 });
+// Recovery key: remind whoever has not checked their paper copy on this device.
+const checking = ref(false);
+const words = ref("");
+const checkBusy = ref(false);
+const checkErr = ref("");
+async function check() {
+  checkBusy.value = true;
+  checkErr.value = "";
+  try {
+    await checkBackup(words.value, ui.me?.identityKey ?? "");
+    words.value = "";
+    checking.value = false;
+    toast("核对通过：你抄的恢复密钥是对的");
+  } catch (e) {
+    checkErr.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    checkBusy.value = false;
+  }
+}
 const copy = (text: string, what: string) => navigator.clipboard?.writeText(text).then(() => toast(`${what}已复制`));
 </script>
 
@@ -40,6 +60,28 @@ const copy = (text: string, what: string) => navigator.clipboard?.writeText(text
         <h3 class="grow row"><UserRound :size="18" />个人资料</h3>
         <button class="icon-btn" title="关闭" @click="$emit('close')"><X /><span class="sr-only">关闭</span></button>
       </header>
+
+      <div v-if="onboarding.backup === 'unknown'" id="backupReminder" class="warn small">
+        <div class="row head"><KeyRound :size="15" /><b class="grow">还没确认恢复密钥的备份</b></div>
+        <p>注册时显示的 24 个词是找回账号的唯一办法。它只该抄在纸上：不要拍照、不要存在手机或网盘里，也不要发给任何人或贴进聊天。</p>
+        <template v-if="!checking">
+          <div class="row buttons">
+            <button id="backupCheck" class="small primary" @click="checking = true">对照纸上核对一遍</button>
+            <button id="backupDismiss" class="small link" @click="dismissBackupReminder">我确定收好了，不再提醒</button>
+          </div>
+          <p class="muted">找不到那张纸了？恢复密钥没法再显示一次。趁这台设备还能用，在「我的设备」里再添加一台设备，这样丢了一台还有另一台。</p>
+        </template>
+        <form v-else @submit.prevent="check">
+          <textarea id="backupWords" v-model="words" rows="3" placeholder="照着纸上输入 24 个词，用空格隔开" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+          <p class="muted">只在这台设备上比对，不会发送，也不会保存。</p>
+          <p v-if="checkErr" id="backupErr" class="err">{{ checkErr }}</p>
+          <div class="row buttons">
+            <button id="backupVerify" class="small primary" :disabled="checkBusy || !words.trim()">核对</button>
+            <button type="button" class="small" @click="(checking = false), (words = ''), (checkErr = '')">取消</button>
+          </div>
+        </form>
+      </div>
+      <div v-else-if="onboarding.backup === 'ok'" id="backupOk" class="muted small row note"><Check :size="14" />恢复密钥已核对过。那张纸请收好，不要拍照，不要发给任何人。</div>
 
       <div class="field">
         <div class="muted small">显示名</div>
@@ -90,6 +132,12 @@ const copy = (text: string, what: string) => navigator.clipboard?.writeText(text
 .dialog { max-width: 440px; }
 .note { gap: .35rem; align-items: flex-start; }
 .note svg { margin-top: .2rem; flex: none; }
+.warn { margin: .6rem 0 .5rem; }
+.warn .head { gap: .35rem; }
+.warn p { margin: .4rem 0; }
+.warn .buttons { flex-wrap: wrap; gap: .4rem; }
+.warn textarea { width: 100%; margin-top: .4rem; font-family: var(--mono); }
+#backupOk { margin: .5rem 0 .4rem; }
 code { font-size: 15px; word-break: break-all; }
 .ico { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; }
 .qr { width: 176px; margin: .6rem auto; }
