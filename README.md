@@ -154,7 +154,8 @@ In about 2 minutes it creates the D1 database and R2 bucket (or reuses them), ru
 2. **Find your ID**: it is under your name in the bottom-left corner (full ID in *个人资料 / Profile*). Optionally make more people admins: in your repository go to **Settings → Secrets and variables → Actions → Variables** tab, add `VEIL_ADMINS` with comma-separated IDs, and run the workflow again.
 3. **Create a group** with the `+` button, then generate an invite link (or QR code) in the members panel and send it. Whoever opens it registers and lands in the group.
 4. **Decide about AI.** New accounts cannot use your Workers AI until an admin enables them from the shield icon in the bottom-left corner (**管理**, "Admin", shown to admins only). Each group owner can then turn on @AI for the group.
-5. **Optional**: switch to invite-only sign-up (`VEIL_REGISTRATION=invite`), change retention, add your own domain. Decide on a custom domain **before** inviting people, because passkeys are tied to the domain.
+5. **Turn on alerts** (5 minutes, recommended): store a Slack / Discord / Feishu / WeCom / ntfy webhook URL as the repository secret `VEIL_ALERT_WEBHOOK`, and add the repository variable `VEIL_URL` (your URL). See "Backups and alerts" below.
+6. **Optional**: switch to invite-only sign-up (`VEIL_REGISTRATION=invite`), change retention, add your own domain. Decide on a custom domain **before** inviting people, because passkeys are tied to the domain.
 
 ### Settings (repository variables)
 
@@ -172,10 +173,28 @@ Add these under **Settings → Secrets and variables → Actions → Variables**
 | `VEIL_AI_PER_DAY` | `100` | Site AI uses per person per day |
 | `VEIL_ADD_POLICY` | `ask` | `anyone` lets people be added to groups without consent |
 | `VEIL_RETENTION_DAYS` | `30` | Days the server keeps message ciphertext (`0` = forever) |
+| `VEIL_BACKUP` / `VEIL_BACKUP_KEEP_DAYS` | on / `30` | Daily database backup: `off` disables it; days to keep |
+| `VEIL_ALERT_ERRORS` / `VEIL_ALERT_AI_PER_DAY` | `20` / `500` | Alert thresholds: failed requests in 30 minutes; site AI calls in 24 hours (`0` = never) |
+| `VEIL_URL` | (none) | Your Veil URL. When set, GitHub checks every 30 minutes that the site is up and emails you if it is not |
 | `VEIL_WORKER_NAME`, `VEIL_D1_NAME`, `VEIL_R2_BUCKET` | `veil-poc`, `veil`, `veil-files` | Resource names. Set before the first deploy; renaming later starts with empty data |
 | `VEIL_AUTO_DEPLOY` | `false` | `true` deploys on every push to `main` |
 
 **Upgrading**: on your fork's page click **Sync fork → Update branch**, then run the workflow again. Data is kept; only new migrations run.
+
+### Backups and alerts
+
+You get these without doing anything:
+
+- **A daily backup of the database** into your R2 bucket, kept for 30 days, on top of Cloudflare D1's own Time Travel (any minute of the last 7 days, 30 on the paid plan). Restoring is one click: **Actions → 恢复数据库** ("Restore database"). Messages are not in the database: the server only relays ciphertext, and every member's device keeps its own copy. Details (in Chinese) in **[docs/backup.md](docs/backup.md)**.
+- **The admin panel** (shield icon) shows the last backup, recent failed requests and site AI calls, with a yellow notice when something is wrong. Before upgrading you can press *立即备份* ("Back up now") there.
+
+Worth five minutes:
+
+- **Webhook alerts** when requests start failing, Workers AI use jumps or a backup does not happen. Add the secret `VEIL_ALERT_WEBHOOK` under **Settings → Secrets and variables → Actions → Secrets** (Slack, Discord, Feishu/Lark, WeCom, DingTalk, Telegram and ntfy URLs all work, as does any URL that accepts JSON), redeploy, then press *发送测试报警* ("Send test alert") in the admin panel.
+- **Uptime check**: add `VEIL_URL` under **Variables**. GitHub emails you when the site does not answer at all.
+- **Billing alert**: on Cloudflare's [Billing page](https://dash.cloudflare.com/?to=/:account/billing) → **Billable Usage → Create budget alert** (pay-as-you-go accounts only).
+
+Where to click for each, and what to do when an alert arrives (in Chinese): **[docs/monitoring.md](docs/monitoring.md)**.
 
 The full guide (in Chinese), covering costs, a custom domain, manual Turnstile setup, what the operator can see, and troubleshooting, is in **[docs/deploy.md](docs/deploy.md)**.
 
