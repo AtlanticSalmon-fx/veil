@@ -60,8 +60,14 @@ async function main() {
   const errors: string[] = [];
   const ready = (p: Page, v: string) => p.waitForFunction((v) => (window as any).veilReady === v || (window as any).veilError, v, { timeout: 20000 });
 
-  async function user(label: string, displayName: string, opts: { fakePush?: boolean } = {}) {
-    const ctx = await browser.newContext(SHOTS ? { viewport: { width: 1100, height: 720 }, deviceScaleFactor: 2 } : {});
+  async function user(label: string, displayName: string, opts: { fakePush?: boolean; iphone?: boolean } = {}) {
+    const ctx = await browser.newContext(
+      opts.iphone
+        ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1" }
+        : SHOTS ? { viewport: { width: 1100, height: 720 }, deviceScaleFactor: 2 } : {},
+    );
+    // Safari on iOS has no push in a browser tab, only in the home-screen app.
+    if (opts.iphone) await ctx.addInitScript(`delete window.PushManager;`);
     const p = await ctx.newPage();
     const cdp = await ctx.newCDPSession(p);
     await cdp.send("WebAuthn.enable");
@@ -226,6 +232,19 @@ async function main() {
   await b.click("#notifyPanel button:has-text('关闭')");
   const r4 = await roundTrip("关闭通知后的消息");
   check("关闭通知：不再推送", r4.raw === null, `推送=${!!r4.raw}`);
+
+  // iPhone in a Safari tab: push needs the home-screen app, and the page says so.
+  const ios = (await user("ios", "Ivy", { iphone: true })).p;
+  const hint = await ios.isVisible("#iosInstallHint");
+  await ios.click("#iosInstallHow");
+  await ios.waitForSelector("#iosInstall");
+  const steps = await ios.locator("#iosInstall .ios-steps li").count();
+  const blocked = await ios.isDisabled("#notifyOn");
+  if (SHOTS) await sleep(500), await ios.screenshot({ path: `${SHOTS}/ios-install.png` });
+  await ios.click("#notifyPanel header .icon-btn");
+  await ios.click("#iosInstallHint .icon-btn");
+  check("iPhone 浏览器里：提示添加到主屏幕才能收通知，给出步骤，可关掉", hint && steps === 3 && blocked && !(await ios.isVisible("#iosInstallHint")), `提示=${hint} 步骤=${steps} 打开按钮禁用=${blocked}`);
+  check("电脑上不显示 iPhone 的提示", !(await a.isVisible("#iosInstallHint")));
 
   check("页面无报错", errors.length === 0, errors.slice(0, 3).join(" | "));
   await browser.close();
