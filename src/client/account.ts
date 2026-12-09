@@ -12,6 +12,7 @@ import {
 } from "@simplewebauthn/browser";
 import { identityFromPhrase, newRecoveryPhrase } from "../shared/recovery.js";
 import { recoverMessage, registerMessage, sign } from "../shared/identity.js";
+import { idbRequest } from "./store.js";
 
 export interface Authenticator {
   create(options: PublicKeyCredentialCreationOptionsJSON): Promise<RegistrationResponseJSON>;
@@ -112,23 +113,7 @@ export async function unlockWithPhrase(phrase: string, expectedPublicKey: string
 // CryptoKeys are stored as-is (structured clone). The private key is
 // non-extractable, so page scripts can sign with it but cannot read it out.
 
-function idb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open("veil", 1);
-    req.onupgradeneeded = () => req.result.createObjectStore("identity");
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const db = await idb();
-  return new Promise((resolve, reject) => {
-    const req = fn(db.transaction("identity", mode).objectStore("identity"));
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
+const tx = <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>) => idbRequest<T>("identity", mode, fn);
 
 export const saveIdentity = (name: string, kp: CryptoKeyPair) =>
   tx("readwrite", (s) => s.put({ privateKey: kp.privateKey, publicKey: kp.publicKey }, name));
