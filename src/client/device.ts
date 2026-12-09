@@ -27,6 +27,10 @@ import {
   privateKeyPackageDecoder,
   privateKeyPackageEncoder,
   makeKeyPackageRef,
+  defaultKeyRetentionConfig,
+  defaultLifetimeConfig,
+  defaultKeyPackageEqualityConfig,
+  defaultPaddingConfig,
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
 import { certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, sign, verify } from "../shared/identity.js";
@@ -168,7 +172,19 @@ export class VeilDevice {
 
   private async doInit() {
     this.impl = await getCiphersuiteImpl(CIPHERSUITE);
-    this.ctx = { cipherSuite: this.impl, authService: this.authService };
+    this.ctx = {
+      cipherSuite: this.impl,
+      authService: this.authService,
+      clientConfig: {
+        // The server deletes old messages (retention), so a device that was
+        // offline for long may find the oldest messages of an epoch gone and
+        // must ratchet past them. The default (200) is too tight for that.
+        keyRetentionConfig: { ...defaultKeyRetentionConfig, maximumForwardRatchetSteps: 5000 },
+        lifetimeConfig: defaultLifetimeConfig,
+        keyPackageEqualityConfig: defaultKeyPackageEqualityConfig,
+        paddingConfig: defaultPaddingConfig,
+      },
+    };
 
     const saved = await this.store.get<SavedDevice>("device");
     this.ikB64 = this.identityKey ? await exportPublic(this.identityKey) : saved?.ik ?? "";

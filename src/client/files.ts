@@ -5,6 +5,7 @@
 // One key per file means one IV per key, so a random IV is safe, and the GCM
 // tag makes any change to the stored bytes fail decryption.
 import { toB64, fromB64 } from "../shared/b64.js";
+import { pad, fileBucket } from "../shared/pad.js";
 
 /** Everything a member needs to fetch and open an attachment. Travels inside MLS only. */
 export interface FileRef {
@@ -24,7 +25,13 @@ export interface FileRef {
 const AAD = new TextEncoder().encode("veil-file-v1");
 const buf = (u: Uint8Array) => u as Uint8Array<ArrayBuffer>;
 
+/**
+ * The plaintext is padded to a size bucket first (shared/pad.ts), so the
+ * server sees a rounded size, not the exact one. FileRef.size keeps the real
+ * size, inside MLS; decryptFile's caller cuts the padding off with it.
+ */
 export async function encryptFile(plain: Uint8Array): Promise<{ data: Uint8Array; key: string; iv: string }> {
+  plain = pad(plain, fileBucket);
   const raw = crypto.getRandomValues(new Uint8Array(32));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);

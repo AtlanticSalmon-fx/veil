@@ -58,3 +58,4 @@ jobs:
           VEIL_R2_BUCKET: ${{ inputs.r2_bucket || vars.VEIL_R2_BUCKET }}
           VEIL_WORKERS_AI: ${{ vars.VEIL_WORKERS_AI }}
           VEIL_AI_MODEL: ${{ vars.VEIL_AI_MODEL }}
+          VEIL_RETENTION_DAYS: ${{ vars.VEIL_RETENTION_DAYS }}

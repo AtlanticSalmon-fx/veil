@@ -217,6 +217,10 @@ async function main() {
   await a.fill("#aiKey", "sk-ant-team-key");
   await a.click("#aiSave");
   if (process.env.VEIL_SHOTS) await a.waitForSelector("#aiSettings", { state: "detached" }).then(() => a.screenshot({ path: `${process.env.VEIL_SHOTS}/ai-members.png` }));
+  if (process.env.VEIL_SHOTS) {
+    await a.locator("#retentionSection").scrollIntoViewIfNeeded();
+    await a.screenshot({ path: `${process.env.VEIL_SHOTS}/retention.png` });
+  }
   const teamSynced = await b.waitForFunction(`${cl}?.teamAi?.apiKey === "sk-ant-team-key"`, null, { timeout: 10000 }).then(() => true, () => false);
   await b.fill("#text", "@AI 用共享 Key 问一下");
   await b.press("#text", "Enter");

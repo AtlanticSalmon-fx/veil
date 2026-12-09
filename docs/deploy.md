@@ -84,6 +84,7 @@
 | `VEIL_R2_BUCKET` | R2 桶名 |
 | `VEIL_WORKERS_AI` | 设成 `off` 关掉内置的 Workers AI（成员仍可以用自己或群主的 API Key 来 @AI） |
 | `VEIL_AI_MODEL` | 换 Workers AI 模型，默认 `@cf/qwen/qwen3.8-27b` |
+| `VEIL_RETENTION_DAYS` | 服务器保留消息密文和附件的天数，默认 `30`，`0` 表示永久。群主可以给自己的群设更短的，不能更长。见 [metadata.md](metadata.md) |
 | `VEIL_AUTO_DEPLOY` | `true`：push 到 main 自动部署 |
 
 名字只能用小写字母、数字和连字符。手动运行时填的三个输入框优先于这些变量，方便临时部署一个测试实例。

@@ -12,5 +12,7 @@
   ],
   "ai": { "binding": "AI" },
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "veil-files" }],
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Daily cleanup of expired attachments and uncollected history packages.
+  "triggers": { "crons": ["17 3 * * *"] }
 }

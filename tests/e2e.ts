@@ -5,6 +5,7 @@ import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
 import { decryptFile } from "../src/client/files.ts";
+import { fileBucket } from "../src/shared/pad.ts";
 import http from "node:http";
 import https from "node:https";
 import { randomBytes } from "node:crypto";
@@ -228,7 +229,7 @@ async function main() {
   check("发送方自己的时间线里也有这个附件", alice.messages.some((m) => m.kind === "file" && m.file?.id === ref.id));
   const raw = new Uint8Array(await (await pBob.http.fetch(`${BASE}/api/rooms/${ROOM}/files/${ref.id}`)).arrayBuffer());
   const marker = Buffer.from(raw).includes(Buffer.from("VEIL-PLAINTEXT-MARKER"));
-  check("服务端存的附件是密文（长度 = 原文 + 16 字节 GCM 标签，找不到原文片段）", raw.length === plain.length + 16 && !marker && !eq(raw.subarray(0, 100), plain.subarray(0, 100)), `${raw.length} 字节`);
+  check("服务端存的附件是密文（长度 = 原文补齐到档位 + 16 字节 GCM 标签，找不到原文片段）", raw.length === fileBucket(plain.length + 1) + 16 && !marker && !eq(raw.subarray(0, 100), plain.subarray(0, 100)), `${raw.length} 字节`);
   const flipped = raw.slice();
   flipped[5000] ^= 1;
   const tamperErr = await decryptFile(ref, flipped).then(() => "ok", (e) => String(e.message));
@@ -239,7 +240,7 @@ async function main() {
   const evePut = await pEve.http.fetch(`${BASE}/api/rooms/${ROOM}/files`, { method: "POST", body: new Uint8Array(10) }).then((r) => r.status);
   const anonGet = await fetch(`${BASE}/api/rooms/${ROOM}/files/${ref.id}`).then((r) => r.status);
   check("不是群成员不能下载或上传附件，未登录也不行", eveGet === 403 && evePut === 403 && anonGet === 401, `eve 下载=${eveGet} 上传=${evePut}；未登录=${anonGet}`);
-  const bigUp = await pBob.http.fetch(`${BASE}/api/rooms/${ROOM}/files`, { method: "POST", body: new Uint8Array(25 * 1024 * 1024 + 1) }).then((r) => r.status);
+  const bigUp = await pBob.http.fetch(`${BASE}/api/rooms/${ROOM}/files`, { method: "POST", body: new Uint8Array(fileBucket(25 * 1024 * 1024 + 1) + 17) }).then((r) => r.status);
   const xsite = await fetch(`${BASE}/api/rooms/${ROOM}/files`, { method: "POST", body: new Uint8Array(10), headers: { cookie: pBob.http.wsHeaders().cookie, origin: "https://evil.example" } }).then((r) => r.status);
   check("超过 25MB 的附件被拒（413），跨站上传被拒（403）", bigUp === 413 && xsite === 403, `大文件=${bigUp}；跨站=${xsite}`);
 
