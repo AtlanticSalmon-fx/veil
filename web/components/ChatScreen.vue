@@ -9,6 +9,7 @@ import ProfilePanel from "./ProfilePanel.vue";
 import NotifyPanel from "./NotifyPanel.vue";
 import SearchPanel from "./SearchPanel.vue";
 import AdminPanel from "./AdminPanel.vue";
+import FavoritesPanel from "./FavoritesPanel.vue";
 import RoomInvites from "./RoomInvites.vue";
 import IosInstallHint from "./IosInstallHint.vue";
 import GuideCard from "./GuideCard.vue";
@@ -18,7 +19,7 @@ import InviteDialog from "./InviteDialog.vue";
 import SafetyDialog from "./SafetyDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
 import Avatar from "./Avatar.vue";
-import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, ScanLine, Search, ShieldCheck, X } from "@lucide/vue";
+import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, ScanLine, Search, ShieldCheck, Star, X } from "@lucide/vue";
 
 const showAi = ref(false);
 const showDevices = ref(false);
@@ -26,6 +27,7 @@ const showProfile = ref(false);
 const showNotify = ref(false);
 const showSearch = ref(false);
 const showAdmin = ref(false);
+const showFavorites = ref(false);
 const notifyOn = computed(() => notifyUi.push || (notifyUi.permission === "granted" && !notifyUi.pushSupported));
 /** "Sender: text" for the room list. */
 function preview(r: RoomEntry) {
@@ -75,6 +77,7 @@ const out = guard(logout);
         <VeilLogo class="logo" :size="28" />
         <b class="wordmark grow">Veil</b>
         <button id="searchAll" class="icon-btn" title="搜索所有群的聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
+        <button id="favoritesBtn" class="icon-btn" title="收藏：你存下的消息，只有你自己的设备看得到" @click="showFavorites = true"><Star /></button>
         <button id="scanBtn" class="icon-btn" title="扫一扫：扫群邀请二维码进群" @click="ui.scanning = true"><ScanLine /></button>
         <button id="newRoom" class="icon-btn" :class="{ on: creating }" title="新建群" @click="creating = !creating"><Plus /></button>
       </header>
@@ -150,6 +153,7 @@ const out = guard(logout);
     <NotifyPanel v-if="showNotify" @close="showNotify = false" />
     <SearchPanel v-if="showSearch" @close="showSearch = false" />
     <AdminPanel v-if="showAdmin" @close="showAdmin = false" />
+    <FavoritesPanel v-if="showFavorites" @close="showFavorites = false" />
     <InviteDialog v-if="ui.invite" />
     <ScanDialog v-if="ui.scanning" />
     <SafetyDialog v-if="ui.verify" :key="ui.verify.user + (ui.verify.scanned ?? '')" :user="ui.verify.user" :scanned="ui.verify.scanned" @close="ui.verify = null" />

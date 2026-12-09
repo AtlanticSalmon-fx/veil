@@ -13,6 +13,7 @@ import { parseSafetyLink, safetyLink } from "../src/shared/safety.js";
 import { forgetFile } from "./fileCache.js";
 import { forgetPush, localNotify, startNotifications } from "./notify.js";
 import { searchMessages } from "../src/client/search.js";
+import { FAV_TEXT_MAX, type Saved } from "../src/client/saved.js";
 
 import { AI_DEFAULTS, askAI, buildPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
 import { loadOnboarding, markBackedUp } from "./onboarding.js";
@@ -63,6 +64,8 @@ export const ui = reactive({
   receipts: true,
   /** A message to scroll to and flash once its room is open (from search). */
   jump: "",
+  /** Threads: how far I have read each one on this device ("room:root" -> log seq). */
+  threadSeen: {} as Record<string, number>,
   /** AI settings shown in the UI. The key itself is never put here. */
   ai: {
     provider: "anthropic" as AiProvider,
@@ -390,6 +393,7 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   ui.historyWaiting = await device.wantsHistory();
   ui.lastRead = (await store.get<Record<string, string>>("ui:lastRead")) ?? {};
   ui.receipts = (await store.get<boolean>("ui:receipts")) !== false;
+  ui.threadSeen = (await store.get<Record<string, number>>("ui:threadSeen")) ?? {};
   // Back in front: what is on screen now counts as read.
   document.addEventListener("visibilitychange", () => ui.activeId && queueReceipt(ui.activeId));
   await loadAiSettings();
@@ -671,6 +675,8 @@ async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry> {
     if (!ui.roomIds.includes(id)) ui.roomIds.push(id);
   }
   if (info) r.info = info;
+  // The room with only my own devices holds my favourites (see below).
+  r.client.personal = !!r.info && r.info.dm === device!.name;
   return r;
 }
 
@@ -749,6 +755,82 @@ export async function setReceipts(on: boolean) {
 /** Who has read a message of mine (IDs); empty when receipts are off here. */
 export function readersOf(c: VeilClient, m: ChatMessage): string[] {
   return ui.receipts ? c.readBy(m.seq, m.sender) : [];
+}
+
+// ---- threads --------------------------------------------------------------------------
+//
+// A thread hangs off one message; its replies show in the thread, not in the
+// main chat. Which replies are new to me is kept on this device only.
+
+/** Mark a thread read up to its newest reply. */
+export function markThreadSeen(roomId: string, root: string) {
+  const last = rooms.get(roomId)?.client.messages.findLast((m) => m.th?.id === root);
+  const k = `${roomId}:${root}`;
+  if (!last || (ui.threadSeen[k] ?? 0) >= last.seq) return;
+  ui.threadSeen[k] = last.seq;
+  device?.store.put("ui:threadSeen", { ...ui.threadSeen }).catch(() => {});
+}
+
+// ---- favourites -----------------------------------------------------------------------
+//
+// My own copies of messages, in a room that holds only my devices (to the
+// server: a one-to-one chat with myself). Same encryption as any group, and
+// nobody else is in it; each of my devices gets the list when it joins.
+
+const isSelf = (r: RoomEntry) => !!device && !!r.info && r.info.dm === device.name;
+const selfRoom = () => [...rooms.values()].find(isSelf);
+
+export function favorites(): Saved[] {
+  void ui.tick;
+  return [...(selfRoom()?.client.pins ?? [])].reverse();
+}
+export const isFavorite = (roomId: string, id: string) => (void ui.tick, !!selfRoom()?.client.pins.some((p) => p.room === roomId && p.id === id));
+
+/**
+ * "ready": this device can read and change the favourites. "none": I have
+ * none yet. "waiting": another device of mine has them and has not let this
+ * one in yet (it does when it is next online).
+ */
+export function favoritesState(): "ready" | "none" | "waiting" {
+  void ui.tick;
+  const r = selfRoom();
+  return !r ? "none" : r.client.state && !r.client.removed ? "ready" : "waiting";
+}
+
+async function openFavorites(fresh = false): Promise<VeilClient> {
+  let r = fresh ? undefined : selfRoom();
+  let created = false;
+  if (!r) {
+    const me = device!.name;
+    const res = await device!.openDm(me, fresh);
+    created = res.created;
+    r = await ensureRoom(res.id, { id: res.id, role: "owner", addedAt: Date.now(), owner: me, memberCount: 1, dm: me });
+  }
+  const c = r.client;
+  if (!c.connected) await c.connect();
+  if (!c.state && created) await c.createGroup("");
+  if (!c.state || c.removed) throw new Error("这台设备还没同步到你的收藏：你的另一台设备上线后会自动同步过来");
+  return c;
+}
+
+/** Keep a copy of a message as a favourite, or drop it. */
+export async function setFavorite(roomId: string, id: string, on: boolean) {
+  const from = rooms.get(roomId);
+  const have = selfRoom()?.client.pins.find((p) => p.room === roomId && p.id === id);
+  const item = on ? from?.client.copyOf(id, FAV_TEXT_MAX) : have;
+  if (!item || !from) return;
+  const c = await openFavorites();
+  await c.keep(on ? { ...item, room: roomId, roomName: roomTitle(from) } : item, on);
+  bump();
+}
+export async function dropFavorite(item: Saved) {
+  await (await openFavorites()).keep(item, false);
+}
+
+/** No device of mine can read the old favourites any more: give them up and start empty. */
+export async function restartFavorites() {
+  await openFavorites(true);
+  await refreshRooms();
 }
 
 // ---- @mentions ------------------------------------------------------------------------
@@ -999,7 +1081,7 @@ export function sortedRooms(): RoomEntry[] {
   void ui.tick;
   return ui.roomIds
     .map((id) => rooms.get(id)!)
-    .filter(Boolean)
+    .filter((r) => r && !isSelf(r))
     .sort((a, b) => (lastText(b)?.ts ?? b.info?.addedAt ?? 0) - (lastText(a)?.ts ?? a.info?.addedAt ?? 0));
 }
 

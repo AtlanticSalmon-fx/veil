@@ -124,6 +124,13 @@ async function main() {
   check("后加入的成员能打开置顶的文件", got && new TextDecoder().decode(await C.fetchFile(C.pins[1].file!)) === "第三季度预算");
   check("老成员的列表不因为重发而变化", A.pins.length === 2 && B.pins.length === 2 && A.pins[0].by === b.name);
 
+  // ... and can answer in a thread whose first message they do not have.
+  await B.sendText("周一也行", { th: root.id });
+  await waitFor(() => !!find(C, "周一也行"));
+  await C.sendText("我刚来，同意周一", { th: root.id });
+  await waitFor(() => !!find(A, "我刚来，同意周一"));
+  check("后加入的成员能在已有的话题里回复", find(A, "我刚来，同意周一")!.th?.id === root.id && find(C, "周一也行")!.th?.text === "发版方案大家看一下");
+
   await C.pin(root.id, false);
   await waitFor(() => A.pins.length === 1 && B.pins.length === 1 && C.pins.length === 1);
   check("任何成员都能取消置顶，所有人同步", pinIds(A) === fileMsg.id && pinIds(B) === fileMsg.id && pinIds(C) === fileMsg.id);
@@ -179,6 +186,7 @@ async function main() {
   await F.add(b.name).catch(() => (addRefused = true));
   check("收藏房间里加不进别人（服务器拒绝，本机的群也没变）", addRefused && F.members.join() === a.name, F.members.join());
 
+  await F.flush();
   // A second device of mine joins that room and gets the favourites.
   const http2 = browserLikeFetch(BASE);
   await account.login({ baseUrl: BASE, fetch: http2.fetch, authenticator: a.authn });
@@ -193,6 +201,16 @@ async function main() {
   check("在一台设备上取消收藏，另一台同步", F.pins.length === 1 && F2.pins.length === 1 && F.pins[0].kind === "file");
   const selfLog = (await dump(SELF)).log as { kind: string; sender: string }[];
   check("收藏在服务器上只是没有发送者的密文", selfLog.filter((l) => l.kind === "app").every((l) => l.sender === "") && !JSON.stringify(selfLog).includes("预算"));
+
+  // Lost every device: the old room can be given up for an empty one.
+  const fresh = await dA.openDm(a.name, true);
+  const other = await dB.openDm(b.name);
+  let stolen = 0;
+  await b.http.fetch(`${BASE}/api/dm`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ user: a.name, fresh: true }) }).then((r) => r.json()).then((r: any) => (stolen = r.id === fresh.id ? 1 : 0), () => {});
+  check(
+    "设备全丢了：可以放弃旧的收藏房间，换一个空的（别人的不受影响）",
+    fresh.created && fresh.id !== SELF && !(await dA.listRooms()).some((r) => r.id === SELF) && other.id !== fresh.id && !stolen && (await dump(SELF)).log.length === 0,
+  );
 
   for (const x of [A, B2, C, F, F2]) x.disconnect();
   console.log(failures ? `\n${failures} 项失败` : "\n全部通过");

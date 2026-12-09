@@ -730,6 +730,22 @@ export class Room extends DurableObject<Env> {
     this.broadcast({ t: "devices", user });
   }
 
+  /**
+   * A room that holds only `user` (their favourites), given up: they lost
+   * every device that could read it. Nothing in it can be read any more, so
+   * it is emptied and drops out of their room list.
+   */
+  async abandon(user: string): Promise<boolean> {
+    const members = this.memberList();
+    if (members.length !== 1 || members[0].user !== user) return false;
+    for (const ws of this.ctx.getWebSockets()) ws.close(4011, "room closed");
+    this.sql.exec("DELETE FROM log; DELETE FROM welcome; DELETE FROM send_tokens; DELETE FROM members; UPDATE meta SET v=0 WHERE k='epoch';");
+    await this.mirror();
+    const id = this.infoGet("id");
+    if (id) await this.env.DB.prepare("DELETE FROM rooms WHERE id=?").bind(id).run();
+    return true;
+  }
+
   /** Someone accepted an invite to this room: owners and admins (online) add them. */
   async inviteAccepted(user: string, by: string) {
     for (const ws of this.sockets()) {
