@@ -15,7 +15,7 @@ import { forgetFile } from "./fileCache.js";
 import { forgetPush, localNotify, startNotifications } from "./notify.js";
 import { searchMessages } from "../src/client/search.js";
 
-import { AI_DEFAULTS, askAI, buildPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
+import { AI_DEFAULTS, SUMMARY_MAX, askAI, buildPrompt, buildSummaryPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
 import { loadOnboarding, markBackedUp } from "./onboarding.js";
 
 export type View = "loading" | "auth" | "phrase" | "unlock" | "link" | "revoked" | "chat";
@@ -59,6 +59,8 @@ export const ui = reactive({
   roomIds: [] as string[],
   activeId: "",
   lastRead: {} as Record<string, string>,
+  /** Rooms opened with unread messages: the last-read mark at that moment ("" = nothing read yet). */
+  unreadFrom: {} as Record<string, string>,
   /** Group announcements this device has shown: room id -> the announcement's log seq. */
   noticeSeen: {} as Record<string, number>,
   toast: "",
@@ -656,6 +658,11 @@ async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry> {
     const client = markRaw(new VeilClient({ device: device!, room: id, autoReconnect: true }));
     client.onChange = bump;
     client.onMessage = (m) => {
+      // Backlog arriving in the room that is already open (the page was just
+      // loaded, or was in the background): still "unread" for the summary.
+      if (ui.activeId === id && ui.unreadFrom[id] === undefined && m.kind !== "system" && m.sender !== client.name && (m.ts < Date.now() - 60_000 || document.visibilityState !== "visible")) {
+        ui.unreadFrom[id] = ui.lastRead[id] ?? "";
+      }
       bump();
       // Someone else's new message (not one replayed from the backlog).
       // A mention gets through even when the room is muted.
@@ -713,6 +720,7 @@ export async function createRoom(name: string) {
 }
 
 export function select(id: string) {
+  if (id) noteUnread(id);
   ui.activeId = id;
   history.replaceState(null, "", id ? `#${id}` : location.pathname + location.search);
   markRead(id);
@@ -1143,6 +1151,63 @@ export async function askAiInRoom(roomId: string, typed: string, sharedIds: stri
   } finally {
     aiAborts.delete(roomId);
   }
+}
+
+// ---- AI summary ---------------------------------------------------------------------
+//
+// "Catch me up": the member picks a stretch of the chat (by default what they
+// have not read) and the same AI an @AI question would use summarizes it. The
+// summary shows only to them; they may then post it to the group, where it is
+// an ordinary encrypted AI message that lists which messages were sent out.
+
+/** Messages a summary may take: text and earlier AI answers, never files or system notes. */
+export const summarizable = (m: ChatMessage) => m.kind === "text" || m.kind === "ai";
+
+/**
+ * Where "unread" started when a room was opened (the last message read
+ * before), kept while the room stays open so the summary can still find it.
+ */
+function noteUnread(id: string) {
+  const r = rooms.get(id);
+  if (!r) return;
+  if (unread(r) > 0) ui.unreadFrom[id] = ui.lastRead[id] ?? "";
+  else delete ui.unreadFrom[id];
+}
+
+/** The messages that were unread when this room was opened (and those that came since). */
+export function unreadWhenOpened(roomId: string): ChatMessage[] {
+  const c = rooms.get(roomId)?.client;
+  const mark = ui.unreadFrom[roomId];
+  if (!c || mark === undefined) return [];
+  const from = mark ? parseInt(mark, 10) : -1;
+  return c.messages.filter((m) => m.seq > from && m.kind !== "system");
+}
+
+export function dismissUnread(roomId: string) {
+  delete ui.unreadFrom[roomId];
+}
+
+/** Summarize these messages of a room with the room's AI. Nothing is posted. */
+export async function summarize(roomId: string, ids: string[], onText: (soFar: string) => void, signal?: AbortSignal): Promise<{ text: string; model: string; ids: string[] }> {
+  const c = rooms.get(roomId)?.client;
+  if (!c) throw new Error("没有这个群");
+  if (!c.aiEnabled) throw new Error("群主没有开启本群的 @AI");
+  const { cfg } = aiSourceFor(roomId);
+  checkConfig(cfg);
+  const want = new Set(ids);
+  const picked = c.messages.filter((m) => want.has(m.id) && summarizable(m)).slice(-SUMMARY_MAX);
+  if (!picked.length) throw new Error("没有可以总结的消息");
+  const lines: ContextLine[] = picked.map((m) => ({ sender: nameOf(c, m.sender), text: m.text, ts: m.ts, ai: m.kind === "ai" }));
+  const res = await askAI(cfg, buildSummaryPrompt({ reader: nameOf(c, c.name), lines, groupName: c.groupName }), onText, signal);
+  if (!res.text) throw new Error("AI 没有返回内容");
+  return { text: res.text.length > AI_ANSWER_MAX ? res.text.slice(0, AI_ANSWER_MAX) + "\n…（太长，已截断）" : res.text, model: res.model, ids: picked.map((m) => m.id) };
+}
+
+/** Post a summary to the group: encrypted, marked as AI, with the messages it was made from. */
+export async function postSummary(roomId: string, s: { text: string; model: string; ids: string[] }) {
+  const c = rooms.get(roomId)?.client;
+  if (!c) throw new Error("没有这个群");
+  await c.sendAiAnswer(s.text, { model: s.model, question: `总结 ${s.ids.length} 条消息`, shared: s.ids });
 }
 
 export function cancelAi(roomId: string) {
