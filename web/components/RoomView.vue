@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { askAiInRoom, cancelAi, dismissAiRun, guard, markRead, nameOf, room, roomTitle, select, systemText, ui } from "../session.js";
+import { askAiInRoom, cancelAi, dismissAiRun, guard, markRead, nameOf, room, roomTitle, select, systemText, trustOf, ui } from "../session.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { ArrowUp, Bell, BellOff, Bot, ChevronLeft, LockKeyhole, Paperclip, Search, Timer, Users } from "@lucide/vue";
+import { ArrowUp, Bell, BellOff, Bot, ChevronLeft, LockKeyhole, Paperclip, Search, ShieldAlert, Timer, Users } from "@lucide/vue";
 import SearchPanel from "./SearchPanel.vue";
 import { notifyUi, setMuted } from "../notify.js";
 import { timerText } from "../../src/client/veil.js";
@@ -24,6 +24,8 @@ const dragging = ref(false);
 const MAX_MB = 25;
 
 const messages = computed(() => (void ui.tick, c.value?.messages ?? []));
+/** Members whose identity key showed up in another version (see SafetyDialog). */
+const keyChanged = computed(() => (void ui.tick, (c.value?.members ?? []).filter((u) => trustOf(u) === "changed")));
 const outbox = computed(() => (void ui.tick, c.value?.outbox ?? []));
 const gone = computed(() => (void ui.tick, !!c.value && (c.value.removed || !entry.value?.info)));
 const canSend = computed(() => (void ui.tick, !!c.value?.state && !gone.value && c.value.connected));
@@ -231,6 +233,10 @@ function onKey(e: KeyboardEvent) {
         <div class="notice" id="preJoinNotice">
           <LockKeyhole class="lead" :size="14" /><span>消息在成员的设备上加密，服务器只转发密文。<b>新成员和新设备看不到加入之前的消息</b>，那些消息不是加密给它们的。</span>
         </div>
+        <div v-if="keyChanged.length" id="keyChangedBanner" class="notice danger">
+          <ShieldAlert class="lead" :size="14" /><span><b>{{ keyChanged.map((u) => nameOf(c!, u)).join("、") }} 的身份密钥出现了另一个版本</b>，可能有人在冒充。
+          <a href="#" @click.prevent="ui.verify = { user: keyChanged[0] }">查看并核对安全码</a></span>
+        </div>
         <div v-if="timer" id="timerNotice" class="notice">
           <Timer class="lead" :size="14" /><span>本群开启了消息定时消失：新消息送达 {{ timerText(timer) }}后，从所有成员的设备上删除。
           对方仍然可以截图或用改过的客户端保存，这一点防不住。</span>
@@ -353,6 +359,8 @@ function onKey(e: KeyboardEvent) {
 }
 .notice b { color: var(--text); font-weight: 600; }
 .notice .lead { margin-top: 2px; color: var(--accent); }
+.notice.danger { background: var(--danger-soft); border-color: transparent; color: var(--text); }
+.notice.danger .lead { color: var(--danger); }
 .lead { margin-right: .3rem; }
 
 .log { list-style: none; margin: 0 auto; padding: 0; max-width: 880px; display: flex; flex-direction: column; }

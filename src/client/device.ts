@@ -33,6 +33,7 @@ import {
   defaultPaddingConfig,
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
+import { safetyNumber } from "../shared/safety.js";
 import { certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, sign, verify } from "../shared/identity.js";
 import { MemoryStore, type Store } from "./store.js";
 import { blobSender, checkRequest, makeRequest, openHistory, sealHistory, type HistoryPayload } from "./history.js";
@@ -151,6 +152,21 @@ export class VeilDevice {
   onProfile?: () => void;
   /** Directory answers, pinned on first sight and kept across sessions (TOFU). */
   private pinned = new Map<string, string>();
+  /**
+   * People whose safety number I checked with them: user -> the identity key
+   * it was checked against. Kept on this device (and handed to my new
+   * devices with the chat history), never sent to the server or the group.
+   */
+  private verifiedKeys = new Map<string, string>();
+  /**
+   * Someone's identity key showed up different from the one pinned here
+   * (the directory answered something else, or a group leaf carried another
+   * key). A Veil account's identity key never changes, so this means the
+   * server (or someone) tried to swap it. We keep using the pinned key.
+   */
+  readonly keyAlerts = new Map<string, { seen: string; at: number }>();
+  /** Called when keyAlerts or verifiedKeys change. */
+  onTrust?: () => void;
   private ready?: Promise<void>;
 
   constructor(o: VeilDeviceOptions) {
@@ -227,6 +243,8 @@ export class VeilDevice {
       }
     }
     for (const [k, v] of await this.store.list<string>("pin:")) this.pinned.set(k.slice(4), v);
+    for (const [k, v] of await this.store.list<string>("vfy:")) this.verifiedKeys.set(k.slice(4), v);
+    for (const [k, v] of await this.store.list<{ seen: string; at: number }>("kchg:")) this.keyAlerts.set(k.slice(5), v);
     this.profile = (await this.store.get<{ name: string; ts: number }>("profile")) ?? this.profile;
 
     // Key packages on the server that this device cannot open (another
@@ -302,12 +320,116 @@ export class VeilDevice {
     return ik;
   };
 
+  // ---- safety numbers (see shared/safety.ts) ------------------------------------
+
+  /** My own identity key, as this device knows it (not from the server). */
+  get myIdentityKey(): string {
+    return this.ikB64;
+  }
+
+  /** The identity key this device uses for `u` (pinned; asks the directory once). */
+  async identityOf(u: string): Promise<string | null> {
+    return u === this.name ? this.ikB64 : this.lookup(u);
+  }
+
+  /** The 60-digit safety number between me and `u`, or null if `u` is unknown. */
+  async safetyNumberWith(u: string): Promise<string | null> {
+    const ik = await this.identityOf(u);
+    return ik ? safetyNumber({ user: this.name, ik: this.ikB64 }, { user: u, ik }) : null;
+  }
+
+  /** "verified": checked, and nothing changed since; "changed": see keyAlerts. */
+  trustOf(u: string): "verified" | "unverified" | "changed" {
+    if (this.keyAlerts.has(u)) return "changed";
+    const v = this.verifiedKeys.get(u);
+    return v && v === this.pinned.get(u) ? "verified" : "unverified";
+  }
+
+  /** Mark `u` as checked (against the key pinned now), or take the mark back. */
+  async setVerified(u: string, on: boolean): Promise<void> {
+    if (u === this.name) return;
+    if (on) {
+      const ik = await this.lookup(u);
+      if (!ik) throw new Error("找不到这个用户");
+      if (this.keyAlerts.has(u)) throw new Error("这个人的身份密钥出现过异常，不能标记为已验证");
+      this.verifiedKeys.set(u, ik);
+      await this.store.put(`vfy:${u}`, ik);
+    } else {
+      this.verifiedKeys.delete(u);
+      await this.store.del(`vfy:${u}`);
+    }
+    this.onTrust?.();
+  }
+
+  /** The people I verified, for my new devices (sent with the history). */
+  verifiedList(): [string, string][] {
+    return [...this.verifiedKeys].filter(([u, ik]) => this.pinned.get(u) === ik);
+  }
+
+  /**
+   * Verified marks from another device of mine. They also pin the key: a new
+   * device then does not have to trust the directory for these people, and
+   * if the directory already told it something else, that is a key alert.
+   */
+  async importVerified(list: [string, string][]): Promise<number> {
+    let n = 0;
+    for (const [u, ik] of list) {
+      if (u === this.name || !ik) continue;
+      const pinned = this.pinned.get(u);
+      if (pinned && pinned !== ik) {
+        await this.noteKeyChange(u, ik);
+        continue;
+      }
+      if (!pinned) {
+        this.pinned.set(u, ik);
+        await this.store.put(`pin:${u}`, ik);
+      }
+      if (this.verifiedKeys.get(u) !== ik) {
+        this.verifiedKeys.set(u, ik);
+        await this.store.put(`vfy:${u}`, ik);
+        n++;
+      }
+    }
+    if (n) this.onTrust?.();
+    return n;
+  }
+
+  /**
+   * Ask the directory again for people we have pinned, and raise an alert
+   * where the answer differs. Catches a server that tells different people
+   * (or the same person at different times) different keys.
+   */
+  async recheckDirectory(users: string[]): Promise<void> {
+    for (const u of users.slice(0, 100)) {
+      const pinned = this.pinned.get(u);
+      if (!pinned || u === this.name || this.keyAlerts.has(u)) continue;
+      const res = await this.http("GET", `/api/users/${encodeURIComponent(u)}`).catch(() => null);
+      if (!res?.ok) continue;
+      const ik = ((await res.json().catch(() => ({}))) as { identityKey?: string }).identityKey;
+      if (ik && ik !== pinned) await this.noteKeyChange(u, ik);
+    }
+  }
+
+  private async noteKeyChange(u: string, seen: string): Promise<void> {
+    if (this.keyAlerts.get(u)?.seen === seen) return;
+    const a = { seen, at: Date.now() };
+    this.keyAlerts.set(u, a);
+    await this.store.put(`kchg:${u}`, a);
+    this.log(`[${this.name}] identity key for ${u} differs from the pinned one`);
+    this.onTrust?.();
+  }
+
   /** Checks every credential MLS hands us (adds, welcomes, commits, updates). */
   readonly authService: AuthenticationService = {
     batchSize: 16,
     validateCredentialBatch: async (batches) => {
       for (const batch of batches) {
         for (const item of batch) {
+          const claimed = decodeIdentity((item.credential as { identity?: Uint8Array }).identity ?? new Uint8Array());
+          if (claimed) {
+            const pinned = claimed.u === this.name ? this.ikB64 : this.pinned.get(claimed.u);
+            if (pinned && claimed.ik !== pinned && claimed.u !== this.name) await this.noteKeyChange(claimed.u, claimed.ik);
+          }
           const r = await checkLeaf(
             (item.credential as { identity?: Uint8Array }).identity ?? new Uint8Array(),
             item.signaturePublicKey,
@@ -557,7 +679,7 @@ export class VeilDevice {
       const profiles = (r.profiles ?? []).filter(([, p]) => p.name).map(([u, p]) => [u, p.name] as [string, string]);
       if (messages.length) rooms.push({ id, name: r.name, messages, profiles });
     }
-    return { from: label, rooms };
+    return { from: label, rooms, verified: this.verifiedList() };
   }
 
   /** Encrypt this device's history to the asking device and upload it. Returns the byte size. */
@@ -628,7 +750,7 @@ export class VeilDevice {
    * it was revoked, or is being replaced by a new device in the same browser.
    */
   static async wipe(store: Store): Promise<void> {
-    for (const prefix of ["kp:", "room:", "msg:", "pin:", "ui:", "ai:"]) {
+    for (const prefix of ["kp:", "room:", "msg:", "pin:", "ui:", "ai:", "vfy:", "kchg:"]) {
       for (const [k] of await store.list(prefix)) await store.del(k);
     }
     await store.del("device");
