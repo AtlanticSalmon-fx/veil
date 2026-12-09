@@ -1,17 +1,21 @@
-// Veil PoC server: a Hono worker in front of one Durable Object per room.
+// Veil server: a Hono worker in front of one Durable Object per room.
 //
-// The server never sees plaintext. It only does three things:
-//   1. Stores key packages (public) so members can add each other.
-//   2. Orders MLS commits: a commit is accepted only if it was built on the
+// The server never sees plaintext. It does four things:
+//   1. Accounts: passkey login, cookie sessions, and a directory of each
+//      user's public identity key (D1, see auth.ts).
+//   2. Stores key packages (public, single use) in D1 so members can add each
+//      other (keypackages.ts).
+//   3. Orders MLS commits: a commit is accepted only if it was built on the
 //      room's current epoch. Exactly one commit wins per epoch; losers are
 //      told to catch up and retry.
-//   3. Stores and fans out ciphertext (commits, application messages,
+//   4. Stores and fans out ciphertext (commits, application messages,
 //      welcomes) over WebSockets, with a sequence number for catch-up.
 import { Hono } from "hono";
 import { DurableObject } from "cloudflare:workers";
-import { decode, mlsMessageDecoder, keyPackageDecoder, wireformats, contentTypes } from "ts-mls";
+import { decode, mlsMessageDecoder, wireformats, contentTypes } from "ts-mls";
 import { fromB64 } from "../shared/b64.js";
-import { checkLeaf, registerMessage, verify } from "../shared/identity.js";
+import { auth, requireUser, sameOrigin, type Vars } from "./auth.js";
+import { keypackages, lookupUser } from "./keypackages.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -40,68 +44,44 @@ function frameHeader(b64: string): { epoch: number; kind: "commit" | "app" } | n
 export interface Env {
   ROOM: DurableObjectNamespace<Room>;
   DB: D1Database;
+  /** "1" turns on /debug routes. Set only by `npm run dev`, never in production. */
+  VEIL_DEBUG?: string;
+  RP_ID?: string;
+  ORIGIN?: string;
 }
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 const room = (env: Env, id: string) => env.ROOM.get(env.ROOM.idFromName(id));
+const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+app.route("/api/auth", auth);
+app.route("/api/keypackages", keypackages);
 
 // ---- user directory (D1): name -> identity public key ----------------------
-// Trust on first use: the first identity key registered for a name wins and
-// can never be replaced through the API. Passkey login will gate this later.
-const lookupUser = (env: Env) => async (u: string) =>
-  (await env.DB.prepare("SELECT identity_key FROM users WHERE name=?").bind(u).first<string>("identity_key")) ?? null;
-
-app.post("/api/users", async (c) => {
-  const { name, identityKey, sig } = await c.req.json<{ name: string; identityKey: string; sig: string }>();
-  if (!/^[a-z0-9_-]{1,32}$/.test(name ?? "")) return c.json({ error: "bad name" }, 400);
-  if (!(await verify(identityKey, sig, registerMessage(name, identityKey)))) {
-    return c.json({ error: "bad proof of possession" }, 400);
-  }
-  await c.env.DB.prepare("INSERT OR IGNORE INTO users (name, identity_key, created_at) VALUES (?, ?, ?)")
-    .bind(name, identityKey, Date.now())
-    .run();
-  const onFile = await lookupUser(c.env)(name);
-  if (onFile !== identityKey) return c.json({ error: "name already taken" }, 409);
-  return c.json({ ok: true });
-});
-
-app.get("/api/users/:name", async (c) => {
-  const ik = await lookupUser(c.env)(c.req.param("name"));
+// The identity key is bound to the name at registration and never changes
+// through the API. Clients pin the first answer they get (TOFU).
+app.get("/api/users/:name", requireUser, async (c) => {
+  const ik = await lookupUser(c.env.DB)(c.req.param("name"));
   if (!ik) return c.json({ error: "not found" }, 404);
   return c.json({ name: c.req.param("name"), identityKey: ik });
 });
 
-// Key packages live in the room DO for the PoC. In the real product they
-// belong in D1 next to the account's public identity key. The server checks
-// the key package's credential against the directory before accepting it,
-// so nobody can publish a key package in someone else's name.
-app.put("/api/rooms/:room/keypackages/:user", async (c) => {
-  const body = new Uint8Array(await c.req.arrayBuffer());
-  const kp = decode(keyPackageDecoder, body);
-  if (!kp) return c.json({ error: "bad key package" }, 400);
-  const leaf = kp.leafNode;
-  const res = await checkLeaf((leaf.credential as { identity: Uint8Array }).identity ?? new Uint8Array(), leaf.signaturePublicKey, lookupUser(c.env));
-  if (!res.ok) return c.json({ error: res.error }, 403);
-  if (res.user !== c.req.param("user")) return c.json({ error: "key package is for another user" }, 403);
-  await room(c.env, c.req.param("room")).putKeyPackage(c.req.param("user"), body);
-  return c.body(null, 204);
-});
-
-app.get("/api/rooms/:room/keypackages/:user", async (c) => {
-  const kp = await room(c.env, c.req.param("room")).takeKeyPackage(c.req.param("user"));
-  if (!kp) return c.json({ error: "no key package" }, 404);
-  return new Response(kp as unknown as BodyInit, { headers: { "content-type": "application/octet-stream" } });
-});
-
-// Debug only: dump what the server stores so tests can prove it is ciphertext.
+// Debug only: dump what the server stores so tests can prove it is
+// ciphertext. Off unless VEIL_DEBUG=1 (local `npm run dev`); 404 in production.
 app.get("/api/rooms/:room/debug/dump", async (c) => {
+  if (c.env.VEIL_DEBUG !== "1") return c.notFound();
   return c.json(await room(c.env, c.req.param("room")).dump());
 });
 
-app.get("/api/rooms/:room/ws", async (c) => {
-  if (c.req.header("upgrade") !== "websocket") return c.text("expected websocket", 426);
-  return room(c.env, c.req.param("room")).fetch(c.req.raw);
+// The WebSocket is bound to the session's user: the DO takes the sender name
+// from here, never from what the client says inside the socket.
+app.get("/api/rooms/:room/ws", sameOrigin, requireUser, async (c) => {
+  if (c.req.header("upgrade")?.toLowerCase() !== "websocket") return c.text("expected websocket", 426);
+  if (!ROOM_RE.test(c.req.param("room"))) return c.json({ error: "bad room name" }, 400);
+  const req = new Request(c.req.raw);
+  req.headers.set("x-veil-user", c.var.user);
+  return room(c.env, c.req.param("room")).fetch(req);
 });
 
 export default app;
@@ -109,7 +89,7 @@ export default app;
 // ---------------------------------------------------------------------------
 
 type ClientMsg =
-  | { t: "hello"; user: string; since: number }
+  | { t: "hello"; since: number }
   | { t: "commit"; id: string; epoch: number; data: string; welcomes?: { user: string; data: string }[] }
   | { t: "app"; id: string; epoch: number; data: string };
 
@@ -130,24 +110,13 @@ export class Room extends DurableObject<Env> {
         data TEXT NOT NULL           -- base64 MLSMessage (ciphertext / signed commit)
       );
       CREATE TABLE IF NOT EXISTS welcome (user TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS keypackage (user TEXT PRIMARY KEY, data BLOB NOT NULL);
+      -- key packages moved to D1
+      DROP TABLE IF EXISTS keypackage;
     `);
   }
 
   get epoch(): number {
     return this.sql.exec<{ v: number }>("SELECT v FROM meta WHERE k='epoch'").one().v;
-  }
-
-  async putKeyPackage(user: string, data: Uint8Array) {
-    this.sql.exec("INSERT OR REPLACE INTO keypackage VALUES (?, ?)", user, data);
-  }
-
-  // Key packages are single use: hand it out once.
-  async takeKeyPackage(user: string): Promise<Uint8Array | null> {
-    const row = this.sql.exec<{ data: ArrayBuffer }>("SELECT data FROM keypackage WHERE user=?", user).toArray()[0];
-    if (!row) return null;
-    this.sql.exec("DELETE FROM keypackage WHERE user=?", user);
-    return new Uint8Array(row.data);
   }
 
   async dump() {
@@ -159,9 +128,13 @@ export class Room extends DurableObject<Env> {
   }
 
   async fetch(req: Request): Promise<Response> {
+    // Only reachable through the worker, which sets this from the session.
+    const user = req.headers.get("x-veil-user");
+    if (!user) return new Response("no user", { status: 401 });
     const pair = new WebSocketPair();
     // Hibernation API: the DO can sleep while sockets stay open.
     this.ctx.acceptWebSocket(pair[1]);
+    pair[1].serializeAttachment({ user, ready: false });
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -176,7 +149,7 @@ export class Room extends DurableObject<Env> {
   private broadcast(msg: unknown) {
     const s = JSON.stringify(msg);
     for (const ws of this.ctx.getWebSockets()) {
-      if (!ws.deserializeAttachment()?.user) continue; // not said hello yet
+      if (!ws.deserializeAttachment()?.ready) continue; // not said hello yet
       try {
         ws.send(s);
       } catch {}
@@ -185,12 +158,13 @@ export class Room extends DurableObject<Env> {
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const msg = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw)) as ClientMsg;
-    const user: string | undefined = ws.deserializeAttachment()?.user;
+    const att: { user: string; ready: boolean } = ws.deserializeAttachment();
+    const user = att.user;
 
     if (msg.t === "hello") {
-      ws.serializeAttachment({ user: msg.user });
+      ws.serializeAttachment({ user, ready: true });
       // Pending welcome first, so a new member knows where to start reading.
-      for (const w of this.sql.exec<{ seq: number; data: string }>("SELECT seq, data FROM welcome WHERE user=?", msg.user)) {
+      for (const w of this.sql.exec<{ seq: number; data: string }>("SELECT seq, data FROM welcome WHERE user=?", user)) {
         this.send(ws, { t: "welcome", seq: w.seq, data: w.data });
       }
       const backlog = this.sql
@@ -199,7 +173,7 @@ export class Room extends DurableObject<Env> {
       this.send(ws, { t: "backlog", epoch: this.epoch, items: backlog });
       return;
     }
-    if (!user) return this.send(ws, { t: "error", error: "say hello first" });
+    if (!att.ready) return this.send(ws, { t: "error", error: "say hello first" });
 
     if (msg.t === "commit" || msg.t === "app") {
       const h = frameHeader(msg.data);
@@ -228,7 +202,8 @@ export class Room extends DurableObject<Env> {
       this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, data: msg.data, id: msg.id });
       for (const w of msg.welcomes ?? []) {
         for (const s of this.ctx.getWebSockets()) {
-          if (s.deserializeAttachment()?.user === w.user) this.send(s, { t: "welcome", seq, data: w.data });
+          const a = s.deserializeAttachment();
+          if (a?.ready && a.user === w.user) this.send(s, { t: "welcome", seq, data: w.data });
         }
       }
       return;

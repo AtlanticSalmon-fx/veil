@@ -1,8 +1,12 @@
-// End-to-end PoC test: 3 members against a real room Durable Object
-// (wrangler dev / workerd). Run: npm run dev  (in another shell), then npm test
+// End-to-end test: accounts (passkey + recovery key), key package pool, and
+// 3 members in a real room Durable Object (wrangler dev / workerd).
+// Run: npm run dev  (in another shell), then npm test
 import { VeilClient } from "../src/client/veil.ts";
+import * as account from "../src/client/account.ts";
+import http from "node:http";
+import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 
-const BASE = process.env.VEIL_URL ?? "http://127.0.0.1:8787";
+const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const RUN = Date.now().toString(36);
 const ROOM = `poc-${RUN}`;
 // User names are global in the directory, so make them unique per run.
@@ -31,14 +35,132 @@ const same = (cs: VeilClient[]) => {
   return fps.size === 1;
 };
 
+/** A person: their phone (authenticator), their browser (cookie jar), and their account. */
+async function person(name: string) {
+  const authn = new SoftAuthenticator(BASE);
+  const http = browserLikeFetch(BASE);
+  const api = { baseUrl: BASE, fetch: http.fetch, authenticator: authn };
+  const acct = await account.register(api, name);
+  return { name, authn, http, api, ...acct };
+}
+type Person = Awaited<ReturnType<typeof person>>;
+const clientFor = (p: Person, room = ROOM) =>
+  new VeilClient({ name: p.name, baseUrl: BASE, room, identityKey: p.keyPair, fetch: p.http.fetch, wsHeaders: p.http.wsHeaders });
+
+/** HTTP status of a WebSocket upgrade attempt (fetch cannot send Upgrade). */
+function wsStatus(url: string, headers: Record<string, string> = {}): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, {
+      headers: { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", ...headers },
+    });
+    req.on("response", (r) => (resolve(r.statusCode!), r.resume()));
+    req.on("upgrade", (r, sock) => (resolve(r.statusCode!), sock.destroy()));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+async function accountTests() {
+  // A. Register: passkey + 24-word recovery key; session cookie is locked down.
+  const http = browserLikeFetch(BASE);
+  const authn = new SoftAuthenticator(BASE);
+  const api = { baseUrl: BASE, fetch: http.fetch, authenticator: authn };
+  let setCookie = "";
+  const spy: typeof fetch = async (i, init) => {
+    const r = await http.fetch(i, init);
+    setCookie = r.headers.getSetCookie().join() || setCookie;
+    return r;
+  };
+  const erin = await account.register({ ...api, fetch: spy }, N("erin"));
+  const words = erin.phrase.split(" ").length;
+  const meA = await account.me(api);
+  check(
+    "注册：passkey + 24 词恢复密钥，登录态写进 HttpOnly Cookie",
+    words === 24 && meA?.name === erin.name && /HttpOnly/i.test(setCookie) && /SameSite=Strict/i.test(setCookie) && /Path=\//.test(setCookie),
+    `恢复密钥 ${words} 词；Cookie 属性：${setCookie.split(";").slice(1).map((s) => s.trim()).join(", ")}`,
+  );
+
+  // B. Same name again is refused.
+  let dup = "";
+  try {
+    await account.register({ baseUrl: BASE, fetch: browserLikeFetch(BASE).fetch, authenticator: new SoftAuthenticator(BASE) }, erin.name);
+  } catch (e) {
+    dup = String((e as account.ApiError).status);
+  }
+  check("同名重复注册被拒（409）", dup === "409", `status=${dup}`);
+
+  // C. Without a session nothing but login works.
+  const anon = browserLikeFetch(BASE).fetch;
+  const codes = await Promise.all([
+    anon(`${BASE}/api/users/${erin.name}`).then((r) => r.status),
+    anon(`${BASE}/api/keypackages`).then((r) => r.status),
+    anon(`${BASE}/api/keypackages/${erin.name}/claim`, { method: "POST" }).then((r) => r.status),
+    wsStatus(`${BASE}/api/rooms/${ROOM}/ws`),
+  ]);
+  check("未登录访问目录 / KeyPackage / WebSocket 都是 401", codes.every((c) => c === 401), codes.join(","));
+
+  // D. Cross-site request with a valid cookie is refused.
+  const evil = await fetch(`${BASE}/api/keypackages`, {
+    method: "DELETE",
+    headers: { cookie: [...http.jar].map(([k, v]) => `${k}=${v}`).join("; "), origin: "https://evil.example" },
+  });
+  check("跨站请求（Origin 不符）即使带着 Cookie 也被拒（403）", evil.status === 403, `status=${evil.status}`);
+
+  // E. Logout kills the session server-side, not just the cookie.
+  const stolen = [...http.jar].map(([k, v]) => `${k}=${v}`).join("; ");
+  await account.logout(api);
+  const after = await fetch(`${BASE}/api/keypackages`, { headers: { cookie: stolen } });
+  check("退出后旧 Cookie 失效", (await account.me(api)) === null && after.status === 401, `旧 Cookie 访问接口 → ${after.status}`);
+
+  // F. Log in again with the passkey on a fresh browser.
+  const http2 = browserLikeFetch(BASE);
+  const name = await account.login({ baseUrl: BASE, fetch: http2.fetch, authenticator: authn });
+  check("用 passkey 重新登录", name === erin.name && (await account.me({ baseUrl: BASE, fetch: http2.fetch }))?.name === erin.name, name);
+
+  // G. Passkey without user verification (no PIN / biometrics) is refused.
+  let uv = "";
+  try {
+    await account.register({ baseUrl: BASE, fetch: browserLikeFetch(BASE).fetch, authenticator: new SoftAuthenticator(BASE, false) }, N("noUV".toLowerCase()));
+  } catch (e) {
+    uv = String((e as account.ApiError).status);
+  }
+  check("没有用户验证（指纹 / PIN）的 passkey 被拒", uv === "400", `status=${uv}`);
+
+  // H. Lost phone: recover with the 24 words, on a new authenticator.
+  const newPhone = new SoftAuthenticator(BASE);
+  const http3 = browserLikeFetch(BASE);
+  const api3 = { baseUrl: BASE, fetch: http3.fetch, authenticator: newPhone };
+  const wrong = await account.recover(api3, erin.name, (await person(N("frank"))).phrase).then(() => "ok", (e) => String(e.status));
+  const rec = await account.recover(api3, erin.name, erin.phrase);
+  const meH = await account.me(api3);
+  const sameKey = meH?.identityKey === meA?.identityKey;
+  const unlocked = await account.unlockWithPhrase(erin.phrase, meH!.identityKey).then(() => true, () => false);
+  const relogin = await account.login({ baseUrl: BASE, fetch: browserLikeFetch(BASE).fetch, authenticator: newPhone });
+  check(
+    "丢了 passkey：用 24 词找回，绑定新 passkey，身份密钥不变",
+    wrong === "403" && rec.name === erin.name && sameKey && unlocked && relogin === erin.name,
+    `别人的恢复密钥 → ${wrong}；找回后身份公钥一致=${sameKey}；新 passkey 可登录=${relogin === erin.name}`,
+  );
+
+  // I. Debug endpoint follows VEIL_DEBUG (on for npm run dev, off when deployed).
+  const dbg = await fetch(`${BASE}/api/rooms/${ROOM}/debug/dump`);
+  const expectDebug = process.env.VEIL_EXPECT_DEBUG !== "0";
+  check(`调试接口${expectDebug ? "仅在本地开发开启" : "在线上关闭（404）"}`, expectDebug ? dbg.ok : dbg.status === 404, `status=${dbg.status}`);
+}
+
 async function main() {
-  const mk = (name: string) => new VeilClient({ name, baseUrl: BASE, room: ROOM });
-  const [alice, bob, carol] = ["alice", "bob", "carol"].map((n) => mk(N(n)));
-  const all = [alice, bob, carol];
+  await accountTests();
+
+  const people = await Promise.all(["alice", "bob", "carol"].map((n) => person(N(n))));
+  const [pAlice, pBob, pCarol] = people;
+  const all = people.map((p) => clientFor(p));
+  const [alice, bob, carol] = all;
 
   // 1. Setup: create group, add 2 members via the room.
   let t = performance.now();
   for (const c of all) await c.init();
+  const counts = await Promise.all(people.map((p) => p.http.fetch(`${BASE}/api/keypackages`).then((r) => r.json())));
+  check("每人登录后在 D1 预存 5 个 KeyPackage", counts.every((c: any) => c.count === 5), counts.map((c: any) => c.count).join(","));
   for (const c of all) await c.connect();
   await alice.createGroup(ROOM);
   await alice.add(N("bob"));
@@ -129,10 +251,11 @@ async function main() {
   );
 
   // 9. Server refuses a frame whose MLS header lies about the epoch.
-  const ws = new WebSocket(`${BASE.replace(/^http/, "ws")}/api/rooms/${ROOM}/ws`);
+  const mallory = await person(N("mallory"));
+  const ws = new WebSocket(`${BASE.replace(/^http/, "ws")}/api/rooms/${ROOM}/ws`, { headers: mallory.http.wsHeaders() } as any);
   const reply = await new Promise<any>((res) => {
     ws.onopen = () => {
-      ws.send(JSON.stringify({ t: "hello", user: "mallory", since: 1e9 }));
+      ws.send(JSON.stringify({ t: "hello", user: N("alice"), since: 1e9 }));
       const real = dump.log.find((r: any) => r.kind === "commit");
       ws.send(JSON.stringify({ t: "commit", id: "x", epoch: alice.epoch, data: real.data }));
     };
@@ -145,7 +268,8 @@ async function main() {
   check("服务端拒绝 epoch 与 MLS 头不符的旧提交（重放）", reply.t === "error", JSON.stringify(reply));
 
   // 10. Late joiner while traffic is flowing (grace window + pre-join skip).
-  const dave = mk(N("dave"));
+  const pDave = await person(N("dave"));
+  const dave = clientFor(pDave);
   await dave.init();
   await dave.connect();
   const spam = Array.from({ length: 20 }, (_, i) => bob.sendText(`during-join-${i}`));
@@ -158,26 +282,73 @@ async function main() {
   const daveOk = await waitFor(() => texts(dave).has(`${N("bob")}:welcome dave`) && same([alice, bob, dave]));
   check("新成员在消息洪流中加入", daveOk, `dave 跳过加入前的消息 ${dave.stats.skippedPreJoin} 条，三方一致=${same([alice, bob, dave])}`);
 
-  // 11. Identity: a name is bound to its first identity key.
-  const impostor = new VeilClient({ name: N("bob"), baseUrl: BASE, room: ROOM, skipRegister: true });
-  let regStatus = "";
-  try {
-    await impostor.init(); // generates a new identity key, does not register
-    await impostor.register();
-  } catch (e) {
-    regStatus = String(e);
-  }
-  check("冒名注册已存在的用户名被拒（409）", regStatus.includes("409"), regStatus.slice(0, 60));
+  // 10b. The socket speaks as its session user, whatever the client claims:
+  // mallory says hello as dave but must not get dave's Welcome.
+  const ws2 = new WebSocket(`${BASE.replace(/^http/, "ws")}/api/rooms/${ROOM}/ws`, { headers: mallory.http.wsHeaders() } as any);
+  const got2: string[] = [];
+  await new Promise<void>((res) => {
+    ws2.onopen = () => ws2.send(JSON.stringify({ t: "hello", user: pDave.name, since: 0 }));
+    ws2.onmessage = (e) => {
+      const m = JSON.parse(e.data as string);
+      got2.push(m.t);
+      if (m.t === "backlog") res();
+    };
+  });
+  ws2.close();
+  check("WebSocket 身份来自登录会话：自称别人拿不到对方的 Welcome", !got2.includes("welcome"), `收到 ${got2.join(",")}`);
 
-  // 12. Server refuses a key package in someone else's name.
-  const kpStatus = await impostor.publishKeyPackage();
-  check("用别人的名字上传 KeyPackage 被服务端拒绝（403）", kpStatus === 403, `status=${kpStatus}`);
+  // 11. Key package pool: single use, refs agree, joiner tops up.
+  const claim = (p: Person, who: string) =>
+    p.http.fetch(`${BASE}/api/keypackages/${who}/claim`, { method: "POST" }).then((r) => ({ status: r.status, ref: r.headers.get("x-key-package-ref") }));
+  const daveCount = await pDave.http.fetch(`${BASE}/api/keypackages`).then((r) => r.json() as any);
+  const c1 = await claim(pAlice, pBob.name);
+  const c2 = await claim(pAlice, pBob.name);
+  const bobRefs = new Set([...(bob as any).kps.keys()]);
+  check(
+    "KeyPackage 单次使用：两次领取拿到不同的包，服务端算的 ref 与客户端一致",
+    c1.status === 200 && c2.status === 200 && c1.ref !== c2.ref && bobRefs.has(c1.ref!) && bobRefs.has(c2.ref!),
+    `ref1=${c1.ref?.slice(0, 8)} ref2=${c2.ref?.slice(0, 8)}`,
+  );
+  check("新成员入群用掉一个后自动补满 5 个", daveCount.count === 5 || (await waitFor(() => dave.keyPackagesHeld === 5)), `dave 剩 ${daveCount.count}`);
+  await pBob.http.fetch(`${BASE}/api/keypackages`, { method: "DELETE" });
+  const none = await claim(pAlice, pBob.name);
+  check("对方没有可用 KeyPackage 时返回 404", none.status === 404, `status=${none.status}`);
+  const big = await bob.publishKeyPackages(20).then(() => bob.publishKeyPackages(20)).then(() => bob.publishKeyPackages(20));
+  check("每人最多预存 50 个 KeyPackage", big.status === 409, `第 3 批 status=${big.status}`);
+
+  // 12. Server refuses a key package in someone else's name: mallory, logged
+  // in as herself, uploads key packages whose credential says "bob".
+  const impostor = new VeilClient({ name: pBob.name, baseUrl: BASE, room: ROOM, identityKey: mallory.keyPair, fetch: mallory.http.fetch });
+  await impostor.init();
+  const kpStatus = (await impostor.publishKeyPackages(1)).status;
+  // ...and mallory cannot slip her own key package into bob's pool either.
+  const own = clientFor(mallory);
+  await own.init();
+  const malloryRefs = new Set([...(own as any).kps.keys()]);
+  const stolen = await claim(pAlice, pBob.name);
+  check(
+    "用别人的名字上传 KeyPackage 被服务端拒绝（403）",
+    kpStatus === 403 && impostor.keyPackagesHeld === 0 && !malloryRefs.has(stolen.ref!),
+    `status=${kpStatus}`,
+  );
+
+  // 12b. A key package whose signature does not verify (tampered) is refused.
+  const { encode, keyPackageEncoder } = await import("ts-mls");
+  const good = encode(keyPackageEncoder, (await (own as any).newKeyPackage()).publicPackage);
+  const bad = good.slice();
+  bad[10] ^= 1; // inside the init key, covered by the signature
+  const tampered = await mallory.http.fetch(`${BASE}/api/keypackages`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ keyPackages: [Buffer.from(bad).toString("base64")] }),
+  });
+  check("被篡改（签名不对）的 KeyPackage 被拒", tampered.status === 403, `status=${tampered.status} ${await tampered.text()}`);
 
   // 13. Clients refuse forged credentials even if the server were malicious.
   const auth = (alice as any).authService;
-  const forgedLeaf = (impostor as any).kp.publicPackage.leafNode;
+  const forgedLeaf = (await (impostor as any).newKeyPackage()).publicPackage.leafNode;
+  const realBob = [...(bob as any).kps.values()][0].publicPackage.leafNode;
   const r1 = await auth.validateCredentialBatch([[{ credential: forgedLeaf.credential, signaturePublicKey: forgedLeaf.signaturePublicKey }]]);
-  const realBob = (bob as any).kp.publicPackage.leafNode;
   const r2 = await auth.validateCredentialBatch([[{ credential: realBob.credential, signaturePublicKey: forgedLeaf.signaturePublicKey }]]);
   const r3 = await auth.validateCredentialBatch([[{ credential: realBob.credential, signaturePublicKey: realBob.signaturePublicKey }]]);
   check(

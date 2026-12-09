@@ -1,4 +1,4 @@
-// Identity model for the PoC.
+// Identity model.
 //
 //   user identity key (Ed25519, long-lived, one per user)
 //     └─ signs ─> device certificate: "this MLS signature key belongs to <user>"
@@ -40,6 +40,9 @@ export const certMessage = (u: string, mlsSigPub: Uint8Array) =>
   concat(te.encode(`veil-device-cert-v1\0${u}\0`), mlsSigPub);
 
 export const registerMessage = (u: string, ikB64: string) => te.encode(`veil-register-v1\0${u}\0${ikB64}`);
+
+/** Signed with the identity key (from the recovery phrase) to add a passkey. */
+export const recoverMessage = (u: string, challenge: string) => te.encode(`veil-recover-v1\0${u}\0${challenge}`);
 
 const ED = { name: "Ed25519" } as const;
 

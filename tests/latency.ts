@@ -1,7 +1,9 @@
 // Measure real latency against a deployment:  VEIL_URL=https://veil-poc.xxx.workers.dev npm run test:latency
 import { VeilClient } from "../src/client/veil.ts";
+import * as account from "../src/client/account.ts";
+import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 
-const BASE = process.env.VEIL_URL ?? "http://127.0.0.1:8787";
+const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const RUN = Date.now().toString(36);
 const ROOM = `lat-${RUN}`;
 const ROUNDS = Number(process.env.ROUNDS ?? 50);
@@ -11,8 +13,12 @@ const fmt = (xs: number[]) => `p50 ${pct(xs, 50).toFixed(0)}ms · p95 ${pct(xs, 
 
 async function main() {
   console.log(`目标: ${BASE}`);
-  const mk = (n: string) => new VeilClient({ name: `${n}-${RUN}`, baseUrl: BASE, room: ROOM });
-  const [alice, bob, carol] = ["alice", "bob", "carol"].map(mk);
+  const mk = async (n: string) => {
+    const http = browserLikeFetch(BASE);
+    const { name, keyPair } = await account.register({ baseUrl: BASE, fetch: http.fetch, authenticator: new SoftAuthenticator(BASE) }, `${n}-${RUN}`);
+    return new VeilClient({ name, baseUrl: BASE, room: ROOM, identityKey: keyPair, fetch: http.fetch, wsHeaders: http.wsHeaders });
+  };
+  const [alice, bob, carol] = await Promise.all(["alice", "bob", "carol"].map(mk));
   let t = performance.now();
   await Promise.all([alice, bob, carol].map((c) => c.init()));
   const tInit = performance.now() - t;

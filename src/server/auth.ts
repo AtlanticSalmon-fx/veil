@@ -1,0 +1,287 @@
+// Passkey (WebAuthn) accounts and cookie sessions.
+//
+//   register: name + new passkey + identity public key (with proof of
+//             possession) -> account row, passkey row, session cookie
+//   login:    discoverable passkey -> session cookie
+//   recover:  name + signature by the identity key derived from the 24-word
+//             recovery key + new passkey -> extra passkey, session cookie
+//
+// Sessions are random 256-bit tokens in an HttpOnly, SameSite=Strict cookie;
+// D1 stores only their SHA-256.
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import {
+  generateAuthenticationOptions,
+  generateRegistrationOptions,
+  verifyAuthenticationResponse,
+  verifyRegistrationResponse,
+  type AuthenticationResponseJSON,
+  type RegistrationResponseJSON,
+} from "@simplewebauthn/server";
+import { isoBase64URL } from "@simplewebauthn/server/helpers";
+import { recoverMessage, registerMessage, verify } from "../shared/identity.js";
+
+export interface AuthEnv {
+  DB: D1Database;
+  /** Optional overrides; by default both come from the request URL. */
+  RP_ID?: string;
+  ORIGIN?: string;
+}
+export type Vars = { user: string };
+type C = Context<{ Bindings: AuthEnv; Variables: Vars }>;
+
+const SESSION_TTL = 30 * 24 * 3600 * 1000;
+const FLOW_TTL = 5 * 60 * 1000;
+const NAME_RE = /^[a-z0-9_-]{1,32}$/;
+// Ed25519, ES256, RS256: covers platform authenticators and security keys.
+const ALGS = [-8, -7, -257];
+
+export const rp = (c: C) => {
+  const url = new URL(c.req.url);
+  return { id: c.env.RP_ID ?? url.hostname, origin: c.env.ORIGIN ?? url.origin, secure: url.protocol === "https:" };
+};
+
+// __Host- prefix pins the cookie to this exact host over HTTPS. Plain-HTTP
+// local dev (http://localhost) cannot use it, so falls back to a bare name.
+const cookieName = (c: C) => (rp(c).secure ? "__Host-veil_session" : "veil_session");
+
+function randomB64url(n: number) {
+  return isoBase64URL.fromBuffer(crypto.getRandomValues(new Uint8Array(n)));
+}
+
+async function sha256b64(s: string) {
+  return isoBase64URL.fromBuffer(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
+}
+
+function readCookie(c: C, name: string): string | undefined {
+  for (const part of (c.req.header("cookie") ?? "").split(/;\s*/)) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i) === name) return part.slice(i + 1);
+  }
+}
+
+async function startSession(c: C, user: string) {
+  const token = randomB64url(32);
+  const now = Date.now();
+  await c.env.DB.prepare("INSERT INTO sessions (token_hash, user, created_at, expires_at) VALUES (?, ?, ?, ?)")
+    .bind(await sha256b64(token), user, now, now + SESSION_TTL)
+    .run();
+  const attrs = ["Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${SESSION_TTL / 1000}`];
+  if (rp(c).secure) attrs.push("Secure");
+  c.header("set-cookie", `${cookieName(c)}=${token}; ${attrs.join("; ")}`, { append: true });
+}
+
+/** The logged-in user for this request, or null. */
+export async function sessionUser(c: C): Promise<string | null> {
+  const token = readCookie(c, cookieName(c));
+  if (!token) return null;
+  return (
+    (await c.env.DB.prepare("SELECT user FROM sessions WHERE token_hash=? AND expires_at>?")
+      .bind(await sha256b64(token), Date.now())
+      .first<string>("user")) ?? null
+  );
+}
+
+/**
+ * CSRF guard. Browsers always send Origin on POST/PUT/DELETE and on
+ * WebSocket upgrades; if it is present it must be ours. (The session cookie
+ * is also SameSite=Strict, so this is belt and braces.)
+ */
+export const sameOrigin: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars }> = async (c, next) => {
+  const origin = c.req.header("origin");
+  const unsafe = c.req.method !== "GET" && c.req.method !== "HEAD";
+  const ws = c.req.header("upgrade")?.toLowerCase() === "websocket";
+  if ((unsafe || ws) && origin && origin !== rp(c).origin) return c.json({ error: "cross-origin request refused" }, 403);
+  await next();
+};
+
+/** Requires a valid session; sets c.var.user. */
+export const requireUser: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars }> = async (c, next) => {
+  const user = await sessionUser(c);
+  if (!user) return c.json({ error: "not logged in" }, 401);
+  c.set("user", user);
+  await next();
+};
+
+async function newFlow(c: C, purpose: string, challenge: string, user: string | null, userHandle: string | null) {
+  const id = randomB64url(16);
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM auth_flows WHERE expires_at<?").bind(Date.now()),
+    c.env.DB.prepare("INSERT INTO auth_flows (id, purpose, user, user_handle, challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
+      id, purpose, user, userHandle, challenge, Date.now() + FLOW_TTL,
+    ),
+  ]);
+  return id;
+}
+
+/** Fetch and consume a flow: each challenge can be answered once. */
+async function takeFlow(c: C, id: string, purpose: string) {
+  return c.env.DB.prepare("DELETE FROM auth_flows WHERE id=? AND purpose=? AND expires_at>? RETURNING user, user_handle, challenge")
+    .bind(id ?? "", purpose, Date.now())
+    .first<{ user: string | null; user_handle: string | null; challenge: string }>();
+}
+
+const userExists = async (c: C, name: string) =>
+  !!(await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE name=?").bind(name).first("x"));
+
+async function verifyNewPasskey(c: C, challenge: string, response: RegistrationResponseJSON) {
+  const { id, origin } = rp(c);
+  try {
+    const v = await verifyRegistrationResponse({
+      response,
+      expectedChallenge: challenge,
+      expectedOrigin: origin,
+      expectedRPID: id,
+      requireUserVerification: true,
+      supportedAlgorithmIDs: ALGS,
+    });
+    return v.verified ? v.registrationInfo.credential : null;
+  } catch {
+    return null;
+  }
+}
+
+const insertPasskey = (c: C, user: string, cred: { id: string; publicKey: Uint8Array; counter: number; transports?: string[] }) =>
+  c.env.DB.prepare("INSERT INTO passkeys (id, user, public_key, counter, transports, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
+    cred.id, user, cred.publicKey, cred.counter, JSON.stringify(cred.transports ?? []), Date.now(),
+  );
+
+async function registrationOptions(c: C, name: string, userHandle: string, exclude: string[] = []) {
+  return generateRegistrationOptions({
+    rpName: "Veil",
+    rpID: rp(c).id,
+    userName: name,
+    userID: isoBase64URL.toBuffer(userHandle),
+    attestationType: "none",
+    authenticatorSelection: { residentKey: "required", userVerification: "required" },
+    excludeCredentials: exclude.map((id) => ({ id })),
+    supportedAlgorithmIDs: ALGS,
+  });
+}
+
+export const auth = new Hono<{ Bindings: AuthEnv; Variables: Vars }>();
+auth.use("*", sameOrigin);
+
+// ---- register ---------------------------------------------------------------
+
+auth.post("/register/options", async (c) => {
+  const { name } = await c.req.json<{ name: string }>();
+  if (!NAME_RE.test(name ?? "")) return c.json({ error: "用户名只能用小写字母、数字、- 和 _，最长 32 位" }, 400);
+  if (await userExists(c, name)) return c.json({ error: "用户名已被占用" }, 409);
+  const userHandle = randomB64url(32);
+  const options = await registrationOptions(c, name, userHandle);
+  const flowId = await newFlow(c, "register", options.challenge, name, userHandle);
+  return c.json({ flowId, options });
+});
+
+auth.post("/register/verify", async (c) => {
+  const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON; identityKey: string; sig: string }>();
+  const flow = await takeFlow(c, body.flowId, "register");
+  if (!flow?.user || !flow.user_handle) return c.json({ error: "登录流程已过期，请重试" }, 400);
+  const name = flow.user;
+  if (!(await verify(body.identityKey, body.sig, registerMessage(name, body.identityKey)))) {
+    return c.json({ error: "bad proof of possession" }, 400);
+  }
+  const cred = await verifyNewPasskey(c, flow.challenge, body.response);
+  if (!cred) return c.json({ error: "passkey 验证失败" }, 400);
+  try {
+    // One batch = one transaction: no account without a passkey or vice versa.
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT INTO users (name, identity_key, user_handle, created_at) VALUES (?, ?, ?, ?)").bind(
+        name, body.identityKey, flow.user_handle, Date.now(),
+      ),
+      insertPasskey(c, name, cred),
+    ]);
+  } catch {
+    return c.json({ error: "用户名已被占用" }, 409);
+  }
+  await startSession(c, name);
+  return c.json({ name });
+});
+
+// ---- login ------------------------------------------------------------------
+
+auth.post("/login/options", async (c) => {
+  // Discoverable credentials: the browser shows the user's Veil passkeys.
+  const options = await generateAuthenticationOptions({ rpID: rp(c).id, userVerification: "required" });
+  const flowId = await newFlow(c, "login", options.challenge, null, null);
+  return c.json({ flowId, options });
+});
+
+auth.post("/login/verify", async (c) => {
+  const { flowId, response } = await c.req.json<{ flowId: string; response: AuthenticationResponseJSON }>();
+  const flow = await takeFlow(c, flowId, "login");
+  if (!flow) return c.json({ error: "登录流程已过期，请重试" }, 400);
+  const row = await c.env.DB.prepare("SELECT user, public_key, counter, transports FROM passkeys WHERE id=?")
+    .bind(response?.id ?? "")
+    .first<{ user: string; public_key: ArrayBuffer | number[]; counter: number; transports: string }>();
+  if (!row) return c.json({ error: "这个 passkey 没有注册过" }, 400);
+  const { id, origin } = rp(c);
+  let verified = false;
+  let newCounter = row.counter;
+  try {
+    const v = await verifyAuthenticationResponse({
+      response,
+      expectedChallenge: flow.challenge,
+      expectedOrigin: origin,
+      expectedRPID: id,
+      requireUserVerification: true,
+      credential: { id: response.id, publicKey: new Uint8Array(row.public_key as ArrayBuffer), counter: row.counter, transports: JSON.parse(row.transports) },
+    });
+    verified = v.verified;
+    newCounter = v.authenticationInfo.newCounter;
+  } catch {}
+  if (!verified) return c.json({ error: "passkey 验证失败" }, 400);
+  await c.env.DB.prepare("UPDATE passkeys SET counter=?, last_used_at=? WHERE id=?").bind(newCounter, Date.now(), response.id).run();
+  await startSession(c, row.user);
+  return c.json({ name: row.user });
+});
+
+// ---- recover: lost passkey, still have the 24 words ------------------------
+
+auth.post("/recover/options", async (c) => {
+  const { name } = await c.req.json<{ name: string }>();
+  const u = await c.env.DB.prepare("SELECT user_handle FROM users WHERE name=?").bind(name ?? "").first<{ user_handle: string | null }>();
+  // Same answer for unknown names and PoC accounts without a handle, so this
+  // endpoint does not reveal which names exist beyond what /api/users does.
+  if (!u?.user_handle) return c.json({ error: "无法找回这个账号" }, 404);
+  const existing = await c.env.DB.prepare("SELECT id FROM passkeys WHERE user=?").bind(name).all<{ id: string }>();
+  const options = await registrationOptions(c, name, u.user_handle, existing.results.map((r) => r.id));
+  const flowId = await newFlow(c, "recover", options.challenge, name, u.user_handle);
+  return c.json({ flowId, options });
+});
+
+auth.post("/recover/verify", async (c) => {
+  const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON; sig: string }>();
+  const flow = await takeFlow(c, body.flowId, "recover");
+  if (!flow?.user) return c.json({ error: "找回流程已过期，请重试" }, 400);
+  const name = flow.user;
+  const ik = await c.env.DB.prepare("SELECT identity_key FROM users WHERE name=?").bind(name).first<string>("identity_key");
+  // The signature covers the fresh challenge, so it cannot be replayed.
+  if (!ik || !(await verify(ik, body.sig, recoverMessage(name, flow.challenge)))) {
+    return c.json({ error: "恢复密钥不对" }, 403);
+  }
+  const cred = await verifyNewPasskey(c, flow.challenge, body.response);
+  if (!cred) return c.json({ error: "passkey 验证失败" }, 400);
+  await insertPasskey(c, name, cred).run();
+  await startSession(c, name);
+  return c.json({ name });
+});
+
+// ---- session ----------------------------------------------------------------
+
+// 200 with null when logged out, so the page's first check isn't an error.
+auth.get("/me", async (c) => {
+  const user = await sessionUser(c);
+  if (!user) return c.json({ user: null });
+  const ik = await c.env.DB.prepare("SELECT identity_key FROM users WHERE name=?").bind(user).first<string>("identity_key");
+  return c.json({ user: { name: user, identityKey: ik } });
+});
+
+auth.post("/logout", async (c) => {
+  const token = readCookie(c, cookieName(c));
+  if (token) await c.env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha256b64(token)).run();
+  const attrs = ["Path=/", "HttpOnly", "SameSite=Strict", "Max-Age=0"];
+  if (rp(c).secure) attrs.push("Secure");
+  c.header("set-cookie", `${cookieName(c)}=; ${attrs.join("; ")}`);
+  return c.json({ ok: true });
+});
