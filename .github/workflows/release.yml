@@ -1,0 +1,76 @@
+# 发布新版本：把 package.json 的版本号改大、在 CHANGELOG.md 里写好这一版，合并到 main。
+# 这个 workflow 发现 main 上的版本还没有对应的 tag，就先跑一遍全部测试，再打 tag（v主.次.修订）
+# 并创建 GitHub Release，正文取自 CHANGELOG.md。步骤见 docs/development.md「发布新版本」。
+# Fork 出来的仓库不会发布（同步上游时不会在你的仓库里冒出 Release）。
+name: 发布新版本
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json, CHANGELOG.md]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ !github.event.repository.fork && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - name: 拉取代码
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - name: 这个版本发布过了吗
+        id: v
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "v$version 已经发布过，不用再发。"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v5
+        if: steps.v.outputs.new == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - name: 检查 CHANGELOG 并取出这一版的说明
+        if: steps.v.outputs.new == 'true'
+        run: |
+          node scripts/release-notes.mjs --check > notes.md
+          {
+            cat notes.md
+            echo
+            echo "---"
+            echo "升级方法见 [docs/upgrade.md](https://github.com/${GITHUB_REPOSITORY}/blob/v${{ steps.v.outputs.version }}/docs/upgrade.md)；第一次部署见 [README](https://github.com/${GITHUB_REPOSITORY}/blob/v${{ steps.v.outputs.version }}/README.zh-CN.md)。"
+          } > release.md
+      - run: npm ci
+        if: steps.v.outputs.new == 'true'
+      - name: 发布前把全部测试再跑一遍
+        if: steps.v.outputs.new == 'true'
+        run: node scripts/test-all.mjs
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+      - name: 打 tag 并创建 GitHub Release
+        if: steps.v.outputs.new == 'true'
+        run: |
+          gh release create "v${{ steps.v.outputs.version }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Veil ${{ steps.v.outputs.version }}" \
+            --notes-file release.md
+          echo "已发布 https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${{ steps.v.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"

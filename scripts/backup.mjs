@@ -44,6 +44,8 @@ const cfgText = readFileSync(join(root, "wrangler.jsonc"), "utf8");
 const d1Name = process.env.VEIL_D1_NAME?.trim() || cfgText.match(/"database_name":\s*"([^"]+)"/)[1];
 const bucket = process.env.VEIL_R2_BUCKET?.trim() || cfgText.match(/"bucket_name":\s*"([^"]+)"/)[1];
 const where = local ? "--local" : "--remote";
+// --local: where the dev server keeps its state. VEIL_PERSIST_TO when it was started with --persist-to (scripts/test-all.mjs).
+const persist = local && process.env.VEIL_PERSIST_TO ? ["--persist-to", process.env.VEIL_PERSIST_TO] : [];
 const outDir = join(root, "backups");
 const stamp = () => new Date().toISOString().slice(0, 16).replace(":", "") + "Z";
 
@@ -62,7 +64,7 @@ function config() {
 }
 
 function fromR2(key, to) {
-  wrangler(["r2", "object", "get", `${bucket}/${key}`, "--file", to, where, ...(local ? ["--persist-to", join(root, ".wrangler/state")] : [])], { quiet: true });
+  wrangler(["r2", "object", "get", `${bucket}/${key}`, "--file", to, where, ...(local ? (persist.length ? persist : ["--persist-to", join(root, ".wrangler/state")]) : [])], { quiet: true });
   return to;
 }
 function download(which) {
@@ -85,7 +87,7 @@ const needYes = (doing) => {
 if (cmd === "export") {
   mkdirSync(outDir, { recursive: true });
   const out = join(outDir, `${d1Name}-${stamp()}.sql`);
-  wrangler(["d1", "export", d1Name, where, "--output", out, "-c", config()]);
+  wrangler(["d1", "export", d1Name, where, ...persist, "--output", out, "-c", config()]);
   console.log(`\n已导出到 backups/${basename(out)}（含表结构和数据）。里面有账号和公钥，没有聊天内容；请放在 Cloudflare 以外的地方。`);
 } else if (cmd === "get") {
   download(what);
@@ -104,7 +106,7 @@ if (cmd === "export") {
     const mark = info.out.match(/[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}/)?.[0];
     if (mark) console.log(`恢复前的状态（想撤销就运行）：\n  npx wrangler d1 time-travel restore ${d1Name} --bookmark=${mark}\n`);
   }
-  wrangler(["d1", "execute", d1Name, where, "--file", file, "--yes", "-c", c]);
+  wrangler(["d1", "execute", d1Name, where, ...persist, "--file", file, "--yes", "-c", c]);
   console.log(`\n已把 ${basename(file)} 恢复到「${d1Name}」。备份之后才注册的账号、才建的群不在里面。`);
 } else if (cmd === "time-travel") {
   if (!what) fail("要回到什么时候？例如 2026-12-09T03:00:00Z。");

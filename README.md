@@ -179,7 +179,7 @@ Add these under **Settings → Secrets and variables → Actions → Variables**
 | `VEIL_WORKER_NAME`, `VEIL_D1_NAME`, `VEIL_R2_BUCKET` | `veil-poc`, `veil`, `veil-files` | Resource names. Set before the first deploy; renaming later starts with empty data |
 | `VEIL_AUTO_DEPLOY` | `false` | `true` deploys on every push to `main` |
 
-**Upgrading**: on your fork's page click **Sync fork → Update branch**, then run the workflow again. Data is kept; only new migrations run.
+**Upgrading**: on your fork's page click **Sync fork → Update branch**, then run the workflow again. Data is kept; only new migrations run, and the run summary lists anything in the versions you skipped that needs your attention. Releases follow semantic versioning: see [CHANGELOG.md](CHANGELOG.md) and the [upgrade guide](docs/upgrade.md) (both in Chinese; covers deploying a specific version, rolling back, and forks with local changes). To hear about new versions, click **Watch → Custom → Releases** on this repository.
 
 ### Backups and alerts
 
@@ -246,7 +246,10 @@ npm install
 npm run build      # build the web app into dist/
 npm run dev        # local server at http://localhost:8787 (use localhost, passkeys do not work on IP addresses)
 npm test           # end-to-end tests (in another terminal)
+npm run test:all   # every suite, each on its own fresh local server (what CI runs; stop `npm run dev` first)
 ```
+
+Every pull request runs type checks, the build and all Node and Chrome test suites in GitHub Actions ([ci.yml](.github/workflows/ci.yml)).
 
 Architecture, the full test list, and the design of accounts, devices, attachments and metadata protection are in [docs/development.md](docs/development.md) (Chinese).
 
