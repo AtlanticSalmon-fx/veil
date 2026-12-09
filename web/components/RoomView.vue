@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { askAiInRoom, cancelAi, dismissAiRun, guard, markRead, nameOf, room, roomTitle, select, systemText, trustOf, ui } from "../session.js";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { askAiInRoom, cancelAi, dismissAiRun, dmPeer, guard, markRead, nameOf, room, roomTitle, select, systemText, trustOf, ui } from "../session.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { ArrowUp, Bell, BellOff, Bot, ChevronLeft, LockKeyhole, Paperclip, Search, ShieldAlert, Timer, Users } from "@lucide/vue";
+import { ArrowUp, Bell, BellOff, Bot, ChevronLeft, LockKeyhole, Paperclip, Search, ShieldAlert, SmilePlus, Timer, Users } from "@lucide/vue";
 import SearchPanel from "./SearchPanel.vue";
 import { notifyUi, setMuted } from "../notify.js";
 import { timerText } from "../../src/client/veil.js";
@@ -24,7 +24,12 @@ const dragging = ref(false);
 /** Matches the server's default FILE_MAX_MB; the server has the final say. */
 const MAX_MB = 25;
 
-const messages = computed(() => (void ui.tick, c.value?.messages ?? []));
+const messages = computed(() => {
+  void ui.tick;
+  const all = c.value?.messages ?? [];
+  // A one-to-one chat has no "X invited Y to the group" to tell.
+  return dmPeer(entry.value) ? all.filter((m) => !(m.kind === "system" && /邀请 .+ 加入了群聊$/.test(m.text))) : all;
+});
 /** Members whose identity key showed up in another version (see SafetyDialog). */
 const keyChanged = computed(() => (void ui.tick, (c.value?.members ?? []).filter((u) => trustOf(u) === "changed")));
 const outbox = computed(() => (void ui.tick, c.value?.outbox ?? []));
@@ -45,6 +50,36 @@ const highlight = ref<string[]>([]);
 const showSearch = ref(false);
 const muted = computed(() => notifyUi.muted.includes(props.id));
 const toggleMute = guard(async () => setMuted(props.id, !muted.value));
+/** The other person, when this is a one-to-one chat. */
+const peer = computed(() => (void ui.tick, dmPeer(entry.value)));
+
+// Emoji reactions. The emoji are the member's own content (like the text of
+// a message); the button that opens the picker is a line icon like the rest.
+const REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "👀", "✅", "🔥", "👏", "🤔", "😅", "🥳", "💯", "👌"];
+const picking = ref("");
+const reactionsOf = (m: Msg) =>
+  Object.entries(m.reactions ?? {}).map(([emoji, users]) => ({
+    emoji,
+    n: users.length,
+    mine: users.includes(ui.me?.name ?? ""),
+    who: users.map((u) => (u === ui.me?.name ? "你" : nameOf(c.value!, u))).join("、"),
+  }));
+const react = guard(async (m: Msg, emoji: string) => {
+  picking.value = "";
+  const mine = m.reactions?.[emoji]?.includes(ui.me?.name ?? "");
+  await c.value!.react(m.id, emoji, !mine);
+});
+const closePicker = (e: Event) => {
+  if (picking.value && !(e.target as HTMLElement).closest?.(".picker, .add-react")) picking.value = "";
+};
+onMounted(() => document.addEventListener("click", closePicker));
+onBeforeUnmount(() => document.removeEventListener("click", closePicker));
+async function openPicker(id: string) {
+  picking.value = picking.value === id ? "" : id;
+  await nextTick();
+  document.querySelector(`#log li[data-id="${CSS.escape(id)}"] .picker`)?.scrollIntoView({ block: "nearest" });
+}
+
 const memberCount = computed(() => (void ui.tick, c.value?.members.length ?? 0));
 const timer = computed(() => (void ui.tick, c.value?.timer ?? 0));
 const until = (ts: number) => {
@@ -213,13 +248,16 @@ function onKey(e: KeyboardEvent) {
     >
       <header class="head row">
         <button class="icon-btn back" title="返回" @click="select('')"><ChevronLeft /></button>
-        <Avatar v-if="entry" :id="id" :name="roomTitle(entry)" :size="38" square />
+        <Avatar v-if="entry && peer" :id="peer" :name="roomTitle(entry)" :size="38" />
+        <Avatar v-else-if="entry" :id="id" :name="roomTitle(entry)" :size="38" square />
         <div class="grow">
           <div class="name" id="roomTitle">{{ entry ? roomTitle(entry) : "" }}</div>
           <div class="muted meta">
-            {{ memberCount }} 人
+            <template v-if="peer">私聊</template><template v-else>{{ memberCount }} 人</template>
             <span v-if="!c.connected && !gone"> · 连接中…</span>
-            <span v-if="c.role === 'owner'"> · 你是群主</span>
+            <span v-if="peer && c.state && !c.members.includes(peer)"> · 等对方上线</span>
+            <span v-else-if="peer"></span>
+            <span v-else-if="c.role === 'owner'"> · 你是群主</span>
             <span v-else-if="c.role === 'admin'"> · 你是管理员</span>
             <span v-if="timer" id="timerBadge" class="timer-badge" :title="`新消息送达 ${timerText(timer)}后从所有设备上删除`"> · <Timer :size="12" />{{ timerText(timer) }}后消失</span>
           </div>
@@ -228,7 +266,7 @@ function onKey(e: KeyboardEvent) {
         <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
           <BellOff v-if="muted" /><Bell v-else />
         </button>
-        <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" title="成员和群设置" @click="showMembers = !showMembers"><Users /><span class="sr-only">成员</span></button>
+        <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" :title="peer ? '聊天设置' : '成员和群设置'" @click="showMembers = !showMembers"><Users /><span class="sr-only">成员</span></button>
       </header>
 
       <div ref="scroller" class="scroll">
@@ -254,7 +292,7 @@ function onKey(e: KeyboardEvent) {
             :class="[m.kind, { mine: isMine(m), flash: highlight.includes(m.id), first: groupFirst(i), last: groupLast(i) }]"
           >
             <div v-if="dayLabel(i)" class="day">{{ dayLabel(i) }}</div>
-            <template v-if="m.kind === 'system'"><span class="sys">{{ systemText(c, m.text) }}</span></template>
+            <template v-if="m.kind === 'system'"><span class="sys">{{ peer ? systemText(c, m.text).replace(/群聊/g, "聊天") : systemText(c, m.text) }}</span></template>
             <template v-else>
               <template v-if="m.kind === 'ai' && m.ai">
                 <span class="who ai-avatar"><Bot /></span>
@@ -268,6 +306,7 @@ function onKey(e: KeyboardEvent) {
                     <span>发给了 AI（离开了加密范围）</span>
                     <span class="ts"><Timer v-if="m.expiresAt" class="vanish" :size="11" :title="`${until(m.expiresAt)} 消失`" />{{ clock(m.ts) }}</span>
                   </div>
+                  <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
                 </div>
               </template>
               <template v-else>
@@ -277,9 +316,27 @@ function onKey(e: KeyboardEvent) {
                   <FileBubble v-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
                   <span v-else class="text">{{ m.text }}</span>
                   <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" />{{ clock(m.ts) }}</span>
+                  <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
                 </div>
                 <div v-if="sharedWithAi.has(m.id)" class="shared-tag"><Bot :size="11" />已发给 AI</div>
               </template>
+              <div v-if="m.reactions" class="reacts">
+                <button
+                  v-for="r in reactionsOf(m)"
+                  :key="r.emoji"
+                  type="button"
+                  class="chip"
+                  :class="{ on: r.mine }"
+                  :data-emoji="r.emoji"
+                  :title="`${r.who}${r.mine ? '（点一下取消）' : ''}`"
+                  :disabled="!canSend"
+                  @click="react(m, r.emoji)"
+                ><span class="emoji">{{ r.emoji }}</span><span class="n">{{ r.n }}</span></button>
+                <button v-if="canSend" type="button" class="add-react chip" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
+              </div>
+              <div v-if="picking === m.id" class="picker" role="menu">
+                <button v-for="e in REACTIONS" :key="e" type="button" class="pick" :class="{ on: m.reactions?.[e]?.includes(ui.me?.name ?? '') }" :data-emoji="e" @click="react(m, e)">{{ e }}</button>
+              </div>
             </template>
           </li>
           <li v-for="(t, i) in outbox" :key="'out' + i" class="mine sending first last" :class="t.kind">
@@ -375,6 +432,8 @@ function onKey(e: KeyboardEvent) {
 .mine .day, .system .day { margin-left: 0; }
 .who { position: absolute; left: 0; bottom: 0; }
 .log li:has(.shared-tag) .who { bottom: 20px; }
+.log li:has(.reacts) .who { bottom: 32px; }
+.log li:has(.shared-tag):has(.reacts) .who { bottom: 52px; }
 .sender { font-size: 12.5px; font-weight: 500; color: var(--muted); margin: 0 0 3px 12px; }
 .bubble {
   max-width: min(78%, 620px); background: var(--bubble); border: 1px solid var(--glass-line); border-radius: 20px;
@@ -386,6 +445,27 @@ function onKey(e: KeyboardEvent) {
 .log li.mine:not(.last) .bubble { border-bottom-right-radius: 7px; }
 .mine .bubble { background: var(--mine); color: var(--mine-text); border-color: transparent; box-shadow: 0 6px 18px var(--accent-glow); }
 .sending .bubble { opacity: .6; }
+
+/* 表情回应：气泡右下角的线条图标按钮，点开选表情；已有的回应排在气泡下面 */
+.bubble { position: relative; }
+.add-react { border: 1px solid var(--line); background: var(--raised); color: var(--muted); padding: 0; cursor: pointer; display: inline-grid; place-items: center; box-shadow: var(--shadow-1); }
+.add-react:hover { color: var(--accent); border-color: var(--line-strong); }
+.add-react svg { width: 15px; height: 15px; }
+.add-react.corner { position: absolute; right: -9px; bottom: -9px; width: 26px; height: 26px; min-height: 0; border-radius: 50%; opacity: 0; transition: opacity .12s; z-index: 1; }
+.log li:hover .add-react.corner, .add-react.corner:focus-visible { opacity: 1; }
+.reacts { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 4px 2px; max-width: min(78%, 620px); }
+.mine .reacts { justify-content: flex-end; }
+.chip { display: inline-flex; align-items: center; gap: .3rem; height: 26px; min-height: 0; padding: 0 .5rem; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); color: var(--text); font-size: 12.5px; font-weight: 500; line-height: 1; box-shadow: none; cursor: pointer; }
+.chip .emoji { font-size: 15px; }
+.chip .n { font-variant-numeric: tabular-nums; color: var(--muted); }
+.chip.on { background: var(--accent-soft); border-color: var(--accent); }
+.chip.on .n { color: var(--accent); }
+.chip.add-react { padding: 0 .45rem; }
+.picker { display: grid; grid-template-columns: repeat(8, 34px); gap: 2px; margin: 6px 0 2px; padding: 6px; background: var(--raised); border: 1px solid var(--glass-line); border-radius: 16px; box-shadow: var(--shadow-2); z-index: 3; }
+.pick { width: 34px; height: 34px; min-height: 0; padding: 0; border: 0; background: none; border-radius: 10px; font-size: 20px; line-height: 1; cursor: pointer; box-shadow: none; }
+.pick:hover { background: var(--side-hover); }
+.pick.on { background: var(--accent-soft); }
+@media (hover: none) { .add-react.corner { opacity: .85; } }
 .log li.file .bubble { padding: .45rem; }
 .log li.file .ts { margin-right: .3rem; }
 .ts { font-size: 11px; opacity: .62; margin-left: .7rem; float: right; margin-top: .42rem; font-variant-numeric: tabular-nums; white-space: nowrap; }

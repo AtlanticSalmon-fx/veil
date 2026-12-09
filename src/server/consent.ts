@@ -40,12 +40,16 @@ export async function mayAdd(db: D1Database, room: string, user: string): Promis
     .prepare(
       `SELECT u.add_policy AS policy,
               EXISTS (SELECT 1 FROM room_members m WHERE m.room=?1 AND m.user=u.name) AS member,
-              EXISTS (SELECT 1 FROM room_invites i WHERE i.room=?1 AND i.user=u.name AND i.status='accepted') AS accepted
+              EXISTS (SELECT 1 FROM room_invites i WHERE i.room=?1 AND i.user=u.name AND i.status='accepted') AS accepted,
+              (SELECT CASE WHEN d.a=u.name OR d.b=u.name THEN 1 ELSE 0 END FROM dms d WHERE d.room=?1) AS dm
        FROM users u WHERE u.name=?2`,
     )
     .bind(room, user)
-    .first<{ policy: string; member: number; accepted: number }>();
-  return !!r && (r.policy === "anyone" || !!r.member || !!r.accepted);
+    .first<{ policy: string; member: number; accepted: number; dm: number | null }>();
+  if (!r) return false;
+  // A one-to-one chat (links.ts) takes its two people and nobody else, ever.
+  if (r.dm !== null) return !!r.dm;
+  return r.policy === "anyone" || !!r.member || !!r.accepted;
 }
 
 const role = (db: D1Database, room: string, user: string) =>
@@ -65,6 +69,7 @@ consent.post("/rooms/:room/invite", requireUser, async (c) => {
   const target = await c.env.DB.prepare("SELECT add_policy AS policy FROM users WHERE name=?").bind(user).first<{ policy: string }>();
   if (!target) return c.json({ error: `没有 ${user} 这个账号` }, 404);
   if (await role(c.env.DB, room, user)) return c.json({ error: `${user} 已经在群里` }, 409);
+  if (await c.env.DB.prepare("SELECT 1 AS x FROM dms WHERE room=?").bind(room).first("x")) return c.json({ error: "私聊不能加人" }, 409);
   if (target.policy === "anyone") return c.json({ direct: true });
   const wait = await hit(c.env.DB, `room-invite:${c.var.user}`, INVITES_PER_HOUR);
   if (wait !== null) return tooMany(wait);
@@ -91,13 +96,18 @@ consent.get("/rooms/:room/invites", requireUser, async (c) => {
 
 consent.get("/room-invites", requireUser, async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT i.room, i.by, i.created_at AS createdAt,
+    `SELECT i.room, i.by, i.status, i.created_at AS createdAt,
             (SELECT COUNT(*) FROM room_members m WHERE m.room = i.room) AS memberCount
-     FROM room_invites i WHERE i.user=? AND i.status='pending' ORDER BY i.created_at DESC LIMIT 50`,
+     FROM room_invites i WHERE i.user=? ORDER BY i.created_at DESC LIMIT 100`,
   )
     .bind(c.var.user)
-    .all();
-  return c.json({ invites: rows.results });
+    .all<{ status: string }>();
+  // joining: I said yes (or opened a group link), and no owner or admin has
+  // been online since to add my devices.
+  return c.json({
+    invites: rows.results.filter((r) => r.status === "pending"),
+    joining: rows.results.filter((r) => r.status === "accepted"),
+  });
 });
 
 consent.post("/room-invites/:room/accept", requireUser, async (c) => {

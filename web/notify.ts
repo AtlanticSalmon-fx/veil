@@ -10,7 +10,7 @@
 //     notification itself.
 // Previews (sender and text) are off by default: they would show on the lock
 // screen. They are made on this device and never leave it.
-import { reactive, watch } from "vue";
+import { computed, reactive, watch } from "vue";
 
 export const notifyUi = reactive({
   /** What this browser can do. */
@@ -27,8 +27,16 @@ export const notifyUi = reactive({
   canInstall: false,
   installed: false,
   ios: false,
+  /** iOS, in Safari itself (other iOS browsers and in-app pages may lack "Add to Home Screen"). */
+  iosSafari: false,
   busy: false,
 });
+
+/**
+ * iOS only delivers Web Push to apps added to the home screen: in a browser
+ * tab there, notifications cannot be turned on until the user installs.
+ */
+export const iosNeedsInstall = computed(() => notifyUi.ios && !notifyUi.installed);
 
 export interface NotifyHooks {
   /** Title and body for a room's notification, or null if there is nothing to say. */
@@ -59,6 +67,7 @@ function standalone() {
 export function setupApp() {
   notifyUi.installed = standalone();
   notifyUi.ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  notifyUi.iosSafari = notifyUi.ios && !/CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|DuckDuckGo|MicroMessenger|QQ\/|Weibo|AlipayClient|DingTalk|Lark|FBAN|FBAV|Instagram|Line\/|GSA\//.test(navigator.userAgent);
   notifyUi.supported = "Notification" in window && "serviceWorker" in navigator;
   notifyUi.pushSupported = notifyUi.supported && "PushManager" in window;
   notifyUi.permission = "Notification" in window ? Notification.permission : "unsupported";
@@ -150,7 +159,12 @@ export async function enableNotifications(): Promise<"push" | "local"> {
       await sub.unsubscribe();
       sub = null;
     }
-    sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    // The browser registers with its vendor's push service (Chrome: Google's).
+    // Where that is unreachable this fails with a bare English message.
+    sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch((e) => {
+      console.log(`push subscribe failed: ${(e as Error)?.message ?? e}`);
+      throw new Error("这个浏览器连不上它的推送服务（Chrome 用的是 Google 的，有些网络访问不了；无痕窗口也不支持），所以关掉页面后收不到通知。页面开着、在后台时仍然会提醒。");
+    });
     await saveSubscription(sub);
     notifyUi.push = true;
     return "push";

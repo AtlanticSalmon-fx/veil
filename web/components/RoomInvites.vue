@@ -4,7 +4,7 @@
 // the group is; the name shows once I am in.
 import { ref } from "vue";
 import { answerRoomInvite, guard, ui } from "../session.js";
-import { Check, UsersRound, X } from "@lucide/vue";
+import { Check, Clock, UsersRound, X } from "@lucide/vue";
 
 const busy = ref("");
 const answer = (room: string, yes: boolean) =>
@@ -19,6 +19,12 @@ const answer = (room: string, yes: boolean) =>
 </script>
 
 <template>
+  <ul v-if="ui.joining.length" id="joining" class="invites">
+    <li v-for="i in ui.joining" :key="i.room" :data-room="i.room">
+      <div class="row text"><Clock :size="16" /><span class="grow">正在加入一个 {{ i.memberCount }} 人的群</span></div>
+      <div class="muted small">你的设备要由群里的群主或管理员加进来（加密要求如此）。他们有人在线时会自动完成，不用再操作。</div>
+    </li>
+  </ul>
   <ul v-if="ui.roomInvites.length" id="roomInvites" class="invites">
     <li v-for="i in ui.roomInvites" :key="i.room" :data-room="i.room">
       <div class="row text"><UsersRound :size="16" /><span class="grow"><code>{{ i.by }}</code> 邀请你加入一个 {{ i.memberCount }} 人的群</span></div>

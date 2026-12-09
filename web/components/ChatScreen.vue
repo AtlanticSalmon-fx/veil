@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watchEffect } from "vue";
-import { createRoom, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, type RoomEntry } from "../session.js";
+import { createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, type RoomEntry } from "../session.js";
+import ScanDialog from "./ScanDialog.vue";
 import RoomView from "./RoomView.vue";
 import AiSettings from "./AiSettings.vue";
 import DevicesPanel from "./DevicesPanel.vue";
@@ -9,6 +10,7 @@ import NotifyPanel from "./NotifyPanel.vue";
 import SearchPanel from "./SearchPanel.vue";
 import AdminPanel from "./AdminPanel.vue";
 import RoomInvites from "./RoomInvites.vue";
+import IosInstallHint from "./IosInstallHint.vue";
 import GuideCard from "./GuideCard.vue";
 import { onboarding } from "../onboarding.js";
 import { notifyUi, setBadge } from "../notify.js";
@@ -16,7 +18,7 @@ import InviteDialog from "./InviteDialog.vue";
 import SafetyDialog from "./SafetyDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
 import Avatar from "./Avatar.vue";
-import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, Search, ShieldCheck, X } from "@lucide/vue";
+import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, ScanLine, Search, ShieldCheck, X } from "@lucide/vue";
 
 const showAi = ref(false);
 const showDevices = ref(false);
@@ -73,6 +75,7 @@ const out = guard(logout);
         <VeilLogo class="logo" :size="28" />
         <b class="wordmark grow">Veil</b>
         <button id="searchAll" class="icon-btn" title="搜索所有群的聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
+        <button id="scanBtn" class="icon-btn" title="扫一扫：扫群邀请二维码进群" @click="ui.scanning = true"><ScanLine /></button>
         <button id="newRoom" class="icon-btn" :class="{ on: creating }" title="新建群" @click="creating = !creating"><Plus /></button>
       </header>
       <form v-if="creating" class="new row" @submit.prevent="create">
@@ -80,6 +83,7 @@ const out = guard(logout);
         <button id="createRoom" class="primary" :disabled="busy || !newName.trim()">创建</button>
         <button type="button" class="icon-btn" title="取消" @click="creating = false"><X /></button>
       </form>
+      <IosInstallHint @open="showNotify = true" />
       <GuideCard v-if="!onboarding.guideDone" @open="(p) => (p === 'notify' ? (showNotify = true) : (showProfile = true))" />
       <RoomInvites />
       <ul id="rooms" class="rooms">
@@ -90,7 +94,8 @@ const out = guard(logout);
           :class="{ active: r.id === ui.activeId, gone: r.client.removed || !r.info }"
           @click="select(r.id)"
         >
-          <Avatar :id="r.id" :name="roomTitle(r)" :size="42" square />
+          <Avatar v-if="dmPeer(r)" :id="dmPeer(r)" :name="roomTitle(r)" :size="42" />
+          <Avatar v-else :id="r.id" :name="roomTitle(r)" :size="42" square />
           <div class="grow">
             <div class="row line">
               <b class="grow title">{{ roomTitle(r) }}</b>
@@ -98,7 +103,7 @@ const out = guard(logout);
             </div>
             <div class="row line">
               <span class="grow preview">
-                <template v-if="r.client.removed || !r.info">已不在这个群里</template>
+                <template v-if="r.client.removed || !r.info">{{ r.info?.dm ? "已不在这个聊天里" : "已不在这个群里" }}</template>
                 <template v-else-if="!r.client.state">等待把这台设备加进群…</template>
                 <template v-else-if="lastText(r)">{{ preview(r) }}</template>
                 <template v-else>还没有消息</template>
@@ -110,7 +115,7 @@ const out = guard(logout);
         </li>
         <li v-if="!list.length" class="empty">
           <p>还没有群</p>
-          <p class="small">新建一个，或者把你的 ID 发给别人，等对方邀请你。</p>
+          <p class="small">新建一个再生成邀请链接拉人，或者打开（扫）别人发来的群邀请。</p>
           <button v-if="!creating" class="primary ico-btn" @click="creating = true"><Plus />新建群</button>
         </li>
       </ul>
@@ -146,6 +151,7 @@ const out = guard(logout);
     <SearchPanel v-if="showSearch" @close="showSearch = false" />
     <AdminPanel v-if="showAdmin" @close="showAdmin = false" />
     <InviteDialog v-if="ui.invite" />
+    <ScanDialog v-if="ui.scanning" />
     <SafetyDialog v-if="ui.verify" :key="ui.verify.user + (ui.verify.scanned ?? '')" :user="ui.verify.user" :scanned="ui.verify.scanned" @close="ui.verify = null" />
     <div v-if="ui.toast" class="toast">{{ ui.toast }}</div>
     <div v-if="ui.error" id="authError" class="toast err" @click="ui.error = ''">{{ ui.error }}</div>

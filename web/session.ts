@@ -37,6 +37,12 @@ export const ui = reactive({
   displayName: "",
   /** Someone's personal invite link was opened: their ID, until handled. */
   invite: "",
+  /** A group invite link (#g=<code>) was opened or scanned: until joined. `ok` false = no longer valid. */
+  groupLink: null as { code: string; name: string; ok?: boolean } | null,
+  /** Groups I agreed to join (or opened a link to) that nobody has added me to yet. */
+  joining: [] as RoomInvite[],
+  /** The "scan a QR code" dialog is open. */
+  scanning: false,
   /** A registration invite (#join=<code>) was opened: the code, until used. */
   joinCode: "",
   /** What registering here needs (registration.ts on the server). */
@@ -145,6 +151,93 @@ function takeJoinFromHash() {
 window.addEventListener("hashchange", takeJoinFromHash);
 
 /**
+ * A group invite link (#g=<code>&n=<group name>), opened or scanned. The
+ * name is only in the link (after the #, which browsers never send to the
+ * server); the server knows the code's hash and nothing about the name.
+ */
+function takeGroupFromHash() {
+  const q = new URLSearchParams(location.hash.slice(1));
+  const code = q.get("g");
+  if (code && /^[A-Za-z0-9_-]{22}$/.test(code)) {
+    sessionStorage.setItem("veil:group", JSON.stringify({ code, name: (q.get("n") ?? "").slice(0, 100) }));
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  try {
+    ui.groupLink = JSON.parse(sessionStorage.getItem("veil:group") ?? "null");
+  } catch {
+    ui.groupLink = null;
+  }
+  // Logged in already (the link was opened in a tab where Veil is open): join now.
+  if (ui.groupLink && device && ui.view === "chat") joinGroupLink().catch(showError);
+}
+window.addEventListener("hashchange", takeGroupFromHash);
+
+export function dismissGroupLink() {
+  sessionStorage.removeItem("veil:group");
+  ui.groupLink = null;
+}
+
+/** The link for a group invite code: what the QR code holds. */
+export const groupLinkUrl = (code: string, name: string) => `${location.origin}/#g=${code}${name ? `&n=${encodeURIComponent(name)}` : ""}`;
+
+let joiningLink = false;
+/**
+ * Join the group whose link was opened. Opening the link is the consent;
+ * an owner or admin of the group who is online adds this account's devices
+ * (usually within a second or two), otherwise when one of them comes online.
+ */
+async function joinGroupLink() {
+  const l = ui.groupLink;
+  if (!l || joiningLink) return;
+  joiningLink = true;
+  try {
+    const res = await fetch("/api/room-links/join", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: l.code }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { room?: string; member?: boolean; error?: string };
+    dismissGroupLink();
+    if (!res.ok || !body.room) throw new Error(body.error ?? `HTTP ${res.status}`);
+    const id = body.room;
+    const what = l.name ? `「${l.name}」` : "这个群";
+    if (body.member) {
+      await refreshRooms();
+      if (rooms.has(id)) select(id);
+      return toast(`你已经在${what}里了`);
+    }
+    toast(`正在加入${what}…`);
+    // Wait a little for someone to add us, and open the group when they do.
+    for (let i = 0; i < 12; i++) {
+      await sleep(i < 4 ? 700 : 1500);
+      await refreshRooms();
+      if (rooms.get(id)?.info) {
+        select(id);
+        return toast(`已加入${what}`);
+      }
+    }
+    toast(`已申请加入${what}：群主或管理员上线后，你会自动进群`);
+  } finally {
+    joiningLink = false;
+  }
+}
+
+/**
+ * Text from a QR code scanned inside Veil: any Veil link (a group invite, a
+ * personal invite, a safety number). Returns false if it is none of those.
+ */
+export function openScanned(text: string): boolean {
+  const i = text.indexOf("#");
+  if (i < 0) return false;
+  const q = new URLSearchParams(text.slice(i + 1));
+  if (!q.get("g") && !q.get("u") && !q.get("verify")) return false;
+  // The same path as opening the link: the hash handlers take it from here.
+  location.hash = text.slice(i);
+  return true;
+}
+
+/**
  * A safety-number link (#verify=…, what the QR code holds) opened in this
  * browser, e.g. by a phone's camera app: open the check for that person.
  */
@@ -171,8 +264,17 @@ export async function start() {
   const linkId = new URLSearchParams(location.hash.slice(1)).get("link");
   takeInviteFromHash();
   takeJoinFromHash();
+  takeGroupFromHash();
   if (!who) {
     ui.registration = await account.registrationInfo(api).catch(() => ui.registration);
+    // Say so before they register for a link that no longer works.
+    const g = ui.groupLink;
+    if (g) {
+      fetch(`/api/room-links/${g.code}`)
+        .then((r) => r.json() as Promise<{ ok?: boolean }>)
+        .then((r) => ui.groupLink?.code === g.code && (ui.groupLink.ok = !!r.ok))
+        .catch(() => {});
+    }
     if (linkId) {
       history.replaceState(null, "", location.pathname + location.search);
       ui.view = "link";
@@ -205,7 +307,8 @@ let pendingDisplayName = "";
 
 /** New account. No username = a random ID (the default). */
 export async function register(username: string, displayName = "", invite = "", turnstile = "") {
-  const code = parseJoinCode(invite || ui.joinCode);
+  // Where registering needs an invite, a group invite link is one too.
+  const code = parseJoinCode(invite || ui.joinCode) || (ui.groupLink?.code ?? "");
   if (ui.registration.needInvite && !code) throw new Error("这个部署只接受邀请注册：请向已有账号的人要一个邀请链接");
   if (ui.registration.turnstile && !turnstile) throw new Error("请先完成人机验证");
   const acct = await account.register(api, username, ui.registration.needInvite ? code : "", turnstile);
@@ -258,7 +361,10 @@ export async function logout() {
 // ---- rooms -------------------------------------------------------------------
 
 async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
-  ui.me ??= { name, identityKey: "" };
+  // Straight after registering or recovering, start() has not run with the new
+  // session: ask the server who we are, or the admin entry and the add policy
+  // would be missing until the next reload.
+  ui.me ??= (await account.me(api).catch(() => null)) ?? { name, identityKey: "" };
   ui.view = "chat";
   loadOnboarding(name);
   const store = await IdbStore.open(name);
@@ -305,6 +411,8 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   collectHistory().catch(() => {});
   takeVerifyFromHash();
   setReady("chat");
+  // Came in through a group invite link: join that group.
+  if (ui.groupLink) joinGroupLink().catch(showError);
 }
 
 // ---- devices -----------------------------------------------------------------
@@ -567,6 +675,7 @@ export async function refreshRooms() {
     if (!ids.has(r.id)) r.info = undefined;
   }
   refreshRoomInvites().catch(() => {});
+  ensureDmPeers();
   bump();
 }
 
@@ -656,7 +765,80 @@ async function consentApi<T>(method: string, path: string, body?: unknown): Prom
 }
 
 export async function refreshRoomInvites() {
-  ui.roomInvites = (await consentApi<{ invites: RoomInvite[] }>("GET", "/room-invites")).invites;
+  const r = await consentApi<{ invites: RoomInvite[]; joining?: RoomInvite[] }>("GET", "/room-invites");
+  ui.roomInvites = r.invites;
+  ui.joining = r.joining ?? [];
+}
+
+// ---- group invite links (src/server/links.ts) ---------------------------------------
+
+export interface GroupLink {
+  id: string;
+  createdBy: string;
+  createdAt: number;
+  expiresAt: number;
+  maxUses: number;
+  uses: number;
+}
+
+const linksPath = (room: string) => `/rooms/${encodeURIComponent(room)}/links`;
+
+/** A new invite link for a group I manage. The code is only shown now: the server keeps its hash. */
+export async function createGroupLink(roomId: string, days = 7): Promise<{ id: string; url: string; expiresAt: number; maxUses: number }> {
+  const r = await consentApi<{ id: string; code: string; expiresAt: number; maxUses: number }>("POST", linksPath(roomId), { days });
+  return { id: r.id, url: groupLinkUrl(r.code, rooms.get(roomId)?.client.groupName ?? ""), expiresAt: r.expiresAt, maxUses: r.maxUses };
+}
+export const groupLinksOf = (roomId: string) => consentApi<{ links: GroupLink[] }>("GET", linksPath(roomId)).then((r) => r.links);
+export const revokeGroupLink = (roomId: string, id: string) => consentApi("DELETE", `${linksPath(roomId)}/${encodeURIComponent(id)}`);
+
+// ---- one-to-one chats -----------------------------------------------------------------
+//
+// A two-person room (same encryption as a group). The server marks it as a
+// one-to-one chat and never lets a third person in; here it is shown under
+// the other person's name.
+
+/** The other person, if this room is a one-to-one chat (and really holds nobody else). */
+export function dmPeer(r: RoomEntry | undefined): string {
+  const peer = r?.info?.dm;
+  if (!r || !peer) return "";
+  const me = r.client.name;
+  // Do not take the server's word for it: with anyone else in the MLS group, it is a group.
+  return r.client.members.every((u) => u === me || u === peer) ? peer : "";
+}
+
+const dmTried = new Map<string, number>();
+/** Add the other person to a chat I started, if that did not work then (they had no key package waiting). */
+async function addDmPeer(r: RoomEntry, quiet = true) {
+  const c = r.client;
+  const peer = dmPeer(r);
+  if (!peer || c.role !== "owner" || !c.state || c.removed || !c.connected || c.members.includes(peer)) return;
+  if (quiet && Date.now() - (dmTried.get(r.id) ?? 0) < 60_000) return;
+  dmTried.set(r.id, Date.now());
+  await c.add(peer);
+}
+function ensureDmPeers() {
+  for (const r of rooms.values()) addDmPeer(r).catch(() => {});
+}
+
+/** Open the one-to-one chat with `user`, starting it if there is none yet. */
+export async function startDm(user: string) {
+  const { id, created } = await device!.openDm(user);
+  if (!rooms.get(id)?.info) await refreshRooms();
+  const r = rooms.get(id) ?? (await ensureRoom(id, { id, role: "owner", addedAt: Date.now(), owner: device!.name, memberCount: 1, dm: user }));
+  const c = r.client;
+  if (!c.connected) await c.connect().catch(() => {});
+  // Ours and still empty (new, or a first try that stopped half way): start its MLS group.
+  if (!c.state && r.info?.role === "owner" && (created || r.info.memberCount === 1)) await c.createGroup("");
+  select(id);
+  bump();
+  try {
+    await addDmPeer(r, false);
+  } catch (e) {
+    // No key package waiting: they have not opened Veil for a while.
+    toast(`${anyNameOf(user)} 上线后才能收到：你现在发的消息对方看不到，等 TA 打开 Veil 后再发`);
+    console.warn("dm add", e);
+  }
+  return id;
 }
 
 export async function answerRoomInvite(room: string, accept: boolean) {
@@ -696,6 +878,8 @@ export const systemText = (c: VeilClient, text: string) =>
 
 export function roomTitle(r: RoomEntry): string {
   const c = r.client;
+  const peer = dmPeer(r);
+  if (peer) return nameOf(c, peer) !== peer ? c.displayName(peer) : anyNameOf(peer);
   if (c.groupName) return c.groupName;
   if (!c.state) return "新的群邀请";
   return "未命名的群";
