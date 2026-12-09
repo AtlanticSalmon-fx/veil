@@ -691,8 +691,9 @@ async function main() {
     const go = ((await a.textContent("#summaryGo")) ?? "").trim();
     await a.check('#summaryDialog input[name="where"][value="group"]');
     await shot(a, "72-summary-confirm");
+    const n = go.match(/\d+/)?.[0] ?? "?";
     await a.click("#summaryGo");
-    const posted = await Promise.all([a, b, c].map((p) => p.waitForSelector(`#log li.ai:has-text("条消息"):has-text("总结")`, { timeout: 30000 }).then(() => true, () => false)));
+    const posted = await Promise.all([a, b, c].map((p) => p.waitForSelector(`#log li.ai:has-text("总结 ${n} 条消息")`, { timeout: 30000 }).then(() => true, () => false)));
     // What went to the model: the posted answer lists the messages it was made from.
     const covered = await b.evaluate((id) => {
       const c = (window as any).veilApp.client(id);
