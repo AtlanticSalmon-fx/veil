@@ -1,0 +1,161 @@
+// Chat history for a new device, encrypted between the user's own devices.
+//
+// MLS gives a device that joins a group nothing from before it joined. So a
+// new device asks for history: it makes a one-off HPKE key pair and publishes
+// the public key, signed with its MLS signature key (which carries a device
+// certificate from the user's identity key). Another device of the same user
+// checks that signature against the directory, collects its local history,
+// compresses it, seals it to that key with HPKE (X25519, AES-128-GCM) and
+// signs the result with its own MLS signature key. The server stores and
+// forwards ciphertext; the new device checks the sender's signature and
+// certificate before importing anything.
+import type { CiphersuiteImpl } from "ts-mls";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { fromB64, toB64 } from "../shared/b64.js";
+import { parseFileRef } from "./files.js";
+import type { ChatMessage } from "./veil.js";
+
+const te = new TextEncoder();
+const td = new TextDecoder();
+const MAGIC = te.encode("VH1");
+const HPKE_INFO = te.encode("veil-history-v1");
+
+function concat(...parts: Uint8Array[]) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) (out.set(p, o), (o += p.length));
+  return out;
+}
+
+/** What one device hands another: its history, per room. */
+export interface HistoryPayload {
+  /** Sender's device label, for "synced from …". */
+  from: string;
+  rooms: { id: string; name: string; messages: ChatMessage[] }[];
+}
+
+// ---- the request (new device) ---------------------------------------------------
+
+export const requestMessage = (device: string, pub: Uint8Array) => concat(te.encode(`veil-history-key-v1\0${device}\0`), pub);
+
+export async function makeRequest(impl: CiphersuiteImpl, device: string, signKey: Uint8Array) {
+  const kp = await impl.hpke.generateKeyPair();
+  const pub = await impl.hpke.exportPublicKey(kp.publicKey);
+  const priv = await impl.hpke.exportPrivateKey(kp.privateKey);
+  const sig = await impl.signature.sign(signKey, requestMessage(device, pub));
+  return { pub: toB64(pub), priv: toB64(priv), sig: toB64(sig) };
+}
+
+export async function checkRequest(impl: CiphersuiteImpl, device: string, sigKeyB64: string, pubB64: string, sigB64: string) {
+  try {
+    return await impl.signature.verify(fromB64(sigKeyB64), requestMessage(device, fromB64(pubB64)), fromB64(sigB64));
+  } catch {
+    return false;
+  }
+}
+
+// ---- sealing (old device) and opening (new device) --------------------------------
+
+const signedPart = (to: string, from: string, enc: Uint8Array, ct: Uint8Array) =>
+  concat(te.encode(`veil-history-blob-v1\0${to}\0${from}\0`), sha256(concat(enc, ct)));
+
+async function gzip(data: Uint8Array): Promise<Uint8Array> {
+  const s = new Blob([data as BlobPart]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+
+async function gunzip(data: Uint8Array): Promise<Uint8Array> {
+  const s = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+
+/** Format: "VH1" | len(from) | from | u16 len(enc) | enc | len(sig) | sig | ct */
+export async function sealHistory(
+  impl: CiphersuiteImpl,
+  o: { to: string; toPub: string; from: string; signKey: Uint8Array },
+  payload: HistoryPayload,
+): Promise<Uint8Array> {
+  const plain = await gzip(te.encode(JSON.stringify(payload)));
+  const pk = await impl.hpke.importPublicKey(fromB64(o.toPub));
+  const { enc, ct } = await impl.hpke.seal(pk, plain, HPKE_INFO, te.encode(`${o.to}\0${o.from}`));
+  const sig = await impl.signature.sign(o.signKey, signedPart(o.to, o.from, enc, ct));
+  const from = te.encode(o.from);
+  return concat(MAGIC, new Uint8Array([from.length]), from, new Uint8Array([enc.length >> 8, enc.length & 255]), enc, new Uint8Array([sig.length]), sig, ct);
+}
+
+/** Who sent a blob (read before checking anything, to look up their key). */
+export function blobSender(blob: Uint8Array): string {
+  if (blob.length < 5 || !MAGIC.every((b, i) => blob[i] === b)) throw new Error("not a history blob");
+  return td.decode(blob.subarray(4, 4 + blob[3]));
+}
+
+export async function openHistory(
+  impl: CiphersuiteImpl,
+  o: { to: string; priv: string; senderSigKey: string },
+  blob: Uint8Array,
+): Promise<HistoryPayload> {
+  const from = blobSender(blob);
+  let i = 4 + blob[3];
+  const encLen = (blob[i] << 8) | blob[i + 1];
+  i += 2;
+  const enc = blob.subarray(i, i + encLen);
+  i += encLen;
+  const sig = blob.subarray(i + 1, i + 1 + blob[i]);
+  i += 1 + blob[i];
+  const ct = blob.subarray(i);
+  if (!(await impl.signature.verify(fromB64(o.senderSigKey), signedPart(o.to, from, enc, ct), sig))) {
+    throw new Error("history signature does not verify");
+  }
+  const sk = await impl.hpke.importPrivateKey(fromB64(o.priv));
+  const plain = await impl.hpke.open(sk, enc, ct, HPKE_INFO, te.encode(`${o.to}\0${from}`));
+  return cleanPayload(JSON.parse(td.decode(await gunzip(plain))));
+}
+
+// ---- don't trust the shape, even from our own device ----------------------------
+
+const str = (x: unknown, max: number) => (typeof x === "string" ? x.slice(0, max) : "");
+const KINDS = new Set(["text", "system", "file", "ai"]);
+
+function cleanMessage(m: any): ChatMessage | null {
+  if (!m || typeof m !== "object" || !KINDS.has(m.kind)) return null;
+  const seq = Number(m.seq);
+  if (!Number.isSafeInteger(seq) || seq < 0) return null;
+  const out: ChatMessage = {
+    id: str(m.id, 40),
+    seq,
+    kind: m.kind,
+    sender: str(m.sender, 64),
+    text: str(m.text, 100_000),
+    epoch: Number(m.epoch) || 0,
+    ts: Number(m.ts) || 0,
+  };
+  if (!out.id) return null;
+  if (m.kind === "file") {
+    const f = parseFileRef(m.file);
+    if (!f) return null;
+    out.file = f;
+  }
+  if (m.kind === "ai") {
+    const a = m.ai ?? {};
+    out.ai = {
+      model: str(a.model, 100),
+      question: str(a.question, 300),
+      shared: Array.isArray(a.shared) ? a.shared.slice(0, 200).map((x: unknown) => str(x, 40)) : [],
+    };
+  }
+  return out;
+}
+
+function cleanPayload(v: any): HistoryPayload {
+  const rooms = Array.isArray(v?.rooms) ? v.rooms : [];
+  return {
+    from: str(v?.from, 60),
+    rooms: rooms
+      .filter((r: any) => typeof r?.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(r.id))
+      .map((r: any) => ({
+        id: r.id,
+        name: str(r.name, 100),
+        messages: (Array.isArray(r.messages) ? r.messages : []).map(cleanMessage).filter(Boolean) as ChatMessage[],
+      })),
+  };
+}

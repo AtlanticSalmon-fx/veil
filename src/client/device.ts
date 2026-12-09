@@ -31,6 +31,8 @@ import {
 import { toB64, fromB64 } from "../shared/b64.js";
 import { certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, sign, verify } from "../shared/identity.js";
 import { MemoryStore, type Store } from "./store.js";
+import { blobSender, checkRequest, makeRequest, openHistory, sealHistory, type HistoryPayload } from "./history.js";
+import type { ChatMessage } from "./veil.js";
 
 // X25519 + AES-128-GCM + Ed25519: needs no extra deps and is fast on phones.
 export const CIPHERSUITE = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519" as const;
@@ -130,6 +132,8 @@ export class VeilDevice {
   private cert = "";
   /** This device's id (from its MLS signature key), set by init(). */
   id = "";
+  /** First start of this device in this browser (it has no history yet). */
+  isNew = false;
   /** Called when a room tells us this device was revoked (on another device). */
   onRevoked?: () => void;
   /** Directory answers, pinned on first sight and kept across sessions (TOFU). */
@@ -181,10 +185,14 @@ export class VeilDevice {
     // Register (or re-announce) this device; the session is bound to it.
     const reg = await this.http("POST", "/api/devices", { sigKey: toB64(this.deviceKey.publicKey), cert: this.cert, label: this.label });
     if (reg.status === 410) throw new DeviceRevokedError();
-    if (!reg.ok) {
-      const err = ((await reg.json().catch(() => ({}))) as { error?: string }).error;
-      throw new HttpError(reg.status, err ?? `register device: HTTP ${reg.status}`);
-    }
+    const regBody = (await reg.json().catch(() => ({}))) as { error?: string; created?: boolean };
+    if (!reg.ok) throw new HttpError(reg.status, regBody.error ?? `register device: HTTP ${reg.status}`);
+    // New = first start of this device in this store (also for a device that
+    // another device registered when it approved it). A store from before this
+    // flag existed that already has groups is not new.
+    this.isNew = !(await this.store.get("registered")) && !(await this.store.list("room:")).length;
+    if (!(await this.store.get("registered"))) await this.store.put("registered", true);
+    void regBody.created;
     for (const [k, v] of await this.store.list<StoredKP>("kp:")) {
       const pub = decode(keyPackageDecoder, fromB64(v.pub));
       const priv = decode(privateKeyPackageDecoder, fromB64(v.priv));
@@ -452,6 +460,100 @@ export class VeilDevice {
     await this.json("POST", `/api/devices/links/${encodeURIComponent(id)}/deny`);
   }
 
+  // ---- chat history for a new device (see history.ts) -----------------------------
+
+  /** New device: ask my other devices for the history they have. */
+  async requestHistory(): Promise<void> {
+    const r = await makeRequest(this.impl, this.id, this.deviceKey.signKey);
+    await this.store.put("xfer", { pub: r.pub, priv: r.priv });
+    await this.json("POST", "/api/devices/history-request", { pub: r.pub, sig: r.sig });
+  }
+
+  /** Whether this device asked for history and has not received any yet. */
+  async wantsHistory(): Promise<boolean> {
+    return !!(await this.store.get("xfer"));
+  }
+
+  /**
+   * My other devices asking for history. Only requests whose key is signed by
+   * a device with a valid certificate from my identity key are returned.
+   */
+  async historyRequests(): Promise<{ device: string; label: string; pub: string; createdAt: number }[]> {
+    const { requests } = await this.json<{ requests: { device: string; label: string; pub: string; sig: string; createdAt: number }[] }>(
+      "GET", "/api/devices/history-requests",
+    );
+    if (!requests.length) return [];
+    const mine = await this.devicesOf(this.name, true);
+    const out = [];
+    for (const r of requests) {
+      const key = mine.active.get(r.device);
+      if (key && (await checkRequest(this.impl, r.device, key, r.pub, r.sig))) out.push({ device: r.device, label: r.label, pub: r.pub, createdAt: r.createdAt });
+      else this.log(`[${this.name}] ignoring history request from ${r.device}: bad signature`);
+    }
+    return out;
+  }
+
+  async declineHistory(device: string): Promise<void> {
+    await this.json("POST", `/api/devices/history-requests/${encodeURIComponent(device)}/decline`);
+  }
+
+  /** Everything this device has: each group it is still in, with its messages. */
+  async exportHistory(label: string): Promise<HistoryPayload> {
+    const rooms: HistoryPayload["rooms"] = [];
+    for (const [k, r] of await this.store.list<{ state?: string; removed: boolean; name: string }>("room:")) {
+      if (!r.state || r.removed) continue;
+      const id = k.slice(5);
+      const messages = (await this.store.list<ChatMessage>(`msg:${id}:`)).map(([, m]) => m);
+      if (messages.length) rooms.push({ id, name: r.name, messages });
+    }
+    return { from: label, rooms };
+  }
+
+  /** Encrypt this device's history to the asking device and upload it. Returns the byte size. */
+  async sendHistory(req: { device: string; pub: string }): Promise<{ rooms: number; messages: number; bytes: number }> {
+    const payload = await this.exportHistory(this.label);
+    const blob = await sealHistory(this.impl, { to: req.device, toPub: req.pub, from: this.id, signKey: this.deviceKey.signKey }, payload);
+    const res = await this.fetch(`${this.baseUrl}/api/devices/history/${encodeURIComponent(req.device)}`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: blob as Uint8Array<ArrayBuffer>,
+      credentials: "same-origin",
+    });
+    if (!res.ok) {
+      const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
+      throw new HttpError(res.status, err ?? `发送聊天记录失败（HTTP ${res.status}）`);
+    }
+    return { rooms: payload.rooms.length, messages: payload.rooms.reduce((n, r) => n + r.messages.length, 0), bytes: blob.length };
+  }
+
+  /**
+   * New device: collect history my other devices sent. Each upload is checked
+   * (sender is one of my devices, with a valid certificate; signature over
+   * the ciphertext), decrypted and then deleted from the server.
+   */
+  async receiveHistory(): Promise<HistoryPayload[]> {
+    const xfer = await this.store.get<{ priv: string }>("xfer");
+    if (!xfer) return [];
+    const { items } = await this.json<{ items: { id: string; fromDevice: string }[] }>("GET", "/api/devices/history");
+    const out: HistoryPayload[] = [];
+    for (const it of items) {
+      try {
+        const res = await this.fetch(`${this.baseUrl}/api/devices/history/${encodeURIComponent(it.id)}`, { credentials: "same-origin" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = new Uint8Array(await res.arrayBuffer());
+        const from = blobSender(blob);
+        const key = (await this.devicesOf(this.name, true)).active.get(from);
+        if (from !== it.fromDevice || !key) throw new Error("history is not from one of my devices");
+        out.push(await openHistory(this.impl, { to: this.id, priv: xfer.priv, senderSigKey: key }, blob));
+      } catch (e) {
+        this.log(`[${this.name}] dropping history ${it.id}: ${e}`);
+      }
+      await this.http("DELETE", `/api/devices/history/${encodeURIComponent(it.id)}`);
+    }
+    if (out.length) await this.store.del("xfer");
+    return out;
+  }
+
   // ---- linking, on the new device -----------------------------------------------
 
   /**
@@ -479,6 +581,8 @@ export class VeilDevice {
       for (const [k] of await store.list(prefix)) await store.del(k);
     }
     await store.del("device");
+    await store.del("xfer");
+    await store.del("registered");
   }
 
   /** Copy a pending device key from one store to another (the user name was not known when it was made). */
