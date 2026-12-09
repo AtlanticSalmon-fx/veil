@@ -2,11 +2,11 @@
 // Run: CHROME_PATH=... node scripts/icons.mjs
 import { chromium } from "playwright-core";
 
-const GREEN = "#1f6352";
+const BLUE = "#2f6bf6";
 const V = (scale, opaque) =>
   `<g transform="translate(16 16) scale(${scale}) translate(-16 -16)"><path d="M7.6 9h5l5.8 14h-5z" fill="#fff"/><path d="M24.4 9h-5l-5.8 14h5z" fill="#fff" fill-opacity="${opaque ? 1 : 0.55}"/></g>`;
 const svg = (body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="100%" height="100%">${body}</svg>`;
-const full = (scale) => svg(`<rect width="32" height="32" fill="${GREEN}"/>${V(scale)}`);
+const full = (scale) => svg(`<rect width="32" height="32" fill="${BLUE}"/>${V(scale)}`);
 const icons = [
   ["icon-192.png", 192, full(1), false],
   ["icon-512.png", 512, full(1), false],

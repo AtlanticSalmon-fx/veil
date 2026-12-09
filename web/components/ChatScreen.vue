@@ -62,7 +62,7 @@ const out = guard(logout);
 
 <template>
   <div class="shell" :class="{ 'has-room': !!ui.activeId }">
-    <aside class="side">
+    <aside class="side glass">
       <header class="top row">
         <VeilLogo class="logo" :size="28" />
         <b class="wordmark grow">Veil</b>
@@ -125,7 +125,7 @@ const out = guard(logout);
       </footer>
     </aside>
     <RoomView v-if="ui.activeId" :key="ui.activeId" :id="ui.activeId" />
-    <section v-else class="placeholder">
+    <section v-else class="placeholder glass">
       <VeilLogo class="mark" :size="56" />
       <p class="lead">选一个群开始聊天</p>
       <p class="small muted"><LockKeyhole :size="13" /> 消息在你的浏览器里加密，服务器只转发密文。</p>
@@ -142,52 +142,49 @@ const out = guard(logout);
 </template>
 
 <style scoped>
-.shell { display: grid; grid-template-columns: 332px 1fr; height: 100%; }
-.side { border-right: 1px solid var(--side-line); background: var(--side-bg); color: var(--side-text); display: flex; flex-direction: column; min-height: 0; }
-.side .icon-btn { color: var(--side-muted); }
-.side .icon-btn:hover:not(:disabled) { background: var(--side-hover); color: var(--side-text); }
-.side .icon-btn.on { background: var(--side-active); color: var(--side-accent); }
+.shell { display: grid; grid-template-columns: 332px 1fr; height: 100%; padding: var(--gap); gap: var(--gap); }
+.side { display: flex; flex-direction: column; min-height: 0; }
 .top { padding: .85rem .75rem .6rem 1rem; gap: .35rem; padding-top: calc(.85rem + env(safe-area-inset-top)); }
-.top .logo { color: var(--side-accent); margin-right: .25rem; }
+.top .logo { margin-right: .3rem; }
 .wordmark { font-size: 19px; font-weight: 650; letter-spacing: -.02em; }
 .new { padding: .15rem .75rem .6rem 1rem; gap: .4rem; }
-.new input { background: var(--side-hover); border-color: var(--side-line); color: var(--side-text); }
 .rooms { list-style: none; margin: 0; padding: .15rem .5rem .5rem; overflow-y: auto; flex: 1; }
-.rooms li { display: flex; gap: .7rem; align-items: center; padding: .55rem .6rem; border-radius: 12px; cursor: pointer; transition: background .1s; }
+.rooms li { display: flex; gap: .7rem; align-items: center; padding: .55rem .6rem; border-radius: 16px; cursor: pointer; transition: background .12s, box-shadow .12s; }
 .rooms li:hover { background: var(--side-hover); }
-.rooms li.active { background: var(--side-active); }
+.rooms li.active { background: var(--side-active); box-shadow: var(--shadow-1); }
 .rooms li.gone { opacity: .55; }
 .rooms li.gone .title { text-decoration: line-through; }
-.rooms li.empty { display: block; cursor: default; background: none; text-align: center; padding: 3rem 1.2rem; color: var(--side-muted); }
+.rooms li.empty { display: block; cursor: default; background: none; text-align: center; padding: 3rem 1.2rem; color: var(--muted); }
 .rooms li.empty p { margin: 0 0 .35rem; }
-.rooms li.empty p:first-child { color: var(--side-text); font-weight: 600; }
+.rooms li.empty p:first-child { color: var(--text); font-weight: 600; }
 .rooms li.empty button { margin-top: .9rem; }
 .line { gap: .4rem; min-height: 22px; }
 .title { font-weight: 600; }
 .title, .preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.preview, .when { color: var(--side-muted); font-size: 13px; }
+.preview, .when { color: var(--muted); font-size: 13px; }
 .when { font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
-.mute { color: var(--side-muted); flex: none; }
-.me { padding: .55rem .5rem; padding-bottom: calc(.55rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--side-line); gap: .1rem; }
+.mute { color: var(--muted); flex: none; }
+.me { padding: .55rem .5rem; padding-bottom: calc(.55rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); gap: .1rem; }
 .who-btn { border: 0; background: none; padding: .3rem .45rem; text-align: left; gap: .6rem; min-width: 0; color: inherit; border-radius: 12px; font-weight: 400; }
 .who-btn:hover { background: var(--side-hover); }
 #who, #whoId { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
-#whoId { color: var(--side-muted); font-size: 12px; }
+#whoId { color: var(--muted); font-size: 12px; }
 #whoId.id { font-family: var(--mono); font-size: 11px; }
 .dot { position: absolute; top: 1px; right: 0; font-size: 10.5px; line-height: 16px; min-width: 16px; padding: 0 4px; }
-.placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; }
-.placeholder .mark { color: var(--line-strong); margin-bottom: .8rem; }
+.placeholder { background: var(--surface); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; }
+.placeholder .mark { color: var(--line-strong); filter: none; margin-bottom: .8rem; }
 .placeholder p { margin: 0; }
 .placeholder .lead { font-size: 17px; font-weight: 600; }
 .toast {
   position: fixed; bottom: 1.4rem; left: 50%; transform: translateX(-50%); z-index: 30; max-width: 90vw; cursor: pointer;
-  background: var(--text); color: var(--bg); border-radius: 999px; padding: .5rem 1.1rem; font-size: 14px; box-shadow: var(--shadow-2);
+  background: #1c2033; color: #fff; border-radius: 999px; padding: .5rem 1.1rem; font-size: 14px; box-shadow: var(--shadow-2);
   animation: toast-in .18s ease-out;
 }
 .toast.err { background: var(--danger); color: #fff; border-radius: 14px; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
 @media (max-width: 720px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: 1fr; padding: 0; gap: 0; }
+  .side { border-radius: 0; border: 0; }
   .shell.has-room .side { display: none; }
   .shell:not(.has-room) .placeholder { display: none; }
   .rooms li { padding: .65rem .6rem; }

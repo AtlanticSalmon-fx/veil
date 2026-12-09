@@ -80,9 +80,14 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 已经手动部署过、`wrangler.jsonc` 里填着自己 `database_id` 的，继续用 `npm run deploy` 也行（= 迁移 + 构建 + deploy）。
 测延迟：`VEIL_URL=https://<Worker 名>.<子域>.workers.dev npm run test:latency`。
 
-## 界面图标
+## 界面设计和图标
 
-界面里的图标统一用 [Lucide](https://lucide.dev) 线条图标（`@lucide/vue`，按需打包），Logo 是 `web/components/VeilLogo.vue` 里的 SVG。**界面和提示文案里不要用 emoji**：不同系统上样式不一致，和界面风格不搭。图标跟随文字大小和颜色（`App.vue` 里的 `svg.lucide` 规则）。AI 回复的内容不受这个限制。
+界面是浅色的磨砂玻璃风格：很淡的冷色底上浮着几块圆角面板（群列表、聊天区、成员面板），品牌色只用一个纯色的蓝（不用渐变），跟随系统自动切换深色。手机上面板铺满屏幕，弹窗从底部升起。
+
+- 颜色、圆角、按钮、输入框、弹窗都在 `web/styles.css` 里，用 CSS 变量定义（浅色和深色各一套）；组件里只写自己的布局。要换品牌色，改 `--fill` 和 `--accent` 即可。
+- 头像（`web/components/Avatar.vue`）是名字的第一个字，底色由 ID 算出：群是圆角方形，人是圆形。
+- 图标统一用 [Lucide](https://lucide.dev) 线条图标（`@lucide/vue`，按需打包），Logo 是 `web/components/VeilLogo.vue` 里的 SVG。**界面和提示文案里不要用 emoji**：不同系统上样式不一致，和界面风格不搭。AI 回复的内容不受这个限制。
+- 应用图标（`web/public/icons/`）由 `node scripts/icons.mjs` 从 Logo 生成；界面截图由 `npx tsx scripts/ui-shots.ts <目录>` 生成（先 `npm run build && npm run dev`，两个脚本都要 `CHROME_PATH`）。
 
 ## 账号、登录和恢复密钥
 

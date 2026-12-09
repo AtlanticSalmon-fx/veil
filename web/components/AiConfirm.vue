@@ -98,7 +98,7 @@ const preview = (t: string) => (t.length > 120 ? t.slice(0, 120) + "…" : t);
 <style scoped>
 .dialog { max-width: 560px; }
 .dialog label { font-weight: 600; font-size: 13px; }
-.q { white-space: pre-wrap; word-break: break-word; background: var(--bg); border-radius: 8px; padding: .45rem .7rem; max-height: 8rem; overflow-y: auto; }
+.q { white-space: pre-wrap; word-break: break-word; background: var(--side-hover); border-radius: 12px; padding: .45rem .7rem; max-height: 8rem; overflow-y: auto; }
 .ctx { list-style: none; margin: 0; padding: .3rem; border: 1px solid var(--line); border-radius: 8px; max-height: 16rem; overflow-y: auto; }
 .ctx li { padding: .15rem .2rem; }
 .title { display: flex; align-items: center; gap: .4rem; }

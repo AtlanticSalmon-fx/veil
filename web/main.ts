@@ -1,7 +1,5 @@
 import { createApp } from "vue";
 import "./styles.css";
-import "./looks.css";
-if (localStorage.veilLook) document.documentElement.dataset.look = localStorage.veilLook;
 import App from "./App.vue";
 import { start, showError } from "./session.js";
 import { setupApp } from "./notify.js";

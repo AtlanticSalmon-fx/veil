@@ -80,7 +80,7 @@ function open(roomId: string, id: string) {
 .note svg { margin-top: .2rem; flex: none; }
 .results { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
 .results li { padding: .55rem .7rem; border-radius: 10px; cursor: pointer; }
-.results li:hover { background: var(--bg); }
+.results li:hover { background: var(--side-hover); }
 .meta { gap: .6rem; }
 .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snippet { word-break: break-word; }
