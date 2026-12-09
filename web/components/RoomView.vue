@@ -6,7 +6,8 @@ import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
-import { Bell, BellOff, Bot, ChevronLeft, LockKeyhole, Paperclip, Timer } from "@lucide/vue";
+import { Bell, BellOff, Bot, ChevronLeft, LockKeyhole, Paperclip, Search, Timer } from "@lucide/vue";
+import SearchPanel from "./SearchPanel.vue";
 import { notifyUi, setMuted } from "../notify.js";
 import { timerText } from "../../src/client/veil.js";
 
@@ -37,6 +38,7 @@ const sharedWithAi = computed(() => {
 const asking = ref(""); // the @AI text waiting for confirmation
 const showAiSettings = ref(false);
 const highlight = ref<string[]>([]);
+const showSearch = ref(false);
 const muted = computed(() => notifyUi.muted.includes(props.id));
 const toggleMute = guard(async () => setMuted(props.id, !muted.value));
 const memberCount = computed(() => (void ui.tick, c.value?.members.length ?? 0));
@@ -77,7 +79,16 @@ watch(() => messages.value.length + outbox.value.length, () => {
   scrollDown();
   markRead(props.id);
 });
-onMounted(() => scrollDown(true));
+onMounted(() => (ui.jump ? jump() : scrollDown(true)));
+// A search result in this room was picked.
+watch(() => ui.jump, (id) => id && jump());
+async function jump() {
+  const id = ui.jump;
+  ui.jump = "";
+  await nextTick();
+  if (!document.querySelector(`#log li[data-id="${CSS.escape(id)}"]`)) return scrollDown(true);
+  showShared([id]);
+}
 
 const send = guard(async () => {
   const v = text.value.trim();
@@ -176,6 +187,7 @@ function onKey(e: KeyboardEvent) {
             <span v-if="timer" id="timerBadge" class="timer-badge" :title="`新消息送达 ${timerText(timer)}后从所有设备上删除`"> · <Timer :size="12" />{{ timerText(timer) }}后消失</span>
           </div>
         </div>
+        <button id="searchRoom" class="link ico-btn" title="在这个群里搜索聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
         <button id="muteRoom" class="link ico-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
           <BellOff v-if="muted" /><Bell v-else />
         </button>
@@ -277,6 +289,7 @@ function onKey(e: KeyboardEvent) {
     <MembersPanel v-if="showMembers" :id="id" @close="showMembers = false" />
     <AiConfirm v-if="asking" :room-id="id" :typed="asking" :messages="messages" @close="asking = ''" @confirm="askAi" @settings="openAiSettings" />
     <AiSettings v-if="showAiSettings" @close="showAiSettings = false" />
+    <SearchPanel v-if="showSearch" :room="id" @close="showSearch = false" />
   </section>
 </template>
 
@@ -285,7 +298,7 @@ function onKey(e: KeyboardEvent) {
 .room.with-members { grid-template-columns: 1fr 300px; }
 .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .head { padding: .7rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); }
-#muteRoom { color: var(--muted); }
+#muteRoom, #searchRoom { color: var(--muted); }
 #muteRoom.on { color: var(--accent); }
 .name { font-weight: 600; }
 .back { display: none; font-size: 22px; padding: 0 .2rem; }

@@ -6,15 +6,17 @@ import AiSettings from "./AiSettings.vue";
 import DevicesPanel from "./DevicesPanel.vue";
 import ProfilePanel from "./ProfilePanel.vue";
 import NotifyPanel from "./NotifyPanel.vue";
+import SearchPanel from "./SearchPanel.vue";
 import { notifyUi, setBadge } from "../notify.js";
 import InviteDialog from "./InviteDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
-import { Bell, BellOff, Bot, MonitorSmartphone, Plus, UserRound } from "@lucide/vue";
+import { Bell, BellOff, Bot, MonitorSmartphone, Plus, Search, UserRound } from "@lucide/vue";
 
 const showAi = ref(false);
 const showDevices = ref(false);
 const showProfile = ref(false);
 const showNotify = ref(false);
+const showSearch = ref(false);
 const notifyOn = computed(() => notifyUi.push || (notifyUi.permission === "granted" && !notifyUi.pushSupported));
 /** "Sender: text" for the room list. */
 function preview(r: RoomEntry) {
@@ -67,7 +69,10 @@ const out = guard(logout);
         <button id="logout" class="link" @click="out">退出</button>
       </header>
       <div class="new">
-        <button v-if="!creating" id="newRoom" class="primary" style="width: 100%" @click="creating = true"><Plus /> 新建群</button>
+        <div v-if="!creating" class="row">
+          <button id="newRoom" class="primary grow" @click="creating = true"><Plus /> 新建群</button>
+          <button id="searchAll" class="ico-btn" title="搜索所有群的聊天记录（只在本机搜索）" @click="showSearch = true"><Search />搜索</button>
+        </div>
         <form v-else class="row" @submit.prevent="create">
           <input id="newRoomName" v-model="newName" class="grow" placeholder="群名（只有成员能看到）" maxlength="100" autofocus />
           <button id="createRoom" class="primary" :disabled="busy || !newName.trim()">建</button>
@@ -106,6 +111,7 @@ const out = guard(logout);
     <DevicesPanel v-if="showDevices" @close="showDevices = false" />
     <ProfilePanel v-if="showProfile" @close="showProfile = false" />
     <NotifyPanel v-if="showNotify" @close="showNotify = false" />
+    <SearchPanel v-if="showSearch" @close="showSearch = false" />
     <InviteDialog v-if="ui.invite" />
     <div v-if="ui.toast" class="toast">{{ ui.toast }}</div>
     <div v-if="ui.error" id="authError" class="toast err" @click="ui.error = ''">{{ ui.error }}</div>
