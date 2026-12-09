@@ -60,7 +60,7 @@ onMounted(() => {
       <span class="icon"><ImageIcon v-if="image" /><FileText v-else /></span>
       <span class="meta">
         <span class="fname">{{ file.name }}</span>
-        <span class="small muted">
+        <span class="small sub">
           {{ formatSize(file.size) }} ·
           {{ busy ? "解密中…" : image ? "点击查看" : "点击下载" }}
         </span>
@@ -78,5 +78,7 @@ onMounted(() => {
 .icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: color-mix(in srgb, currentColor 12%, transparent); font-size: 19px; flex: none; }
 .meta { display: flex; flex-direction: column; min-width: 0; }
 .fname { font-weight: 600; word-break: break-all; }
+.sub { opacity: .72; }
+/* Not .muted: its grey is unreadable on the blue bubble of one's own files. */
 .err { margin-top: .2rem; }
 </style>
