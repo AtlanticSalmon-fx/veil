@@ -9,6 +9,7 @@ import { USER_TOKEN_RE, VeilClient, VeilDevice, type ChatMessage } from "../src/
 import { inviteLink, parseInvite } from "../src/shared/ids.js";
 import { DeviceRevokedError, type DeviceLink, type MyDevice, type RoomInfo } from "../src/client/device.js";
 import { safetyCode } from "../src/shared/identity.js";
+import { parseSafetyLink, safetyLink } from "../src/shared/safety.js";
 import { forgetFile } from "./fileCache.js";
 import { forgetPush, localNotify, startNotifications } from "./notify.js";
 import { searchMessages } from "../src/client/search.js";
@@ -45,6 +46,8 @@ export const ui = reactive({
   /** The 24 words, only while the "write this down" screen is up. */
   phrase: [] as string[],
   tick: 0,
+  /** The safety-number dialog: who with, and digits from a scanned code (if any). */
+  verify: null as { user: string; scanned?: string } | null,
   roomIds: [] as string[],
   activeId: "",
   lastRead: {} as Record<string, string>,
@@ -139,6 +142,20 @@ function takeJoinFromHash() {
   ui.joinCode = sessionStorage.getItem("veil:join") ?? "";
 }
 window.addEventListener("hashchange", takeJoinFromHash);
+
+/**
+ * A safety-number link (#verify=…, what the QR code holds) opened in this
+ * browser, e.g. by a phone's camera app: open the check for that person.
+ */
+function takeVerifyFromHash() {
+  const v = parseSafetyLink(location.hash);
+  if (!v || !device || !ui.me) return; // not logged in yet: openChat() looks again
+  history.replaceState(null, "", location.pathname + location.search);
+  const me = ui.me.name;
+  if (!v.users.includes(me)) return toast("这个安全码不是给你的：它属于另外两个人");
+  ui.verify = { user: v.users[0] === me ? v.users[1] : v.users[0], scanned: v.digits };
+}
+window.addEventListener("hashchange", () => takeVerifyFromHash());
 
 /** The code from a pasted invite link, or the code itself. */
 export function parseJoinCode(input: string): string {
@@ -247,6 +264,7 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
     ui.displayName = device!.profile.name;
     bump();
   };
+  device.onTrust = bump;
   try {
     await device.init();
   } catch (e) {
@@ -281,6 +299,7 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   }).catch((e) => console.warn("notifications", e));
   refreshLinks().catch(() => {});
   collectHistory().catch(() => {});
+  takeVerifyFromHash();
   setReady("chat");
 }
 
@@ -364,6 +383,7 @@ async function collectHistory() {
     let rooms = 0;
     let msgs = 0;
     for (const p of payloads) {
+      if (p.verified?.length) await device.importVerified(p.verified);
       for (const r of p.rooms) {
         const entry = await ensureRoom(r.id);
         const n = await entry.client.importHistory(r.messages, r.name, p.from, r.profiles);
@@ -905,3 +925,47 @@ async function adminApi<T>(method: string, path: string, body?: unknown): Promis
 
 export const adminUsers = (q = "") => adminApi<{ total: number; users: AdminUser[] }>("GET", `/users?q=${encodeURIComponent(q)}`);
 export const setUserAi = (name: string, ai: boolean) => adminApi("PUT", `/users/${encodeURIComponent(name)}`, { ai });
+
+// ---- safety numbers -------------------------------------------------------------
+
+export type Trust = "verified" | "unverified" | "changed";
+
+/** Whether I checked my safety number with `u` (and if their key ever looked swapped). */
+export function trustOf(u: string): Trust {
+  void ui.tick;
+  if (!device || u === ui.me?.name) return "unverified";
+  return device.trustOf(u);
+}
+
+/** The safety number with `u` and the link its QR code holds. */
+export async function safetyWith(u: string): Promise<{ digits: string; link: string } | null> {
+  const digits = await device!.safetyNumberWith(u);
+  if (!digits) return null;
+  return { digits, link: safetyLink(location.origin, ui.me!.name, u, digits) };
+}
+
+export async function setVerified(u: string, on: boolean) {
+  await device!.setVerified(u, on);
+  bump();
+}
+
+/** Seen-at time and both keys of an alert, for the explanation in the dialog. */
+export function keyAlertOf(u: string) {
+  void ui.tick;
+  return device?.keyAlerts.get(u);
+}
+
+/** Ask the directory again for these people (members panel opened). */
+export function recheckKeys(users: string[]) {
+  device?.recheckDirectory(users).catch((e) => console.warn("recheck", e));
+}
+
+/** A person's display name from any group we share (their ID if none). */
+export function anyNameOf(u: string): string {
+  void ui.tick;
+  for (const r of rooms.values()) {
+    const n = r.client.displayName(u);
+    if (n && n !== u) return n;
+  }
+  return u;
+}

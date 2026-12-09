@@ -11,6 +11,7 @@ import AdminPanel from "./AdminPanel.vue";
 import RoomInvites from "./RoomInvites.vue";
 import { notifyUi, setBadge } from "../notify.js";
 import InviteDialog from "./InviteDialog.vue";
+import SafetyDialog from "./SafetyDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
 import Avatar from "./Avatar.vue";
 import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, Search, ShieldCheck, X } from "@lucide/vue";
@@ -142,6 +143,7 @@ const out = guard(logout);
     <SearchPanel v-if="showSearch" @close="showSearch = false" />
     <AdminPanel v-if="showAdmin" @close="showAdmin = false" />
     <InviteDialog v-if="ui.invite" />
+    <SafetyDialog v-if="ui.verify" :key="ui.verify.user + (ui.verify.scanned ?? '')" :user="ui.verify.user" :scanned="ui.verify.scanned" @close="ui.verify = null" />
     <div v-if="ui.toast" class="toast">{{ ui.toast }}</div>
     <div v-if="ui.error" id="authError" class="toast err" @click="ui.error = ''">{{ ui.error }}</div>
   </div>

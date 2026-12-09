@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { guard, invitedText, nameOf, room, roomInvitesOf, toast, ui } from "../session.js";
+import { guard, invitedText, nameOf, recheckKeys, room, roomInvitesOf, toast, trustOf, ui } from "../session.js";
 import { parseInvite } from "../../src/shared/ids.js";
 import { TIMER_CHOICES, timerText, type Role } from "../../src/client/veil.js";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { Bot, Clock, Fingerprint, ShieldCheck, Timer, TriangleAlert, X } from "@lucide/vue";
+import { Bot, Clock, Fingerprint, ShieldAlert, ShieldCheck, Timer, TriangleAlert, X } from "@lucide/vue";
 
 const props = defineProps<{ id: string }>();
 defineEmits<{ close: [] }>();
@@ -21,7 +21,7 @@ const members = computed(() => {
   if (!cl) return [];
   const order: Record<string, number> = { owner: 0, admin: 1, member: 2 };
   return cl.members
-    .map((u) => ({ user: u, name: nameOf(cl, u), role: (cl.roles.get(u) ?? "member") as Role, devices: cl.deviceCount(u) }))
+    .map((u) => ({ user: u, name: nameOf(cl, u), role: (cl.roles.get(u) ?? "member") as Role, devices: cl.deviceCount(u), trust: trustOf(u) }))
     .sort((a, b) => order[a.role] - order[b.role] || a.name.localeCompare(b.name));
 });
 const myRole = computed(() => (void ui.tick, c.value?.role));
@@ -33,6 +33,12 @@ const loadInvited = () =>
     () => {},
   );
 onMounted(loadInvited);
+// Ask the directory again for everyone here: a server that answers
+// differently now than when we first looked someone up gets flagged.
+onMounted(() => c.value && recheckKeys(c.value.members));
+const verify = (u: string) => (ui.verify = { user: u });
+const changed = computed(() => members.value.filter((m) => m.trust === "changed"));
+const unverified = computed(() => members.value.filter((m) => m.trust === "unverified" && m.user !== ui.me?.name).length);
 watch(() => c.value?.members.length, loadInvited);
 const active = computed(() => (void ui.tick, !!c.value?.state && !c.value.removed && c.value.connected));
 
@@ -142,16 +148,29 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
       </li>
     </ul>
 
+    <div v-if="changed.length" id="keyChangedNotice" class="key-alert small">
+      <ShieldAlert :size="16" />
+      <span><b>{{ changed.map((m) => m.name).join("、") }} 的身份密钥出现了另一个版本。</b>账号的身份密钥不会变，这可能是服务器在冒充。点名字旁边的「安全码」了解详情。</span>
+    </div>
+
     <ul id="members" class="members">
       <li v-for="m in members" :key="m.user" :data-user="m.user" class="row">
         <Avatar :id="m.user" :name="m.name" :size="34" />
         <span class="grow who">
           <span class="member-name" :class="{ 'is-id': m.name === m.user }">{{ m.name }}</span><span v-if="m.user === ui.me?.name" class="muted">（我）</span>
+          <ShieldCheck v-if="m.trust === 'verified'" class="trust-ico ok" :size="14" aria-label="已核对安全码" />
+          <ShieldAlert v-else-if="m.trust === 'changed'" class="trust-ico bad" :size="14" aria-label="身份密钥异常" />
           <span v-if="m.devices > 1" class="muted small devices" :title="`${m.devices} 台设备都在群里，各有各的密钥`"> · {{ m.devices }} 台设备</span>
           <div v-if="m.name !== m.user" class="muted small member-id">ID {{ m.user }}</div>
         </span>
         <span v-if="roleLabel[m.role]" class="badge">{{ roleLabel[m.role] }}</span>
         <span class="actions">
+          <button
+            v-if="m.user !== ui.me?.name"
+            class="link small verify"
+            :class="{ danger: m.trust === 'changed' }"
+            @click="verify(m.user)"
+          >{{ m.trust === "verified" ? "安全码（已验证）" : "安全码" }}</button>
           <button
             v-if="myRole === 'owner' && m.role !== 'owner' && active"
             class="link small"
@@ -229,6 +248,17 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
       <p class="muted row privacy"><ShieldCheck :size="14" /> 消息匿名送达：服务器只知道发到了这个群，不记录是谁发的；长度按档位补齐。</p>
     </div>
     <AiSettings v-if="editTeam" :team-room="id" @close="editTeam = false" />
+    <div id="safetySection" class="section small">
+      <div class="row">
+        <ShieldCheck :size="16" class="sec-ico" />
+        <b class="grow">安全码</b>
+        <span v-if="members.length > 1" class="badge">{{ unverified ? `${unverified} 人未验证` : "全部已验证" }}</span>
+      </div>
+      <p class="muted">
+        第一次和某人通信时，对方的身份密钥只能由服务器告诉你。和对方核对安全码（点成员旁边的「安全码」），可以确认这把密钥真的是 TA 的，
+        而不是服务器替换的。核对过的人名字旁边有盾牌标记；如果之后对方的密钥出现另一个版本，这里会提醒你。
+      </p>
+    </div>
     <div v-if="c.state" class="section small">
       <div class="row"><Fingerprint :size="16" class="sec-ico" /><b class="grow">群指纹</b><span class="muted">epoch {{ c.epoch }}</span></div>
       <p class="muted">所有成员应看到相同的值。</p>
@@ -251,7 +281,12 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 .member-name { font-weight: 500; }
 .member-name.is-id { font-family: var(--mono); font-size: 12px; word-break: break-all; }
 .member-id { font-family: var(--mono); font-size: 11px; word-break: break-all; }
-.actions { display: flex; flex-basis: 100%; padding-left: 40px; margin-top: -.2rem; }
+.actions { display: flex; flex-basis: 100%; padding-left: 40px; margin-top: -.2rem; gap: .2rem; flex-wrap: wrap; }
+.trust-ico { vertical-align: -2px; margin-left: .25rem; }
+.trust-ico.ok { color: var(--ok); }
+.trust-ico.bad { color: var(--danger); }
+.key-alert { display: flex; gap: .5rem; align-items: flex-start; line-height: 1.5; padding: .55rem .7rem; border-radius: 12px; background: var(--danger-soft); margin: .5rem 0; }
+.key-alert svg { flex: none; color: var(--danger); margin-top: 2px; }
 .actions:empty { display: none; }
 .section { border-top: 1px solid var(--line); padding-top: .9rem; margin-top: .9rem; }
 .section p { margin: .4rem 0 .6rem; }
