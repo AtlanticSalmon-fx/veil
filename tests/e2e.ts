@@ -4,6 +4,7 @@
 import { VeilClient } from "../src/client/veil.ts";
 import * as account from "../src/client/account.ts";
 import http from "node:http";
+import https from "node:https";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
@@ -50,7 +51,7 @@ const clientFor = (p: Person, room = ROOM) =>
 /** HTTP status of a WebSocket upgrade attempt (fetch cannot send Upgrade). */
 function wsStatus(url: string, headers: Record<string, string> = {}): Promise<number> {
   return new Promise((resolve, reject) => {
-    const req = http.request(url, {
+    const req = (url.startsWith("https:") ? https : http).request(url, {
       headers: { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", ...headers },
     });
     req.on("response", (r) => (resolve(r.statusCode!), r.resume()));
@@ -232,12 +233,28 @@ async function main() {
   const restored = await waitFor(() => texts(bob).has(`${N("alice")}:after restore`) && texts(carol).has(`${N("alice")}:after restore`));
   check("群状态序列化/恢复后继续使用", restored, `状态大小 ${bytes.length} 字节`);
 
-  // 7. Server stores only ciphertext.
-  const dump = await (await fetch(`${BASE}/api/rooms/${ROOM}/debug/dump`)).json();
+  // 7. Server stores only ciphertext. With the debug dump (local dev) we read
+  // the DO's tables directly; in production we read the same log through the
+  // WebSocket backlog, which is everything the server hands out.
+  const mallory = await person(N("mallory"));
+  const backlog = await new Promise<any[]>((res) => {
+    const w = new WebSocket(`${BASE.replace(/^http/, "ws")}/api/rooms/${ROOM}/ws`, { headers: mallory.http.wsHeaders() } as any);
+    w.onopen = () => w.send(JSON.stringify({ t: "hello", since: 0 }));
+    w.onmessage = (e) => {
+      const m = JSON.parse(e.data as string);
+      if (m.t === "backlog") (w.close(), res(m.items));
+    };
+  });
+  const dumpRes = await fetch(`${BASE}/api/rooms/${ROOM}/debug/dump`);
+  const dump = dumpRes.ok ? await dumpRes.json() : { log: backlog };
   const blob = JSON.stringify(dump);
   const decoded = (dump.log as { data: string }[]).map((r) => atob(r.data)).join("");
   const leaks = ["hi from", "chaos-", "while-bob-away", "after restore"].filter((s) => blob.includes(s) || decoded.includes(s));
-  check("服务端只存密文", leaks.length === 0, `日志 ${dump.log.length} 条，明文命中 ${leaks.length}`);
+  check(
+    "服务端只存密文",
+    leaks.length === 0 && dump.log.length > 0,
+    `${dumpRes.ok ? "调试接口" : "WebSocket 补拉"}：日志 ${dump.log.length} 条，明文命中 ${leaks.length}`,
+  );
 
   // 8. Remove a member: they must not read later messages.
   await alice.remove(N("carol"));
@@ -251,7 +268,6 @@ async function main() {
   );
 
   // 9. Server refuses a frame whose MLS header lies about the epoch.
-  const mallory = await person(N("mallory"));
   const ws = new WebSocket(`${BASE.replace(/^http/, "ws")}/api/rooms/${ROOM}/ws`, { headers: mallory.http.wsHeaders() } as any);
   const reply = await new Promise<any>((res) => {
     ws.onopen = () => {
