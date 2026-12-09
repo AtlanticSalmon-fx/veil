@@ -7,6 +7,7 @@
     "build:watch": "vite build --watch",
     "dev": "wrangler d1 migrations apply veil --local && wrangler dev --local --port 8787 --ip 127.0.0.1 --var VEIL_DEBUG:1 --var AI_FAKE:1",
     "test": "tsx tests/e2e.ts",
+    "test:devices": "tsx tests/devices.ts",
     "test:browser": "tsx tests/browser.ts",
     "test:latency": "tsx tests/latency.ts",
     "test:ai": "tsx tests/ai.ts",

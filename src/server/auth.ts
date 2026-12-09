@@ -29,8 +29,14 @@ export interface AuthEnv {
   /** Passkey ceremonies one IP may start per minute (default 30). */
   AUTH_RATE_LIMIT?: string;
 }
-export type Vars = { user: string };
-type C = Context<{ Bindings: AuthEnv; Variables: Vars }>;
+export type Vars = {
+  user: string;
+  /** The device this session belongs to, once the browser has registered one (devices.ts). */
+  device: string | null;
+  /** SHA-256 of this request's session token (to bind a device to the session). */
+  sessionHash: string;
+};
+export type C = Context<{ Bindings: AuthEnv; Variables: Vars }>;
 
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const FLOW_TTL = 5 * 60 * 1000;
@@ -47,11 +53,11 @@ export const rp = (c: C) => {
 // local dev (http://localhost) cannot use it, so falls back to a bare name.
 const cookieName = (c: C) => (rp(c).secure ? "__Host-veil_session" : "veil_session");
 
-function randomB64url(n: number) {
+export function randomB64url(n: number) {
   return isoBase64URL.fromBuffer(crypto.getRandomValues(new Uint8Array(n)));
 }
 
-async function sha256b64(s: string) {
+export async function sha256b64(s: string) {
   return isoBase64URL.fromBuffer(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
 }
 
@@ -62,27 +68,30 @@ function readCookie(c: C, name: string): string | undefined {
   }
 }
 
-async function startSession(c: C, user: string) {
+export async function startSession(c: C, user: string, device: string | null = null) {
   const token = randomB64url(32);
   const now = Date.now();
-  await c.env.DB.prepare("INSERT INTO sessions (token_hash, user, created_at, expires_at) VALUES (?, ?, ?, ?)")
-    .bind(await sha256b64(token), user, now, now + SESSION_TTL)
+  await c.env.DB.prepare("INSERT INTO sessions (token_hash, user, created_at, expires_at, device) VALUES (?, ?, ?, ?, ?)")
+    .bind(await sha256b64(token), user, now, now + SESSION_TTL, device)
     .run();
   const attrs = ["Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${SESSION_TTL / 1000}`];
   if (rp(c).secure) attrs.push("Secure");
   c.header("set-cookie", `${cookieName(c)}=${token}; ${attrs.join("; ")}`, { append: true });
 }
 
-/** The logged-in user for this request, or null. */
-export async function sessionUser(c: C): Promise<string | null> {
+export type Session = { user: string; device: string | null; hash: string };
+
+/** The logged-in user (and their device, if registered) for this request, or null. */
+export async function session(c: C): Promise<Session | null> {
   const token = readCookie(c, cookieName(c));
   if (!token) return null;
-  return (
-    (await c.env.DB.prepare("SELECT user FROM sessions WHERE token_hash=? AND expires_at>?")
-      .bind(await sha256b64(token), Date.now())
-      .first<string>("user")) ?? null
-  );
+  const hash = await sha256b64(token);
+  const row = await c.env.DB.prepare("SELECT user, device FROM sessions WHERE token_hash=? AND expires_at>?")
+    .bind(hash, Date.now())
+    .first<{ user: string; device: string | null }>();
+  return row ? { user: row.user, device: row.device, hash } : null;
 }
+
 
 /**
  * CSRF guard. Browsers always send Origin on POST/PUT/DELETE and on
@@ -99,9 +108,11 @@ export const sameOrigin: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars 
 
 /** Requires a valid session; sets c.var.user. */
 export const requireUser: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars }> = async (c, next) => {
-  const user = await sessionUser(c);
-  if (!user) return c.json({ error: "not logged in" }, 401);
-  c.set("user", user);
+  const s = await session(c);
+  if (!s) return c.json({ error: "not logged in" }, 401);
+  c.set("user", s.user);
+  c.set("device", s.device);
+  c.set("sessionHash", s.hash);
   await next();
 };
 
@@ -279,14 +290,37 @@ auth.post("/recover/verify", async (c) => {
   return c.json({ name });
 });
 
+// ---- add a passkey while logged in -------------------------------------------
+// A device added by another device (QR link) gets a session but no passkey;
+// this lets it make one, so it can log in again once the session expires.
+
+auth.post("/passkey/options", requireUser, async (c) => {
+  const u = await c.env.DB.prepare("SELECT user_handle FROM users WHERE name=?").bind(c.var.user).first<{ user_handle: string | null }>();
+  if (!u?.user_handle) return c.json({ error: "这个账号不能添加 passkey" }, 400);
+  const existing = await c.env.DB.prepare("SELECT id FROM passkeys WHERE user=?").bind(c.var.user).all<{ id: string }>();
+  const options = await registrationOptions(c, c.var.user, u.user_handle, existing.results.map((r) => r.id));
+  const flowId = await newFlow(c, "addpasskey", options.challenge, c.var.user, u.user_handle);
+  return c.json({ flowId, options });
+});
+
+auth.post("/passkey/verify", requireUser, async (c) => {
+  const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON }>();
+  const flow = await takeFlow(c, body.flowId, "addpasskey");
+  if (!flow?.user || flow.user !== c.var.user) return c.json({ error: "流程已过期，请重试" }, 400);
+  const cred = await verifyNewPasskey(c, flow.challenge, body.response);
+  if (!cred) return c.json({ error: "passkey 验证失败" }, 400);
+  await insertPasskey(c, c.var.user, cred).run();
+  return c.json({ ok: true });
+});
+
 // ---- session ----------------------------------------------------------------
 
 // 200 with null when logged out, so the page's first check isn't an error.
 auth.get("/me", async (c) => {
-  const user = await sessionUser(c);
-  if (!user) return c.json({ user: null });
-  const ik = await c.env.DB.prepare("SELECT identity_key FROM users WHERE name=?").bind(user).first<string>("identity_key");
-  return c.json({ user: { name: user, identityKey: ik } });
+  const s = await session(c);
+  if (!s) return c.json({ user: null });
+  const ik = await c.env.DB.prepare("SELECT identity_key FROM users WHERE name=?").bind(s.user).first<string>("identity_key");
+  return c.json({ user: { name: s.user, identityKey: ik, device: s.device } });
 });
 
 auth.post("/logout", async (c) => {

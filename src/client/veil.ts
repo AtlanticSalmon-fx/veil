@@ -3,11 +3,18 @@
 // Several rooms share one VeilDevice (device.ts): key packages, the device's
 // MLS signature key and the pinned directory belong to the device.
 //
+// Multi-device: every device of every member is its own leaf in the MLS
+// group. Adding someone adds all their devices. When a member gets a new
+// device (or revokes one), the room tells everyone, and members' clients add
+// the new device (or remove the revoked one) with an ordinary commit; see
+// syncDevices(). A device only reads what was sent after it joined.
+//
 // Group state, the read position and the plaintext history are saved to the
 // device's store after every change, so a reload picks up where it left off
 // (and our own messages, which MLS does not let us decrypt, stay readable).
 import {
   type ClientState,
+  type KeyPackage,
   type Proposal,
   createApplicationMessage,
   createCommit,
@@ -15,8 +22,8 @@ import {
   joinGroup,
   processMessage,
   processKeyPackage,
-  getGroupMembers,
   defaultProposalTypes,
+  nodeTypes,
   encode,
   decode,
   mlsMessageEncoder,
@@ -27,7 +34,7 @@ import {
   zeroOutUint8Array,
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
-import { decodeIdentity } from "../shared/identity.js";
+import { decodeIdentity, deviceId } from "../shared/identity.js";
 import { VeilDevice, HttpError, type VeilDeviceOptions } from "./device.js";
 import { type FileRef, encryptFile, decryptFile, parseFileRef } from "./files.js";
 
@@ -40,6 +47,15 @@ const AI_SHARED_MAX = 200;
 const td = new TextDecoder();
 
 export type Role = "owner" | "admin" | "member";
+
+/** One device in the MLS group. */
+export interface Leaf {
+  /** MLS leaf index. */
+  index: number;
+  user: string;
+  device: string;
+}
+type DeviceRef = { user: string; device: string };
 
 export interface ChatMessage {
   /** Unique within the room: the log seq, plus ".n" for system notes from one commit. */
@@ -118,10 +134,18 @@ export type VeilClientOptions = {
   log?: (...a: unknown[]) => void;
   /** Reconnect after the socket drops (browser UI). Default false. */
   autoReconnect?: boolean;
+  /**
+   * How long to wait before adding a member's new device (or removing a
+   * revoked one), so that usually one member does it rather than all at
+   * once. Default: the device's own user first, then owner / admins, then
+   * everyone else.
+   */
+  deviceSyncDelay?: (user: string | undefined, me: VeilClient) => number;
 } & ({ device: VeilDevice } | VeilDeviceOptions);
 
 type Verdict = { ok: true } | { ok: false; error?: string };
-type Pending = { resolve: (v: Verdict) => void; newState: ClientState; consumed: Uint8Array[]; before: string[] };
+type Pending = { resolve: (v: Verdict) => void; newState: ClientState; consumed: Uint8Array[]; before: Leaf[] };
+type Built = { proposals: Proposal[]; adds?: { user: string; device: string; kp: KeyPackage }[]; removes?: string[]; removeDevices?: DeviceRef[] };
 
 export class VeilClient {
   readonly device: VeilDevice;
@@ -170,6 +194,11 @@ export class VeilClient {
   /** Epoch at which we joined; earlier-epoch messages were never meant for us. */
   private joinEpoch = -1;
   private ownDevice: boolean;
+  private syncDelay: (user: string | undefined, me: VeilClient) => number;
+  private syncTimer?: ReturnType<typeof setTimeout>;
+  private syncing?: Promise<void>;
+  private syncAgain = false;
+  private leafCache?: { state: ClientState; leaves: Leaf[] };
 
   constructor(o: VeilClientOptions) {
     this.ownDevice = !("device" in o);
@@ -178,6 +207,7 @@ export class VeilClient {
     this.room = o.room;
     this.log = o.log ?? this.device.log;
     this.autoReconnect = o.autoReconnect ?? false;
+    this.syncDelay = o.deviceSyncDelay ?? defaultSyncDelay;
   }
 
   get epoch(): number {
@@ -190,10 +220,21 @@ export class VeilClient {
     return toB64(this.state.groupContext.confirmedTranscriptHash).slice(0, 16);
   }
 
-  /** Members according to the MLS group (what our keys actually encrypt to). */
-  get members(): string[] {
+  /** Devices in the MLS group (what our keys actually encrypt to). */
+  get leaves(): Leaf[] {
     if (!this.state) return [];
-    return getGroupMembers(this.state).map((l) => userOf((l.credential as { identity: Uint8Array }).identity));
+    if (this.leafCache?.state !== this.state) this.leafCache = { state: this.state, leaves: leavesOf(this.state) };
+    return this.leafCache.leaves;
+  }
+
+  /** Members according to the MLS group: users with at least one device in it. */
+  get members(): string[] {
+    return [...new Set(this.leaves.map((l) => l.user))];
+  }
+
+  /** How many of `user`'s devices are in the group. */
+  deviceCount(user: string): number {
+    return this.leaves.filter((l) => l.user === user).length;
   }
 
   get role(): Role | undefined {
@@ -300,7 +341,7 @@ export class VeilClient {
     this.ws = ws;
     return new Promise((resolve, reject) => {
       let backlogSeen = false;
-      ws.onopen = () => ws.send(JSON.stringify({ t: "hello", since: this.since }));
+      ws.onopen = () => ws.send(JSON.stringify({ t: "hello", since: this.since, joined: !!this.state }));
       ws.onerror = (e) => {
         if (!backlogSeen) reject(new Error(`cannot connect to room ${this.room}`, { cause: e }));
       };
@@ -311,6 +352,11 @@ export class VeilClient {
         for (const [, op] of this.pendingOps) op.reject(new Error("连接断开"));
         this.pendingOps.clear();
         if (ev.code === 4003) this.markRemoved();
+        // This device was revoked on another device of ours.
+        if (ev.code === 4010) {
+          this.wantOpen = false;
+          this.device.onRevoked?.();
+        }
         this.onChange?.();
         if (this.wantOpen && this.autoReconnect && !this.removed) {
           setTimeout(() => this.wantOpen && !this.ws && this.connect().catch(() => {}), this.retryMs);
@@ -326,7 +372,11 @@ export class VeilClient {
           this.enqueue(async () => {
             this.connected = true;
             this.onChange?.();
-          }).then(() => resolve());
+          }).then(() => {
+            resolve();
+            // Devices may have come or gone while we were away.
+            this.scheduleDeviceSync();
+          });
         }
       };
     });
@@ -334,6 +384,8 @@ export class VeilClient {
 
   disconnect() {
     this.wantOpen = false;
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    this.syncTimer = undefined;
     this.ws?.close();
     this.ws = undefined;
     this.connected = false;
@@ -378,6 +430,10 @@ export class VeilClient {
         return;
       case "welcome":
         return this.handleWelcome(msg.seq, msg.data);
+      case "devices":
+        // Someone's devices changed: add the new one / remove the revoked one.
+        this.scheduleDeviceSync(msg.user);
+        return;
       case "backlog":
         for (const item of msg.items) await this.handleLogItem(item);
         // Saved outbox entries the server never stored: send them again.
@@ -446,21 +502,33 @@ export class VeilClient {
     this.joinEpoch = this.epoch;
     this.joinedAt = Date.now();
     this.removed = false;
-    this.system(seq, 0, `你加入了群聊。加入之前的消息看不到：那些消息不是加密给你的。`);
+    const otherOfMine = this.leaves.some((l) => l.user === this.name && l.device !== this.device.id);
+    this.system(
+      seq,
+      0,
+      otherOfMine
+        ? `这台设备加入了群聊。加入之前的消息在这台设备上看不到：MLS 只把消息加密给当时在群里的设备。你的其他设备上仍然能看到。`
+        : `你加入了群聊。加入之前的消息看不到：那些消息不是加密给你的。`,
+    );
     this.save();
     await this.saving; // state on disk before the key package is forgotten
     await this.device.dropKeyPackage(ref); // single use
     this.device.topUpKeyPackages().catch((e) => this.fail(e));
     this.log(`[${this.name}] joined ${this.room} at epoch ${this.epoch}`);
     this.onChange?.();
+    this.scheduleDeviceSync();
   }
 
-  private async handleLogItem(item: { seq: number; kind: string; sender: string; data: string; id?: string; epoch: number }) {
+  private async handleLogItem(item: { seq: number; kind: string; sender: string; device?: string | null; data: string; id?: string; epoch: number }) {
     if (item.seq <= this.since) return;
     if (!this.state || this.removed) return; // not a member (yet / anymore)
 
+    // Ours = sent by this device. (Old log entries have no device; then the
+    // user name is all we have.) Messages from our other devices are not
+    // ours here: this device decrypts them like anyone else's.
+    const mine = item.device ? item.device === this.device.id : item.sender === this.name;
     // Our own messages come back with the id we sent.
-    if (item.sender === this.name && item.id) {
+    if (mine && item.id) {
       const p = this.pending.get(item.id);
       if (p) {
         this.pending.delete(item.id);
@@ -470,7 +538,7 @@ export class VeilClient {
         // from, so zeroing them now would corrupt its previous-epoch keys.
         this.deferredWipe = [];
         this.since = item.seq;
-        this.noteMembership(item.seq, item.sender, p.before);
+        this.noteMembership(item.seq, item.sender, p.before, true);
         this.save();
         p.resolve({ ok: true });
         this.onChange?.();
@@ -493,7 +561,7 @@ export class VeilClient {
       this.save();
       return;
     }
-    if (item.sender === this.name && item.kind === "app") {
+    if (mine && item.kind === "app") {
       // Our own message whose echo we missed (e.g. reload while in flight):
       // MLS does not let us decrypt our own ciphertext, and we kept no copy.
       this.since = item.seq;
@@ -505,7 +573,7 @@ export class VeilClient {
     if (!m || (m.wireformat !== wireformats.mls_private_message && m.wireformat !== wireformats.mls_public_message)) {
       throw new Error("bad frame");
     }
-    const before = this.members;
+    const before = this.leaves;
     let res;
     try {
       res = await processMessage({ context: this.device.ctx, state: this.state, message: m });
@@ -521,8 +589,8 @@ export class VeilClient {
     if (res.kind === "applicationMessage") {
       this.applyPayload(item.seq, item.epoch, item.sender, parsePayload(res.message));
     } else {
-      if (!this.members.includes(this.name)) this.markRemoved();
-      this.noteMembership(item.seq, item.sender, before);
+      if (!this.leaves.some((l) => l.device === this.device.id)) this.markRemoved();
+      this.noteMembership(item.seq, item.sender, before, false);
       this.onChange?.();
     }
     this.save();
@@ -574,19 +642,34 @@ export class VeilClient {
     this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts });
   }
 
-  /** System notes for who joined / left in a commit. */
-  private noteMembership(seq: number, by: string, before: string[]) {
-    const after = this.members;
+  /** System notes for who (and which devices) joined / left in a commit. */
+  private noteMembership(seq: number, by: string, before: Leaf[], byMe: boolean) {
+    const after = this.leaves;
+    const usersBefore = new Set(before.map((l) => l.user));
+    const usersAfter = new Set(after.map((l) => l.user));
+    const devBefore = new Set(before.map((l) => l.device));
+    const devAfter = new Set(after.map((l) => l.device));
     const who = (u: string) => (u === this.name ? "你" : u);
+    const whose = (u: string) => (u === this.name ? "你的" : `${u} 的`);
     let n = 1;
     let added = false;
-    for (const u of after) if (!before.includes(u)) (added = true), this.system(seq, n++, `${who(by)} 邀请 ${who(u)} 加入了群聊`);
-    // New members can't read earlier settings. When an admin added them, the
-    // owner tells them again (the owner's own adds do this in add()).
-    if (added && by !== this.name && this.role === "owner" && this.aiEnabled) {
+    for (const u of usersAfter) if (!usersBefore.has(u)) (added = true), this.system(seq, n++, `${who(by)} 邀请 ${who(u)} 加入了群聊`);
+    for (const l of after) {
+      if (devBefore.has(l.device) || !usersBefore.has(l.user)) continue;
+      added = true;
+      this.system(seq, n++, `${whose(l.user)}一台新设备加入了群聊（它看不到之前的消息）`);
+    }
+    // New members and devices can't read earlier settings. When someone else
+    // added them, the owner tells them again (the owner's own adds do this
+    // in add() and syncDevices()).
+    if (added && !byMe && this.role === "owner" && (this.aiEnabled || this.teamAi)) {
       this.updateSettings({}).catch((e) => this.log(`[${this.name}] resend settings: ${e}`));
     }
-    for (const u of before) if (!after.includes(u)) this.system(seq, n++, `${who(by)} 把 ${who(u)} 移出了群聊`);
+    for (const u of usersBefore) if (!usersAfter.has(u)) this.system(seq, n++, `${who(by)} 把 ${who(u)} 移出了群聊`);
+    for (const l of before) {
+      if (devAfter.has(l.device) || !usersAfter.has(l.user)) continue;
+      this.system(seq, n++, `${whose(l.user)}一台设备已移出群聊`);
+    }
   }
 
   private system(seq: number, n: number, text: string) {
@@ -713,18 +796,102 @@ export class VeilClient {
     this.onChange?.();
   }
 
-  /** Add a member by name, claiming one of the key packages they published. */
-  async add(user: string) {
+  /**
+   * Add a member by name: all of their devices, each with one of the key
+   * packages it published. Returns how many devices were added and how many
+   * could not be (no key package waiting; they join when they come online).
+   */
+  async add(user: string): Promise<{ devices: number; missing: number }> {
     if (this.members.includes(user)) throw new Error(`${user} 已经在群里`);
-    const keyPackage = await this.device.claimKeyPackage(user);
-    await this.commit(async (state) => {
-      const proposal: Proposal = await processKeyPackage({ context: this.device.ctx, state, keyPackage });
-      return { proposals: [proposal], welcomeFor: user };
-    });
-    // New members cannot read anything from before they joined, so tell them
-    // the group's name again (encrypted, now also to them).
+    const { kps, missing } = await this.device.claimKeyPackages(user);
+    await this.commit(async () => ({ proposals: [], adds: kps.map((k) => ({ user, device: k.device, kp: k.kp })) }));
+    await this.afterAdd();
+    return { devices: kps.length, missing: missing.length };
+  }
+
+  /**
+   * New members and devices cannot read anything from before they joined, so
+   * tell them the group's name (and, from the owner, the settings) again.
+   */
+  private async afterAdd() {
     if (this.groupName) await this.rename(this.groupName);
     if (this.role === "owner" && (this.aiEnabled || this.teamAi)) await this.updateSettings({});
+  }
+
+  // ---- devices -------------------------------------------------------------
+
+  /**
+   * Soon, bring the group's devices in line with the directory: add members'
+   * new devices, remove revoked ones. Several members may try at once; the
+   * room accepts one commit per epoch and the others find nothing left to do.
+   */
+  scheduleDeviceSync(user?: string) {
+    if (user) this.device.forgetDevices(user);
+    if (!this.state || this.removed) return;
+    if (this.syncTimer) return;
+    this.syncTimer = setTimeout(() => {
+      this.syncTimer = undefined;
+      this.syncDevices().catch((e) => this.log(`[${this.name}/${this.room}] device sync: ${e}`));
+    }, this.syncDelay(user, this));
+  }
+
+  /** Add missing devices / remove revoked ones now. */
+  syncDevices(): Promise<void> {
+    if (this.syncing) {
+      this.syncAgain = true;
+      return this.syncing;
+    }
+    this.syncing = (async () => {
+      try {
+        do {
+          this.syncAgain = false;
+          await this.syncOnce();
+        } while (this.syncAgain);
+      } finally {
+        this.syncing = undefined;
+      }
+    })();
+    return this.syncing;
+  }
+
+  private async syncOnce() {
+    if (!this.state || this.removed || !this.connected) return;
+    // Everyone the room lists as a member, including members whose devices
+    // were all removed (they may have a new one now).
+    const users = [...new Set([...this.members, ...this.roles.keys()])];
+    const have = new Set(this.leaves.map((l) => l.device));
+    const toAdd: { user: string; devices: string[] }[] = [];
+    const revoked = new Set<string>();
+    for (const u of users) {
+      const d = await this.device.devicesOf(u);
+      const missing = [...d.active.keys()].filter((id) => !have.has(id));
+      if (missing.length) toAdd.push({ user: u, devices: missing });
+      for (const id of d.revoked) if (have.has(id)) revoked.add(id);
+    }
+    if (!toAdd.length && !revoked.size) return;
+    const claimed: { user: string; device: string; kp: KeyPackage }[] = [];
+    for (const a of toAdd) {
+      try {
+        const { kps } = await this.device.claimKeyPackages(a.user, a.devices);
+        claimed.push(...kps.map((k) => ({ user: a.user, device: k.device, kp: k.kp })));
+      } catch (e) {
+        if (!(e instanceof HttpError && e.status === 404)) throw e;
+        // No key packages yet: the device announces itself again once it has some.
+      }
+    }
+    if (!claimed.length && !revoked.size) return;
+    let added = 0;
+    await this.commit(async (state) => {
+      // Re-check against the group as it is now: someone may have beaten us to it.
+      const now = leavesOf(state);
+      const present = new Set(now.map((l) => l.device));
+      const adds = claimed.filter((c) => !present.has(c.device));
+      const removeDevices = now.filter((l) => revoked.has(l.device) && l.device !== this.device.id).map(({ user, device }) => ({ user, device }));
+      added = adds.length;
+      if (!adds.length && !removeDevices.length) return null;
+      return { proposals: [], adds, removeDevices };
+    });
+    if (added) await this.afterAdd();
   }
 
   /** Owner only: allow or forbid @AI in this group. */
@@ -748,21 +915,12 @@ export class VeilClient {
     return this.enqueue(() => this.sendAppNow({ type: "settings", ai: change.ai ?? this.aiEnabled, team, ts: Date.now() }));
   }
 
+  /** Remove a member: every one of their devices. */
   async remove(user: string) {
     return this.commit(async (state) => {
-      const idx = getGroupMembers(state).findIndex((l) => userOf((l.credential as any).identity) === user);
-      if (idx < 0) throw new Error(`${user} 不在群里`);
-      // getGroupMembers skips blanks, so map back to the real leaf index.
-      const leaves = state.ratchetTree.filter((_, i) => i % 2 === 0);
-      let leafIndex = -1;
-      for (let i = 0, seen = 0; i < leaves.length; i++) {
-        if (leaves[i] === undefined) continue;
-        if (seen++ === idx) leafIndex = i;
-      }
-      return {
-        proposals: [{ proposalType: defaultProposalTypes.remove, remove: { removed: leafIndex } } as Proposal],
-        removes: [user],
-      };
+      const theirs = leavesOf(state).filter((l) => l.user === user);
+      if (!theirs.length && !this.roles.has(user)) throw new Error(`${user} 不在群里`);
+      return { proposals: theirs.map((l) => removeProposal(l.index)), removes: [user] };
     });
   }
 
@@ -787,14 +945,24 @@ export class VeilClient {
 
   /**
    * Build a commit on the current epoch and ask the room to accept it.
-   * If someone else's commit won the epoch, catch up and rebuild.
+   * If someone else's commit won the epoch, catch up and rebuild. `build`
+   * may return null when, on the current state, there is nothing to do.
    */
-  private commit(build: (s: ClientState) => Promise<{ proposals: Proposal[]; welcomeFor?: string; removes?: string[] }>) {
+  private commit(build: (s: ClientState) => Promise<Built | null>) {
     const run = async () => {
       for (let attempt = 0; attempt < 50; attempt++) {
         const { done } = await this.enqueue(async () => {
           if (!this.state || this.removed) throw new Error("not in a group");
-          const { proposals, welcomeFor, removes } = await build(this.state);
+          const b = await build(this.state);
+          if (!b) return { done: Promise.resolve({ ok: true } as Verdict) };
+          const proposals = [...b.proposals];
+          for (const a of b.adds ?? []) {
+            proposals.push(await processKeyPackage({ context: this.device.ctx, state: this.state, keyPackage: a.kp }));
+          }
+          for (const r of b.removeDevices ?? []) {
+            const leaf = leavesOf(this.state).find((l) => l.device === r.device);
+            if (leaf) proposals.push(removeProposal(leaf.index));
+          }
           const r = await createCommit({
             context: this.device.ctx,
             state: this.state,
@@ -803,13 +971,22 @@ export class VeilClient {
           });
           const id = crypto.randomUUID();
           const done = new Promise<Verdict>((resolve) =>
-            this.pending.set(id, { resolve, newState: r.newState, consumed: r.consumed, before: this.members }),
+            this.pending.set(id, { resolve, newState: r.newState, consumed: r.consumed, before: this.leaves }),
           );
-          const welcomes =
-            welcomeFor && r.welcome ? [{ user: welcomeFor, data: toB64(encode(mlsMessageEncoder, r.welcome)) }] : [];
+          const adds = (b.adds ?? []).map(({ user, device }) => ({ user, device }));
+          const welcome = adds.length && r.welcome ? toB64(encode(mlsMessageEncoder, r.welcome)) : undefined;
           this.stats.commitsSent++;
           try {
-            this.send({ t: "commit", id, epoch: this.epoch, data: toB64(encode(mlsMessageEncoder, r.commit)), welcomes, removes });
+            this.send({
+              t: "commit",
+              id,
+              epoch: this.epoch,
+              data: toB64(encode(mlsMessageEncoder, r.commit)),
+              welcome,
+              adds,
+              removes: b.removes ?? [],
+              removeDevices: b.removeDevices ?? [],
+            });
           } catch (e) {
             this.pending.delete(id);
             throw e;
@@ -879,4 +1056,32 @@ const msgKey = (room: string, m: ChatMessage) => `msg:${room}:${String(m.seq).pa
 
 function userOf(identity: Uint8Array): string {
   return decodeIdentity(identity)?.u ?? "?";
+}
+
+/** Every device in the group, with its MLS leaf index. */
+function leavesOf(state: ClientState): Leaf[] {
+  const out: Leaf[] = [];
+  state.ratchetTree.forEach((n, i) => {
+    if (i % 2 !== 0 || n?.nodeType !== nodeTypes.leaf) return;
+    out.push({
+      index: i / 2,
+      user: userOf((n.leaf.credential as { identity: Uint8Array }).identity),
+      device: deviceId(n.leaf.signaturePublicKey),
+    });
+  });
+  return out;
+}
+
+const removeProposal = (leafIndex: number) => ({ proposalType: defaultProposalTypes.remove, remove: { removed: leafIndex } }) as Proposal;
+
+/**
+ * Who adds a new device first: its own user's other devices right away, then
+ * the owner and admins, then anyone. Whoever is first wins; the rest find
+ * nothing to do.
+ */
+function defaultSyncDelay(user: string | undefined, me: VeilClient): number {
+  const jitter = (a: number, b: number) => a + Math.random() * (b - a);
+  if (user === me.name) return jitter(0, 300);
+  if (me.canManage) return jitter(800, 2000);
+  return jitter(2500, 6000);
 }

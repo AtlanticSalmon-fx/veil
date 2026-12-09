@@ -6,6 +6,7 @@
 // The MLS BasicCredential's identity bytes carry {u, ik, cert}. Anyone who
 // sees a leaf (server or member) can check that the leaf's MLS signature key
 // was certified by the identity key that the directory has on file for <u>.
+import { sha256 } from "@noble/hashes/sha2.js";
 import { toB64, fromB64 } from "./b64.js";
 
 const te = new TextEncoder();
@@ -82,4 +83,33 @@ export async function checkLeaf(
     return { ok: false, error: `device certificate for ${id.u} is invalid` };
   }
   return { ok: true, user: id.u };
+}
+
+// ---- devices -----------------------------------------------------------------
+//
+// Every device (browser) of a user is its own MLS member: one leaf per device,
+// each with its own MLS signature key and a device certificate from the
+// user's identity key. A device's id is derived from that signature key, so
+// the server and every member compute the same id from a leaf without being
+// told.
+
+const b64url = (u8: Uint8Array) => toB64(u8).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+/** Stable device id: first 128 bits of SHA-256(MLS signature public key), base64url. */
+export function deviceId(mlsSigPub: Uint8Array): string {
+  return b64url(sha256(concat(te.encode("veil-device-id-v1\0"), mlsSigPub)).subarray(0, 16));
+}
+
+export const DEVICE_ID_RE = /^[A-Za-z0-9_-]{22}$/;
+
+/**
+ * Short code both screens show while linking a new device, so the person can
+ * check that the device asking is the one in their hand (and not someone who
+ * got hold of the link first). 8 digits from a hash of the new device's key.
+ */
+export function safetyCode(mlsSigPubB64: string): string {
+  const h = sha256(concat(te.encode("veil-link-code-v1\0"), fromB64(mlsSigPubB64)));
+  const n = ((h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3]) >>> 0;
+  const s = String(n % 100_000_000).padStart(8, "0");
+  return `${s.slice(0, 4)} ${s.slice(4)}`;
 }

@@ -2,6 +2,12 @@
 // the pinned directory, and the HTTP calls that are not tied to one room.
 // Every room the user is in (VeilClient, veil.ts) shares one device, because a
 // Welcome to any room is built on one of this device's key packages.
+//
+// Multi-device: each browser is its own MLS member (one leaf per device). Its
+// MLS signature key carries a certificate from the user's identity key. A
+// device that has the identity key (the 24 words were typed in here) makes
+// its own certificate and can certify new devices; a device added by another
+// device ("linked") only has the certificate it was given.
 import {
   type MlsContext,
   type CiphersuiteImpl,
@@ -23,7 +29,7 @@ import {
   makeKeyPackageRef,
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
-import { certMessage, checkLeaf, decodeIdentity, encodeIdentity, exportPublic, sign } from "../shared/identity.js";
+import { certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, sign, verify } from "../shared/identity.js";
 import { MemoryStore, type Store } from "./store.js";
 
 // X25519 + AES-128-GCM + Ed25519: needs no extra deps and is fast on phones.
@@ -31,6 +37,40 @@ export const CIPHERSUITE = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519" as con
 
 export type KP = { publicPackage: KeyPackage; privatePackage: PrivateKeyPackage };
 type StoredKP = { pub: string; priv: string; at: number };
+/** This device's MLS signature key and its certificate (ik = identity key it belongs to). */
+type SavedDevice = { signKey: string; publicKey: string; ik: string; cert?: string };
+
+export interface MyDevice {
+  id: string;
+  label: string;
+  createdAt: number;
+  lastSeen: number | null;
+  revokedAt: number | null;
+}
+
+/** A new device waiting for approval (see devices.ts on the server). */
+export interface DeviceLink {
+  id: string;
+  kind: "qr" | "request";
+  status: "open" | "claimed";
+  sigKey: string | null;
+  label: string | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+/** A user's devices as the directory lists them, certificates checked. */
+export interface UserDevices {
+  active: Map<string, string>; // device id -> MLS signature public key (base64)
+  revoked: Set<string>;
+}
+
+/** The server says this device was revoked (on another device). */
+export class DeviceRevokedError extends Error {
+  constructor() {
+    super("这台设备已在你的其他设备上被移除");
+  }
+}
 
 export interface RoomInfo {
   id: string;
@@ -45,8 +85,14 @@ export interface VeilDeviceOptions {
   name: string;
   /** e.g. http://localhost:8787 */
   baseUrl: string;
-  /** Long-lived user identity key (derived from the recovery key). */
-  identityKey: CryptoKeyPair;
+  /**
+   * Long-lived user identity key (derived from the recovery key). Leave out
+   * on a device that was linked by another device: then the store must hold
+   * a certified device key (see VeilDevice.pendingKey / acceptCert).
+   */
+  identityKey?: CryptoKeyPair;
+  /** Shown to the user in their device list, e.g. "Chrome · macOS". */
+  label?: string;
   /** Where group state, key packages and history live. Default: memory only. */
   store?: Store;
   /** Key packages to keep waiting on the server. */
@@ -77,9 +123,15 @@ export class VeilDevice {
   readonly kps = new Map<string, KP>();
   private kpTimes = new Map<string, number>();
   private poolSize: number;
-  private identityKey: CryptoKeyPair;
+  private identityKey?: CryptoKeyPair;
+  private label: string;
   private ikB64 = "";
   private deviceKey!: SignatureKeyPair;
+  private cert = "";
+  /** This device's id (from its MLS signature key), set by init(). */
+  id = "";
+  /** Called when a room tells us this device was revoked (on another device). */
+  onRevoked?: () => void;
   /** Directory answers, pinned on first sight and kept across sessions (TOFU). */
   private pinned = new Map<string, string>();
   private ready?: Promise<void>;
@@ -87,6 +139,7 @@ export class VeilDevice {
   constructor(o: VeilDeviceOptions) {
     this.name = o.name;
     this.identityKey = o.identityKey;
+    this.label = o.label ?? "";
     this.poolSize = o.keyPackagePool ?? 5;
     this.store = o.store ?? new MemoryStore();
     this.fetch = o.fetch ?? ((...a) => fetch(...a));
@@ -103,15 +156,33 @@ export class VeilDevice {
   private async doInit() {
     this.impl = await getCiphersuiteImpl(CIPHERSUITE);
     this.ctx = { cipherSuite: this.impl, authService: this.authService };
-    this.ikB64 = await exportPublic(this.identityKey);
 
-    const saved = await this.store.get<{ signKey: string; publicKey: string; ik: string }>("device");
-    if (saved && saved.ik === this.ikB64) {
+    const saved = await this.store.get<SavedDevice>("device");
+    this.ikB64 = this.identityKey ? await exportPublic(this.identityKey) : saved?.ik ?? "";
+    if (saved && saved.ik === this.ikB64 && (saved.cert || this.identityKey)) {
       this.deviceKey = { signKey: fromB64(saved.signKey), publicKey: fromB64(saved.publicKey) };
-    } else {
+      this.cert = saved.cert ?? "";
+    } else if (this.identityKey) {
       // One MLS signature key per device, certified by the user identity key.
       this.deviceKey = await generateSignatureKeyPair(this.impl);
-      await this.store.put("device", { signKey: toB64(this.deviceKey.signKey), publicKey: toB64(this.deviceKey.publicKey), ik: this.ikB64 });
+    } else {
+      throw new Error("这台设备还没有身份：需要恢复密钥，或由已有设备批准");
+    }
+    if (!this.cert) this.cert = await sign(this.identityKey!, certMessage(this.name, this.deviceKey.publicKey));
+    await this.store.put("device", {
+      signKey: toB64(this.deviceKey.signKey),
+      publicKey: toB64(this.deviceKey.publicKey),
+      ik: this.ikB64,
+      cert: this.cert,
+    } satisfies SavedDevice);
+    this.id = deviceId(this.deviceKey.publicKey);
+
+    // Register (or re-announce) this device; the session is bound to it.
+    const reg = await this.http("POST", "/api/devices", { sigKey: toB64(this.deviceKey.publicKey), cert: this.cert, label: this.label });
+    if (reg.status === 410) throw new DeviceRevokedError();
+    if (!reg.ok) {
+      const err = ((await reg.json().catch(() => ({}))) as { error?: string }).error;
+      throw new HttpError(reg.status, err ?? `register device: HTTP ${reg.status}`);
     }
     for (const [k, v] of await this.store.list<StoredKP>("kp:")) {
       const pub = decode(keyPackageDecoder, fromB64(v.pub));
@@ -204,11 +275,15 @@ export class VeilDevice {
   // ---- key packages -------------------------------------------------------------
 
   private async credential(): Promise<Credential> {
-    const cert = await sign(this.identityKey, certMessage(this.name, this.deviceKey.publicKey));
     return {
       credentialType: defaultCredentialTypes.basic,
-      identity: encodeIdentity({ u: this.name, ik: this.ikB64, cert }),
+      identity: encodeIdentity({ u: this.name, ik: this.ikB64, cert: this.cert }),
     };
+  }
+
+  /** This device's MLS signature public key, base64. */
+  get publicKey(): string {
+    return toB64(this.deviceKey.publicKey);
   }
 
   async newKeyPackage(): Promise<KP> {
@@ -285,15 +360,121 @@ export class VeilDevice {
     await this.store.del(`kp:${ref}`);
   }
 
-  /** Claim one of `user`'s published key packages, to add them to a group. */
-  async claimKeyPackage(user: string): Promise<KeyPackage> {
-    const res = await this.http("POST", `/api/keypackages/${encodeURIComponent(user)}/claim`);
-    if (!res.ok) {
-      const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
-      throw new HttpError(res.status, err ?? `${user} 没有可用的 KeyPackage`);
+  /**
+   * Claim key packages of `user` to add them to a group: one per device (or
+   * only for `devices`). `missing`: devices that have none waiting.
+   */
+  async claimKeyPackages(user: string, devices?: string[]): Promise<{ kps: { device: string; kp: KeyPackage }[]; missing: string[] }> {
+    const res = await this.http("POST", `/api/keypackages/${encodeURIComponent(user)}/claim`, devices ? { devices } : {});
+    const body = (await res.json().catch(() => ({}))) as { error?: string; keyPackages?: { device: string; data: string }[]; missing?: string[] };
+    if (!res.ok) throw new HttpError(res.status, body.error ?? `${user} 没有可用的 KeyPackage`);
+    const kps: { device: string; kp: KeyPackage }[] = [];
+    for (const k of body.keyPackages ?? []) {
+      const kp = decode(keyPackageDecoder, fromB64(k.data));
+      if (!kp) throw new Error("bad key package");
+      // The server says which device it is from; check it against the key.
+      if (deviceId(kp.leafNode.signaturePublicKey) !== k.device) throw new Error("key package device does not match");
+      kps.push({ device: k.device, kp });
     }
-    const kp = decode(keyPackageDecoder, new Uint8Array(await res.arrayBuffer()));
-    if (!kp) throw new Error("bad key package");
-    return kp;
+    return { kps, missing: body.missing ?? [] };
   }
+
+  // ---- devices ----------------------------------------------------------------
+
+  /** Whether this device can certify new devices (it has the identity key). */
+  get canApprove(): boolean {
+    return !!this.identityKey;
+  }
+
+  private devCache = new Map<string, { at: number; p: Promise<UserDevices> }>();
+
+  /**
+   * `user`'s devices from the directory. Every certificate is checked against
+   * the identity key we pinned for them, so the server cannot add a device
+   * of its own making. Cached for a few seconds; `fresh` skips the cache.
+   */
+  devicesOf(user: string, fresh = false): Promise<UserDevices> {
+    const hit = this.devCache.get(user);
+    if (!fresh && hit && Date.now() - hit.at < 5000) return hit.p;
+    const p = (async () => {
+      const r = await this.json<{ devices: { id: string; sigKey: string; cert: string }[]; revoked: string[] }>(
+        "GET", `/api/users/${encodeURIComponent(user)}/devices`,
+      );
+      const ik = await this.lookup(user);
+      const active = new Map<string, string>();
+      for (const d of r.devices) {
+        const key = fromB64(d.sigKey);
+        if (ik && deviceId(key) === d.id && (await verify(ik, d.cert, certMessage(user, key)))) active.set(d.id, d.sigKey);
+        else this.log(`[${this.name}] ignoring device ${d.id} of ${user}: bad certificate`);
+      }
+      return { active, revoked: new Set(r.revoked) };
+    })();
+    this.devCache.set(user, { at: Date.now(), p });
+    p.catch(() => this.devCache.delete(user));
+    return p;
+  }
+
+  forgetDevices(user: string) {
+    this.devCache.delete(user);
+  }
+
+  async myDevices(): Promise<{ devices: MyDevice[]; current: string | null }> {
+    return this.json("GET", "/api/devices");
+  }
+
+  /** Revoke another of my devices: it is logged out and removed from every group. */
+  async revokeDevice(id: string): Promise<void> {
+    await this.json("DELETE", `/api/devices/${encodeURIComponent(id)}`);
+  }
+
+  /** Start linking a new device by QR code / link. */
+  async createLink(): Promise<{ id: string; expiresAt: number }> {
+    return this.json("POST", "/api/devices/links");
+  }
+
+  /** New devices waiting for approval (and links not used yet). */
+  async pendingLinks(): Promise<DeviceLink[]> {
+    return (await this.json<{ links: DeviceLink[] }>("GET", "/api/devices/links")).links;
+  }
+
+  /** Approve a waiting device: certify its key with the identity key. */
+  async approveLink(link: { id: string; sigKey: string }): Promise<string> {
+    if (!this.identityKey) throw new Error("这台设备没有身份密钥，不能批准新设备。请在输入过恢复密钥的设备上操作。");
+    const cert = await sign(this.identityKey, certMessage(this.name, fromB64(link.sigKey)));
+    return (await this.json<{ device: string }>("POST", `/api/devices/links/${encodeURIComponent(link.id)}/approve`, { cert })).device;
+  }
+
+  async denyLink(id: string): Promise<void> {
+    await this.json("POST", `/api/devices/links/${encodeURIComponent(id)}/deny`);
+  }
+
+  // ---- linking, on the new device -----------------------------------------------
+
+  /**
+   * A browser that is about to be linked: make its MLS signature key now (or
+   * reuse the one made earlier), so its public half can be approved.
+   */
+  static async pendingKey(store: Store): Promise<string> {
+    const saved = await store.get<SavedDevice>("device");
+    if (saved && !saved.cert) return saved.publicKey;
+    const kp = await generateSignatureKeyPair(await getCiphersuiteImpl(CIPHERSUITE));
+    const rec: SavedDevice = { signKey: toB64(kp.signKey), publicKey: toB64(kp.publicKey), ik: "" };
+    await store.put("device", rec);
+    return rec.publicKey;
+  }
+
+  /** Store the certificate another device made for our pending key. */
+  static async acceptCert(store: Store, user: string, identityKey: string, cert: string): Promise<void> {
+    const saved = await store.get<SavedDevice>("device");
+    if (!saved || saved.cert) throw new Error("no pending device key");
+    if (!(await verify(identityKey, cert, certMessage(user, fromB64(saved.publicKey))))) throw new Error("设备证书无效");
+    await store.put("device", { ...saved, ik: identityKey, cert } satisfies SavedDevice);
+  }
+
+  /** Whether the store holds a certified device key for this identity (a linked device). */
+  static async hasCertifiedKey(store: Store, identityKey: string): Promise<boolean> {
+    const saved = await store.get<SavedDevice>("device");
+    return !!saved?.cert && saved.ik === identityKey;
+  }
+
 }

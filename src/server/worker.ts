@@ -12,6 +12,9 @@
 //   5. Stores and fans out ciphertext (commits, application messages,
 //      welcomes) over WebSockets, with a sequence number for catch-up.
 //   6. Stores encrypted attachments in R2 for room members (files.ts).
+//   7. Keeps each user's list of devices (devices.ts). Every device is its own
+//      MLS member; Welcomes go to one device, and rooms are told when a
+//      user's devices change so members can add or remove the device.
 import { Hono } from "hono";
 import { DurableObject } from "cloudflare:workers";
 import { decode, mlsMessageDecoder, wireformats, contentTypes } from "ts-mls";
@@ -21,6 +24,7 @@ import { keypackages, lookupUser } from "./keypackages.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { files } from "./files.js";
 import { ai, type AiEnv } from "./ai.js";
+import { devices, isDeviceId } from "./devices.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -80,6 +84,7 @@ app.route("/api/auth", auth);
 app.route("/api/keypackages", keypackages);
 app.route("/api/rooms", files);
 app.route("/api", ai);
+app.route("/api", devices);
 
 // ---- user directory (D1): name -> identity public key ----------------------
 // The identity key is bound to the name at registration and never changes
@@ -128,8 +133,11 @@ app.get("/api/rooms/:room/debug/dump", async (c) => {
 app.get("/api/rooms/:room/ws", sameOrigin, requireUser, async (c) => {
   if (c.req.header("upgrade")?.toLowerCase() !== "websocket") return c.text("expected websocket", 426);
   if (!ROOM_RE.test(c.req.param("room"))) return c.json({ error: "bad room name" }, 400);
+  // Each device is its own MLS member, so the room needs to know which one.
+  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 409);
   const req = new Request(c.req.raw);
   req.headers.set("x-veil-user", c.var.user);
+  req.headers.set("x-veil-device", c.var.device);
   return room(c.env, c.req.param("room")).fetch(req);
 });
 
@@ -137,22 +145,29 @@ export default app;
 
 // ---------------------------------------------------------------------------
 
+type DeviceRef = { user: string; device: string };
+
 type ClientMsg =
-  | { t: "hello"; since: number }
+  /** joined: whether this device is already in the MLS group (has state). */
+  | { t: "hello"; since: number; joined?: boolean }
   | {
       t: "commit";
       id: string;
       epoch: number;
       data: string;
-      /** New members (one Welcome each). */
-      welcomes?: { user: string; data: string }[];
-      /** Members this commit removes. The server cannot read the commit, so the committer declares it. */
+      /** The Welcome for everything this commit adds (one MLS Welcome covers all new leaves). */
+      welcome?: string;
+      /** Devices this commit adds: new members' devices, or new devices of existing members. */
+      adds?: DeviceRef[];
+      /** Members this commit removes (all their devices). The server cannot read the commit, so the committer declares it. */
       removes?: string[];
+      /** Single devices this commit removes (revoked devices, mostly). */
+      removeDevices?: DeviceRef[];
     }
   | { t: "app"; id: string; epoch: number; data: string }
   | { t: "role"; id: string; user: string; role: "admin" | "member" };
 
-type Attachment = { user: string; ready: boolean };
+type Attachment = { user: string; device: string; ready: boolean };
 
 export class Room extends DurableObject<Env> {
   sql: SqlStorage;
@@ -185,6 +200,14 @@ export class Room extends DurableObject<Env> {
     // mid-send can recognise its own message in the backlog.
     if (!this.sql.exec("SELECT name FROM pragma_table_info('log') WHERE name='cid'").toArray().length) {
       this.sql.exec("ALTER TABLE log ADD COLUMN cid TEXT");
+    }
+    // Multi-device: which device sent a message (so a user's other devices
+    // can tell it apart from their own), and which device a Welcome is for.
+    if (!this.sql.exec("SELECT name FROM pragma_table_info('log') WHERE name='device'").toArray().length) {
+      this.sql.exec("ALTER TABLE log ADD COLUMN device TEXT");
+    }
+    if (!this.sql.exec("SELECT name FROM pragma_table_info('welcome') WHERE name='device'").toArray().length) {
+      this.sql.exec("ALTER TABLE welcome ADD COLUMN device TEXT");
     }
   }
 
@@ -226,21 +249,22 @@ export class Room extends DurableObject<Env> {
       epoch: this.epoch,
       members: this.memberList(),
       log: this.sql.exec("SELECT seq, kind, epoch, sender, data FROM log ORDER BY seq").toArray(),
-      welcome: this.sql.exec("SELECT user, seq, data FROM welcome").toArray(),
+      welcome: this.sql.exec("SELECT user, device, seq, data FROM welcome").toArray(),
     };
   }
 
   async fetch(req: Request): Promise<Response> {
     // Only reachable through the worker, which sets this from the session.
     const user = req.headers.get("x-veil-user");
-    if (!user) return new Response("no user", { status: 401 });
+    const device = req.headers.get("x-veil-device");
+    if (!user || !device) return new Response("no user", { status: 401 });
     if (!this.member(user)) {
       return new Response(JSON.stringify({ error: "你不是这个群的成员" }), { status: 403, headers: { "content-type": "application/json" } });
     }
     const pair = new WebSocketPair();
     // Hibernation API: the DO can sleep while sockets stay open.
     this.ctx.acceptWebSocket(pair[1]);
-    pair[1].serializeAttachment({ user, ready: false } satisfies Attachment);
+    pair[1].serializeAttachment({ user, device, ready: false } satisfies Attachment);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -268,6 +292,36 @@ export class Room extends DurableObject<Env> {
     }
   }
 
+  /**
+   * A user's devices changed (devices.ts): tell members, whose clients add the
+   * new device to the MLS group or remove the revoked one. A revoked device
+   * loses its connections right away.
+   */
+  async devicesChanged(user: string, revoked: string | null) {
+    if (revoked) {
+      this.sql.exec("DELETE FROM welcome WHERE device=?", revoked);
+      for (const s of this.ctx.getWebSockets()) {
+        const a = s.deserializeAttachment() as Attachment | null;
+        if (a?.device === revoked) s.close(4010, "device revoked");
+      }
+    }
+    this.broadcast({ t: "devices", user });
+  }
+
+  /** Who owns these devices, and are they revoked (D1). */
+  private async deviceOwners(ids: string[]): Promise<Map<string, { user: string; revoked: boolean }>> {
+    const out = new Map<string, { user: string; revoked: boolean }>();
+    const uniq = [...new Set(ids)].filter(isDeviceId);
+    for (let i = 0; i < uniq.length; i += 50) {
+      const part = uniq.slice(i, i + 50);
+      const rows = await this.env.DB.prepare(`SELECT id, user, revoked_at FROM devices WHERE id IN (${part.map(() => "?").join(",")})`)
+        .bind(...part)
+        .all<{ id: string; user: string; revoked_at: number | null }>();
+      for (const r of rows.results) out.set(r.id, { user: r.user, revoked: !!r.revoked_at });
+    }
+    return out;
+  }
+
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const text = typeof raw === "string" ? raw : new TextDecoder().decode(raw);
     if (text.length > MAX_FRAME * 1.5) return this.send(ws, { t: "error", error: "frame too large" });
@@ -279,6 +333,7 @@ export class Room extends DurableObject<Env> {
     }
     const att = ws.deserializeAttachment() as Attachment;
     const user = att.user;
+    const device = att.device;
     const me = this.member(user);
     if (!me) {
       // Removed while connected (or a socket that slipped through).
@@ -287,16 +342,23 @@ export class Room extends DurableObject<Env> {
     }
 
     if (msg.t === "hello") {
-      ws.serializeAttachment({ user, ready: true } satisfies Attachment);
+      ws.serializeAttachment({ user, device, ready: true } satisfies Attachment);
       this.send(ws, { t: "members", members: this.memberList() });
-      // Pending welcome first, so a new member knows where to start reading.
-      for (const w of this.sql.exec<{ seq: number; data: string }>("SELECT seq, data FROM welcome WHERE user=?", user)) {
-        this.send(ws, { t: "welcome", seq: w.seq, data: w.data });
-      }
-      // Nothing from before they joined: it was never encrypted for them.
-      const from = Math.max(Number(msg.since) || 0, me.joined_seq);
+      // Pending welcome first, so a new device knows where to start reading.
+      // (Rows without a device are from before multi-device.)
+      const welcomes = this.sql
+        .exec<{ seq: number; data: string }>("SELECT seq, data FROM welcome WHERE user=? AND (device=? OR device IS NULL) ORDER BY seq", user, device)
+        .toArray();
+      for (const w of welcomes) this.send(ws, { t: "welcome", seq: w.seq, data: w.data });
+      // Nothing from before they joined: it was never encrypted for them. A
+      // device that is not in the group yet only needs what follows its
+      // Welcome (none yet: nothing).
+      const from =
+        msg.joined === false
+          ? welcomes.length ? welcomes[welcomes.length - 1].seq : Number.MAX_SAFE_INTEGER
+          : Math.max(Number(msg.since) || 0, me.joined_seq);
       const backlog = this.sql
-        .exec("SELECT seq, kind, epoch, sender, data, cid AS id FROM log WHERE seq > ? ORDER BY seq", from)
+        .exec("SELECT seq, kind, epoch, sender, device, data, cid AS id FROM log WHERE seq > ? ORDER BY seq", from)
         .toArray();
       this.send(ws, { t: "backlog", epoch: this.epoch, items: backlog });
       return;
@@ -316,42 +378,59 @@ export class Room extends DurableObject<Env> {
     }
 
     if (msg.t === "commit") {
-      const welcomes = Array.isArray(msg.welcomes) ? msg.welcomes : [];
-      const removes = Array.isArray(msg.removes) ? [...new Set(msg.removes)] : [];
-      const forbidden = this.checkMembershipChange(user, me.role, welcomes.map((w) => w.user), removes);
+      const refs = (x: unknown): DeviceRef[] | null =>
+        x === undefined ? [] : Array.isArray(x) && x.every((r) => typeof r?.user === "string" && isDeviceId(r?.device)) ? x : null;
+      const adds = refs(msg.adds);
+      const removeDevices = refs(msg.removeDevices);
+      const removes = Array.isArray(msg.removes) ? [...new Set(msg.removes.map(String))] : [];
+      if (!adds || !removeDevices) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: "bad device list" });
+      if (adds.length && typeof msg.welcome !== "string") return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: "missing welcome" });
+      // Device ownership lives in D1. Look it up before the ordering step
+      // below, which must not await.
+      const owners = await this.deviceOwners([...adds, ...removeDevices].map((r) => r.device));
+      const meNow = this.member(user);
+      if (!meNow) return ws.close(4003, "not a member");
+      const forbidden = this.checkMembershipChange(user, meNow.role, adds, removes, removeDevices, owners);
       if (forbidden) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: forbidden });
 
-      // The heart of the ordering check. DO input is processed one message at
-      // a time (no awaits until the broadcast), so read-check-write is atomic.
+      // The heart of the ordering check. From here on there are no awaits
+      // until the broadcast, so read-check-write is atomic.
       const current = this.epoch;
       if (msg.epoch !== current) {
         return this.send(ws, { t: "reject", id: msg.id, reason: "stale-epoch", epoch: current });
       }
       const seq = this.sql
         .exec<{ seq: number }>(
-          "INSERT INTO log (kind, epoch, sender, data) VALUES ('commit', ?, ?, ?) RETURNING seq",
-          msg.epoch, user, msg.data,
+          "INSERT INTO log (kind, epoch, sender, device, data, cid) VALUES ('commit', ?, ?, ?, ?, ?) RETURNING seq",
+          msg.epoch, user, device, msg.data, String(msg.id).slice(0, 64),
         )
         .one().seq;
       this.sql.exec("UPDATE meta SET v=? WHERE k='epoch'", current + 1);
       const now = Date.now();
-      for (const w of welcomes) {
-        this.sql.exec("INSERT INTO welcome VALUES (?, ?, ?)", w.user, seq, w.data);
-        this.sql.exec("INSERT OR REPLACE INTO members VALUES (?, 'member', ?, ?)", w.user, seq, now);
+      const newUsers = new Set<string>();
+      for (const a of adds) {
+        this.sql.exec("INSERT INTO welcome (user, seq, data, device) VALUES (?, ?, ?, ?)", a.user, seq, msg.welcome!, a.device);
+        if (!this.member(a.user)) {
+          this.sql.exec("INSERT INTO members VALUES (?, 'member', ?, ?)", a.user, seq, now);
+          newUsers.add(a.user);
+        }
       }
       for (const r of removes) {
         this.sql.exec("DELETE FROM members WHERE user=?", r);
         this.sql.exec("DELETE FROM welcome WHERE user=?", r);
       }
-      this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, data: msg.data, id: msg.id });
-      for (const w of welcomes) {
-        for (const s of this.sockets((a) => a.user === w.user)) this.send(s, { t: "welcome", seq, data: w.data });
+      for (const r of removeDevices) this.sql.exec("DELETE FROM welcome WHERE device=?", r.device);
+      this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, device, data: msg.data, id: msg.id });
+      for (const a of adds) {
+        for (const s of this.sockets((x) => x.user === a.user && x.device === a.device)) this.send(s, { t: "welcome", seq, data: msg.welcome });
       }
-      if (welcomes.length || removes.length) {
+      // Removed members and devices got the commit that removes them (so
+      // their client can tell), then lose the connection. Removed members
+      // cannot come back.
+      const goneDevices = new Set(removeDevices.map((r) => r.device));
+      for (const s of this.sockets((a) => removes.includes(a.user) || goneDevices.has(a.device))) s.close(4003, "removed");
+      if (newUsers.size || removes.length) {
         this.broadcast({ t: "members", members: this.memberList() });
-        // Removed members got the commit that removes them (so their client
-        // can tell), then lose the connection and cannot come back.
-        for (const s of this.sockets((a) => removes.includes(a.user))) s.close(4003, "removed");
         await this.mirror();
       }
       return;
@@ -366,26 +445,49 @@ export class Room extends DurableObject<Env> {
       }
       const seq = this.sql
         .exec<{ seq: number }>(
-          "INSERT INTO log (kind, epoch, sender, data, cid) VALUES ('app', ?, ?, ?, ?) RETURNING seq",
-          msg.epoch, user, msg.data, String(msg.id).slice(0, 64),
+          "INSERT INTO log (kind, epoch, sender, device, data, cid) VALUES ('app', ?, ?, ?, ?, ?) RETURNING seq",
+          msg.epoch, user, device, msg.data, String(msg.id).slice(0, 64),
         )
         .one().seq;
-      this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, sender: user, data: msg.data, id: msg.id });
+      this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, sender: user, device, data: msg.data, id: msg.id });
     }
   }
 
   /**
    * Who may change membership: owner and admins add people and remove plain
    * members; only the owner removes admins; nobody removes the owner.
-   * Returns an error message, or null if allowed.
+   * Devices: anyone in the group may add a new device of someone who is
+   * already a member, and remove a device that its owner revoked. Removing a
+   * device that is still in use needs the right to remove its user (or to be
+   * that user). Returns an error message, or null if allowed.
    */
-  private checkMembershipChange(user: string, role: Role, adds: string[], removes: string[]): string | null {
-    if (!adds.length && !removes.length) return null;
-    if (adds.length + removes.length > MAX_CHANGES) return "一次改动的人太多";
-    if (role === "member") return "只有群主和管理员能加人或移人";
+  private checkMembershipChange(
+    user: string,
+    role: Role,
+    adds: DeviceRef[],
+    removes: string[],
+    removeDevices: DeviceRef[],
+    owners: Map<string, { user: string; revoked: boolean }>,
+  ): string | null {
+    if (!adds.length && !removes.length && !removeDevices.length) return null;
+    if (adds.length + removes.length + removeDevices.length > MAX_CHANGES) return "一次改动的太多";
+    const newUsers = new Set(adds.map((a) => a.user).filter((u) => !this.member(u)));
+    if ((newUsers.size || removes.length) && role === "member") return "只有群主和管理员能加人或移人";
     for (const a of adds) {
-      if (typeof a !== "string" || !a) return "bad user";
-      if (this.member(a)) return `${a} 已经在群里`;
+      const d = owners.get(a.device);
+      if (!d || d.user !== a.user) return `这台设备不属于 ${a.user}`;
+      if (d.revoked) return "这台设备已被吊销";
+      if (removes.includes(a.user)) return "bad change";
+    }
+    for (const r of removeDevices) {
+      if (removes.includes(r.user)) continue;
+      const d = owners.get(r.device);
+      if (d && d.user !== r.user) return "设备和用户对不上";
+      // Revoked, or never registered (a leaf left over from before devices
+      // were tracked): anyone may clean it up.
+      if (!d || d.revoked || r.user === user) continue;
+      const m = this.member(r.user);
+      if (m && (role === "member" || m.role === "owner" || (m.role === "admin" && role !== "owner"))) return "不能移除别人正在使用的设备";
     }
     for (const r of removes) {
       const m = this.member(r);

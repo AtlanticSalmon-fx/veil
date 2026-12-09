@@ -11,9 +11,10 @@
 // Clients re-check all of this themselves (they do not trust the server).
 import { Hono } from "hono";
 import { decode, keyPackageDecoder, type KeyPackage } from "ts-mls";
-import { checkLeaf } from "../shared/identity.js";
+import { checkLeaf, deviceId } from "../shared/identity.js";
 import { fromB64, toB64 } from "../shared/b64.js";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { notifyRooms, type NotifyEnv } from "./notify.js";
 
 /** MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 */
 const CIPHERSUITE_ID = 1;
@@ -60,7 +61,7 @@ async function verifyKeyPackageSignature(encoded: Uint8Array, kp: KeyPackage): P
   }
 }
 
-type Checked = { ok: true; ref: string; expiresAt: number } | { ok: false; error: string };
+type Checked = { ok: true; ref: string; expiresAt: number; device: string } | { ok: false; error: string };
 
 export async function checkKeyPackage(encoded: Uint8Array, user: string, lookup: (u: string) => Promise<string | null>): Promise<Checked> {
   let kp: KeyPackage | undefined;
@@ -77,17 +78,22 @@ export async function checkKeyPackage(encoded: Uint8Array, user: string, lookup:
   const now = BigInt(Math.floor(Date.now() / 1000));
   const { notBefore, notAfter } = leaf.lifetime;
   if (notBefore > now + 300n || notAfter <= now) return { ok: false, error: "key package lifetime is not valid now" };
-  return { ok: true, ref: await keyPackageRef(encoded), expiresAt: Number(notAfter) * 1000 };
+  return { ok: true, ref: await keyPackageRef(encoded), expiresAt: Number(notAfter) * 1000, device: deviceId(leaf.signaturePublicKey) };
 }
 
 export const lookupUser = (db: D1Database) => async (u: string) =>
   (await db.prepare("SELECT identity_key FROM users WHERE name=?").bind(u).first<string>("identity_key")) ?? null;
 
-export const keypackages = new Hono<{ Bindings: AuthEnv; Variables: Vars }>();
+export const keypackages = new Hono<{ Bindings: AuthEnv & NotifyEnv; Variables: Vars }>();
 keypackages.use("*", sameOrigin, requireUser);
 
 const countFor = (db: D1Database, user: string) =>
   db.prepare("SELECT COUNT(*) AS n FROM key_packages WHERE user=? AND expires_at>?").bind(user, Date.now()).first<number>("n");
+const countForDevice = (db: D1Database, user: string, device: string) =>
+  db.prepare("SELECT COUNT(*) AS n FROM key_packages WHERE user=? AND device=? AND expires_at>?").bind(user, device, Date.now()).first<number>("n");
+
+/** Key packages belong to the device that made them; a browser must register its device first. */
+const needDevice = (c: { var: Vars }) => c.var.device;
 
 // Upload a batch of my own key packages: { keyPackages: [base64, ...] }.
 keypackages.post("/", async (c) => {
@@ -96,6 +102,8 @@ keypackages.post("/", async (c) => {
     return c.json({ error: `send 1-${UPLOAD_MAX} key packages` }, 400);
   }
   const user = c.var.user;
+  const device = needDevice(c);
+  if (!device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
   if ((await countFor(c.env.DB, user))! + keyPackages.length > POOL_MAX) {
     return c.json({ error: `at most ${POOL_MAX} key packages may wait on the server` }, 409);
   }
@@ -105,59 +113,85 @@ keypackages.post("/", async (c) => {
     const data = fromB64(b64);
     const r = await checkKeyPackage(data, user, lookup);
     if (!r.ok) return c.json({ error: r.error }, 403);
+    if (r.device !== device) return c.json({ error: "key package is for another device" }, 403);
     rows.push({ ref: r.ref, data, expiresAt: r.expiresAt });
   }
   const now = Date.now();
+  const hadNone = (await countForDevice(c.env.DB, user, device)) === 0;
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM key_packages WHERE user=? AND expires_at<=?").bind(user, now),
     ...rows.map((r) =>
-      c.env.DB.prepare("INSERT OR IGNORE INTO key_packages (ref, user, data, created_at, expires_at) VALUES (?, ?, ?, ?, ?)").bind(
-        r.ref, user, r.data, now, r.expiresAt,
+      c.env.DB.prepare("INSERT OR IGNORE INTO key_packages (ref, user, device, data, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
+        r.ref, user, device, r.data, now, r.expiresAt,
       ),
     ),
   ]);
-  return c.json({ refs: rows.map((r) => r.ref), count: await countFor(c.env.DB, user) });
+  // A device that had none (new, or ran out) can now be added to groups:
+  // tell the rooms this user is in, so members' clients add it.
+  if (hadNone) c.executionCtx.waitUntil(notifyRooms(c.env, user));
+  return c.json({ refs: rows.map((r) => r.ref), count: await countForDevice(c.env.DB, user, device) });
 });
 
-// My key packages still waiting: count and refs (so a device can drop the
-// ones it holds no private keys for).
+// This device's key packages still waiting: count and refs (so it can drop
+// the ones it holds no private keys for).
 keypackages.get("/", async (c) => {
-  const rows = await c.env.DB.prepare("SELECT ref FROM key_packages WHERE user=? AND expires_at>?")
-    .bind(c.var.user, Date.now())
+  const device = needDevice(c);
+  if (!device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  const rows = await c.env.DB.prepare("SELECT ref FROM key_packages WHERE user=? AND device=? AND expires_at>?")
+    .bind(c.var.user, device, Date.now())
     .all<{ ref: string }>();
   return c.json({ count: rows.results.length, refs: rows.results.map((r) => r.ref) });
 });
 
-// Throw away my waiting key packages: all of them, or only { refs: [...] }
-// (e.g. this browser lost the private halves). Anyone who claimed one
-// afterwards would build a Welcome nobody can open.
+// Throw away this device's waiting key packages: all of them, or only
+// { refs: [...] } (e.g. this browser lost the private halves). Anyone who
+// claimed one afterwards would build a Welcome nobody can open.
 keypackages.delete("/", async (c) => {
+  const device = needDevice(c);
+  if (!device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
   const body = await c.req.json<{ refs?: string[] }>().catch(() => ({}) as { refs?: string[] });
   if (Array.isArray(body.refs)) {
     const refs = body.refs.filter((r) => typeof r === "string").slice(0, POOL_MAX);
     if (refs.length) {
-      await c.env.DB.batch(refs.map((r) => c.env.DB.prepare("DELETE FROM key_packages WHERE user=? AND ref=?").bind(c.var.user, r)));
+      await c.env.DB.batch(
+        refs.map((r) => c.env.DB.prepare("DELETE FROM key_packages WHERE user=? AND device=? AND ref=?").bind(c.var.user, device, r)),
+      );
     }
   } else {
-    await c.env.DB.prepare("DELETE FROM key_packages WHERE user=?").bind(c.var.user).run();
+    await c.env.DB.prepare("DELETE FROM key_packages WHERE user=? AND device=?").bind(c.var.user, device).run();
   }
-  return c.json({ count: await countFor(c.env.DB, c.var.user) });
+  return c.json({ count: await countForDevice(c.env.DB, c.var.user, device) });
 });
 
-// Claim one key package of <user> to add them to a group. Single use: the row
-// is deleted in the same statement that returns it.
+// Claim key packages of <user> to add them to a group: one for each of their
+// devices (or only the devices listed in { devices: [...] }, to add a new
+// device of someone already in the group). Single use: each row is deleted in
+// the same statement that returns it. Devices with none waiting are listed in
+// `missing` (they cannot be added until they come online).
 keypackages.post("/:user/claim", async (c) => {
   const user = c.req.param("user");
-  const row = await c.env.DB.prepare(
-    `DELETE FROM key_packages WHERE ref = (
-       SELECT ref FROM key_packages WHERE user=? AND expires_at>? ORDER BY created_at LIMIT 1
-     ) RETURNING ref, data`,
-  )
-    .bind(user, Date.now())
-    .first<{ ref: string; data: ArrayBuffer | number[] }>();
-  if (!row) return c.json({ error: `${user} 没有可用的 KeyPackage，需要对方上线一次` }, 404);
-  // D1 may hand BLOBs back as number[] rather than ArrayBuffer.
-  return new Response(new Uint8Array(row.data as ArrayBuffer), {
-    headers: { "content-type": "application/octet-stream", "x-key-package-ref": row.ref },
+  const body = await c.req.json<{ devices?: string[] }>().catch(() => ({}) as { devices?: string[] });
+  let devices = (
+    await c.env.DB.prepare("SELECT id FROM devices WHERE user=? AND revoked_at IS NULL ORDER BY created_at").bind(user).all<{ id: string }>()
+  ).results.map((r) => r.id);
+  if (Array.isArray(body.devices)) devices = devices.filter((d) => body.devices!.includes(d));
+  const now = Date.now();
+  const res = devices.length
+    ? await c.env.DB.batch<{ ref: string; device: string; data: ArrayBuffer | number[] }>(
+        devices.map((d) =>
+          c.env.DB.prepare(
+            `DELETE FROM key_packages WHERE ref = (
+               SELECT ref FROM key_packages WHERE user=? AND device=? AND expires_at>? ORDER BY created_at LIMIT 1
+             ) RETURNING ref, device, data`,
+          ).bind(user, d, now),
+        ),
+      )
+    : [];
+  const got = res.map((r) => r.results[0]).filter(Boolean);
+  if (!got.length) return c.json({ error: `${user} 没有可用的 KeyPackage，需要对方上线一次` }, 404);
+  return c.json({
+    // D1 may hand BLOBs back as number[] rather than ArrayBuffer.
+    keyPackages: got.map((r) => ({ device: r.device, ref: r.ref, data: toB64(new Uint8Array(r.data as ArrayBuffer)) })),
+    missing: devices.filter((d) => !got.some((r) => r.device === d)),
   });
 });
