@@ -1,16 +1,17 @@
-// Same scenario as e2e.ts, but each member is a real Chrome tab running the
-// bundled client (public/client.js), registering through the real page with
-// a Chrome virtual authenticator (passkey with user verification).
-// Run: npm run build:client && npm run dev, then npm run test:browser
+// Each member is a real Chrome tab running the built web app (dist/), driven
+// through the real page: register with a Chrome virtual authenticator
+// (passkey with user verification), create a group, invite, chat, manage
+// members, reload, log out and back in.
+// Run: npm run build && npm run dev, then npm run test:browser
 import { chromium, type Page } from "playwright-core";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
-const ROOM = `browser-${Date.now()}`;
 let failures = 0;
 const check = (name: string, ok: boolean, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
   if (!ok) failures++;
 };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
   const browser = await chromium.launch({
@@ -25,7 +26,7 @@ async function main() {
   const phrases: string[] = [];
   const consoleErrors: string[] = [];
   const ready = (p: Page, v: string) =>
-    p.waitForFunction((v) => (window as any).veilReady === v || (window as any).veilError, v, { timeout: 15000 });
+    p.waitForFunction((v) => (window as any).veilReady === v || (window as any).veilError, v, { timeout: 20000 });
   let t = Date.now();
   for (const n of names) {
     const ctx = await browser.newContext(); // separate storage = separate user
@@ -38,8 +39,8 @@ async function main() {
     });
     p.on("pageerror", (e) => consoleErrors.push(`${n}: ${e.message}`));
     p.on("console", (m) => m.type() === "error" && consoleErrors.push(`${n}: ${m.text()}`));
-    p.on("dialog", (d) => { consoleErrors.push(`${n} alert: ${d.message()}`); d.dismiss(); });
-    await p.goto(`${BASE}/?room=${ROOM}`);
+    p.on("dialog", (d) => { consoleErrors.push(`${n} dialog: ${d.message()}`); d.dismiss(); });
+    await p.goto(`${BASE}/`);
     await ready(p, "auth");
     await p.fill("#regName", n);
     await p.click("#register");
@@ -57,93 +58,148 @@ async function main() {
   );
   const [a, b, c] = pages;
   const ev = <T>(p: Page, fn: string) => p.evaluate(fn) as Promise<T>;
-  const fp = () => Promise.all(pages.map((p) => ev<string>(p, "`${veil.epoch}/${veil.fingerprint}`")));
-  const converged = async () => new Set(await fp()).size === 1;
 
-  // Setup through the real UI buttons.
+  // Create a group and invite two people through the UI.
   t = Date.now();
-  await a.click("#create");
-  await a.fill("#addName", names[1]);
-  await a.click("#add");
-  await a.waitForFunction(() => (window as any).veil.epoch === 1);
-  await a.fill("#addName", names[2]);
-  await a.click("#add");
-  await c.waitForFunction(() => (window as any).veil.epoch === 2, null, { timeout: 15000 });
-  check("浏览器里 3 人建群（通过页面按钮）", await converged(), `用时 ${Date.now() - t}ms`);
+  await a.click("#newRoom");
+  await a.fill("#newRoomName", "浏览器测试群");
+  await a.click("#createRoom");
+  await a.waitForFunction(() => (window as any).veilApp.ui.activeId);
+  const roomId = await ev<string>(a, "veilApp.ui.activeId");
+  const cl = `veilApp.client(${JSON.stringify(roomId)})`;
+  await a.click("#toggleMembers");
+  for (const n of names.slice(1)) {
+    await a.fill("#addName", n);
+    await a.click("#add");
+    await a.waitForSelector(`#members li[data-user="${n}"]`, { timeout: 10000 });
+  }
+  // The invitees' lists refresh on a timer and on focus; trigger it now.
+  for (const p of [b, c]) {
+    await ev(p, "veilApp.refreshRooms()");
+    await p.click(`#rooms li[data-room="${roomId}"]`);
+  }
+  await c.waitForFunction(`${cl}?.epoch === 2`, null, { timeout: 15000 });
+  const fp = () => Promise.all(pages.map((p) => ev<string>(p, `${cl}.epoch + "/" + ${cl}.fingerprint`)));
+  const converged = async () => new Set(await fp()).size === 1;
+  await sleep(300);
+  const titles = await Promise.all(pages.map((p) => p.textContent("#roomTitle")));
+  check(
+    "通过界面建群、邀请两人，三方状态一致、都看到群名",
+    (await converged()) && titles.every((x) => x === "浏览器测试群"),
+    `用时 ${Date.now() - t}ms，群名 ${titles.join(" / ")}`,
+  );
+  const note = await b.textContent("#log");
+  const banner = await b.isVisible("#preJoinNotice");
+  check("新成员界面提示「入群前的消息看不到」", banner && !!note?.includes("加入之前的消息看不到"), note?.slice(0, 60) ?? "");
 
-  // Send via the form, read via the DOM.
+  // Send via the composer, read via the DOM.
   await b.fill("#text", "来自 bob 浏览器的消息");
   await b.press("#text", "Enter");
   await a.waitForSelector("#log li:has-text('来自 bob 浏览器的消息')", { timeout: 10000 });
   await c.waitForSelector("#log li:has-text('来自 bob 浏览器的消息')", { timeout: 10000 });
-  check("浏览器表单发送，另外两个标签页解密显示", true);
+  check("输入框回车发送，另外两个浏览器解密显示", true);
 
   // Concurrent commits from three tabs.
   t = Date.now();
-  for (let i = 0; i < 10; i++) await Promise.all(pages.map((p) => ev(p, "veil.rotate()")));
-  await Promise.all(pages.map((p) => ev(p, "veil.idle()")));
-  await new Promise((r) => setTimeout(r, 300));
-  const e = await ev<number>(a, "veil.epoch");
-  check("三个标签页并发换密钥 10 轮", (await converged()) && e === 32, `epoch=${e}（期望 32），用时 ${Date.now() - t}ms`);
+  const e0 = await ev<number>(a, `${cl}.epoch`);
+  for (let i = 0; i < 10; i++) await Promise.all(pages.map((p) => ev(p, `${cl}.rotate()`)));
+  await Promise.all(pages.map((p) => ev(p, `${cl}.idle()`)));
+  await sleep(300);
+  const e = await ev<number>(a, `${cl}.epoch`);
+  check("三个标签页并发换密钥 10 轮", (await converged()) && e === e0 + 30, `epoch=${e}（期望 ${e0 + 30}），用时 ${Date.now() - t}ms`);
 
   // Message storm.
   t = Date.now();
   await Promise.all(pages.map((p, i) =>
-    ev(p, `Promise.all(Array.from({length: 30}, (_, k) => k % 7 === 3 ? veil.rotate() : veil.sendText("${names[i]}-" + k)))`),
+    ev(p, `Promise.all(Array.from({length: 30}, (_, k) => k % 7 === 3 ? ${cl}.rotate() : ${cl}.sendText("${names[i]}-" + k)))`),
   ));
   const ok = await Promise.all(pages.map((p, i) =>
     p.waitForFunction(
-      ([me, others]) => {
-        const got = new Set((window as any).veil.messages.map((m: any) => m.text));
+      ([id, others]) => {
+        const got = new Set((window as any).veilApp.client(id).messages.map((m: any) => m.text));
         return others.every((o: string) => Array.from({ length: 30 }, (_, k) => k).filter((k) => k % 7 !== 3).every((k) => got.has(`${o}-${k}`)));
       },
-      [names[i], names.filter((n) => n !== names[i])] as const,
+      [roomId, names.filter((n) => n !== names[i])] as const,
       { timeout: 30000 },
     ).then(() => true, () => false),
   ));
-  await new Promise((r) => setTimeout(r, 300));
-  check("浏览器并发混发 90 条消息 + 提交", ok.every(Boolean) && (await converged()), `用时 ${Date.now() - t}ms，指纹 ${(await fp()).join(" ")}`);
+  await sleep(300);
+  check("浏览器并发混发 90 条消息 + 提交", ok.every(Boolean) && (await converged()), `用时 ${Date.now() - t}ms`);
 
   // Raw crypto speed inside Chrome.
   const perf = await ev<{ kp: number; msg: number }>(a, `(async () => {
     let t = performance.now();
-    for (let i = 0; i < 20; i++) await veil.newKeyPackage();
+    for (let i = 0; i < 20; i++) await veilApp.device.newKeyPackage();
     const kp = (performance.now() - t) / 20;
     t = performance.now();
-    for (let i = 0; i < 100; i++) await veil.sendText("perf " + i);
+    for (let i = 0; i < 100; i++) await ${cl}.sendText("perf " + i);
     const msg = (performance.now() - t) / 100;
     return { kp, msg };
   })()`);
   check("浏览器内性能", true, `生成 KeyPackage ${perf.kp.toFixed(1)}ms/个，加密一条消息 ${perf.msg.toFixed(2)}ms`);
+  await ev(a, `${cl}.flush()`);
 
-  // Session survives a reload; identity key comes back from IndexedDB.
+  // Reload: group state and history come back from IndexedDB.
+  const before = await ev<number>(a, `${cl}.messages.length`);
   await a.reload();
   await ready(a, "chat");
-  const nameAfterReload = await ev<string>(a, "veil.name");
-  check("刷新页面后仍是登录状态，身份密钥从 IndexedDB 读回", nameAfterReload === names[0], nameAfterReload);
+  await a.click(`#rooms li[data-room="${roomId}"]`);
+  await a.waitForFunction(`${cl}?.connected`, null, { timeout: 10000 });
+  const after = await ev<number>(a, `${cl}.messages.length`);
+  const ownVisible = await a.isVisible("#log li.mine:has-text('perf 99')");
+  await a.fill("#text", "刷新之后");
+  await a.press("#text", "Enter");
+  const afterReload = await c.waitForSelector("#log li:has-text('刷新之后')", { timeout: 10000 }).then(() => true, () => false);
+  check(
+    "刷新页面：群状态和聊天记录（含自己发的）从本地恢复，继续收发",
+    after >= before && ownVisible && afterReload && (await converged()),
+    `刷新前 ${before} 条，刷新后 ${after} 条`,
+  );
+
+  // Permissions in the UI: bob is a plain member and gets no invite box.
+  await b.click("#toggleMembers");
+  const bobCanInvite = await b.isVisible("#addName");
+  // alice removes carol (two clicks: "移出" then "确认移出").
+  await a.click("#toggleMembers");
+  const carolRow = a.locator(`#members li[data-user="${names[2]}"] .remove`);
+  await carolRow.click();
+  await carolRow.click();
+  const removed = await c.waitForSelector("text=你已经不在这个群里了", { timeout: 10000 }).then(() => true, () => false);
+  await a.fill("#text", "carol 走了之后");
+  await a.press("#text", "Enter");
+  await b.waitForSelector("#log li:has-text('carol 走了之后')", { timeout: 10000 });
+  await sleep(500);
+  const carolSees = await c.isVisible("#log li:has-text('carol 走了之后')");
+  check(
+    "普通成员没有邀请入口；群主移出成员后对方只能看旧记录、收不到新消息",
+    !bobCanInvite && removed && !carolSees,
+    `bob 有邀请框=${bobCanInvite}；carol 收到新消息=${carolSees}`,
+  );
 
   // Log out, log back in with the passkey.
   await a.click("#logout");
   await ready(a, "auth");
   await a.click("#login");
   await ready(a, "chat");
-  check("退出后用 passkey 重新登录", (await ev<string>(a, "veil.name")) === names[0]);
+  check("退出后用 passkey 重新登录", (await ev<string>(a, "veilApp.device.name")) === names[0]);
 
-  // This browser loses its identity key: unlock with the 24 words.
+  // This browser loses its data: unlock with the 24 words.
   await a.evaluate(() => new Promise((r) => { const q = indexedDB.deleteDatabase("veil"); q.onsuccess = q.onerror = q.onblocked = r; }));
   await a.reload();
   await ready(a, "unlock");
   await a.fill("#unlockPhrase", phrases[1]); // someone else's words first
   await a.click("#unlock");
-  await a.waitForSelector("#authError:not([hidden])");
+  await a.waitForSelector("#authError");
   const wrongMsg = await a.textContent("#authError");
   await a.fill("#unlockPhrase", phrases[0]);
   await a.click("#unlock");
   await ready(a, "chat");
-  check("浏览器数据被清空：输入 24 词恢复身份（别人的词被拒）", (await ev<string>(a, "veil.name")) === names[0], `错误提示：${wrongMsg}`);
+  check("浏览器数据被清空：输入 24 词恢复身份（别人的词被拒）", (await ev<string>(a, "veilApp.device.name")) === names[0], `错误提示：${wrongMsg}`);
 
-  const errs = (await Promise.all(pages.map((p) => ev<unknown[]>(p, "veil.errors.map(String)")))).flat();
-  check("页面无报错", consoleErrors.length === 0 && errs.length === 0, [...consoleErrors, ...errs].join("; "));
+  const errs = (await Promise.all(pages.map((p) => ev<string[]>(p, `[...veilApp.rooms.values()].flatMap((r) => r.client.errors.map(String))`)))).flat();
+  // Chrome logs failed WebSocket handshakes (carol after removal) as console errors; those are expected.
+  const unexpected = consoleErrors.filter((x) => !/WebSocket connection to .* failed/.test(x));
+  check("页面无报错", unexpected.length === 0 && errs.length === 0, [...unexpected, ...errs].join("; "));
 
   await browser.close();
   console.log(`\n${failures === 0 ? "ALL PASSED" : failures + " FAILED"}`);

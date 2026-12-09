@@ -119,14 +119,29 @@ keypackages.post("/", async (c) => {
   return c.json({ refs: rows.map((r) => r.ref), count: await countFor(c.env.DB, user) });
 });
 
-// How many of my key packages are still waiting.
-keypackages.get("/", async (c) => c.json({ count: await countFor(c.env.DB, c.var.user) }));
+// My key packages still waiting: count and refs (so a device can drop the
+// ones it holds no private keys for).
+keypackages.get("/", async (c) => {
+  const rows = await c.env.DB.prepare("SELECT ref FROM key_packages WHERE user=? AND expires_at>?")
+    .bind(c.var.user, Date.now())
+    .all<{ ref: string }>();
+  return c.json({ count: rows.results.length, refs: rows.results.map((r) => r.ref) });
+});
 
-// Throw away all my waiting key packages (e.g. this browser lost the private
-// halves). Anyone who claims one afterwards would build an unusable Welcome.
+// Throw away my waiting key packages: all of them, or only { refs: [...] }
+// (e.g. this browser lost the private halves). Anyone who claimed one
+// afterwards would build a Welcome nobody can open.
 keypackages.delete("/", async (c) => {
-  await c.env.DB.prepare("DELETE FROM key_packages WHERE user=?").bind(c.var.user).run();
-  return c.json({ count: 0 });
+  const body = await c.req.json<{ refs?: string[] }>().catch(() => ({}) as { refs?: string[] });
+  if (Array.isArray(body.refs)) {
+    const refs = body.refs.filter((r) => typeof r === "string").slice(0, POOL_MAX);
+    if (refs.length) {
+      await c.env.DB.batch(refs.map((r) => c.env.DB.prepare("DELETE FROM key_packages WHERE user=? AND ref=?").bind(c.var.user, r)));
+    }
+  } else {
+    await c.env.DB.prepare("DELETE FROM key_packages WHERE user=?").bind(c.var.user).run();
+  }
+  return c.json({ count: await countFor(c.env.DB, c.var.user) });
 });
 
 // Claim one key package of <user> to add them to a group. Single use: the row
