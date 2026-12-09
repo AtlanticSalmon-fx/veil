@@ -32,6 +32,7 @@
     "test:chat": "tsx tests/chat.ts",
     "test:chat-ui": "tsx tests/chat-ui.ts",
     "test:ops": "tsx tests/ops.ts",
+    "test:media": "tsx tests/media.ts",
     "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
