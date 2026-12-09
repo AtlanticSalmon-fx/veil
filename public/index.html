@@ -2,25 +2,83 @@
 <html lang="zh">
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Veil PoC</title>
+<title>Veil</title>
 <link rel="icon" href="data:," />
 <style>
   body { font: 15px/1.5 system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
-  #state { color: #555; font-size: 13px; }
+  #state, .hint { color: #555; font-size: 13px; }
   #log { list-style: none; padding: 0; border: 1px solid #ddd; min-height: 200px; padding: .5rem; }
-  input, button { font: inherit; }
-  .row { display: flex; gap: .5rem; margin: .5rem 0; }
+  input, button, textarea { font: inherit; }
+  textarea { width: 100%; box-sizing: border-box; }
+  .row { display: flex; gap: .5rem; margin: .5rem 0; align-items: center; }
+  .card { border: 1px solid #ddd; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+  #phrase { display: grid; grid-template-columns: repeat(4, 1fr); gap: .25rem .75rem; padding: 0; list-style: none; font-family: ui-monospace, monospace; counter-reset: w; }
+  #phrase li::before { counter-increment: w; content: counter(w) ". "; color: #999; }
+  .err { color: #b00020; }
+  [hidden] { display: none !important; }
 </style>
+
 <h2 id="who">Veil</h2>
-<div id="state">加载中…</div>
-<div class="row">
-  <button id="create">建群</button>
-  <input id="addName" placeholder="成员名" />
-  <button id="add">加人</button>
-  <button id="remove">移除</button>
-  <button id="rotate">换密钥</button>
-</div>
-<ul id="log"></ul>
-<form id="form" class="row"><input id="text" placeholder="说点什么" style="flex:1" /><button>发送</button></form>
+<p id="authError" class="err" hidden></p>
+
+<!-- not logged in -->
+<section id="authView" hidden>
+  <div class="card">
+    <h3>登录</h3>
+    <button id="login">用 passkey 登录</button>
+  </div>
+  <div class="card">
+    <h3>注册</h3>
+    <div class="row">
+      <input id="regName" placeholder="用户名（小写字母、数字、- _）" style="flex:1" autocomplete="username" />
+      <button id="register">创建账号</button>
+    </div>
+    <p class="hint">会在你的设备上创建一个 passkey（指纹、面容或 PIN），并生成 24 个词的恢复密钥。</p>
+  </div>
+  <div class="card">
+    <h3>passkey 丢了？用恢复密钥找回</h3>
+    <div class="row"><input id="recName" placeholder="用户名" style="flex:1" /></div>
+    <textarea id="recPhrase" rows="3" placeholder="24 个词，用空格隔开"></textarea>
+    <div class="row"><button id="recover">找回并绑定新 passkey</button></div>
+  </div>
+</section>
+
+<!-- just registered: show the recovery key once -->
+<section id="phraseView" hidden>
+  <div class="card">
+    <h3>你的恢复密钥</h3>
+    <p>请把这 24 个词按顺序抄在纸上，放在安全的地方。<b>它只显示这一次</b>，服务器上没有副本。</p>
+    <p class="hint">换浏览器、清空数据或丢了 passkey 时，只有靠它才能找回你的身份。谁拿到它，谁就能冒充你。</p>
+    <ol id="phrase"></ol>
+    <div class="row"><label><input type="checkbox" id="phraseSaved" /> 我已经抄好了</label></div>
+    <button id="phraseDone" disabled>继续</button>
+  </div>
+</section>
+
+<!-- logged in, but this browser has no identity key yet -->
+<section id="unlockView" hidden>
+  <div class="card">
+    <h3>在这个浏览器上恢复身份</h3>
+    <p class="hint">这个浏览器里还没有你的身份密钥。输入 24 个词的恢复密钥，它只在本地使用，不会发给服务器。</p>
+    <textarea id="unlockPhrase" rows="3" placeholder="24 个词，用空格隔开"></textarea>
+    <div class="row"><button id="unlock">恢复</button></div>
+  </div>
+</section>
+
+<!-- chat -->
+<section id="chatView" hidden>
+  <div class="row"><span id="state" style="flex:1">加载中…</span><button id="logout">退出</button></div>
+  <div class="row">
+    <button id="create">建群</button>
+    <input id="addName" placeholder="成员名" />
+    <button id="add">加人</button>
+    <button id="remove">移除</button>
+    <button id="rotate">换密钥</button>
+  </div>
+  <p class="hint">新成员看不到自己入群之前的消息。</p>
+  <ul id="log"></ul>
+  <form id="form" class="row"><input id="text" placeholder="说点什么" style="flex:1" /><button>发送</button></form>
+</section>
+
 <script type="module" src="/client.js"></script>
 </html>
