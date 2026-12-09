@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watchEffect } from "vue";
 import { createRoom, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, type RoomEntry } from "../session.js";
 import RoomView from "./RoomView.vue";
 import AiSettings from "./AiSettings.vue";
 import DevicesPanel from "./DevicesPanel.vue";
 import ProfilePanel from "./ProfilePanel.vue";
+import NotifyPanel from "./NotifyPanel.vue";
+import { notifyUi, setBadge } from "../notify.js";
 import InviteDialog from "./InviteDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
-import { Bot, MonitorSmartphone, Plus, UserRound } from "@lucide/vue";
+import { Bell, BellOff, Bot, MonitorSmartphone, Plus, UserRound } from "@lucide/vue";
 
 const showAi = ref(false);
 const showDevices = ref(false);
 const showProfile = ref(false);
+const showNotify = ref(false);
+const notifyOn = computed(() => notifyUi.push || (notifyUi.permission === "granted" && !notifyUi.pushSupported));
 /** "Sender: text" for the room list. */
 function preview(r: RoomEntry) {
   const m = lastText(r)!;
@@ -25,6 +29,8 @@ const creating = ref(false);
 const newName = ref("");
 const busy = ref(false);
 const list = computed(sortedRooms);
+// Unread count on the installed app's icon.
+watchEffect(() => setBadge(list.value.reduce((n, r) => n + unread(r), 0)));
 
 const create = guard(async () => {
   const name = newName.value.trim();
@@ -54,6 +60,9 @@ const out = guard(logout);
         <button id="devicesBtn" class="link ico-btn" title="我的设备：添加新设备、移除旧设备" @click="showDevices = true">
           <MonitorSmartphone /><span v-if="waitingDevices" class="unread">{{ waitingDevices }}</span>
         </button>
+        <button id="notifyBtn" class="link ico-btn" title="通知与安装到桌面" @click="showNotify = true">
+          <Bell v-if="notifyOn" /><BellOff v-else />
+        </button>
         <button id="aiSettingsBtn" class="link ico-btn" title="设置 @AI 用的模型和 API Key" @click="showAi = true"><Bot />AI</button>
         <button id="logout" class="link" @click="out">退出</button>
       </header>
@@ -75,6 +84,7 @@ const out = guard(logout);
         >
           <div class="row">
             <b class="grow title">{{ roomTitle(r) }}</b>
+            <BellOff v-if="notifyUi.muted.includes(r.id)" class="muted" :size="13" title="免打扰" />
             <span v-if="unread(r)" class="unread">{{ unread(r) }}</span>
           </div>
           <div class="muted small preview">
@@ -95,6 +105,7 @@ const out = guard(logout);
     <AiSettings v-if="showAi" @close="showAi = false" />
     <DevicesPanel v-if="showDevices" @close="showDevices = false" />
     <ProfilePanel v-if="showProfile" @close="showProfile = false" />
+    <NotifyPanel v-if="showNotify" @close="showNotify = false" />
     <InviteDialog v-if="ui.invite" />
     <div v-if="ui.toast" class="toast">{{ ui.toast }}</div>
     <div v-if="ui.error" id="authError" class="toast err" @click="ui.error = ''">{{ ui.error }}</div>
@@ -102,7 +113,7 @@ const out = guard(logout);
 </template>
 
 <style scoped>
-.shell { display: grid; grid-template-columns: 300px 1fr; height: 100%; }
+.shell { display: grid; grid-template-columns: 320px 1fr; height: 100%; }
 .side { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 .me { padding: .8rem 1rem; border-bottom: 1px solid var(--line); }
 .me { gap: .5rem; }

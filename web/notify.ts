@@ -1,0 +1,217 @@
+// Notifications, the home-screen app (PWA) and the unread badge.
+//
+// Two kinds of notification, and only ever one of them for a message:
+//   - Push (when the user turned notifications on and this browser supports
+//     Web Push): while the page is closed or in the background, the server
+//     sends a push that says only "room X" (src/server/push.ts). The service
+//     worker (public/sw.js) asks this page, if it is still open, for the
+//     room's name and an optional preview; otherwise it shows a generic text.
+//   - Local: without push, an open page in the background shows the
+//     notification itself.
+// Previews (sender and text) are off by default: they would show on the lock
+// screen. They are made on this device and never leave it.
+import { reactive, watch } from "vue";
+
+export const notifyUi = reactive({
+  /** What this browser can do. */
+  supported: false,
+  pushSupported: false,
+  permission: "default" as NotificationPermission | "unsupported",
+  /** Push is on for this device (we have a subscription the server knows). */
+  push: false,
+  /** Show sender and text in notifications. */
+  preview: false,
+  /** Rooms this device muted. */
+  muted: [] as string[],
+  /** Install: the browser offered an install prompt; already installed; iOS (manual steps). */
+  canInstall: false,
+  installed: false,
+  ios: false,
+  busy: false,
+});
+
+export interface NotifyHooks {
+  /** Title and body for a room's notification, or null if there is nothing to say. */
+  describe(room: string, preview: boolean): { title: string; body: string } | null;
+  /** Open a room (a notification was clicked). */
+  open(room: string): void;
+  /** Total unread messages, for the app badge. */
+  unreadTotal(): number;
+  /** Tell every room whether this device is away (see VeilClient.away). */
+  setAway(away: boolean): void;
+  /** Saved per-device settings. */
+  load(): Promise<{ preview?: boolean } | undefined>;
+  save(v: { preview: boolean }): Promise<void>;
+}
+
+let hooks: NotifyHooks | undefined;
+let installEvent: (Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: string }> }) | undefined;
+const api = (path: string, init?: RequestInit) =>
+  fetch(path, { credentials: "same-origin", ...init, headers: { "content-type": "application/json", ...(init?.headers ?? {}) } });
+
+// ---- install (PWA) ----------------------------------------------------------------
+
+function standalone() {
+  return matchMedia("(display-mode: standalone)").matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
+}
+
+/** Register the service worker and listen for the install prompt. Runs before login. */
+export function setupApp() {
+  notifyUi.installed = standalone();
+  notifyUi.ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  notifyUi.supported = "Notification" in window && "serviceWorker" in navigator;
+  notifyUi.pushSupported = notifyUi.supported && "PushManager" in window;
+  notifyUi.permission = "Notification" in window ? Notification.permission : "unsupported";
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    installEvent = e as typeof installEvent;
+    notifyUi.canInstall = true;
+  });
+  window.addEventListener("appinstalled", () => {
+    notifyUi.installed = true;
+    notifyUi.canInstall = false;
+  });
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("/sw.js").catch((e) => console.warn("service worker", e));
+  navigator.serviceWorker.addEventListener("message", (ev) => {
+    const d = ev.data as { t?: string; room?: string };
+    if (d?.t === "veil:describe") {
+      const room = String(d.room ?? "");
+      const note = hooks?.describe(room, notifyUi.preview) ?? null;
+      ev.ports[0]?.postMessage(note ? { ...note, badge: hooks?.unreadTotal() } : null);
+    } else if (d?.t === "veil:open") {
+      window.focus();
+      if (d.room) hooks?.open(d.room);
+    }
+  });
+}
+
+export async function install() {
+  if (!installEvent) return;
+  await installEvent.prompt();
+  const { outcome } = await installEvent.userChoice;
+  if (outcome === "accepted") notifyUi.installed = true;
+  installEvent = undefined;
+  notifyUi.canInstall = false;
+}
+
+// ---- after login ---------------------------------------------------------------------
+
+/** Wire notifications to the logged-in session. */
+export async function startNotifications(h: NotifyHooks) {
+  hooks = h;
+  notifyUi.preview = (await h.load().catch(() => undefined))?.preview === true;
+  if ("Notification" in window) notifyUi.permission = Notification.permission;
+  const sub = await currentSubscription();
+  // Keep the server in step: the browser may have changed the endpoint, or
+  // permission was taken away in the browser's settings.
+  if (sub && notifyUi.permission === "granted") {
+    notifyUi.push = await saveSubscription(sub).then(() => true, () => false);
+  } else if (sub) {
+    await sub.unsubscribe().catch(() => {});
+    await api("/api/push/subscription", { method: "DELETE" }).catch(() => {});
+  }
+  const mutes = await api("/api/push/mutes").then((r) => (r.ok ? r.json() : { rooms: [] }), () => ({ rooms: [] }));
+  notifyUi.muted = (mutes as { rooms: string[] }).rooms ?? [];
+  const away = () => h.setAway(notifyUi.push && document.visibilityState === "hidden");
+  document.addEventListener("visibilitychange", away);
+  watch(() => notifyUi.push, away);
+  away();
+}
+
+async function currentSubscription(): Promise<PushSubscription | null> {
+  if (!notifyUi.pushSupported) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return (await reg?.pushManager.getSubscription()) ?? null;
+}
+
+async function saveSubscription(sub: PushSubscription) {
+  const r = await api("/api/push/subscription", { method: "PUT", body: JSON.stringify(sub.toJSON()) });
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `推送登记失败（${r.status}）`);
+}
+
+const b64urlToBytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
+/** Turn notifications on: ask permission, then subscribe to push where possible. */
+export async function enableNotifications(): Promise<"push" | "local"> {
+  if (!notifyUi.supported) throw new Error("这个浏览器不支持通知");
+  notifyUi.busy = true;
+  try {
+    const perm = await Notification.requestPermission();
+    notifyUi.permission = perm;
+    if (perm !== "granted") throw new Error(perm === "denied" ? "通知权限被拒绝了，请在浏览器的网站设置里允许通知" : "没有获得通知权限");
+    if (!notifyUi.pushSupported) return "local";
+    const reg = await navigator.serviceWorker.ready;
+    const { publicKey } = (await api("/api/push/key").then((r) => r.json())) as { publicKey: string };
+    const key = b64urlToBytes(publicKey);
+    let sub = await reg.pushManager.getSubscription();
+    const old = sub?.options.applicationServerKey;
+    if (sub && old && !sameBytes(new Uint8Array(old), key)) {
+      await sub.unsubscribe();
+      sub = null;
+    }
+    sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    await saveSubscription(sub);
+    notifyUi.push = true;
+    return "push";
+  } finally {
+    notifyUi.busy = false;
+  }
+}
+
+export async function disableNotifications() {
+  notifyUi.busy = true;
+  try {
+    const sub = await currentSubscription();
+    await sub?.unsubscribe().catch(() => {});
+    await api("/api/push/subscription", { method: "DELETE" });
+    notifyUi.push = false;
+  } finally {
+    notifyUi.busy = false;
+  }
+}
+
+/** Before logout: this browser should stop getting this account's pushes. */
+export async function forgetPush() {
+  const sub = await currentSubscription().catch(() => null);
+  await sub?.unsubscribe().catch(() => {});
+  notifyUi.push = false;
+}
+
+export async function setPreview(on: boolean) {
+  notifyUi.preview = on;
+  await hooks?.save({ preview: on });
+}
+
+export const isMuted = (room: string) => notifyUi.muted.includes(room);
+
+export async function setMuted(room: string, muted: boolean) {
+  const r = await api(`/api/push/mutes/${encodeURIComponent(room)}`, { method: "PUT", body: JSON.stringify({ muted }) });
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? "设置失败");
+  notifyUi.muted = muted ? [...new Set([...notifyUi.muted, room])] : notifyUi.muted.filter((x) => x !== room);
+}
+
+/**
+ * A message arrived while this page is open. Without push, and with the page
+ * in the background, the page shows the notification itself.
+ */
+export async function localNotify(room: string) {
+  if (notifyUi.push || notifyUi.permission !== "granted" || document.visibilityState !== "hidden" || isMuted(room)) return;
+  const note = hooks?.describe(room, notifyUi.preview);
+  if (!note) return;
+  const reg = await navigator.serviceWorker?.getRegistration();
+  const opts = { body: note.body, tag: `room:${room}`, renotify: true, icon: "/icons/icon-192.png", badge: "/icons/badge-96.png", data: { room } };
+  if (reg) await reg.showNotification(note.title, opts);
+  else new Notification(note.title, opts).onclick = () => (window.focus(), hooks?.open(room));
+}
+
+/** Unread count on the installed app's icon, where the system supports it. */
+export function setBadge(n: number) {
+  const nav = navigator as Navigator & { setAppBadge?(n?: number): Promise<void>; clearAppBadge?(): Promise<void> };
+  if (!nav.setAppBadge) return;
+  (n > 0 ? nav.setAppBadge(n) : nav.clearAppBadge!()).catch(() => {});
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array) {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+}

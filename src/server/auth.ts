@@ -397,7 +397,18 @@ auth.get("/me", async (c) => {
 
 auth.post("/logout", async (c) => {
   const token = readCookie(c, cookieName(c));
-  if (token) await c.env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha256b64(token)).run();
+  if (token) {
+    const hash = await sha256b64(token);
+    const db = c.env.DB;
+    // A logged-out browser gets no more notifications.
+    const s = await db.prepare("SELECT device FROM sessions WHERE token_hash=?").bind(hash).first<{ device: string | null }>();
+    await db.batch([
+      db.prepare("DELETE FROM sessions WHERE token_hash=?").bind(hash),
+      ...(s?.device
+        ? [db.prepare("DELETE FROM push_subs WHERE device=?").bind(s.device), db.prepare("DELETE FROM push_mutes WHERE device=?").bind(s.device)]
+        : []),
+    ]);
+  }
   const attrs = ["Path=/", "HttpOnly", "SameSite=Strict", "Max-Age=0"];
   if (rp(c).secure) attrs.push("Secure");
   c.header("set-cookie", `${cookieName(c)}=; ${attrs.join("; ")}`);

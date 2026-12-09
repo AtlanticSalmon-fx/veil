@@ -10,6 +10,7 @@ import { inviteLink, parseInvite } from "../src/shared/ids.js";
 import { DeviceRevokedError, type DeviceLink, type MyDevice, type RoomInfo } from "../src/client/device.js";
 import { safetyCode } from "../src/shared/identity.js";
 import { forgetFile } from "./fileCache.js";
+import { forgetPush, localNotify, startNotifications } from "./notify.js";
 
 import { AI_DEFAULTS, askAI, buildPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
 
@@ -192,6 +193,7 @@ export async function unlock(phrase: string) {
 export async function logout() {
   if (pollTimer) clearInterval(pollTimer);
   aiKey = "";
+  await forgetPush();
   for (const r of rooms.values()) r.client.disconnect();
   rooms.clear();
   await account.logout(api);
@@ -234,6 +236,14 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
     collectHistory().catch(() => {});
   }, 15_000);
   window.addEventListener("focus", () => refreshRooms().catch(() => {}));
+  await startNotifications({
+    describe: describeRoom,
+    open: (id) => rooms.has(id) && select(id),
+    unreadTotal: () => [...rooms.values()].reduce((n, r) => n + unread(r), 0),
+    setAway: (away) => rooms.forEach((r) => r.client.setAway(away)),
+    load: () => store.get<{ preview?: boolean }>("ui:notify"),
+    save: (v) => store.put("ui:notify", v),
+  }).catch((e) => console.warn("notifications", e));
   refreshLinks().catch(() => {});
   collectHistory().catch(() => {});
   setReady("chat");
@@ -469,7 +479,11 @@ async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry> {
   if (!r) {
     const client = markRaw(new VeilClient({ device: device!, room: id, autoReconnect: true }));
     client.onChange = bump;
-    client.onMessage = bump;
+    client.onMessage = (m) => {
+      bump();
+      // Someone else's new message (not one replayed from the backlog).
+      if (m.kind !== "system" && m.sender !== client.name && m.ts > Date.now() - 60_000) localNotify(id).catch(() => {});
+    };
     // Disappearing messages: their decrypted attachments go with them.
     client.onExpire = (gone) => gone.forEach((m) => m.file && forgetFile(m.file.id));
     r = { id, client, info };
@@ -577,6 +591,25 @@ export function roomTitle(r: RoomEntry): string {
   if (c.groupName) return c.groupName;
   if (!c.state) return "新的群邀请";
   return "未命名的群";
+}
+
+/**
+ * What a notification says for a room. Without preview: the room's name and
+ * how many messages are new. With preview: who said what (made here, on this
+ * device; the server never has it).
+ */
+export function describeRoom(id: string, preview: boolean): { title: string; body: string } | null {
+  const r = rooms.get(id);
+  if (!r) return null;
+  const n = unread(r);
+  const title = roomTitle(r);
+  if (!preview) return { title, body: n > 1 ? `${n} 条新消息` : "有新消息" };
+  const m = [...r.client.messages].reverse().find((x) => x.kind !== "system" && x.sender !== r.client.name);
+  if (!m) return { title, body: "有新消息" };
+  const who = nameOf(r.client, m.sender);
+  const what = m.kind === "file" ? `[附件] ${m.text}` : m.kind === "ai" ? `[AI] ${m.text}` : m.text;
+  const more = n > 1 ? `（共 ${n} 条）` : "";
+  return { title, body: `${who}：${what.length > 120 ? what.slice(0, 120) + "…" : what}${more}` };
 }
 
 export function lastText(r: RoomEntry): ChatMessage | undefined {

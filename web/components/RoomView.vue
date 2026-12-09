@@ -6,7 +6,8 @@ import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
-import { Bot, ChevronLeft, LockKeyhole, Paperclip, Timer } from "@lucide/vue";
+import { Bell, BellOff, Bot, ChevronLeft, LockKeyhole, Paperclip, Timer } from "@lucide/vue";
+import { notifyUi, setMuted } from "../notify.js";
 import { timerText } from "../../src/client/veil.js";
 
 const props = defineProps<{ id: string }>();
@@ -36,6 +37,8 @@ const sharedWithAi = computed(() => {
 const asking = ref(""); // the @AI text waiting for confirmation
 const showAiSettings = ref(false);
 const highlight = ref<string[]>([]);
+const muted = computed(() => notifyUi.muted.includes(props.id));
+const toggleMute = guard(async () => setMuted(props.id, !muted.value));
 const memberCount = computed(() => (void ui.tick, c.value?.members.length ?? 0));
 const timer = computed(() => (void ui.tick, c.value?.timer ?? 0));
 const until = (ts: number) => {
@@ -173,6 +176,9 @@ function onKey(e: KeyboardEvent) {
             <span v-if="timer" id="timerBadge" class="timer-badge" :title="`新消息送达 ${timerText(timer)}后从所有设备上删除`"> · <Timer :size="12" />{{ timerText(timer) }}后消失</span>
           </div>
         </div>
+        <button id="muteRoom" class="link ico-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
+          <BellOff v-if="muted" /><Bell v-else />
+        </button>
         <button id="toggleMembers" @click="showMembers = !showMembers">成员</button>
       </header>
 
@@ -279,6 +285,8 @@ function onKey(e: KeyboardEvent) {
 .room.with-members { grid-template-columns: 1fr 300px; }
 .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .head { padding: .7rem 1rem; border-bottom: 1px solid var(--line); background: var(--panel); }
+#muteRoom { color: var(--muted); }
+#muteRoom.on { color: var(--accent); }
 .name { font-weight: 600; }
 .back { display: none; font-size: 22px; padding: 0 .2rem; }
 .scroll { flex: 1; overflow-y: auto; padding: 1rem; }
