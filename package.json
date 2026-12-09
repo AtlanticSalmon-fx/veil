@@ -9,6 +9,7 @@
     "test": "tsx tests/e2e.ts",
     "test:devices": "tsx tests/devices.ts",
     "test:ids": "tsx tests/ids.ts",
+    "test:metadata": "tsx tests/metadata.ts",
     "test:browser": "tsx tests/browser.ts",
     "test:latency": "tsx tests/latency.ts",
     "test:ai": "tsx tests/ai.ts",

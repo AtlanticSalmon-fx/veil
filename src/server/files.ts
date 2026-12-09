@@ -12,6 +12,7 @@
 import { Hono } from "hono";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
+import { fileBucket } from "../shared/pad.js";
 
 export interface FilesEnv extends AuthEnv {
   FILES: R2Bucket;
@@ -26,7 +27,10 @@ const ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MB = 1024 * 1024;
 
+/** Largest plaintext a member may attach. */
 export const maxFileBytes = (env: FilesEnv) => (Number(env.FILE_MAX_MB) || 25) * MB;
+/** Largest upload: the plaintext limit, padded to its size bucket (shared/pad.ts), plus the GCM tag. */
+const maxUploadBytes = (env: FilesEnv) => fileBucket(maxFileBytes(env) + 1) + 16;
 
 async function isMember(db: D1Database, room: string, user: string) {
   return !!(await db.prepare("SELECT 1 FROM room_members WHERE room=? AND user=?").bind(room, user).first());
@@ -45,10 +49,10 @@ files.post("/:room/files", sameOrigin, requireUser, async (c) => {
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);
   if (!(await isMember(c.env.DB, room, c.var.user))) return c.json({ error: "你不是这个群的成员" }, 403);
 
-  const max = maxFileBytes(c.env);
+  const max = maxUploadBytes(c.env);
   const declared = Number(c.req.header("content-length"));
   if (!Number.isFinite(declared) || declared <= 0) return c.json({ error: "需要 Content-Length" }, 411);
-  if (declared > max) return c.json({ error: `文件太大（上限 ${max / MB} MB）` }, 413);
+  if (declared > max) return c.json({ error: `文件太大（上限 ${maxFileBytes(c.env) / MB} MB）` }, 413);
 
   const wait = await hit(c.env.DB, `upload:${c.var.user}`, UPLOADS_PER_HOUR);
   if (wait !== null) return tooMany(wait);

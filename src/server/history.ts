@@ -31,7 +31,8 @@ const MB = 1024 * 1024;
 const HISTORY_MAX = 100 * MB;
 const UPLOADS_PER_HOUR = { max: 20, windowMs: 3600_000 };
 /** Uploads nobody collected are dropped after this. */
-const KEEP_MS = 14 * 86400_000;
+export const HISTORY_KEEP_MS = 14 * 86400_000;
+const KEEP_MS = HISTORY_KEEP_MS;
 
 export const history = new Hono<{ Bindings: HistoryEnv; Variables: Vars }>();
 history.use("*", sameOrigin);
