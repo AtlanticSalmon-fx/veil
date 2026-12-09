@@ -1,0 +1,136 @@
+// Account flows (register / login / recover) and the local identity key store.
+//
+// Works in browsers (real passkeys via @simplewebauthn/browser) and in Node
+// tests (a software authenticator and a cookie-jar fetch are passed in).
+import {
+  startAuthentication,
+  startRegistration,
+  type AuthenticationResponseJSON,
+  type PublicKeyCredentialCreationOptionsJSON,
+  type PublicKeyCredentialRequestOptionsJSON,
+  type RegistrationResponseJSON,
+} from "@simplewebauthn/browser";
+import { identityFromPhrase, newRecoveryPhrase } from "../shared/recovery.js";
+import { recoverMessage, registerMessage, sign } from "../shared/identity.js";
+
+export interface Authenticator {
+  create(options: PublicKeyCredentialCreationOptionsJSON): Promise<RegistrationResponseJSON>;
+  get(options: PublicKeyCredentialRequestOptionsJSON): Promise<AuthenticationResponseJSON>;
+}
+
+export const browserAuthenticator: Authenticator = {
+  create: (optionsJSON) => startRegistration({ optionsJSON }),
+  get: (optionsJSON) => startAuthentication({ optionsJSON }),
+};
+
+export interface AccountApi {
+  baseUrl: string;
+  fetch?: typeof fetch;
+  authenticator?: Authenticator;
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+async function call<T>(api: AccountApi, path: string, body?: unknown): Promise<T> {
+  const f = api.fetch ?? fetch;
+  const res = await f(`${api.baseUrl.replace(/\/$/, "")}/api/auth${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: "same-origin",
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new ApiError(res.status, data.error ?? `HTTP ${res.status}`);
+  return data;
+}
+
+export interface Account {
+  name: string;
+  keyPair: CryptoKeyPair;
+}
+
+/**
+ * New account: makes the 24-word recovery key, derives the identity key from
+ * it, creates a passkey and logs in. The caller must show `phrase` to the
+ * user once; it is not stored anywhere.
+ */
+export async function register(api: AccountApi, name: string): Promise<Account & { phrase: string }> {
+  const auth = api.authenticator ?? browserAuthenticator;
+  const phrase = newRecoveryPhrase();
+  const id = await identityFromPhrase(phrase);
+  const { flowId, options } = await call<{ flowId: string; options: PublicKeyCredentialCreationOptionsJSON }>(
+    api, "/register/options", { name },
+  );
+  const response = await auth.create(options);
+  const sig = await sign(id.keyPair, registerMessage(name, id.publicKey));
+  await call(api, "/register/verify", { flowId, response, identityKey: id.publicKey, sig });
+  return { name, keyPair: id.keyPair, phrase };
+}
+
+/** Log in with any passkey for this site. Returns the account name. */
+export async function login(api: AccountApi): Promise<string> {
+  const auth = api.authenticator ?? browserAuthenticator;
+  const { flowId, options } = await call<{ flowId: string; options: PublicKeyCredentialRequestOptionsJSON }>(api, "/login/options", {});
+  const response = await auth.get(options);
+  return (await call<{ name: string }>(api, "/login/verify", { flowId, response })).name;
+}
+
+/** Lost the passkey but have the 24 words: prove it and add a new passkey. */
+export async function recover(api: AccountApi, name: string, phrase: string): Promise<Account> {
+  const auth = api.authenticator ?? browserAuthenticator;
+  const id = await identityFromPhrase(phrase);
+  const { flowId, options } = await call<{ flowId: string; options: PublicKeyCredentialCreationOptionsJSON }>(
+    api, "/recover/options", { name },
+  );
+  const sig = await sign(id.keyPair, recoverMessage(name, options.challenge));
+  const response = await auth.create(options);
+  await call(api, "/recover/verify", { flowId, response, sig });
+  return { name, keyPair: id.keyPair };
+}
+
+/** Logged-in user and their identity public key, or null. */
+export async function me(api: AccountApi): Promise<{ name: string; identityKey: string } | null> {
+  return (await call<{ user: { name: string; identityKey: string } | null }>(api, "/me")).user;
+}
+
+export async function logout(api: AccountApi) {
+  await call(api, "/logout", {});
+}
+
+/** Re-derive the identity key from the 24 words, checking it is this user's. */
+export async function unlockWithPhrase(phrase: string, expectedPublicKey: string): Promise<CryptoKeyPair> {
+  const id = await identityFromPhrase(phrase);
+  if (id.publicKey !== expectedPublicKey) throw new Error("这不是这个账号的恢复密钥");
+  return id.keyPair;
+}
+
+// ---- local identity key store (browser IndexedDB) --------------------------
+// CryptoKeys are stored as-is (structured clone). The private key is
+// non-extractable, so page scripts can sign with it but cannot read it out.
+
+function idb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("veil", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("identity");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await idb();
+  return new Promise((resolve, reject) => {
+    const req = fn(db.transaction("identity", mode).objectStore("identity"));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export const saveIdentity = (name: string, kp: CryptoKeyPair) =>
+  tx("readwrite", (s) => s.put({ privateKey: kp.privateKey, publicKey: kp.publicKey }, name));
+
+export const loadIdentity = (name: string) => tx<CryptoKeyPair | undefined>("readonly", (s) => s.get(name));

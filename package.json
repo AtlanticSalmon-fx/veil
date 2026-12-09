@@ -4,14 +4,17 @@
   "description": "Veil PoC: MLS end-to-end encrypted group chat on Cloudflare Workers + Durable Objects",
   "scripts": {
     "test": "tsx tests/e2e.ts",
-    "dev": "wrangler d1 migrations apply veil --local && wrangler dev --port 8787 --ip 127.0.0.1",
+    "dev": "wrangler d1 migrations apply veil --local && wrangler dev --port 8787 --ip 127.0.0.1 --var VEIL_DEBUG:1",
     "typecheck": "tsc -p .",
-    "build:client": "esbuild src/client/browser.ts --bundle --format=esm --outfile=public/client.js --sourcemap",
+    "build:client": "esbuild src/client/browser.ts --bundle --format=esm --minify --outfile=public/client.js --sourcemap",
     "test:browser": "tsx tests/browser.ts",
     "test:latency": "tsx tests/latency.ts"
   },
   "dependencies": {
     "@noble/hashes": "^2.4.0",
+    "@scure/bip39": "^2.4.0",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.0",
     "hono": "^5.0.0",
     "ts-mls": "^2.0.0"
   },
