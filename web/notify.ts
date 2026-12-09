@@ -159,7 +159,12 @@ export async function enableNotifications(): Promise<"push" | "local"> {
       await sub.unsubscribe();
       sub = null;
     }
-    sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    // The browser registers with its vendor's push service (Chrome: Google's).
+    // Where that is unreachable this fails with a bare English message.
+    sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch((e) => {
+      console.log(`push subscribe failed: ${(e as Error)?.message ?? e}`);
+      throw new Error("这个浏览器连不上它的推送服务（Chrome 用的是 Google 的，有些网络访问不了；无痕窗口也不支持），所以关掉页面后收不到通知。页面开着、在后台时仍然会提醒。");
+    });
     await saveSubscription(sub);
     notifyUi.push = true;
     return "push";
