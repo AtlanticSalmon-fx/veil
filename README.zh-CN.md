@@ -173,7 +173,7 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 | `VEIL_WORKER_NAME`、`VEIL_D1_NAME`、`VEIL_R2_BUCKET` | `veil-poc`、`veil`、`veil-files` | 资源名字。要在第一次部署前定；之后改名等于换成空的新库 |
 | `VEIL_AUTO_DEPLOY` | `false` | `true`：每次 push 到 `main` 自动部署 |
 
-**升级**：在你 Fork 的仓库首页点「**Sync fork → Update branch**」，再跑一次部署。数据都保留，只跑新的迁移。
+**升级**：在你 Fork 的仓库首页点「**Sync fork → Update branch**」，再跑一次部署。数据都保留，只跑新的迁移。每个版本改了什么见 [CHANGELOG.md](CHANGELOG.md)，升级和退回旧版本的细节见 [docs/upgrade.md](docs/upgrade.md)。想在出新版本时收到通知，在本仓库点「Watch → Custom → Releases」。
 
 完整部署文档（费用、绑定域名、手动配置 Turnstile、部署者能看到什么、常见问题）见 **[docs/deploy.md](docs/deploy.md)**。
 

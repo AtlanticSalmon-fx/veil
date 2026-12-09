@@ -62,7 +62,7 @@
 
 ## 第 3 步：运行部署
 
-「Actions」→ 左边「部署到 Cloudflare」→ 右边「Run workflow」→ 直接点绿色按钮（三个输入框都可以留空）。
+「Actions」→ 左边「部署到 Cloudflare」→ 右边「Run workflow」→ 直接点绿色按钮（输入框都可以留空）。
 
 它会依次：
 
@@ -86,7 +86,9 @@
 
 ## 升级
 
-上游有新版本时：在你的 Fork 首页点「Sync fork → Update branch」，然后再跑一次「部署到 Cloudflare」。已有的数据库、桶和数据都会保留，迁移只跑新的。
+上游有新版本时：在你的 Fork 首页点「Sync fork → Update branch」，然后再跑一次「部署到 Cloudflare」。已有的数据库、桶和数据都会保留，迁移只跑新的。运行摘要里会写明从哪一版升到了哪一版，以及中间有没有需要你留意的「升级须知」。
+
+版本号怎么读、部署指定版本或退回旧版本、自己改过代码的 Fork 怎么同步，见 **[upgrade.md](upgrade.md)**；每个版本改了什么见 [CHANGELOG.md](../CHANGELOG.md)。
 
 想 push 到 main 就自动部署：在「Settings → Secrets and variables → Actions → Variables」加一个变量 `VEIL_AUTO_DEPLOY`，值是 `true`。
 

@@ -228,6 +228,8 @@ async function main() {
   const on = await waitFor(async () => (await json(newbie.fetch, "/api/ai")).body.available === true, 5000);
   if (process.env.VEIL_SHOTS) await p.screenshot({ path: `${process.env.VEIL_SHOTS}/admin-ai.png` });
   check("网页：管理员在「管理」里给人开通本站 AI", on);
+  const verText = (await p.locator("#adminVersion").textContent()) ?? "";
+  check("网页：「管理」面板底部显示版本号", /Veil \d+\.\d+\.\d+/.test(verText), verText.trim().slice(0, 40));
   check("页面无报错", errors.length === 0, errors.join(" | ").slice(0, 300));
   await browser.close();
 

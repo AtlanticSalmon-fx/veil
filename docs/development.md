@@ -78,9 +78,42 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 各自注册一个账号（会创建 passkey 并显示 24 词恢复密钥）。alice 点「新建群」，在「成员」里邀请 bob / carol，
 对方的群列表里就会出现这个群（15 秒内，或切回窗口时），然后就能互发消息。
 
+一次跑完全部测试（CI 跑的就是它）：先停掉 `npm run dev`，然后
+
+```bash
+npm run test:all            # 全部；每套测试各起一份全新的本地服务，互不影响，约 5 分钟
+npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；也可以直接写名字：npm run test:all -- e2e links
+```
+
+新加的测试文件要登记到 `scripts/test-all.mjs` 的 `SUITES` 里，CI 才会跑。
+
 `npm test` 最后会测限流，会把本机 IP 这一分钟的登录额度用完，接着跑 `npm run test:browser` 要等一分钟。
 
 `npm run dev` 会打开调试接口（`VEIL_DEBUG=1`，测试用它证明服务端只存密文）；部署到线上时没有这个变量，调试接口返回 404。
+
+## CI
+
+`.github/workflows/ci.yml`：每个 PR 和每次推送到 `main` 都跑，不需要任何 secret（Fork 来的 PR 也能跑）。
+
+| 任务 | 内容 |
+|---|---|
+| 类型检查、构建、版本记录 | `tsc`、`vite build`、@AI 单元测试；`package.json` 的版本在 CHANGELOG 里有记录；PR 不能改动或删除已有的迁移文件，新迁移的编号要排在最后 |
+| 测试（node） | e2e、devices、ids、metadata、vanish、push、security |
+| 测试（browser） | browser、pwa、search、invites、abuse、safety、onboarding、links（runner 自带的 Chrome） |
+| ci | 汇总：上面任何一个没过它就不过。**分支保护只需要把这一项设为必须通过** |
+
+失败的那套测试会自动在全新的服务上再跑一次（`VEIL_TEST_RETRIES`），两次都不过才算失败；运行摘要里有每套的结果和用时。
+
+## 发布新版本
+
+版本号在 `package.json`，规则见 [CHANGELOG.md](../CHANGELOG.md) 开头。平时合并的 PR 把面向部署者的改动记在 CHANGELOG 的「未发布」下面；需要部署者留意或动手的写成「### 升级须知」。
+
+发布：
+
+1. 开一个 PR：把 `package.json` 和 `package-lock.json` 的 `version` 改成新版本（`npm version 0.2.0 --no-git-tag-version`），把 CHANGELOG「未发布」下面的内容归到 `## [0.2.0] - 日期` 下（「未发布」留空），在文件末尾加上链接行。`npm run release:notes -- --check` 可以先在本地检查。
+2. 合并。`.github/workflows/release.yml` 发现 `main` 上的版本还没有 tag，会把全部测试再跑一遍，然后打 `v0.2.0` 的 tag 并创建 GitHub Release，正文就是 CHANGELOG 里这一版的内容。
+
+不用手动打 tag。版本没变的合并不会发布。部署脚本读 CHANGELOG 里的「升级须知」，在部署者升级时显示给他们（`scripts/deploy.mjs` 的 `upgradeInfo`），所以这一节的标题不要改名。
 
 ## 部署到 Cloudflare
 

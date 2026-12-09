@@ -17,6 +17,10 @@ on:
         description: "R2 桶名。留空：仓库变量 VEIL_R2_BUCKET，再不然用 wrangler.jsonc 里的"
         required: false
         default: ""
+      version:
+        description: "要部署的版本，例如 v0.1.0（用于退回旧版本，见 docs/upgrade.md）。留空：部署当前分支最新的代码"
+        required: false
+        default: ""
       # 下面三项给测试实例用（配合 tests/live.ts 的全自动检查），正式部署留空。
       turnstile:
         description: "注册人机验证。留空：仓库变量 VEIL_TURNSTILE（默认自动开启）；off = 关闭，只用于测试实例"
@@ -52,8 +56,26 @@ jobs:
       - name: 拉取代码
         env:
           TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
         run: |
           git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          if [ -n "$VERSION" ]; then
+            if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::版本要写成 v主.次.修订，例如 v0.1.0（你填的是「$VERSION」）。"
+              exit 1
+            fi
+            # Fork 里点「Sync fork」不会带上 tag：自己仓库里没有就到上游仓库拿。
+            if ! git fetch -q --depth 1 origin "refs/tags/$VERSION:refs/tags/$VERSION" 2>/dev/null; then
+              upstream=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.parent.full_name // empty' 2>/dev/null || true)
+              if [ -z "$upstream" ] || ! git fetch -q --depth 1 "https://github.com/${upstream}.git" "refs/tags/$VERSION:refs/tags/$VERSION"; then
+                echo "::error::找不到版本 $VERSION（这个仓库和它的上游仓库里都没有这个 tag）。"
+                exit 1
+              fi
+              echo "从上游 ${upstream} 取到 $VERSION"
+            fi
+            git checkout -q --detach "$VERSION"
+          fi
           echo "提交 $(git rev-parse HEAD)（object-format: $(git rev-parse --show-object-format)）"
       - uses: actions/setup-node@v5
         with:

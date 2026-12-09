@@ -6,6 +6,7 @@ import { Search, ShieldCheck, X } from "@lucide/vue";
 
 defineEmits<{ close: [] }>();
 
+const version = __VEIL_VERSION__;
 const q = ref("");
 const users = ref<AdminUser[]>([]);
 const total = ref(0);
@@ -60,6 +61,11 @@ const day = (t: number) => new Date(t).toLocaleDateString();
           </label>
         </li>
       </ul>
+      <p id="adminVersion" class="muted small">
+        Veil {{ version }} ·
+        <a href="https://github.com/JohnSmith-dink/veil/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">更新记录</a> ·
+        <a href="https://github.com/JohnSmith-dink/veil/blob/main/docs/upgrade.md" target="_blank" rel="noopener noreferrer">怎么升级</a>
+      </p>
     </section>
   </div>
 </template>

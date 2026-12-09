@@ -1,12 +1,14 @@
 {
   "name": "veil",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Veil: MLS end-to-end encrypted team chat on Cloudflare Workers + Durable Objects",
   "scripts": {
     "build": "vite build",
     "build:watch": "vite build --watch",
     "dev": "wrangler d1 migrations apply veil --local && wrangler dev --local --port 8787 --ip 127.0.0.1 --var VEIL_DEBUG:1 --var AI_FAKE:1 --var REGISTER_PER_HOUR:0 --var AI_NEW_USERS:on --var ADD_POLICY:anyone",
     "test": "tsx tests/e2e.ts",
+    "test:all": "node scripts/test-all.mjs",
+    "release:notes": "node scripts/release-notes.mjs",
     "test:devices": "tsx tests/devices.ts",
     "test:ids": "tsx tests/ids.ts",
     "test:metadata": "tsx tests/metadata.ts",
