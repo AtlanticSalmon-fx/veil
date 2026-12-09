@@ -35,6 +35,8 @@ export { CIPHERSUITE, VeilDevice, HttpError } from "./device.js";
 export type { FileRef } from "./files.js";
 
 const te = new TextEncoder();
+const AI_QUESTION_MAX = 300;
+const AI_SHARED_MAX = 200;
 const td = new TextDecoder();
 
 export type Role = "owner" | "admin" | "member";
@@ -44,26 +46,42 @@ export interface ChatMessage {
   id: string;
   seq: number;
   /** "system" for joins, removals and renames. */
-  kind: "text" | "system" | "file";
+  kind: "text" | "system" | "file" | "ai";
+  /** For "ai": the member who asked (and whose key paid for it). */
   sender: string;
   /** For "file": the file name (so previews and search have something to show). */
   text: string;
   /** Attachment (kind "file"): where it is and the key that opens it. */
   file?: FileRef;
+  /** AI answer (kind "ai"): which model, and what the asker shared with it. */
+  ai?: AiMeta;
   epoch: number;
   /** Sender's clock (inside the encryption), ms. */
   ts: number;
+}
+
+/**
+ * An AI answer, as the asking member posts it to the group. Everyone can see
+ * which model answered and exactly which messages were sent to it.
+ */
+export interface AiMeta {
+  model: string;
+  /** The question as sent (shortened for display). */
+  question: string;
+  /** Ids of the chat messages that were shared with the model as context. */
+  shared: string[];
 }
 
 /** What goes inside an MLS application message. */
 type Payload =
   | { type: "text"; text: string; ts: number }
   | { type: "meta"; name: string; ts: number }
-  | { type: "file"; file: FileRef; ts: number };
+  | { type: "file"; file: FileRef; ts: number }
+  | { type: "ai"; text: string; ai: AiMeta; ts: number };
 
 /** Something we are sending that the server has not confirmed yet (for the UI). */
 export interface OutgoingItem {
-  kind: "text" | "file";
+  kind: "text" | "file" | "ai";
   text: string;
   /** Files only: still encrypting / uploading (not yet in the room). */
   uploading?: boolean;
@@ -175,6 +193,7 @@ export class VeilClient {
     for (const { payload: p } of this.pendingApp.values()) {
       if (p.type === "text") out.push({ kind: "text", text: p.text });
       else if (p.type === "file") out.push({ kind: "file", text: p.file.name });
+      else if (p.type === "ai") out.push({ kind: "ai", text: p.text });
     }
     for (const name of this.uploading.values()) out.push({ kind: "file", text: name, uploading: true });
     return out;
@@ -498,6 +517,10 @@ export class VeilClient {
       this.push({ id: String(seq), seq, kind: "file", sender, text: p.file.name, file: p.file, epoch, ts: p.ts });
       return;
     }
+    if (p.type === "ai") {
+      this.push({ id: String(seq), seq, kind: "ai", sender, text: p.text, ai: p.ai, epoch, ts: p.ts });
+      return;
+    }
     this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts });
   }
 
@@ -557,6 +580,15 @@ export class VeilClient {
 
   sendText(text: string): Promise<void> {
     return this.enqueue(() => this.sendAppNow({ type: "text", text, ts: Date.now() }));
+  }
+
+  /**
+   * Post an AI answer to the group. The model was called from this browser;
+   * the answer is encrypted like any other message.
+   */
+  sendAiAnswer(text: string, ai: AiMeta): Promise<void> {
+    const meta: AiMeta = { model: ai.model.slice(0, 100), question: ai.question.slice(0, AI_QUESTION_MAX), shared: ai.shared.slice(0, AI_SHARED_MAX) };
+    return this.enqueue(() => this.sendAppNow({ type: "ai", text, ai: meta, ts: Date.now() }));
   }
 
   /**
@@ -734,6 +766,15 @@ export class VeilClient {
 function parsePayload(bytes: Uint8Array): Payload {
   const v = JSON.parse(td.decode(bytes));
   if (v?.type === "meta" && typeof v.name === "string") return { type: "meta", name: v.name.slice(0, 100), ts: Number(v.ts) || 0 };
+  if (v?.type === "ai" && typeof v.text === "string") {
+    const a = v.ai ?? {};
+    const ai: AiMeta = {
+      model: String(a.model ?? "?").slice(0, 100),
+      question: String(a.question ?? "").slice(0, AI_QUESTION_MAX),
+      shared: Array.isArray(a.shared) ? a.shared.slice(0, AI_SHARED_MAX).map(String) : [],
+    };
+    return { type: "ai", text: v.text, ai, ts: Number(v.ts) || 0 };
+  }
   if (v?.type === "file") {
     const file = parseFileRef(v.file);
     if (file) return { type: "file", file, ts: Number(v.ts) || 0 };

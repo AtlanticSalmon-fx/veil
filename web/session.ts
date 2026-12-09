@@ -7,6 +7,7 @@ import * as account from "../src/client/account.js";
 import { IdbStore } from "../src/client/store.js";
 import { VeilClient, VeilDevice, type ChatMessage } from "../src/client/veil.js";
 import type { RoomInfo } from "../src/client/device.js";
+import { AI_DEFAULTS, askAI, buildPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
 
 export type View = "loading" | "auth" | "phrase" | "unlock" | "chat";
 
@@ -29,6 +30,16 @@ export const ui = reactive({
   activeId: "",
   lastRead: {} as Record<string, string>,
   toast: "",
+  /** AI settings shown in the UI. The key itself is never put here. */
+  ai: {
+    provider: "anthropic" as AiProvider,
+    baseUrl: AI_DEFAULTS.openai.baseUrl,
+    model: AI_DEFAULTS.anthropic.model,
+    hasKey: false,
+    remember: false,
+  },
+  /** AI answers being generated in this browser, by room id. */
+  aiRuns: {} as Record<string, { question: string; text: string; error: string }>,
 });
 
 let device: VeilDevice | undefined;
@@ -118,6 +129,7 @@ export async function unlock(phrase: string) {
 
 export async function logout() {
   if (pollTimer) clearInterval(pollTimer);
+  aiKey = "";
   for (const r of rooms.values()) r.client.disconnect();
   rooms.clear();
   await account.logout(api);
@@ -133,6 +145,7 @@ async function openChat(name: string, identityKey: CryptoKeyPair) {
   device = markRaw(new VeilDevice({ name, baseUrl: location.origin, identityKey, store, log: console.log }));
   await device.init();
   ui.lastRead = (await store.get<Record<string, string>>("ui:lastRead")) ?? {};
+  await loadAiSettings();
   // Rooms we have local history for, including ones we were removed from.
   for (const [k] of await store.list("room:")) await ensureRoom(k.slice(5));
   await refreshRooms();
@@ -226,4 +239,101 @@ export function sortedRooms(): RoomEntry[] {
     .map((id) => rooms.get(id)!)
     .filter(Boolean)
     .sort((a, b) => (lastText(b)?.ts ?? b.info?.addedAt ?? 0) - (lastText(a)?.ts ?? a.info?.addedAt ?? 0));
+}
+
+// ---- @AI ------------------------------------------------------------------------
+//
+// The API key stays in this browser. By default it lives only in memory (gone
+// when the tab closes); if the member asks us to remember it, it goes into
+// the same encrypted IndexedDB store as their MLS keys and chat history.
+// Either way page scripts can use it, so it is only as safe as this page.
+
+/** The key, kept outside Vue's reactive state. */
+let aiKey = "";
+const aiAborts = new Map<string, AbortController>();
+
+type SavedAi = { provider: AiProvider; baseUrl: string; model: string; apiKey?: string };
+
+async function loadAiSettings() {
+  const saved = await device?.store.get<SavedAi>("ai:settings");
+  if (!saved) return;
+  ui.ai.provider = saved.provider === "openai" ? "openai" : "anthropic";
+  ui.ai.baseUrl = saved.baseUrl || AI_DEFAULTS.openai.baseUrl;
+  ui.ai.model = saved.model || AI_DEFAULTS[ui.ai.provider].model;
+  if (saved.apiKey) {
+    aiKey = saved.apiKey;
+    ui.ai.remember = true;
+  }
+  ui.ai.hasKey = !!aiKey;
+}
+
+/** Save settings. `apiKey` empty = keep the current key. */
+export async function saveAiSettings(s: { provider: AiProvider; baseUrl: string; model: string; apiKey: string; remember: boolean }) {
+  const key = s.apiKey.trim() || aiKey;
+  checkConfig({ provider: s.provider, baseUrl: s.baseUrl.trim(), model: s.model, apiKey: key || "x" });
+  aiKey = key;
+  Object.assign(ui.ai, { provider: s.provider, baseUrl: s.baseUrl.trim(), model: s.model.trim(), remember: s.remember, hasKey: !!aiKey });
+  const saved: SavedAi = { provider: s.provider, baseUrl: ui.ai.baseUrl, model: ui.ai.model };
+  if (s.remember && aiKey) saved.apiKey = aiKey;
+  await device!.store.put("ai:settings", saved);
+}
+
+/** Forget the key, in memory and on disk. */
+export async function forgetAiKey() {
+  aiKey = "";
+  ui.ai.hasKey = false;
+  ui.ai.remember = false;
+  await device?.store.put("ai:settings", { provider: ui.ai.provider, baseUrl: ui.ai.baseUrl, model: ui.ai.model } satisfies SavedAi);
+}
+
+function aiConfig(): AiConfig {
+  return { provider: ui.ai.provider, baseUrl: ui.ai.baseUrl, model: ui.ai.model, apiKey: aiKey };
+}
+
+/** Max length of an answer we post (the server limits frame size). */
+const AI_ANSWER_MAX = 60_000;
+
+/**
+ * Ask the AI from the composer: post the @AI message to the group, call the
+ * model from this browser with the question plus the messages the member
+ * ticked, then post the answer to the group (encrypted, like any message).
+ */
+export async function askAiInRoom(roomId: string, typed: string, sharedIds: string[]) {
+  const r = rooms.get(roomId);
+  if (!r) throw new Error("没有这个群");
+  const c = r.client;
+  const cfg = aiConfig();
+  checkConfig(cfg);
+  if (aiAborts.has(roomId)) throw new Error("AI 还在回答上一个问题");
+  const byId = new Map(c.messages.map((m) => [m.id, m]));
+  const shared = sharedIds.map((id) => byId.get(id)).filter((m) => !!m && (m.kind === "text" || m.kind === "ai"));
+  const context: ContextLine[] = shared.map((m) => ({ sender: m!.sender, text: m!.text, ts: m!.ts, ai: m!.kind === "ai" }));
+  const question = stripMention(typed);
+  const prompt = buildPrompt({ asker: c.name, question, context, groupName: c.groupName });
+
+  await c.sendText(typed);
+  const ctl = new AbortController();
+  aiAborts.set(roomId, ctl);
+  ui.aiRuns[roomId] = { question, text: "", error: "" };
+  try {
+    const res = await askAI(cfg, prompt, (t) => ui.aiRuns[roomId] && (ui.aiRuns[roomId].text = t), ctl.signal);
+    if (!res.text) throw new Error("AI 没有返回内容");
+    const text = res.text.length > AI_ANSWER_MAX ? res.text.slice(0, AI_ANSWER_MAX) + "\n…（太长，已截断）" : res.text;
+    await c.sendAiAnswer(text, { model: res.model, question, shared: shared.map((m) => m!.id) });
+    delete ui.aiRuns[roomId];
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (ui.aiRuns[roomId]) ui.aiRuns[roomId].error = msg;
+    throw new Error(`AI 没有回答：${msg}（没有发到群里）`);
+  } finally {
+    aiAborts.delete(roomId);
+  }
+}
+
+export function cancelAi(roomId: string) {
+  aiAborts.get(roomId)?.abort();
+}
+
+export function dismissAiRun(roomId: string) {
+  if (!aiAborts.has(roomId)) delete ui.aiRuns[roomId];
 }
