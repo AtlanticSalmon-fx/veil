@@ -9,6 +9,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { chromium, type BrowserContext, type CDPSession, type Page } from "playwright-core";
+import { confirmPhrase } from "./phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const SHOTS = process.env.VEIL_SHOTS;
@@ -100,8 +101,7 @@ async function main() {
     await p.click("#register");
     await ready(p, "phrase");
     const id = (await p.textContent("#newId")) ?? "";
-    await p.check("#phraseSaved");
-    await p.click("#phraseDone");
+    await confirmPhrase(p);
     await ready(p, "chat");
     return { ctx, p, cdp, id };
   }

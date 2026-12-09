@@ -15,6 +15,7 @@ import { forgetPush, localNotify, startNotifications } from "./notify.js";
 import { searchMessages } from "../src/client/search.js";
 
 import { AI_DEFAULTS, askAI, buildPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
+import { loadOnboarding, markBackedUp } from "./onboarding.js";
 
 export type View = "loading" | "auth" | "phrase" | "unlock" | "link" | "revoked" | "chat";
 
@@ -336,12 +337,14 @@ export async function phraseDone() {
 export async function recover(phrase: string) {
   const { name: n, keyPair } = await account.recover(api, phrase);
   await account.saveIdentity(n, keyPair);
+  markBackedUp(n);
   await openChat(n, keyPair);
 }
 
 export async function unlock(phrase: string) {
   const keyPair = await account.unlockWithPhrase(phrase, ui.me!.identityKey);
   await account.saveIdentity(ui.me!.name, keyPair);
+  markBackedUp(ui.me!.name);
   await openChat(ui.me!.name, keyPair);
 }
 
@@ -363,6 +366,7 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   // would be missing until the next reload.
   ui.me ??= (await account.me(api).catch(() => null)) ?? { name, identityKey: "" };
   ui.view = "chat";
+  loadOnboarding(name);
   const store = await IdbStore.open(name);
   device = markRaw(new VeilDevice({ name, baseUrl: location.origin, identityKey, store, label: deviceLabel(), log: console.log }));
   device.onRevoked = () => void revoked();

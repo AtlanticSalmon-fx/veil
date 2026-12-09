@@ -11,6 +11,8 @@ import SearchPanel from "./SearchPanel.vue";
 import AdminPanel from "./AdminPanel.vue";
 import RoomInvites from "./RoomInvites.vue";
 import IosInstallHint from "./IosInstallHint.vue";
+import GuideCard from "./GuideCard.vue";
+import { onboarding } from "../onboarding.js";
 import { notifyUi, setBadge } from "../notify.js";
 import InviteDialog from "./InviteDialog.vue";
 import SafetyDialog from "./SafetyDialog.vue";
@@ -82,6 +84,7 @@ const out = guard(logout);
         <button type="button" class="icon-btn" title="取消" @click="creating = false"><X /></button>
       </form>
       <IosInstallHint @open="showNotify = true" />
+      <GuideCard v-if="!onboarding.guideDone" @open="(p) => (p === 'notify' ? (showNotify = true) : (showProfile = true))" />
       <RoomInvites />
       <ul id="rooms" class="rooms">
         <li

@@ -23,6 +23,7 @@
 // to wait for an admin to turn on Workers AI for the first test account (default 0 = skip).
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { confirmPhrase } from "./phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "https://veil-poc.akndink.workers.dev").replace(/\/$/, "");
 const OUT = (process.env.VEIL_OUT ?? "./live-run").replace(/^~/, process.env.HOME ?? "~");
@@ -121,8 +122,7 @@ async function register(p: Page, label: string, displayName: string, username = 
   await ready(p, "phrase");
   const id = ((await p.textContent("#newId")) ?? "").trim();
   const phrase = (await p.locator("#phrase li").allTextContents()).join(" ");
-  await p.check("#phraseSaved");
-  await p.click("#phraseDone");
+  await confirmPhrase(p);
   await ready(p, "chat");
   return { id, phrase, hasTs };
 }
