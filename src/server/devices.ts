@@ -83,6 +83,8 @@ async function revoke(env: DevicesEnv, user: string, id: string) {
     // Its sessions end now, and nobody can add it to a group any more.
     env.DB.prepare("DELETE FROM sessions WHERE device=?").bind(id),
     env.DB.prepare("DELETE FROM key_packages WHERE device=?").bind(id),
+    env.DB.prepare("DELETE FROM push_subs WHERE device=?").bind(id),
+    env.DB.prepare("DELETE FROM push_mutes WHERE device=?").bind(id),
   ]);
   await dropHistoryFor(env, id);
   await notifyRooms(env, user, id);

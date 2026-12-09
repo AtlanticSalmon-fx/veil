@@ -1,7 +1,9 @@
 import { createApp } from "vue";
 import App from "./App.vue";
 import { start, showError } from "./session.js";
+import { setupApp } from "./notify.js";
 
+setupApp();
 createApp(App).mount("#app");
 start().catch((e) => {
   (window as any).veilError = String(e);

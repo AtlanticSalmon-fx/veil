@@ -17,6 +17,9 @@ src/server/auth.ts         Passkey 注册 / 登录 / 找回，Cookie 会话，�
 src/server/ratelimit.ts    登录相关接口限流（D1 计数）
 src/server/devices.ts      设备：登记、列表、吊销；扫码 / 已有设备确认添加新设备（安全码）
 src/server/notify.ts       用户的设备有变化时通知他所在的每个房间
+src/server/push.ts         推送通知：VAPID、RFC 8291 加密（只带群编号）、订阅和免打扰接口
+web/notify.ts              通知设置、免打扰、安装到桌面、图标未读数
+web/public/sw.js           Service Worker：缓存界面（不碰 /api）、显示推送通知
 src/server/files.ts        加密附件：上传 / 下载密文（R2），只限群成员，大小和配额限制
 src/server/keypackages.ts  KeyPackage 池（D1）：上传时校验签名和身份、单次领取
 src/client/device.ts       一台设备：MLS 签名密钥、KeyPackage 池、钉住的目录、群列表接口
@@ -51,6 +54,8 @@ npm test                    # Node 端测试
 npm run test:devices        # 多设备测试（紧接 npm test 跑要等一分钟，登录限流）
 npm run test:metadata       # 元数据保护：匿名发送、长度填充、到期删除
 npm run test:vanish         # 消息定时消失：权限、同步、本地/服务器删除、历史同步
+npm run test:push           # 推送通知：内容加密只有群编号、在场不推、免打扰、退出后不推
+npm run test:pwa            # Chrome：可安装、断网打开、推送显示为通知（先 npm run build）
 npm run test:ai             # @AI 单元测试（不需要启动服务）
 npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 ```
@@ -173,6 +178,12 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 详细说明见 [docs/vanish.md](docs/vanish.md)。群主或管理员在「成员」里设时长（5 分钟到 4 周），设置经 MLS 加密同步给全群，时间线上有提示；
 之后的新消息（含附件、AI 回答）送达这么久后，从所有设备的界面和本地存储删除，服务器上的密文和附件同时删除，已消失的不会再同步到新设备。
 每条消息自带计时，接收方取它和群设置中较短的，改过的客户端不带计时也没用。**截图、复制、改过的客户端防不住**，界面上如实说明；服务器知道时长（用来按时删密文）。
+
+## 通知与安装到桌面
+
+详细说明见 [docs/notifications.md](docs/notifications.md)。Veil 可以装到手机桌面（PWA，iOS 要用 Safari「添加到主屏幕」）。
+通知默认关闭，在左上角铃铛里打开：推送里只有加密的群编号，推送服务和服务器都看不到内容和群名，通知文字在设备上生成；
+预览（发送者和内容）默认关闭；单个群可以免打扰。
 
 ## 群聊里 @AI
 
