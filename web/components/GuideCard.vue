@@ -4,7 +4,7 @@
 import { computed, ref } from "vue";
 import { guard, toast } from "../session.js";
 import { enableNotifications, install, notifyUi } from "../notify.js";
-import { finishGuide, onboarding } from "../onboarding.js";
+import { finishGuide } from "../onboarding.js";
 import { Bell, Check, Download, KeyRound, UserPlus, X } from "@lucide/vue";
 
 const emit = defineEmits<{ open: [panel: "notify" | "profile"] }>();
@@ -37,10 +37,8 @@ const steps = computed(() => [
   },
   {
     id: "backup", icon: KeyRound, title: "收好恢复密钥",
-    text: onboarding.backup === "ok"
-      ? "那张抄着 24 个词的纸是找回账号的唯一办法。不要拍照、不要存在手机里，也不要发给任何人或贴进聊天。"
-      : "这台设备上还没核对过你的恢复密钥。它只该抄在纸上：不要拍照，不要发给任何人或贴进聊天。",
-    done: onboarding.backup === "ok", doneText: "已核对过备份", action: "去核对", run: async () => emit("open", "profile"),
+    text: "那张抄着 24 个词的纸是找回账号的唯一办法。不要拍照、不要存在手机里，也不要发给任何人或贴进聊天。",
+    done: false, doneText: "", action: "", run: async () => {},
   },
   {
     id: "invite", icon: UserPlus, title: "邀请朋友",
@@ -66,7 +64,7 @@ const next = () => (last.value ? finishGuide() : i.value++);
         <div class="title">{{ step.title }}</div>
         <p class="muted small">{{ step.text }}</p>
         <div v-if="step.done" class="done small"><Check :size="14" />{{ step.doneText }}</div>
-        <button v-else id="guideAction" class="small" @click="step.run">{{ step.action }}</button>
+        <button v-else-if="step.action" id="guideAction" class="small" @click="step.run">{{ step.action }}</button>
       </div>
     </div>
     <footer class="row">

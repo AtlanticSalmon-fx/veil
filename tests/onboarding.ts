@@ -1,5 +1,4 @@
-// First-run guide and recovery-key checks: the quiz after registering, the
-// reminder in the profile, and stopping a recovery key from being sent as a
+// First-run guide and recovery-key care: the reminder in the profile, and stopping a recovery key from being sent as a
 // chat message.
 // Run: npm run build && npm run dev, then npm run test:onboarding
 import { chromium, type Page } from "playwright-core";
@@ -56,32 +55,10 @@ async function browserPart() {
   const me = await text("#newId");
   await shot(p, "phrase");
 
-  // ---- the quiz ----
+  check("没勾「我已经抄在纸上了」不能继续", await p.isDisabled("#phraseDone"));
+  await p.check("#phraseSaved");
   await p.click("#phraseDone");
-  await p.waitForSelector("#phraseQuiz input");
-  const positions = async () => Promise.all((await p.locator("#phraseQuiz input").all()).map(async (i) => Number(await i.getAttribute("data-pos"))));
-  const pos = await positions();
-  check("抽查 3 个不同位置的词，抽查时看不到 24 个词", pos.length === 3 && new Set(pos).size === 3 && !(await p.isVisible("#phrase")), pos.map((n) => n + 1).join("、"));
-  check("没填完不能继续", await p.isDisabled("#quizDone"));
-  const inputs = p.locator("#phraseQuiz input");
-  await inputs.nth(0).fill(words[pos[0]]);
-  await inputs.nth(1).fill(words[pos[1]] === "zoo" ? "abandon" : "zoo");
-  await inputs.nth(2).fill(`  ${words[pos[2]].toUpperCase()} `);
-  await shot(p, "quiz");
-  await p.click("#quizDone");
-  await p.waitForSelector("#quizWrong");
-  check("填错一个词：指出是第几个，不放行", (await text("#quizWrong")).includes(`第 ${pos[1] + 1} 个词不对`) && (await p.evaluate("window.veilReady")) === "phrase", await text("#quizWrong"));
-  await shot(p, "quiz-wrong");
-  await p.click("#quizBack");
-  await p.waitForSelector("#phrase");
-  check("可以返回再看一遍，词没变", (await p.locator("#phrase li").allTextContents()).join(" ") === words.join(" "));
-  await p.click("#phraseDone");
-  await p.waitForSelector("#phraseQuiz input");
-  const pos2 = await positions();
-  for (let i = 0; i < 3; i++) await inputs.nth(i).fill(words[pos2[i]]);
-  await p.click("#quizDone");
   await ready("chat");
-  check("填对了才进入聊天", true);
 
   // ---- the guide ----
   await p.waitForSelector("#guide");
@@ -93,15 +70,14 @@ async function browserPart() {
   await shot(p, "guide-2");
   await p.click("#guideNext");
   const s3 = await stepId();
-  const backupDone = await p.isVisible("#guide .done");
   await shot(p, "guide-3");
   await p.click("#guideNext");
   const s4 = await stepId();
   await shot(p, "guide-4");
-  check("四步：装到桌面、开通知、恢复密钥、邀请朋友", s2 === "notify" && s3 === "backup" && s4 === "invite" && backupDone, [s2, s3, s4].join(" / "));
+  check("四步：装到桌面、开通知、恢复密钥、邀请朋友", s2 === "notify" && s3 === "backup" && s4 === "invite", [s2, s3, s4].join(" / "));
   await p.click("#guideAction");
   await p.waitForSelector("#profilePanel");
-  check("「我的邀请链接」打开个人资料；刚抽查过的人没有备份提醒", (await p.isVisible("#inviteLink")) && !(await p.isVisible("#backupReminder")) && (await p.isVisible("#backupOk")));
+  check("「我的邀请链接」打开个人资料；刚注册的人没有备份提醒", (await p.isVisible("#inviteLink")) && !(await p.isVisible("#backupReminder")));
   await p.click("#profilePanel button:has-text('关闭')");
   await p.click("#guideNext"); // 完成
   await p.waitForSelector("#guide", { state: "detached" });
@@ -119,41 +95,20 @@ async function browserPart() {
   await ready("chat");
   check("跳过后也不再出现", !(await p.isVisible("#guide")));
 
-  // ---- the reminder in the profile (an account from before the quiz) ----
+  // ---- the reminder in the profile (an account from before this was tracked) ----
   await p.evaluate(`localStorage.removeItem("veil:backup:${me}")`);
   await p.reload();
   await ready("chat");
   await p.click("#profileBtn");
   await p.waitForSelector("#backupReminder");
   await shot(p, "profile-reminder");
-  await p.click("#backupCheck");
-  await p.fill("#backupWords", newRecoveryPhrase());
-  await p.click("#backupVerify");
-  await p.waitForSelector("#backupErr");
-  const wrongMsg = await text("#backupErr");
-  await p.fill("#backupWords", words.join(" ").slice(0, -1));
-  await p.click("#backupVerify");
-  await p.waitForFunction(`document.querySelector("#backupErr")?.textContent?.includes("无效")`);
-  check("个人资料里提醒没核对过的人；别人的密钥、抄错的词都通不过", wrongMsg.includes("不是这个账号") && (await p.isVisible("#backupReminder")), wrongMsg);
-  await shot(p, "profile-check");
-  await p.fill("#backupWords", words.join("\n"));
-  await p.click("#backupVerify");
-  await p.waitForSelector("#backupOk");
-  await p.reload();
-  await ready("chat");
-  await p.click("#profileBtn");
-  await p.waitForSelector("#profilePanel");
-  check("照着纸输入 24 个词核对通过后，提醒消失", !(await p.isVisible("#backupReminder")) && (await p.isVisible("#backupOk")));
-  await p.evaluate(`localStorage.removeItem("veil:backup:${me}")`);
-  await p.reload();
-  await ready("chat");
-  await p.click("#profileBtn");
   await p.click("#backupDismiss");
+  const gone = !(await p.isVisible("#backupReminder"));
   await p.reload();
   await ready("chat");
   await p.click("#profileBtn");
   await p.waitForSelector("#profilePanel");
-  check("也可以选「不再提醒」", !(await p.isVisible("#backupReminder")) && !(await p.isVisible("#backupOk")));
+  check("个人资料里提醒没确认过的人，点「收好了」后不再提醒", gone && !(await p.isVisible("#backupReminder")));
   await p.click("#profilePanel button:has-text('关闭')");
 
   // ---- a recovery key typed into a chat is not sent ----
