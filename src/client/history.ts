@@ -14,6 +14,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { fromB64, toB64 } from "../shared/b64.js";
 import { parseFileRef } from "./files.js";
 import type { ChatMessage } from "./veil.js";
+import { cleanMentions, cleanQuote } from "../shared/chat.js";
 import { ID_RE, cleanDisplayName } from "../shared/ids.js";
 import { pad, unpad, fileBucket } from "../shared/pad.js";
 
@@ -147,6 +148,12 @@ function cleanMessage(m: any): ChatMessage | null {
     if (Number.isFinite(ttl) && ttl > 0) out.ttl = Math.floor(ttl);
   }
 
+  if (m.kind === "text") {
+    const re = cleanQuote(m.re);
+    if (re) out.re = re;
+    const at = cleanMentions(m.at);
+    if (at.length) out.at = at;
+  }
   if (m.kind === "file") {
     const f = parseFileRef(m.file);
     if (!f) return null;

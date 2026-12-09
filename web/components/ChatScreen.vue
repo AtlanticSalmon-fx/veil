@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watchEffect } from "vue";
-import { createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, type RoomEntry } from "../session.js";
+import { createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, type RoomEntry } from "../session.js";
 import ScanDialog from "./ScanDialog.vue";
 import RoomView from "./RoomView.vue";
 import AiSettings from "./AiSettings.vue";
@@ -102,7 +102,7 @@ const out = guard(logout);
               <span class="grow preview">
                 <template v-if="r.client.removed || !r.info">{{ r.info?.dm ? "已不在这个聊天里" : "已不在这个群里" }}</template>
                 <template v-else-if="!r.client.state">等待把这台设备加进群…</template>
-                <template v-else-if="lastText(r)">{{ preview(r) }}</template>
+                <template v-else-if="lastText(r)"><span v-if="unreadMention(r)" class="at-me">[有人@我]</span>{{ preview(r) }}</template>
                 <template v-else>还没有消息</template>
               </span>
               <BellOff v-if="notifyUi.muted.includes(r.id)" class="mute" :size="13" title="免打扰" />
@@ -178,6 +178,7 @@ const out = guard(logout);
 .preview, .when { color: var(--muted); font-size: 13px; }
 .when { font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
 .mute { color: var(--muted); flex: none; }
+.at-me { color: var(--danger); margin-right: .25rem; }
 .me { padding: .55rem .5rem; padding-bottom: calc(.55rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); gap: .1rem; }
 .who-btn { border: 0; background: none; padding: .3rem .45rem; text-align: left; gap: .6rem; min-width: 0; color: inherit; border-radius: 12px; font-weight: 400; }
 .who-btn:hover { background: var(--side-hover); }

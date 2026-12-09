@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { askAiInRoom, cancelAi, dismissAiRun, dmPeer, guard, markRead, nameOf, room, roomTitle, select, systemText, trustOf, ui } from "../session.js";
+import { askAiInRoom, cancelAi, dismissAiRun, dmPeer, guard, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, systemText, toast, trustOf, ui } from "../session.js";
+import { mentionParts, mentionQuery, shorten, type Quote } from "../../src/shared/chat.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { ArrowUp, Bell, BellOff, Bot, ChevronLeft, LockKeyhole, Paperclip, Search, ShieldAlert, SmilePlus, Timer, Users } from "@lucide/vue";
+import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, LockKeyhole, Paperclip, Reply, Search, ShieldAlert, SmilePlus, Timer, Users, X } from "@lucide/vue";
 import SearchPanel from "./SearchPanel.vue";
 import { notifyUi, setMuted } from "../notify.js";
 import { timerText } from "../../src/client/veil.js";
@@ -157,10 +158,117 @@ const send = guard(async () => {
     asking.value = v; // confirm first: this leaves the encryption
     return;
   }
+  // Members picked from the @ list whose "@name" is still in the text.
+  const at = [...mentioned].filter(([, n]) => v.includes("@" + n)).map(([u]) => u);
+  const re = replyTo.value;
   text.value = "";
+  replyTo.value = "";
+  mentioned.clear();
   scrollDown(true);
-  await c.value.sendText(v);
+  await c.value.sendText(v, { re: re || undefined, at });
 });
+
+// ---- replies ------------------------------------------------------------------------
+
+/** Id of the message being answered (shown above the input until sent or dismissed). */
+const replyTo = ref("");
+/** The message whose actions show (touch screens have no hover): tapped last. */
+const tapped = ref("");
+const byId = computed(() => (void ui.tick, new Map(messages.value.map((m) => [m.id, m]))));
+const whoOf = (sender: string, ai?: boolean) => (ai ? "AI" : sender === ui.me?.name ? "你" : nameOf(c.value!, sender));
+/** What a quote shows: the original if this device has it, else what the replier attached. */
+function quoteOf(q: Quote) {
+  const o = byId.value.get(q.id);
+  if (o && o.kind !== "system") return { who: whoOf(o.sender, o.kind === "ai"), text: shorten(o.kind === "file" ? `[附件] ${o.text}` : o.text, 140), here: true };
+  return { who: whoOf(q.sender, q.ai), text: q.text ?? "原消息不在这台设备上", here: false };
+}
+const replying = computed(() => {
+  const m = replyTo.value && byId.value.get(replyTo.value);
+  return m ? quoteOf({ id: m.id, sender: m.sender }) : null;
+});
+// The answered message disappeared (timer) before the reply was sent.
+watch(replying, (r) => !r && (replyTo.value = ""));
+function reply(m: Msg) {
+  replyTo.value = m.id;
+  tapped.value = "";
+  input.value?.focus();
+}
+function openQuote(q: Quote) {
+  if (byId.value.has(q.id)) showShared([q.id]);
+  else toast("原消息不在这台设备上：它可能已经消失，或者早于你加入");
+}
+
+// ---- @mentions ------------------------------------------------------------------------
+
+/** Members picked from the list for the message being typed: ID -> the name inserted. */
+const mentioned = new Map<string, string>();
+const pick = ref<{ start: number; query: string; index: number } | null>(null);
+type Cand = { user: string; name: string; ai?: boolean };
+const cands = computed<Cand[]>(() => {
+  void ui.tick;
+  const p = pick.value;
+  if (!p || !c.value) return [];
+  const q = p.query.toLowerCase();
+  const out: Cand[] = [];
+  // @AI only works at the start of a message.
+  if (aiOn.value && p.start === 0 && "ai".startsWith(q)) out.push({ user: "", name: "AI", ai: true });
+  for (const u of c.value.members) {
+    if (u === ui.me?.name) continue;
+    const name = c.value.displayName(u);
+    if (name.toLowerCase().includes(q) || u.startsWith(q)) out.push({ user: u, name });
+  }
+  return out.slice(0, 30);
+});
+function updatePick() {
+  const el = input.value;
+  const found = el && document.activeElement === el ? mentionQuery(el.value, el.selectionStart ?? el.value.length) : null;
+  pick.value = found ? { ...found, index: 0 } : null;
+}
+async function choose(cand: Cand) {
+  const p = pick.value;
+  const el = input.value;
+  if (!p || !el) return;
+  const caret = el.selectionStart ?? text.value.length;
+  const insert = `@${cand.name} `;
+  text.value = text.value.slice(0, p.start) + insert + text.value.slice(caret);
+  if (!cand.ai) mentioned.set(cand.user, cand.name);
+  pick.value = null;
+  await nextTick();
+  el.focus();
+  el.setSelectionRange(p.start + insert.length, p.start + insert.length);
+}
+/** A message's text cut at its mentions (most messages: one plain part). */
+function parts(m: Msg) {
+  if (!m.at?.length || !c.value) return [{ text: m.text }];
+  return mentionParts(m.text, m.at.map((u) => ({ user: u, names: [c.value!.displayName(u), u] })));
+}
+
+// ---- read receipts ------------------------------------------------------------------------
+
+const others = computed(() => (void ui.tick, (c.value?.members.length ?? 1) - 1));
+const readers = (m: Msg) => (void ui.tick, c.value ? readersOf(c.value, m) : []);
+/**
+ * Which of my messages show a receipt line: the newest one anyone has read,
+ * and older ones only where more people have read them than the next.
+ */
+const receiptAt = computed(() => {
+  void ui.tick;
+  const show = new Set<string>();
+  let later = 0; // readers of my next (newer) message
+  for (let i = messages.value.length; i-- > 0; ) {
+    const m = messages.value[i];
+    if (!isMine(m)) continue;
+    const n = readers(m).length;
+    if (n > later) show.add(m.id);
+    later = n;
+  }
+  return show;
+});
+function receiptText(m: Msg) {
+  const n = readers(m).length;
+  return others.value <= 1 ? "已读" : n >= others.value ? "全部已读" : `${n} 人已读`;
+}
+const receiptOpen = ref("");
 
 const askAi = guard(async (shared: string[]) => {
   const v = asking.value;
@@ -228,6 +336,24 @@ watch(text, async () => {
 });
 
 function onKey(e: KeyboardEvent) {
+  if (pick.value && cands.value.length && !e.isComposing) {
+    const n = cands.value.length;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      pick.value.index = (pick.value.index + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+      return;
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      choose(cands.value[Math.min(pick.value.index, n - 1)]);
+      return;
+    }
+    if (e.key === "Escape") {
+      pick.value = null;
+      return;
+    }
+  }
+  if (e.key === "Escape" && replyTo.value) replyTo.value = "";
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     send();
@@ -287,7 +413,7 @@ function onKey(e: KeyboardEvent) {
             v-for="(m, i) in messages"
             :key="m.id"
             :data-id="m.id"
-            :class="[m.kind, { mine: isMine(m), flash: highlight.includes(m.id), first: groupFirst(i), last: groupLast(i) }]"
+            :class="[m.kind, { mine: isMine(m), flash: highlight.includes(m.id), first: groupFirst(i), last: groupLast(i), tapped: tapped === m.id, 'at-me': mentionsMe(m) }]"
           >
             <div v-if="dayLabel(i)" class="day">{{ dayLabel(i) }}</div>
             <template v-if="m.kind === 'system'"><span class="sys">{{ peer ? systemText(c, m.text).replace(/群聊/g, "聊天") : systemText(c, m.text) }}</span></template>
@@ -310,12 +436,25 @@ function onKey(e: KeyboardEvent) {
               <template v-else>
                 <Avatar v-if="!isMine(m) && groupLast(i)" class="who" :id="m.sender" :name="nameOf(c, m.sender)" :size="30" />
                 <div v-if="showSender(i)" class="sender" :title="`ID：${m.sender}`">{{ nameOf(c, m.sender) }}</div>
-                <div class="bubble" :title="time(m.ts)">
-                  <FileBubble v-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
-                  <span v-else class="text">{{ m.text }}</span>
-                  <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" />{{ clock(m.ts) }}</span>
-                  <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
+                <div class="brow">
+                  <div class="bubble" :title="time(m.ts)" @click="tapped = tapped === m.id ? '' : m.id">
+                    <a v-if="m.re" href="#" class="re" :class="{ missing: !quoteOf(m.re).here }" title="跳到原消息" @click.prevent.stop="openQuote(m.re)">
+                      <b>{{ quoteOf(m.re).who }}</b><span>{{ quoteOf(m.re).text }}</span>
+                    </a>
+                    <FileBubble v-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
+                    <span v-else class="text"><template v-for="(p, k) in parts(m)" :key="k"><span v-if="p.user" class="at" :class="{ me: p.user === ui.me?.name }" :title="`ID：${p.user}`">{{ p.text }}</span><template v-else>{{ p.text }}</template></template></span>
+                    <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" />{{ clock(m.ts) }}</span>
+                    <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
+                  </div>
+                  <button v-if="canSend" type="button" class="icon-btn act reply-btn" title="回复" @click="reply(m)"><Reply /><span class="sr-only">回复</span></button>
                 </div>
+                <button
+                  v-if="receiptAt.has(m.id)"
+                  type="button"
+                  class="receipt"
+                  :title="readers(m).map((u) => nameOf(c!, u)).join('、')"
+                  @click="receiptOpen = receiptOpen === m.id ? '' : m.id"
+                ><CheckCheck :size="12" />{{ receiptText(m) }}<template v-if="receiptOpen === m.id && others > 1">：{{ readers(m).map((u) => nameOf(c!, u)).join("、") }}</template></button>
                 <div v-if="sharedWithAi.has(m.id)" class="shared-tag"><Bot :size="11" />已发给 AI</div>
               </template>
               <div v-if="m.reactions" class="reacts">
@@ -361,7 +500,21 @@ function onKey(e: KeyboardEvent) {
 
       <footer class="composer">
         <div v-if="gone" class="muted small gone-note">你已经不在这个群里了，只能查看以前的记录。</div>
-        <form v-else id="form" class="box" @submit.prevent="send">
+        <ul v-if="!gone && pick && cands.length" id="mentionList" class="mentions">
+          <li v-for="(m, k) in cands" :key="m.user || 'ai'" :class="{ on: k === pick.index }" @mousedown.prevent="choose(m)" @mousemove="pick.index = k">
+            <span v-if="m.ai" class="ai-dot"><Bot /></span>
+            <Avatar v-else :id="m.user" :name="m.name" :size="24" />
+            <b>{{ m.name }}</b>
+            <span v-if="m.ai" class="muted small">向 AI 提问</span>
+            <span v-else-if="m.name !== m.user" class="muted small id">{{ m.user }}</span>
+          </li>
+        </ul>
+        <div v-if="!gone && replying" id="replyBar" class="reply-bar">
+          <Reply :size="15" />
+          <span class="grow"><b>回复 {{ replying.who }}</b><span class="muted">{{ replying.text }}</span></span>
+          <button type="button" class="icon-btn" title="取消回复" @click="replyTo = ''"><X /><span class="sr-only">取消回复</span></button>
+        </div>
+        <form v-if="!gone" id="form" class="box" @submit.prevent="send">
           <input id="filePicker" ref="picker" type="file" multiple hidden @change="onPick" />
           <button
             type="button"
@@ -378,10 +531,14 @@ function onKey(e: KeyboardEvent) {
             v-model="text"
             class="grow"
             rows="1"
-            :placeholder="canSend ? (aiOn ? '发消息，或输入 @AI 提问' : '发消息') : '连接中…'"
-            :title="`Enter 发送，Shift+Enter 换行${aiOn ? '，@AI 提问' : ''}`"
+            :placeholder="canSend ? (aiOn ? '发消息，@ 成员或 @AI' : '发消息，@ 提到成员') : '连接中…'"
+            :title="`Enter 发送，Shift+Enter 换行，@ 提到成员${aiOn ? '，@AI 提问' : ''}`"
             :disabled="!c.state"
             @keydown="onKey"
+            @input="updatePick"
+            @keyup="(e) => ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) && updatePick()"
+            @click="updatePick"
+            @blur="pick = null"
             @paste="onPaste"
           ></textarea>
           <button id="send" class="primary send" title="发送（Enter）" :disabled="!canSend || !text.trim()"><ArrowUp /><span class="sr-only">发送</span></button>
@@ -464,6 +621,26 @@ function onKey(e: KeyboardEvent) {
 .pick:hover { background: var(--side-hover); }
 .pick.on { background: var(--accent-soft); }
 @media (hover: none) { .add-react.corner { opacity: .85; } }
+/* 气泡和它旁边的操作（回复）排成一行；操作在悬停或点一下气泡时出现 */
+.brow { display: flex; align-items: center; gap: .15rem; width: 100%; }
+.mine .brow { flex-direction: row-reverse; }
+.act { width: 30px; height: 30px; min-height: 0; flex: none; border-radius: 50%; color: var(--muted); opacity: 0; transition: opacity .12s; }
+.act svg { width: 16px; height: 16px; }
+.log li:hover .act, .log li.tapped .act, .act:focus-visible { opacity: 1; }
+@media (hover: none) { .log li:not(.tapped) .act { display: none; } }
+/* 引用的原消息：点一下跳过去 */
+.re { display: flex; flex-direction: column; margin: .1rem 0 .35rem; padding: .2rem .55rem; border-left: 2px solid var(--fill); border-radius: 4px 8px 8px 4px; background: var(--accent-soft); color: inherit; text-decoration: none; font-size: 13px; line-height: 1.45; white-space: normal; }
+.re b { font-weight: 600; color: var(--accent); }
+.re span { opacity: .8; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.re.missing span { font-style: italic; }
+.mine .re { border-left-color: rgba(255, 255, 255, .85); background: rgba(255, 255, 255, .18); }
+.mine .re b { color: inherit; }
+.at { color: var(--accent); font-weight: 600; }
+.at.me { background: var(--accent-soft); border-radius: 6px; padding: 0 .2rem; margin: 0 -.05rem; }
+.mine .at { color: inherit; }
+.log li.at-me .bubble { border-color: color-mix(in srgb, var(--fill) 45%, transparent); }
+.receipt { display: inline-flex; align-items: center; gap: .2rem; margin: 3px 6px 0; padding: 0 .2rem; min-height: 0; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.5; border-radius: 6px; text-align: right; }
+.receipt svg { color: var(--accent); flex: none; }
 .log li.file .bubble { padding: .45rem; }
 .log li.file .ts { margin-right: .3rem; }
 .ts { font-size: 11px; opacity: .62; margin-left: .7rem; float: right; margin-top: .42rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -484,7 +661,18 @@ function onKey(e: KeyboardEvent) {
 
 .main.dragging::after { content: "松开，加密后发送"; position: absolute; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: var(--sheet); color: var(--accent); z-index: 2; font-weight: 600; pointer-events: none; }
 
-.composer { padding: .2rem 1.25rem 1rem; padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
+.composer { padding: .2rem 1.25rem 1rem; padding-bottom: calc(1rem + env(safe-area-inset-bottom)); position: relative; }
+.reply-bar { display: flex; align-items: center; gap: .5rem; max-width: 880px; margin: 0 auto 6px; padding: .3rem .4rem .3rem .8rem; background: var(--panel); border: 1px solid var(--glass-line); border-radius: 16px; font-size: 13px; color: var(--accent); }
+.reply-bar .grow { min-width: 0; display: flex; gap: .5rem; overflow: hidden; white-space: nowrap; color: var(--text); }
+.reply-bar .muted { overflow: hidden; text-overflow: ellipsis; }
+.reply-bar .icon-btn { width: 28px; height: 28px; min-height: 0; flex: none; }
+.mentions { list-style: none; margin: 0 auto 6px; padding: 5px; max-width: 880px; max-height: 240px; overflow-y: auto; background: var(--raised); border: 1px solid var(--glass-line); border-radius: 16px; box-shadow: var(--shadow-1); }
+.mentions li { display: flex; align-items: center; gap: .55rem; padding: .35rem .55rem; border-radius: 11px; cursor: pointer; }
+.mentions li.on { background: var(--accent-soft); }
+.mentions b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mentions .id { font-family: var(--mono); font-size: 11.5px; }
+.ai-dot { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--fill); color: var(--on-accent); flex: none; }
+.ai-dot svg { width: 14px; height: 14px; }
 .box {
   display: flex; align-items: flex-end; gap: .1rem; max-width: 880px; margin: 0 auto; padding: 5px;
   background: var(--raised); border: 1px solid var(--glass-line); border-radius: 26px; box-shadow: 0 6px 24px rgba(30, 35, 90, .1);
