@@ -44,6 +44,7 @@ const SUITES = [
   { name: "chat-ui", server: true, chrome: true },
   { name: "edit-ui", server: true, chrome: true },
   { name: "ops", server: true, chrome: true },
+  { name: "media", server: true, chrome: true },
 ];
 // Not for CI: these measure or check a real deployment.
 const MANUAL = ["latency", "live"];
