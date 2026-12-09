@@ -10,14 +10,18 @@
 //   - "anthropic": Claude through the official SDK (browser mode).
 //   - "openai": any OpenAI-compatible Chat Completions endpoint (OpenAI,
 //     OpenRouter, DeepSeek, …), with plain fetch + server-sent events.
+//   - "workers": Cloudflare Workers AI through this Veil deployment (the
+//     default: no key needed). Unlike the other two, the question and the
+//     picked context pass through the Veil Worker (not stored).
 // The Claude SDK is loaded on first use, so the chat itself stays small.
 type AnthropicCtor = typeof import("@anthropic-ai/sdk").default;
 
+/** Kinds a member can configure themselves. */
 export type AiProvider = "anthropic" | "openai";
 
 export interface AiConfig {
-  provider: AiProvider;
-  /** OpenAI-compatible only: base URL up to and including /v1. */
+  provider: AiProvider | "workers";
+  /** OpenAI-compatible: base URL up to and including /v1. Workers AI: this deployment's endpoint for the room. */
   baseUrl: string;
   model: string;
   apiKey: string;
@@ -43,6 +47,7 @@ export const AI_DEFAULTS: Record<AiProvider, { baseUrl: string; model: string; m
 /** Where the request will go, for the "this leaves the encryption" warning. */
 export function aiHost(cfg: AiConfig): string {
   if (cfg.provider === "anthropic") return AI_DEFAULTS.anthropic.host;
+  if (cfg.provider === "workers") return "Cloudflare Workers AI";
   try {
     return new URL(cfg.baseUrl).host;
   } catch {
@@ -52,6 +57,7 @@ export function aiHost(cfg: AiConfig): string {
 
 /** Throws a user-facing message if the config cannot be used. */
 export function checkConfig(cfg: AiConfig | undefined): asserts cfg is AiConfig {
+  if (cfg?.provider === "workers") return;
   if (!cfg || !cfg.apiKey.trim()) throw new Error("还没有设置 AI 的 API Key");
   if (!cfg.model.trim()) throw new Error("还没有选模型");
   if (cfg.provider === "openai") {
@@ -124,7 +130,51 @@ export interface AskResult {
 /** Ask the model; `onText` gets the answer so far while it streams. */
 export async function askAI(cfg: AiConfig, prompt: AiPrompt, onText?: (soFar: string) => void, signal?: AbortSignal): Promise<AskResult> {
   checkConfig(cfg);
+  if (cfg.provider === "workers") return askWorkers(cfg, prompt, onText, signal);
   return cfg.provider === "anthropic" ? askClaude(cfg, prompt, onText, signal) : askOpenAI(cfg, prompt, onText, signal);
+}
+
+// ---- Workers AI (through this deployment) ----------------------------------------------
+
+async function askWorkers(cfg: AiConfig, prompt: AiPrompt, onText?: (s: string) => void, signal?: AbortSignal): Promise<AskResult> {
+  let res: Response;
+  try {
+    res = await fetch(cfg.baseUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(prompt),
+      credentials: "same-origin",
+      signal,
+    });
+  } catch (e) {
+    if ((e as Error)?.name === "AbortError") throw new Error("已取消");
+    throw new Error("连不上服务器");
+  }
+  if (!res.ok || !res.body) {
+    const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
+    throw new Error(res.status === 429 ? "提问太频繁了，稍后再试（每人每小时有上限）" : err ?? `Workers AI 出错（${res.status}）`);
+  }
+  const model = res.headers.get("x-veil-model") ?? cfg.model;
+  let text = "";
+  try {
+    for await (const data of sseData(res.body, signal)) {
+      if (data === "[DONE]") break;
+      try {
+        const d = (JSON.parse(data) as { text?: string }).text;
+        if (d) {
+          text += d;
+          onText?.(text);
+        }
+      } catch {
+        /* skip */
+      }
+    }
+  } catch (e) {
+    if ((e as Error)?.name === "AbortError") throw new Error("已取消");
+    throw e;
+  }
+  if (signal?.aborted) throw new Error("已取消");
+  return { text: text.trim(), model };
 }
 
 // ---- Claude ---------------------------------------------------------------------

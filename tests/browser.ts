@@ -102,7 +102,7 @@ async function main() {
   // @AI: alice asks Claude (a fake api.anthropic.com), sharing bob's message.
   const aiRequests: any[] = [];
   const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "POST, OPTIONS" };
-  await a.context().route("https://api.anthropic.com/**", async (route) => {
+  const fakeClaude = async (route: import("playwright-core").Route) => {
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     aiRequests.push({ headers: route.request().headers(), body: route.request().postDataJSON() });
     const events: [string, unknown][] = [
@@ -119,14 +119,35 @@ async function main() {
       headers: { ...cors, "content-type": "text/event-stream" },
       body: events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join(""),
     });
-  });
-  await a.fill("#text", "@AI 总结一下");
+  };
+  for (const p of pages) await p.context().route("https://api.anthropic.com/**", fakeClaude);
+  const offForBob = await b.isDisabled("#mentionAi");
+  await b.click("#toggleMembers");
+  const bobNoToggle = !(await b.isVisible("#toggleAi"));
+  await b.click("#toggleMembers");
+  await a.click("#toggleAi"); // alice is the owner; members panel is open
+  const aiOnAll = await Promise.all(pages.map((p) => p.waitForFunction(`${cl}?.aiEnabled`, null, { timeout: 10000 }).then(() => true, () => false)));
+  check("@AI 开关：默认关闭，只有群主看得到开关，开启后所有人同步", offForBob && bobNoToggle && aiOnAll.every(Boolean) && (await b.isEnabled("#mentionAi")));
+  // Default: Workers AI through this deployment, no key needed.
+  await a.fill("#text", "@AI 默认能用吗");
   await a.press("#text", "Enter");
-  await a.waitForSelector("#aiConfirm");
-  const noKey = await a.isVisible("#aiOpenSettings");
-  await a.click("#aiOpenSettings");
+  await a.waitForSelector("#aiWarning");
+  const wWarn = (await a.textContent("#aiWarning")) ?? "";
+  const wSrc = (await a.textContent("#aiKeySource")) ?? "";
+  if (process.env.VEIL_SHOTS) await a.screenshot({ path: `${process.env.VEIL_SHOTS}/ai-confirm-workers.png` });
+  await a.click("#aiSend");
+  const wShown = await Promise.all(pages.map((p) => p.waitForSelector("#log li.ai:has-text('收到「默认能用吗」')", { timeout: 15000 }).then(() => true, () => false)));
+  check(
+    "@AI 默认用本站的 Workers AI：不用填 Key，确认框说明内容会经过本站服务器",
+    wWarn.includes("离开加密范围") && wWarn.includes("本站的 Veil 服务器") && wSrc.includes("Workers AI") && wShown.every(Boolean),
+    wSrc,
+  );
+
+  // Own key: alice sets one; then requests go straight from her browser to Anthropic.
+  await a.click("#aiSettingsBtn");
   await a.fill("#aiKey", "sk-ant-browser-test");
   await a.click("#aiSave");
+  await a.fill("#text", "@AI 总结一下");
   await a.press("#text", "Enter");
   await a.waitForSelector("#aiWarning");
   const warning = (await a.textContent("#aiWarning")) ?? "";
@@ -141,8 +162,8 @@ async function main() {
   const req = aiRequests[0];
   const sentText = JSON.stringify(req?.body ?? {});
   check(
-    "@AI：先确认（提示「离开加密范围」），浏览器直连 Claude，回答加密发到群里",
-    noKey && warning.includes("离开加密范围") && warning.includes("Anthropic") && aiShown.every(Boolean) && aiRequests.length === 1,
+    "@AI 用自己的 Key：先确认（提示「离开加密范围」），浏览器直连 Claude，回答加密发到群里",
+    warning.includes("离开加密范围") && warning.includes("Anthropic") && aiShown.every(Boolean) && aiRequests.length === 1,
     `用时 ${Date.now() - t}ms`,
   );
   check(
@@ -153,9 +174,31 @@ async function main() {
     `model=${req?.body?.model}`,
   );
   const tagged = await b.waitForSelector("#log li:has-text('来自 bob 浏览器的消息') .shared-tag", { timeout: 3000 }).then(() => true, () => false);
-  const foot = (await c.textContent("#log li.ai .ai-foot")) ?? "";
+  const foot = (await c.textContent("#log li.ai:has-text('bob 发了一条消息') .ai-foot")) ?? "";
   if (shots) await c.screenshot({ path: `${shots}/ai-answer.png` });
   check("群成员能看到哪条消息被发给了 AI", tagged && foot.includes("1 条消息"), foot.replace(/\s+/g, " ").trim());
+
+  // Shared key: alice sets it once; bob, who has no key of his own, just asks.
+  await a.click("#editTeamKey");
+  const teamWarn = (await a.textContent("#teamKeyWarning")) ?? "";
+  await a.fill("#aiKey", "sk-ant-team-key");
+  await a.click("#aiSave");
+  if (process.env.VEIL_SHOTS) await a.waitForSelector("#aiSettings", { state: "detached" }).then(() => a.screenshot({ path: `${process.env.VEIL_SHOTS}/ai-members.png` }));
+  const teamSynced = await b.waitForFunction(`${cl}?.teamAi?.apiKey === "sk-ant-team-key"`, null, { timeout: 10000 }).then(() => true, () => false);
+  await b.fill("#text", "@AI 用共享 Key 问一下");
+  await b.press("#text", "Enter");
+  await b.waitForSelector("#aiWarning");
+  const srcText = (await b.textContent("#aiKeySource")) ?? "";
+  const before2 = aiRequests.length;
+  await b.click("#aiSend");
+  const teamAnswered = await c.waitForSelector("#log li.ai:has-text('用共享 Key 问一下')", { timeout: 15000 }).then(() => true, () => false);
+  const req2 = aiRequests[before2];
+  check(
+    "群主设置共享 Key（提示成员能取出、建议设额度），没有自己 Key 的成员直接 @AI",
+    teamWarn.includes("可以取出") && teamWarn.includes("额度") && teamSynced && srcText.includes("群主共享") && teamAnswered &&
+      (req2?.headers["x-api-key"] === "sk-ant-team-key" || req2?.headers["authorization"] === "Bearer sk-ant-team-key"),
+    srcText,
+  );
   const aKeySaved = await ev<boolean>(a, `veilApp.device.store.get("ai:settings").then((s) => !!s?.apiKey)`);
   await b.click("#aiSettingsBtn");
   await b.fill("#aiKey", "sk-ant-bob");
