@@ -1,0 +1,53 @@
+# 一键部署到 Cloudflare：Actions → 「部署到 Cloudflare」→ Run workflow。
+# 需要两个仓库 secret：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID。说明见 docs/deploy.md。
+name: 部署到 Cloudflare
+
+on:
+  workflow_dispatch:
+    inputs:
+      worker_name:
+        description: "Worker 名（决定网址 https://<名字>.<子域>.workers.dev）。留空：仓库变量 VEIL_WORKER_NAME，再不然用 wrangler.jsonc 里的"
+        required: false
+        default: ""
+      d1_name:
+        description: "D1 数据库名。留空：仓库变量 VEIL_D1_NAME，再不然用 wrangler.jsonc 里的"
+        required: false
+        default: ""
+      r2_bucket:
+        description: "R2 桶名。留空：仓库变量 VEIL_R2_BUCKET，再不然用 wrangler.jsonc 里的"
+        required: false
+        default: ""
+  # 推送到 main 时自动部署：只有把仓库变量 VEIL_AUTO_DEPLOY 设成 true 才会真的跑（见下面的 if）。
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || vars.VEIL_AUTO_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 建 D1 / R2（已有就复用）、跑迁移、构建、部署
+        id: deploy
+        run: node scripts/deploy.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VEIL_WORKER_NAME: ${{ inputs.worker_name || vars.VEIL_WORKER_NAME }}
+          VEIL_D1_NAME: ${{ inputs.d1_name || vars.VEIL_D1_NAME }}
+          VEIL_R2_BUCKET: ${{ inputs.r2_bucket || vars.VEIL_R2_BUCKET }}
+          VEIL_WORKERS_AI: ${{ vars.VEIL_WORKERS_AI }}
+          VEIL_AI_MODEL: ${{ vars.VEIL_AI_MODEL }}
