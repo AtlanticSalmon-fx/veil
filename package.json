@@ -19,7 +19,8 @@
     "test:vanish": "tsx tests/vanish.ts",
     "test:push": "tsx tests/push.ts",
     "test:pwa": "tsx tests/pwa.ts",
-    "test:search": "tsx tests/search.ts"
+    "test:search": "tsx tests/search.ts",
+    "test:security": "tsx tests/security.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
@@ -44,5 +45,6 @@
     "wrangler": "^4.172.1"
   },
   "type": "module",
-  "private": "true"
+  "private": "true",
+  "license": "AGPL-3.0-only"
 }

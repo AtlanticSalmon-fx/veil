@@ -136,6 +136,23 @@ const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 const room = (env: Env, id: string) => env.ROOM.get(env.ROOM.idFromName(id));
 const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
+// API responses are JSON or ciphertext: never sniffed, never framed, no referrer.
+app.use("/api/*", async (c, next) => {
+  await next();
+  if (c.res.status === 101) return; // WebSocket upgrade: nothing to protect, headers are fixed
+  try {
+    c.res.headers.set("x-content-type-options", "nosniff");
+    c.res.headers.set("referrer-policy", "no-referrer");
+    c.res.headers.set("x-frame-options", "DENY");
+  } catch {
+    // Immutable headers (a response passed through as is): copy it.
+    c.res = new Response(c.res.body, c.res);
+    c.res.headers.set("x-content-type-options", "nosniff");
+    c.res.headers.set("referrer-policy", "no-referrer");
+    c.res.headers.set("x-frame-options", "DENY");
+  }
+});
+
 app.route("/api/auth", auth);
 app.route("/api/keypackages", keypackages);
 app.route("/api/rooms", files);
@@ -284,6 +301,8 @@ export async function expireFiles(env: Env, now = Date.now()): Promise<{ files: 
 // ---------------------------------------------------------------------------
 
 type DeviceRef = { user: string; device: string };
+/** The membership changes a commit declared and the room allowed. */
+export type CommitChanges = { adds: DeviceRef[]; removes: string[]; removeDevices: DeviceRef[] };
 
 type ClientMsg =
   /** joined: whether this device is already in the MLS group (has state). */
@@ -364,6 +383,12 @@ export class Room extends DurableObject<Env> {
     if (!this.sql.exec("SELECT name FROM pragma_table_info('log') WHERE name='at'").toArray().length) {
       this.sql.exec("ALTER TABLE log ADD COLUMN at INTEGER");
       this.sql.exec("UPDATE log SET at=?", Date.now());
+    }
+    // Membership changes the room accepted with each commit (JSON). The
+    // commit itself is encrypted, so members check that it changes no more
+    // than this (checkCommit in veil.ts); NULL for commits from before.
+    if (!this.sql.exec("SELECT name FROM pragma_table_info('log') WHERE name='changes'").toArray().length) {
+      this.sql.exec("ALTER TABLE log ADD COLUMN changes TEXT");
     }
     // Sealed sender: send tokens per epoch (SHA-256 of the token, hex).
     this.sql.exec(`
@@ -715,8 +740,9 @@ export class Room extends DurableObject<Env> {
           ? welcomes.length ? welcomes[welcomes.length - 1].seq : Number.MAX_SAFE_INTEGER
           : Math.max(Number(msg.since) || 0, me.joined_seq);
       const backlog = this.sql
-        .exec("SELECT seq, kind, epoch, sender, device, data, cid AS id, at FROM log WHERE seq > ? ORDER BY seq", from)
-        .toArray();
+        .exec("SELECT seq, kind, epoch, sender, device, data, cid AS id, at, changes FROM log WHERE seq > ? ORDER BY seq", from)
+        .toArray()
+        .map(({ changes, ...r }) => (typeof changes === "string" ? { ...r, changes: JSON.parse(changes) } : r));
       // Messages this device should have got but that expired meanwhile.
       const expired = msg.joined !== false && from < this.metaGet("pruned");
       this.send(ws, { t: "backlog", epoch: this.epoch, items: backlog, expired });
@@ -774,10 +800,18 @@ export class Room extends DurableObject<Env> {
       if (msg.epoch !== current) {
         return this.send(ws, { t: "reject", id: msg.id, reason: "stale-epoch", epoch: current });
       }
+      // What this commit was allowed to do. Members refuse a commit whose
+      // encrypted content adds or removes anyone not listed here, so the
+      // permission check above cannot be bypassed by under-declaring.
+      const changes: CommitChanges = {
+        adds: adds.map(({ user, device }) => ({ user, device })),
+        removes,
+        removeDevices: removeDevices.map(({ user, device }) => ({ user, device })),
+      };
       const seq = this.sql
         .exec<{ seq: number }>(
-          "INSERT INTO log (kind, epoch, sender, device, data, cid, at) VALUES ('commit', ?, ?, ?, ?, ?, ?) RETURNING seq",
-          msg.epoch, user, device, msg.data, String(msg.id).slice(0, 64), Date.now(),
+          "INSERT INTO log (kind, epoch, sender, device, data, cid, at, changes) VALUES ('commit', ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+          msg.epoch, user, device, msg.data, String(msg.id).slice(0, 64), Date.now(), JSON.stringify(changes),
         )
         .one().seq;
       this.sql.exec("UPDATE meta SET v=? WHERE k='epoch'", current + 1);
@@ -803,7 +837,7 @@ export class Room extends DurableObject<Env> {
         this.sql.exec("DELETE FROM welcome WHERE user=?", r);
       }
       for (const r of removeDevices) this.sql.exec("DELETE FROM welcome WHERE device=?", r.device);
-      this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, device, data: msg.data, id: msg.id });
+      this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, device, data: msg.data, id: msg.id, changes });
       for (const a of adds) {
         for (const s of this.sockets((x) => x.user === a.user && x.device === a.device)) this.send(s, { t: "welcome", seq, data: msg.welcome });
       }
