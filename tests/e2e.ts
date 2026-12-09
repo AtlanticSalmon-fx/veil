@@ -137,16 +137,18 @@ async function accountTests() {
   const newPhone = new SoftAuthenticator(BASE);
   const http3 = browserLikeFetch(BASE);
   const api3 = { baseUrl: BASE, fetch: http3.fetch, authenticator: newPhone };
-  const wrong = await account.recover(api3, erin.name, (await person(N("frank"))).phrase).then(() => "ok", (e) => String(e.status));
-  const rec = await account.recover(api3, erin.name, erin.phrase);
+  // A recovery key nobody registered finds no account.
+  const { newRecoveryPhrase } = await import("../src/shared/recovery.ts");
+  const wrong = await account.recover(api3, newRecoveryPhrase()).then(() => "ok", (e) => String(e.status));
+  const rec = await account.recover(api3, erin.phrase);
   const meH = await account.me(api3);
   const sameKey = meH?.identityKey === meA?.identityKey;
   const unlocked = await account.unlockWithPhrase(erin.phrase, meH!.identityKey).then(() => true, () => false);
   const relogin = await account.login({ baseUrl: BASE, fetch: browserLikeFetch(BASE).fetch, authenticator: newPhone });
   check(
     "丢了 passkey：用 24 词找回，绑定新 passkey，身份密钥不变",
-    wrong === "403" && rec.name === erin.name && sameKey && unlocked && relogin === erin.name,
-    `别人的恢复密钥 → ${wrong}；找回后身份公钥一致=${sameKey}；新 passkey 可登录=${relogin === erin.name}`,
+    wrong === "404" && rec.name === erin.name && sameKey && unlocked && relogin === erin.name,
+    `没注册过的恢复密钥 → ${wrong}；找回后身份公钥一致=${sameKey}；新 passkey 可登录=${relogin === erin.name}`,
   );
 
   // I. Debug endpoint follows VEIL_DEBUG (on for npm run dev, off when deployed).
