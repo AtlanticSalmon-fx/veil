@@ -159,7 +159,27 @@ async function main() {
     await b.setViewportSize({ width: 1280, height: 800 });
   };
   await a.waitForSelector(".toast", { state: "detached", timeout: 10000 }).catch(() => {});
-  await all("");
+  if (!LOOKS.length) await all("");
+  const key = async (suffix: string) => {
+    await sleep(400);
+    await a.screenshot({ path: `${OUT}/chat${suffix}.png` });
+    await a.click("#toggleMembers");
+    await sleep(300);
+    await a.screenshot({ path: `${OUT}/members${suffix}.png` });
+    await a.click("#toggleMembers");
+    await a.click("#profileBtn");
+    await sleep(400);
+    await a.screenshot({ path: `${OUT}/profile${suffix}.png` });
+    await a.click("#profilePanel button:has-text('关闭')");
+    await b.setViewportSize({ width: 390, height: 844 });
+    await b.click(".back");
+    await sleep(300);
+    await b.screenshot({ path: `${OUT}/mobile-list${suffix}.png` });
+    await b.click(`#rooms li[data-room="${main}"]`);
+    await sleep(400);
+    await b.screenshot({ path: `${OUT}/mobile-chat${suffix}.png` });
+    await b.setViewportSize({ width: 1280, height: 800 });
+  };
   for (const look of LOOKS) {
     for (const p of [a, b]) {
       await p.evaluate((l) => (localStorage.veilLook = l), look);
@@ -168,8 +188,7 @@ async function main() {
       await p.click(`#rooms li[data-room="${main}"]`);
       await p.waitForSelector("#log li.ai[data-id]");
     }
-    await sleep(500);
-    await all(`-${look}`);
+    await key(`-${look}`);
   }
   await browser.close();
 }
