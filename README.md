@@ -3,8 +3,9 @@
 Veil 是一个端到端加密、可自部署的团队聊天。技术验证已经完成（ts-mls 在浏览器里稳定运行；用 Durable Object 给 MLS 提交排序可行），现在进入 MVP 阶段。
 
 已完成：Passkey 登录 + HttpOnly Cookie 会话、24 词恢复密钥、KeyPackage 池放在 D1、服务端和客户端双重身份校验、
-Vue 3 聊天界面（群列表、建群、邀请、收发消息、成员管理）、房间成员权限、登录限流、群状态和聊天记录本地持久化。
-还没做：附件、@AI、多设备、一键部署。
+Vue 3 聊天界面（群列表、建群、邀请、收发消息、成员管理）、房间成员权限、登录限流、群状态和聊天记录本地持久化、
+端到端加密附件（R2）。
+还没做：@AI、多设备、一键部署。
 
 > ⚠️ ts-mls 未经安全审计，只能用于验证，不能当真用。
 
@@ -14,9 +15,11 @@ Vue 3 聊天界面（群列表、建群、邀请、收发消息、成员管理�
 src/server/worker.ts       Hono Worker + 每房间一个 Durable Object（成员和角色、SQLite 存密文、按 epoch 排序提交、WebSocket 广播）
 src/server/auth.ts         Passkey 注册 / 登录 / 找回，Cookie 会话，同源检查
 src/server/ratelimit.ts    登录相关接口限流（D1 计数）
+src/server/files.ts        加密附件：上传 / 下载密文（R2），只限群成员，大小和配额限制
 src/server/keypackages.ts  KeyPackage 池（D1）：上传时校验签名和身份、单次领取
 src/client/device.ts       一台设备：MLS 签名密钥、KeyPackage 池、钉住的目录、群列表接口
 src/client/veil.ts         一个群的 MLS 客户端（浏览器 / Node 通用）：建群、加人、移人、换密钥、收发、断线补拉、本地持久化
+src/client/files.ts        附件加解密（每个文件一把随机 AES-256-GCM 密钥）
 src/client/store.ts        本地存储：浏览器里是 IndexedDB（AES-GCM 加密），Node 测试里是内存
 src/client/account.ts      注册 / 登录 / 找回流程，IndexedDB 里的身份密钥
 web/                       Vue 3 网页界面（Vite 构建到 dist/，由 Worker 当静态资源发出）
@@ -25,7 +28,7 @@ src/shared/recovery.ts     24 词恢复密钥 → 身份密钥
 tests/e2e.ts               Node 端测试：账号流程 + 3 人端到端（用软件 passkey 走真实 WebAuthn 校验）
 tests/browser.ts           Chrome 端测试（Playwright + Chrome 虚拟 passkey）
 tests/latency.ts           延迟测量，VEIL_URL 指向部署地址
-migrations/                D1 表结构（users、passkeys、sessions、auth_flows、key_packages）
+migrations/                D1 表结构（users、passkeys、sessions、auth_flows、key_packages、rooms、files）
 ```
 
 ## 运行
@@ -52,6 +55,7 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 ```bash
 npx wrangler login
 npx wrangler d1 create veil          # 把输出的 database_id 填进 wrangler.jsonc
+npx wrangler r2 bucket create veil-files   # 附件存储桶（账号里要先开通 R2）
 npm run deploy                       # = 跑 D1 迁移 + 构建网页 + wrangler deploy
 VEIL_URL=https://veil-poc.<你的子域>.workers.dev npm run test:latency
 ```
@@ -89,6 +93,18 @@ VEIL_URL=https://veil-poc.<你的子域>.workers.dev npm run test:latency
 - 找回：每个账号 15 分钟 5 次。
 - 建群：每人每小时 30 个。
 - 计数放在 D1（固定窗口）。Cloudflare 的 WAF 限流规则要自己的域名，workers.dev 上用不了。
+
+## 加密附件
+
+- **发送**：在发送者的浏览器里给每个文件生成一把随机 AES-256-GCM 密钥和 IV，加密后把密文上传到 R2（`POST /api/rooms/<群>/files`，返回一个随机 id）。
+  然后发一条普通的 MLS 加密消息，里面是 `{id, 文件名, 类型, 大小, 密钥, IV}`。
+- **服务器看得到的**：哪个群、谁上传、密文大小、谁什么时候下载。**看不到**文件内容、文件名、类型和密钥。
+- **接收**：收到消息后按 id 下载密文，用消息里的密钥解开。GCM 校验标签保证文件没被改过；一个文件一把密钥，所以服务器也没法把别的文件换进来。
+- **权限**：只有群的当前成员能上传和下载（查 D1 里的成员镜像）；被移出后就下载不了这个群的附件了，未登录 401。跨站上传被拒。
+- **限制**：单个文件 25 MB（`FILE_MAX_MB`），每人总共 1 GB（`FILE_QUOTA_MB`），每人每小时 200 次上传。
+- **界面**：📎 按钮、粘贴、拖进聊天区都能发。PNG / JPEG / GIF / WebP / AVIF 图片（≤10MB）自动下载解密并直接显示，其他文件点击后下载。
+  解密出的文件只当作图片或 `application/octet-stream` 下载交给浏览器，从不按发送者声明的类型渲染（例如 SVG、HTML），防止借附件在本站执行脚本。
+- 还没做：附件删除和过期清理（`files` 表已经记了群和上传者，留给以后）；离线缓存（刷新后图片会重新下载）；上传进度条；图片缩略图。
 
 ## KeyPackage 池（D1）
 

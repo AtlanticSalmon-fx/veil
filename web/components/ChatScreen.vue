@@ -58,7 +58,7 @@ const out = guard(logout);
             <template v-if="r.client.removed || !r.info">已不在这个群里</template>
             <template v-else-if="!r.client.state">等待加入…</template>
             <template v-else-if="lastText(r)">
-              {{ lastText(r)!.kind === "system" ? "" : (lastText(r)!.sender === ui.me?.name ? "我" : lastText(r)!.sender) + "：" }}{{ lastText(r)!.text }}
+              {{ lastText(r)!.kind === "system" ? "" : (lastText(r)!.sender === ui.me?.name ? "我" : lastText(r)!.sender) + "：" }}{{ lastText(r)!.kind === "file" ? "[附件] " : "" }}{{ lastText(r)!.text }}
             </template>
             <template v-else>还没有消息</template>
           </div>
