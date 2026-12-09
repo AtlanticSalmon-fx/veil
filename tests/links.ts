@@ -8,6 +8,7 @@ import { VeilClient, VeilDevice, cleanReaction } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
+import { confirmPhrase } from "./phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const SHOTS = process.env.VEIL_SHOTS;
@@ -170,8 +171,7 @@ async function main() {
     await x.p.fill("#regDisplayName", name);
     await x.p.click("#register");
     await x.ready("phrase");
-    await x.p.check("#phraseSaved");
-    await x.p.click("#phraseDone");
+    await confirmPhrase(x.p);
     await x.ready("chat");
   }
 

@@ -13,6 +13,7 @@ import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
+import { confirmPhrase } from "./phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 let failures = 0;
@@ -200,8 +201,7 @@ async function main() {
   await p.waitForFunction(() => !(document.querySelector("#register") as HTMLButtonElement)?.disabled, null, { timeout: 5000 });
   await p.click("#register");
   await ready("phrase");
-  await p.check("#phraseSaved");
-  await p.click("#phraseDone");
+  await confirmPhrase(p);
   await ready("chat");
   check("网页：注册页显示人机验证，通过后能注册", widget.includes("SITEKEY-TEST register"), widget);
   const pageUser = await p.evaluate(() => (window as any).veilApp.ui.me.name as string);

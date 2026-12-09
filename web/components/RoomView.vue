@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { askAiInRoom, cancelAi, dismissAiRun, dmPeer, guard, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, systemText, toast, trustOf, ui } from "../session.js";
 import { mentionParts, mentionQuery, shorten, type Quote } from "../../src/shared/chat.js";
@@ -153,6 +154,7 @@ async function jump() {
 const send = guard(async () => {
   const v = text.value.trim();
   if (!v || !c.value) return;
+  if (containsRecoveryPhrase(v)) throw new Error("这条消息里有一整串恢复密钥，已经拦下，没有发出。恢复密钥只抄在纸上，不要发给任何人。");
   if (isAiMention(v)) {
     if (!aiOn.value) throw new Error(c.value.role === "owner" ? "本群还没开启 @AI：在「成员」里打开" : "群主没有开启本群的 @AI");
     asking.value = v; // confirm first: this leaves the encryption
