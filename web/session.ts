@@ -9,6 +9,8 @@ import { USER_TOKEN_RE, VeilClient, VeilDevice, type ChatMessage } from "../src/
 import { inviteLink, parseInvite } from "../src/shared/ids.js";
 import { DeviceRevokedError, type DeviceLink, type MyDevice, type RoomInfo } from "../src/client/device.js";
 import { safetyCode } from "../src/shared/identity.js";
+import { forgetFile } from "./fileCache.js";
+
 import { AI_DEFAULTS, askAI, buildPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
 
 export type View = "loading" | "auth" | "phrase" | "unlock" | "link" | "revoked" | "chat";
@@ -468,6 +470,8 @@ async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry> {
     const client = markRaw(new VeilClient({ device: device!, room: id, autoReconnect: true }));
     client.onChange = bump;
     client.onMessage = bump;
+    // Disappearing messages: their decrypted attachments go with them.
+    client.onExpire = (gone) => gone.forEach((m) => m.file && forgetFile(m.file.id));
     r = { id, client, info };
     rooms.set(id, r);
     await client.init();
@@ -582,9 +586,11 @@ export function lastText(r: RoomEntry): ChatMessage | undefined {
 export function unread(r: RoomEntry): number {
   const mark = ui.lastRead[r.id];
   const msgs = r.client.messages;
+  // The last-read message may have disappeared since: compare by position in the log.
+  const markSeq = mark ? parseInt(mark, 10) : -1;
   let i = msgs.length;
   let n = 0;
-  while (i-- > 0 && msgs[i].id !== mark) if (msgs[i].kind !== "system" && msgs[i].sender !== r.client.name) n++;
+  while (i-- > 0 && msgs[i].id !== mark && msgs[i].seq > markSeq) if (msgs[i].kind !== "system" && msgs[i].sender !== r.client.name) n++;
   return n;
 }
 

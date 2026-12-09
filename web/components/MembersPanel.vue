@@ -2,9 +2,9 @@
 import { computed, ref } from "vue";
 import { guard, nameOf, room, toast, ui } from "../session.js";
 import { parseInvite } from "../../src/shared/ids.js";
-import type { Role } from "../../src/client/veil.js";
+import { TIMER_CHOICES, timerText, type Role } from "../../src/client/veil.js";
 import AiSettings from "./AiSettings.vue";
-import { Clock, ShieldCheck } from "@lucide/vue";
+import { Clock, ShieldCheck, Timer, TriangleAlert } from "@lucide/vue";
 
 const props = defineProps<{ id: string }>();
 defineEmits<{ close: [] }>();
@@ -87,6 +87,20 @@ const setRetention = (ev: Event) =>
     toast(`服务器上的消息改为保留 ${daysText(days ?? retention.value!.server)}`);
   });
 
+// Disappearing messages: owner and admins set it for everyone.
+const timer = computed(() => (void ui.tick, c.value?.timer ?? 0));
+const timerChoices = computed(() => {
+  const opts = TIMER_CHOICES.map((s) => ({ value: s, label: s ? timerText(s) : "关闭" }));
+  if (!TIMER_CHOICES.includes(timer.value)) opts.push({ value: timer.value, label: timerText(timer.value) });
+  return opts;
+});
+const setTimer = (ev: Event) =>
+  busyRun(async () => {
+    const s = Number((ev.target as HTMLSelectElement).value);
+    await c.value!.setTimer(s);
+    toast(s ? `新消息将在送达 ${timerText(s)}后消失` : "已关闭消息定时消失");
+  });
+
 const rename = () =>
   busyRun(async () => {
     const n = newName.value.trim();
@@ -159,7 +173,29 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
         <button v-if="myRole === 'owner' && active" id="editTeamKey" @click="editTeam = true">{{ team ? "更换 / 移除共享 Key" : "设置共享 Key" }}</button>
       </template>
     </div>
+    <div v-if="c.state" id="timerSection" class="section small">
+      <div class="row">
+        <Timer :size="15" />
+        <b class="grow">消息定时消失</b>
+        <span id="timerStatus" class="badge">{{ timerText(timer) }}</span>
+      </div>
+      <p class="muted">
+        开启后，新消息（包括附件和 AI 的回答）送达后到了时间，会从所有成员的所有设备上删除，服务器上的密文和附件也同时删除；
+        已经消失的消息不会再同步到新设备。之前的消息不受影响。群主和管理员可以设置。
+      </p>
+      <select v-if="c.canManage && active" id="timerSelect" :disabled="busy" :value="String(timer)" @change="setTimer">
+        <option v-for="o in timerChoices" :key="o.value" :value="String(o.value)">{{ o.label }}</option>
+      </select>
+      <p class="muted row privacy">
+        <TriangleAlert :size="14" />
+        <span>
+          <b>防不住的：</b>对方可以截图、拍照、复制文字或另存附件，改过的客户端也可以不删。这个功能是让记录不再默认留在各台设备上，
+          不能保证对方没有留下。另外，服务器会知道这个群开了定时消失和时长（用来按时删除密文），但看不到内容。
+        </span>
+      </p>
+    </div>
     <div v-if="c.state && retention" id="retentionSection" class="section small">
+
       <div class="row">
         <Clock :size="15" />
         <b class="grow">服务器保留消息</b>

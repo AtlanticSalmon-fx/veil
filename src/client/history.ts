@@ -136,6 +136,15 @@ function cleanMessage(m: any): ChatMessage | null {
     ts: Number(m.ts) || 0,
   };
   if (!out.id) return null;
+  // Disappearing messages keep their deadline on the new device too.
+  const exp = Number(m.expiresAt);
+  if (m.expiresAt !== undefined) {
+    if (!Number.isFinite(exp)) return null;
+    out.expiresAt = exp;
+    const ttl = Number(m.ttl);
+    if (Number.isFinite(ttl) && ttl > 0) out.ttl = Math.floor(ttl);
+  }
+
   if (m.kind === "file") {
     const f = parseFileRef(m.file);
     if (!f) return null;
