@@ -15,7 +15,10 @@ import {
   processMessage,
   processKeyPackage,
   getCiphersuiteImpl,
-  generateKeyPackage,
+  generateKeyPackageWithKey,
+  generateSignatureKeyPair,
+  type SignatureKeyPair,
+  type AuthenticationService,
   getGroupMembers,
   defaultCredentialTypes,
   defaultProposalTypes,
@@ -29,10 +32,19 @@ import {
   clientStateDecoder,
   protocolVersions,
   wireformats,
-  unsafeTestingAuthenticationService,
   zeroOutUint8Array,
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
+import {
+  certMessage,
+  checkLeaf,
+  decodeIdentity,
+  encodeIdentity,
+  exportPublic,
+  generateIdentityKey,
+  registerMessage,
+  sign,
+} from "../shared/identity.js";
 
 // X25519 + AES-128-GCM + Ed25519: needs no extra deps and is fast on phones.
 export const CIPHERSUITE = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519" as const;
@@ -52,6 +64,10 @@ export interface VeilClientOptions {
   /** e.g. http://127.0.0.1:8787 */
   baseUrl: string;
   room: string;
+  /** Long-lived user identity key. Generated if omitted. */
+  identityKey?: CryptoKeyPair;
+  /** Skip directory registration (used by tests that impersonate). */
+  skipRegister?: boolean;
   log?: (...a: unknown[]) => void;
 }
 
@@ -66,7 +82,7 @@ export class VeilClient {
   /** Highest log seq applied; used to resume after reconnect. */
   since = 0;
   messages: ChatMessage[] = [];
-  stats = { commitsSent: 0, commitRejects: 0, appRejects: 0, processed: 0 };
+  stats = { commitsSent: 0, commitRejects: 0, appRejects: 0, processed: 0, skippedPreJoin: 0 };
   onMessage?: (m: ChatMessage) => void;
   onChange?: () => void;
   errors: unknown[] = [];
@@ -79,10 +95,22 @@ export class VeilClient {
   private pending = new Map<string, Pending>();
   private pendingApp = new Map<string, string>();
   private commitLock: Promise<unknown> = Promise.resolve();
+  /** Keys consumed while a commit of ours was in flight; see wipe(). */
+  private deferredWipe: Uint8Array[] = [];
   private log: (...a: unknown[]) => void;
+  private identityKey?: CryptoKeyPair;
+  private ikB64 = "";
+  private deviceKey!: SignatureKeyPair;
+  private skipRegister: boolean;
+  /** Directory answers, pinned for the life of this client (TOFU). */
+  private pinned = new Map<string, string | null>();
+  /** Epoch at which we joined; earlier-epoch messages were never meant for us. */
+  private joinEpoch = -1;
 
   constructor(o: VeilClientOptions) {
     this.name = o.name;
+    this.identityKey = o.identityKey;
+    this.skipRegister = !!o.skipRegister;
     this.baseUrl = o.baseUrl.replace(/\/$/, "");
     this.room = o.room;
     this.log = o.log ?? (() => {});
@@ -100,8 +128,39 @@ export class VeilClient {
 
   get members(): string[] {
     if (!this.state) return [];
-    return getGroupMembers(this.state).map((l) => td.decode((l.credential as { identity: Uint8Array }).identity));
+    return getGroupMembers(this.state).map((l) => userOf((l.credential as { identity: Uint8Array }).identity));
   }
+
+  /** Directory lookup, pinned on first answer. */
+  lookup = async (u: string): Promise<string | null> => {
+    if (this.pinned.has(u)) return this.pinned.get(u)!;
+    const res = await fetch(`${this.baseUrl}/api/users/${encodeURIComponent(u)}`);
+    const ik = res.ok ? ((await res.json()) as { identityKey: string }).identityKey : null;
+    if (ik) this.pinned.set(u, ik);
+    return ik;
+  };
+
+  /** Checks every credential MLS hands us (adds, welcomes, commits, updates). */
+  private authService: AuthenticationService = {
+    batchSize: 16,
+    validateCredentialBatch: async (batches) => {
+      for (const batch of batches) {
+        for (const item of batch) {
+          const r = await checkLeaf(
+            (item.credential as { identity?: Uint8Array }).identity ?? new Uint8Array(),
+            item.signaturePublicKey,
+            this.lookup,
+          );
+          if (!r.ok) return { kind: "error", error: r.error };
+          if (item.oldCredential) {
+            const prev = decodeIdentity((item.oldCredential.credential as { identity?: Uint8Array }).identity ?? new Uint8Array());
+            if (prev?.u !== r.user) return { kind: "error", error: "a leaf may not change its user" };
+          }
+        }
+      }
+      return { kind: "ok" };
+    },
+  };
 
   private api(path: string) {
     return `${this.baseUrl}/api/rooms/${encodeURIComponent(this.room)}${path}`;
@@ -109,18 +168,49 @@ export class VeilClient {
 
   async init() {
     this.impl = await getCiphersuiteImpl(CIPHERSUITE);
-    this.ctx = { cipherSuite: this.impl, authService: unsafeTestingAuthenticationService };
+    this.ctx = { cipherSuite: this.impl, authService: this.authService };
+    this.identityKey ??= await generateIdentityKey();
+    this.ikB64 = await exportPublic(this.identityKey);
+    if (!this.skipRegister) await this.register();
+    // One MLS signature key per device, certified by the user identity key.
+    this.deviceKey = await generateSignatureKeyPair(this.impl);
     await this.publishKeyPackage();
   }
 
-  async publishKeyPackage() {
-    const credential: Credential = { credentialType: defaultCredentialTypes.basic, identity: te.encode(this.name) };
-    this.kp = await generateKeyPackage({ credential, cipherSuite: this.impl });
+  async register() {
+    const res = await fetch(`${this.baseUrl}/api/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: this.name,
+        identityKey: this.ikB64,
+        sig: await sign(this.identityKey!, registerMessage(this.name, this.ikB64)),
+      }),
+    });
+    if (!res.ok) throw new Error(`register ${this.name}: ${res.status} ${await res.text()}`);
+  }
+
+  private async credential(): Promise<Credential> {
+    const cert = await sign(this.identityKey!, certMessage(this.name, this.deviceKey.publicKey));
+    return {
+      credentialType: defaultCredentialTypes.basic,
+      identity: encodeIdentity({ u: this.name, ik: this.ikB64, cert }),
+    };
+  }
+
+  /** Returns the HTTP status so tests can see refusals. */
+  async publishKeyPackage(): Promise<number> {
+    this.kp = await generateKeyPackageWithKey({
+      credential: await this.credential(),
+      signatureKeyPair: this.deviceKey,
+      cipherSuite: this.impl,
+    });
     const res = await fetch(this.api(`/keypackages/${encodeURIComponent(this.name)}`), {
       method: "PUT",
       body: encode(keyPackageEncoder, this.kp.publicPackage) as BodyInit,
     });
-    if (!res.ok) throw new Error(`publish key package: ${res.status}`);
+    if (!res.ok && res.status !== 403) throw new Error(`publish key package: ${res.status}`);
+    return res.status;
   }
 
   connect(): Promise<void> {
@@ -188,6 +278,9 @@ export class VeilClient {
           this.pending.delete(msg.id);
           this.stats.commitRejects++;
           p.consumed.length = 0; // nothing to wipe: new state was never used
+          // We stay on the old state, so keys consumed meanwhile can go now.
+          this.deferredWipe.forEach(zeroOutUint8Array);
+          this.deferredWipe = [];
           p.resolve(false);
         }
         const text = this.pendingApp.get(msg.id);
@@ -216,6 +309,7 @@ export class VeilClient {
       privateKeys: this.kp.privatePackage,
     });
     this.since = seq; // the commit that added us is already reflected
+    this.joinEpoch = this.epoch;
     this.log(`[${this.name}] joined at epoch ${this.epoch}`);
     this.onChange?.();
   }
@@ -231,6 +325,9 @@ export class VeilClient {
         this.pending.delete(item.id);
         this.state = p.newState;
         p.consumed.forEach(zeroOutUint8Array);
+        // The adopted state shares key buffers with the state those keys came
+        // from, so zeroing them now would corrupt its previous-epoch keys.
+        this.deferredWipe = [];
         this.since = item.seq;
         p.resolve(true);
         this.onChange?.();
@@ -244,6 +341,13 @@ export class VeilClient {
         return;
       }
     }
+    if (item.kind === "app" && item.epoch < this.joinEpoch) {
+      // Sent (within the server's grace window) under an epoch before we
+      // joined: it was never encrypted for us. Skip it.
+      this.since = item.seq;
+      this.stats.skippedPreJoin++;
+      return;
+    }
     if (item.sender === this.name) {
       // Our own message from before a reconnect: we cannot decrypt our own
       // MLS ciphertext (by design). A real client keeps a local copy.
@@ -255,9 +359,16 @@ export class VeilClient {
     if (!m || (m.wireformat !== wireformats.mls_private_message && m.wireformat !== wireformats.mls_public_message)) {
       throw new Error("bad frame");
     }
-    const res = await processMessage({ context: this.ctx, state: this.state, message: m });
+    let res;
+    try {
+      res = await processMessage({ context: this.ctx, state: this.state, message: m });
+    } catch (e) {
+      throw new Error(
+        `${this.name} @epoch ${this.epoch}: cannot process ${item.kind} #${item.seq} from ${item.sender} (epoch ${item.epoch}): ${e}`,
+      );
+    }
     this.state = res.newState;
-    res.consumed.forEach(zeroOutUint8Array);
+    this.wipe(res.consumed);
     this.since = item.seq;
     this.stats.processed++;
     if (res.kind === "applicationMessage") {
@@ -270,6 +381,18 @@ export class VeilClient {
       }
       this.onChange?.();
     }
+  }
+
+  /**
+   * Forward secrecy: zero keys once used. ts-mls states are immutable and
+   * share buffers, so while one of our commits is in flight (its new state
+   * was derived from an older state) we must not zero anything the pending
+   * state may still reference. Found in this PoC: zeroing here breaks
+   * decryption of previous-epoch messages after our commit is accepted.
+   */
+  private wipe(keys: Uint8Array[]) {
+    if (this.pending.size > 0) this.deferredWipe.push(...keys);
+    else keys.forEach(zeroOutUint8Array);
   }
 
   private push(m: ChatMessage) {
@@ -303,7 +426,7 @@ export class VeilClient {
       message: te.encode(JSON.stringify({ text })),
     });
     this.state = res.newState;
-    res.consumed.forEach(zeroOutUint8Array);
+    this.wipe(res.consumed);
     const id = crypto.randomUUID();
     this.pendingApp.set(id, text);
     this.send({ t: "app", id, epoch: this.epoch, data: toB64(encode(mlsMessageEncoder, res.message)) });
@@ -324,7 +447,7 @@ export class VeilClient {
 
   async remove(user: string) {
     return this.commit(async (state) => {
-      const idx = getGroupMembers(state).findIndex((l) => td.decode((l.credential as any).identity) === user);
+      const idx = getGroupMembers(state).findIndex((l) => userOf((l.credential as any).identity) === user);
       if (idx < 0) throw new Error(`${user} not in group`);
       // getGroupMembers skips blanks, so map back to the real leaf index.
       const leaves = state.ratchetTree.filter((_, i) => i % 2 === 0);
@@ -392,6 +515,10 @@ export class VeilClient {
     if (!s) throw new Error("bad state");
     this.state = s;
   }
+}
+
+function userOf(identity: Uint8Array): string {
+  return decodeIdentity(identity)?.u ?? "?";
 }
 
 export { protocolVersions };

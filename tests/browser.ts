@@ -16,7 +16,8 @@ async function main() {
     headless: true,
   });
   console.log("浏览器:", browser.version());
-  const names = ["alice", "bob", "carol"];
+  const run = Date.now().toString(36); // user names are global in the directory
+  const names = ["alice", "bob", "carol"].map((n) => `${n}-${run}`);
   const pages: Page[] = [];
   const consoleErrors: string[] = [];
   for (const n of names) {
@@ -37,10 +38,10 @@ async function main() {
   // Setup through the real UI buttons.
   let t = Date.now();
   await a.click("#create");
-  await a.fill("#addName", "bob");
+  await a.fill("#addName", names[1]);
   await a.click("#add");
   await a.waitForFunction(() => (window as any).veil.epoch === 1);
-  await a.fill("#addName", "carol");
+  await a.fill("#addName", names[2]);
   await a.click("#add");
   await c.waitForFunction(() => (window as any).veil.epoch === 2, null, { timeout: 15000 });
   check("浏览器里 3 人建群（通过页面按钮）", await converged(), `用时 ${Date.now() - t}ms`);
