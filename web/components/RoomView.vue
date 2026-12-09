@@ -2,7 +2,7 @@
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import NoticeDialog from "./NoticeDialog.vue";
-import { askAiInRoom, cancelAi, dismissAiRun, dmPeer, guard, isFavorite, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
+import { askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
 import { mentionParts, mentionQuery, shorten, type Quote } from "../../src/shared/chat.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
@@ -10,7 +10,9 @@ import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, FolderOpen, LockKeyhole, Megaphone, MessagesSquare, Mic, Paperclip, Pencil, Pin, PinOff, Reply, Search, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
+import SummaryDialog from "./SummaryDialog.vue";
+import TasksPanel from "./TasksPanel.vue";
+import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, Ellipsis, FolderOpen, ListPlus, ListTodo, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, Search, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
 import ThreadPanel from "./ThreadPanel.vue";
 import PinBar from "./PinBar.vue";
 import SearchPanel from "./SearchPanel.vue";
@@ -111,6 +113,26 @@ const asking = ref(""); // the @AI text waiting for confirmation
 const showAiSettings = ref(false);
 const highlight = ref<string[]>([]);
 const showSearch = ref(false);
+// AI summary and to-dos.
+const showSummary = ref(false);
+/** Phones: the strip of less-used header buttons is open. */
+const showMore = ref(false);
+/** Messages that were unread when this room was opened (what the summary offers first). */
+const unreadCount = computed(() => (void ui.tick, unreadWhenOpened(props.id).filter((m) => summarizable(m) && m.sender !== ui.me?.name).length));
+const showTasks = ref(false);
+/** The message being turned into a to-do. */
+const taskFrom = ref<Msg>();
+const openTasks = computed(() => (void ui.tick, c.value?.taskList.filter((t) => !t.done) ?? []));
+const myTasks = computed(() => openTasks.value.filter((t) => t.to === ui.me?.name).length);
+function toTask(m: Msg) {
+  tapped.value = "";
+  taskFrom.value = m;
+  showTasks.value = true;
+}
+function closeTasks() {
+  showTasks.value = false;
+  taskFrom.value = undefined;
+}
 const muted = computed(() => notifyUi.muted.includes(props.id));
 const toggleMute = guard(async () => setMuted(props.id, !muted.value));
 /** The other person, when this is a one-to-one chat. */
@@ -517,11 +539,19 @@ function onKey(e: KeyboardEvent) {
             <span v-if="timer" id="timerBadge" class="timer-badge" :title="`新消息送达 ${timerText(timer)}后从所有设备上删除`"> · <Timer :size="12" />{{ timerText(timer) }}后消失</span>
           </div>
         </div>
-        <button id="searchRoom" class="icon-btn" title="在这个群里搜索聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
-        <button id="openFiles" class="icon-btn" title="图片、文件和链接（只看本机已解密的记录）" @click="showFiles = true"><FolderOpen /><span class="sr-only">图片、文件和链接</span></button>
-        <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
-          <BellOff v-if="muted" /><Bell v-else />
+        <button id="openTasks" class="icon-btn tasks-btn" :title="openTasks.length ? `待办：${openTasks.length} 条没完成${myTasks ? `，其中 ${myTasks} 条交给你` : ''}` : '待办'" @click="showTasks = true">
+          <ListTodo /><span class="sr-only">待办</span><span v-if="openTasks.length" class="dot" :class="{ mine: myTasks }">{{ myTasks || openTasks.length }}</span>
         </button>
+        <!-- Phones: the less-used buttons fold into a strip under this one. -->
+        <button id="moreBtn" type="button" class="icon-btn more-btn" :class="{ on: showMore }" title="更多" @click.stop="showMore = !showMore"><Ellipsis /><span class="sr-only">更多</span></button>
+        <div class="more" :class="{ open: showMore }" @click="showMore = false">
+          <button v-if="aiOn" id="summarize" class="icon-btn" title="AI 摘要：让 AI 总结没读的消息（会先让你确认）" @click="showSummary = true"><Sparkles /><span class="sr-only">AI 摘要</span></button>
+          <button id="searchRoom" class="icon-btn" title="在这个群里搜索聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
+          <button id="openFiles" class="icon-btn" title="图片、文件和链接（只看本机已解密的记录）" @click="showFiles = true"><FolderOpen /><span class="sr-only">图片、文件和链接</span></button>
+          <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
+            <BellOff v-if="muted" /><Bell v-else />
+          </button>
+        </div>
         <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" :title="peer ? '聊天设置' : '成员和群设置'" @click="(showMembers = !showMembers), (thread = '')"><Users /><span class="sr-only">成员</span></button>
       </header>
       <PinBar :id="id" :can-unpin="canSend" @open="goTo" />
@@ -529,7 +559,12 @@ function onKey(e: KeyboardEvent) {
       <button v-if="notice" type="button" id="noticeBar" class="notice-bar" title="查看群公告" @click="showNotice = true">
         <Megaphone :size="15" /><b>群公告</b><span>{{ notice.text }}</span>
       </button>
-
+      <div class="pill-wrap">
+        <div v-if="aiOn && unreadCount >= 5 && !showSummary" id="unreadPill" class="pill">
+          <button type="button" class="go" @click="showSummary = true"><Sparkles :size="14" />{{ unreadCount }} 条未读 · AI 摘要</button>
+          <button type="button" class="x" title="不用了" @click="dismissUnread(id)"><X :size="14" /><span class="sr-only">不用了</span></button>
+        </div>
+      </div>
       <div ref="scroller" class="scroll">
         <div class="notice" id="preJoinNotice">
           <LockKeyhole class="lead" :size="14" /><span>消息在成员的设备上加密，服务器只转发密文。<b>新成员和新设备看不到加入之前的消息</b>，那些消息不是加密给它们的。</span>
@@ -593,6 +628,7 @@ function onKey(e: KeyboardEvent) {
                     <button v-if="canSend || threadInfo(m)" type="button" class="icon-btn act thread-btn" title="话题：在旁边展开讨论，不刷屏" @click="openThread(threadId(m))"><MessagesSquare /><span class="sr-only">话题</span></button>
                     <button v-if="canSend" type="button" class="icon-btn act pin-btn" :class="{ on: pinned.has(m.id) }" :title="pinned.has(m.id) ? '取消置顶' : '置顶：群里所有人都能在顶部看到'" @click="togglePin(m)"><PinOff v-if="pinned.has(m.id)" /><Pin v-else /><span class="sr-only">{{ pinned.has(m.id) ? "取消置顶" : "置顶" }}</span></button>
                     <button type="button" class="icon-btn act fav-btn" :class="{ on: isFavorite(id, m.id) }" :title="isFavorite(id, m.id) ? '取消收藏' : '收藏：只有你自己看得到'" @click="toggleFav(m)"><Star /><span class="sr-only">{{ isFavorite(id, m.id) ? "取消收藏" : "收藏" }}</span></button>
+                    <button v-if="canSend" type="button" class="icon-btn act task-btn" title="转为待办" @click="toTask(m)"><ListPlus /><span class="sr-only">转为待办</span></button>
                     <button v-if="can('edit', m)" type="button" class="icon-btn act edit-btn" title="编辑" @click="startEdit(m)"><Pencil /><span class="sr-only">编辑</span></button>
                     <button v-if="can('recall', m)" type="button" class="icon-btn act recall-btn" :title="isMine(m) ? '撤回' : '撤回这条消息（群主和管理员可以）'" @click="recall(m)"><MessageSquareX /><span class="sr-only">撤回</span></button>
                   </span>
@@ -712,6 +748,8 @@ function onKey(e: KeyboardEvent) {
     <AiConfirm v-if="asking" :room-id="id" :typed="asking" :messages="messages" @close="asking = ''" @confirm="askAi" @settings="openAiSettings" />
     <AiSettings v-if="showAiSettings" @close="showAiSettings = false" />
     <SearchPanel v-if="showSearch" :room="id" @close="showSearch = false" />
+    <SummaryDialog v-if="showSummary" :room-id="id" :messages="messages" @close="showSummary = false" @settings="((showSummary = false), (showAiSettings = true))" />
+    <TasksPanel v-if="showTasks" :room-id="id" :from="taskFrom" @close="closeTasks" />
     <FilesPanel v-if="showFiles" :room="id" @close="showFiles = false" />
   </section>
 </template>
@@ -793,6 +831,16 @@ function onKey(e: KeyboardEvent) {
 .pick.on { background: var(--accent-soft); }
 @media (hover: none) { .add-react.corner { opacity: .85; } }
 /* 气泡和它旁边的操作（回复）排成一行；操作在悬停或点一下气泡时出现 */
+.more { display: contents; }
+.more-btn { display: none; }
+.tasks-btn { position: relative; }
+.tasks-btn .dot { position: absolute; top: 2px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--muted); color: var(--surface); font-size: 10.5px; font-weight: 600; line-height: 15px; text-align: center; }
+.tasks-btn .dot.mine { background: var(--fill); color: var(--on-accent); }
+.pill-wrap { position: relative; height: 0; z-index: 3; }
+.pill { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; background: var(--raised); border: 1px solid var(--glass-line); border-radius: 999px; box-shadow: var(--shadow-1); white-space: nowrap; }
+.pill button { border: none; background: none; min-height: 32px; display: inline-flex; align-items: center; gap: .35rem; font-size: 13px; }
+.pill .go { color: var(--accent); font-weight: 600; padding: 0 .3rem 0 .85rem; border-radius: 999px 0 0 999px; }
+.pill .x { color: var(--muted); padding: 0 .6rem 0 .3rem; border-radius: 0 999px 999px 0; }
 .brow { display: flex; align-items: center; gap: .15rem; width: 100%; }
 .mine .brow { flex-direction: row-reverse; }
 .acts { display: flex; flex: none; }
@@ -866,6 +914,10 @@ function onKey(e: KeyboardEvent) {
 .gone-note { text-align: center; padding: .6rem; }
 
 @media (max-width: 720px) {
+  .head { position: relative; }
+  .more-btn { display: inline-grid; }
+  .more { display: none; }
+  .more.open { display: flex; gap: .25rem; position: absolute; z-index: 5; backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); right: .5rem; top: calc(100% + 6px); padding: 4px; background: var(--raised); border: 1px solid var(--glass-line); border-radius: 999px; box-shadow: var(--shadow-1); }
   .back { display: inline-grid; }
   .main { border-radius: 0; border: 0; }
   .head { padding-left: .75rem; }
