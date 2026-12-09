@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { renderSVG } from "uqr";
-import { guard, myInviteLink, setAddPolicy, setDisplayName, toast, ui } from "../session.js";
+import { guard, myInviteLink, setAddPolicy, setDisplayName, setReceipts, toast, ui } from "../session.js";
 import { RANDOM_ID_RE } from "../../src/shared/ids.js";
 import { Copy, EyeOff, Link2, UserRound, X } from "@lucide/vue";
 import RegisterInvites from "./RegisterInvites.vue";
@@ -30,6 +30,7 @@ const changePolicy = guard(async (e: Event) => {
   await setAddPolicy(v);
   toast(v === "ask" ? "以后别人拉你进群要先经过你同意" : "群主和管理员可以直接把你拉进群");
 });
+const toggleReceipts = guard(async () => setReceipts(!ui.receipts));
 const copy = (text: string, what: string) => navigator.clipboard?.writeText(text).then(() => toast(`${what}已复制`));
 </script>
 
@@ -81,6 +82,14 @@ const copy = (text: string, what: string) => navigator.clipboard?.writeText(text
         <p class="muted small">选「需要我同意」时，别人邀请你会在群列表上方出现一条邀请，你点了加入才会进群，防止被陌生人随便拉进群。</p>
       </div>
 
+      <div class="field">
+        <label class="row check">
+          <input id="receiptsToggle" type="checkbox" :checked="ui.receipts" @change="toggleReceipts" />
+          <span class="grow"><b>已读回执</b></span>
+        </label>
+        <p class="muted small">打开时，你看过的消息会告诉群里的成员，你也能看到自己的消息有几人已读。回执和消息一样端到端加密，服务器不知道谁读了什么。关闭后这台设备不再发送，也不显示别人的已读。</p>
+      </div>
+
       <RegisterInvites />
     </section>
   </div>
@@ -88,6 +97,7 @@ const copy = (text: string, what: string) => navigator.clipboard?.writeText(text
 
 <style scoped>
 .dialog { max-width: 440px; }
+.check { cursor: pointer; gap: .5rem; }
 .note { gap: .35rem; align-items: flex-start; }
 .note svg { margin-top: .2rem; flex: none; }
 code { font-size: 15px; word-break: break-all; }

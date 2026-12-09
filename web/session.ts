@@ -58,6 +58,8 @@ export const ui = reactive({
   activeId: "",
   lastRead: {} as Record<string, string>,
   toast: "",
+  /** Read receipts: tell groups what I have read, and see who read mine. This device's setting. */
+  receipts: true,
   /** A message to scroll to and flash once its room is open (from search). */
   jump: "",
   /** AI settings shown in the UI. The key itself is never put here. */
@@ -383,6 +385,9 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   if (device.isNew) await device.requestHistory().catch((e) => console.warn("history request", e));
   ui.historyWaiting = await device.wantsHistory();
   ui.lastRead = (await store.get<Record<string, string>>("ui:lastRead")) ?? {};
+  ui.receipts = (await store.get<boolean>("ui:receipts")) !== false;
+  // Back in front: what is on screen now counts as read.
+  document.addEventListener("visibilitychange", () => ui.activeId && queueReceipt(ui.activeId));
   await loadAiSettings();
   // Rooms we have local history for, including ones we were removed from.
   for (const [k] of await store.list("room:")) await ensureRoom(k.slice(5));
@@ -645,7 +650,14 @@ async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry> {
     client.onMessage = (m) => {
       bump();
       // Someone else's new message (not one replayed from the backlog).
-      if (m.kind !== "system" && m.sender !== client.name && m.ts > Date.now() - 60_000) localNotify(id).catch(() => {});
+      // A mention gets through even when the room is muted.
+      if (m.kind !== "system" && m.sender !== client.name && m.ts > Date.now() - 60_000) localNotify(id, mentionsMe(m)).catch(() => {});
+    };
+    // Another device of mine read this far: it is read here too.
+    client.onSelfRead = (upTo) => {
+      if (upTo <= (parseInt(ui.lastRead[id] ?? "", 10) || 0)) return;
+      ui.lastRead[id] = String(upTo);
+      device?.store.put("ui:lastRead", { ...ui.lastRead }).catch(() => {});
     };
     // Disappearing messages: their decrypted attachments go with them.
     client.onExpire = (gone) => gone.forEach((m) => m.file && forgetFile(m.file.id));
@@ -695,9 +707,57 @@ export function select(id: string) {
 export function markRead(id: string) {
   const c = rooms.get(id)?.client;
   const last = c?.messages.at(-1);
+  queueReceipt(id);
   if (!last || ui.lastRead[id] === last.id) return;
   ui.lastRead[id] = last.id;
   device?.store.put("ui:lastRead", { ...ui.lastRead }).catch(() => {});
+}
+
+// ---- read receipts ------------------------------------------------------------------
+//
+// When a room is on screen, tell the group how far I have read: one small
+// MLS message (VeilClient.sendRead), a moment after the last new message, so
+// a burst of messages costs one receipt. Turned off, this device sends none
+// and shows none.
+
+const receiptTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function queueReceipt(id: string) {
+  if (!ui.receipts || receiptTimers.has(id)) return;
+  receiptTimers.set(
+    id,
+    setTimeout(() => {
+      receiptTimers.delete(id);
+      const c = rooms.get(id)?.client;
+      if (!c || !ui.receipts || ui.activeId !== id || document.visibilityState !== "visible") return;
+      const last = [...c.messages].reverse().find((m) => m.kind !== "system" && m.sender !== c.name);
+      if (last) c.sendRead(last.seq).catch((e) => console.warn("read receipt", e));
+    }, 800),
+  );
+}
+
+export async function setReceipts(on: boolean) {
+  ui.receipts = on;
+  await device!.store.put("ui:receipts", on);
+  if (on && ui.activeId) queueReceipt(ui.activeId);
+}
+
+/** Who has read a message of mine (IDs); empty when receipts are off here. */
+export function readersOf(c: VeilClient, m: ChatMessage): string[] {
+  return ui.receipts ? c.readBy(m.seq, m.sender) : [];
+}
+
+// ---- @mentions ------------------------------------------------------------------------
+
+export const mentionsMe = (m: ChatMessage) => !!ui.me && m.kind === "text" && m.sender !== ui.me.name && !!m.at?.includes(ui.me.name);
+
+/** An unread message in this room mentions me. */
+export function unreadMention(r: RoomEntry): boolean {
+  const mark = ui.lastRead[r.id];
+  const markSeq = mark ? parseInt(mark, 10) : -1;
+  const msgs = r.client.messages;
+  for (let i = msgs.length; i-- > 0 && msgs[i].id !== mark && msgs[i].seq > markSeq; ) if (mentionsMe(msgs[i])) return true;
+  return false;
 }
 
 // ---- IDs, invite links and display names ------------------------------------------
@@ -891,7 +951,8 @@ export function describeRoom(id: string, preview: boolean): { title: string; bod
   if (!r) return null;
   const n = unread(r);
   const title = roomTitle(r);
-  if (!preview) return { title, body: n > 1 ? `${n} 条新消息` : "有新消息" };
+  const at = unreadMention(r);
+  if (!preview) return { title, body: at ? (n > 1 ? `有人提到了你（${n} 条新消息）` : "有人提到了你") : n > 1 ? `${n} 条新消息` : "有新消息" };
   const m = [...r.client.messages].reverse().find((x) => x.kind !== "system" && x.sender !== r.client.name);
   if (!m) return { title, body: "有新消息" };
   const who = nameOf(r.client, m.sender);
