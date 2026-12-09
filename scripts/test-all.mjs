@@ -14,7 +14,7 @@
 // Environment: CHROME_PATH (default /usr/bin/google-chrome), VEIL_TEST_PORT (default 8787),
 // VEIL_TEST_RETRIES (default 1: a failed suite is run once more on a fresh server).
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, appendFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, appendFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -31,6 +31,7 @@ const SUITES = [
   { name: "vanish", server: true, chrome: false },
   { name: "push", server: true, chrome: false },
   { name: "security", server: true, chrome: false },
+  { name: "chat", server: true, chrome: false },
   { name: "browser", server: true, chrome: true },
   { name: "pwa", server: true, chrome: true },
   { name: "search", server: true, chrome: true },
@@ -39,9 +40,22 @@ const SUITES = [
   { name: "safety", server: true, chrome: true },
   { name: "onboarding", server: true, chrome: true },
   { name: "links", server: true, chrome: true },
+  { name: "chat-ui", server: true, chrome: true },
 ];
+// Not for CI: these measure or check a real deployment.
+const MANUAL = ["latency", "live"];
 // Same settings as `npm run dev`.
 const DEV_VARS = ["VEIL_DEBUG:1", "AI_FAKE:1", "REGISTER_PER_HOUR:0", "AI_NEW_USERS:on", "ADD_POLICY:anyone"];
+
+// A test added to package.json but not listed above would silently never run in CI.
+const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts;
+const unlisted = Object.entries(scripts)
+  .map(([k, v]) => (k === "test" || k.startsWith("test:")) && /^tsx tests\/([\w-]+)\.ts$/.exec(v)?.[1])
+  .filter((n) => n && !MANUAL.includes(n) && !SUITES.some((s) => s.name === n));
+if (unlisted.length) {
+  console.error(`package.json 里的测试没有登记到 scripts/test-all.mjs 的 SUITES：${unlisted.join(", ")}（登记后 CI 才会跑）`);
+  process.exit(2);
+}
 
 const args = process.argv.slice(2);
 const noBuild = args.includes("--no-build");
