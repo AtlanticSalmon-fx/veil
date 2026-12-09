@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { AI_DEFAULTS, checkConfig, type AiProvider } from "../../src/client/ai.js";
 import { forgetAiKey, guard, room, saveAiSettings, toast, ui } from "../session.js";
+import { TriangleAlert } from "@lucide/vue";
 
 /** With `teamRoom`: the owner edits the key shared with that group instead of their own. */
 const props = defineProps<{ teamRoom?: string }>();
@@ -70,7 +71,7 @@ const forget = guard(async () => {
         以后新加入的成员也会自动收到。
       </p>
       <p v-if="teamRoom" id="teamKeyWarning" class="warn small">
-        ⚠️ <b>群成员技术上可以取出这个 Key</b>（它在每个成员的浏览器里），被移出群的人也仍然留着旧 Key。
+        <TriangleAlert /><b>群成员技术上可以取出这个 Key</b>（它在每个成员的浏览器里），被移出群的人也仍然留着旧 Key。
         请在 AI 服务商那里给它单独建一个 Key、设好额度上限；有人离开后最好换一个新 Key。
       </p>
       <p v-if="!teamRoom && ui.workersAi.available" class="muted small">

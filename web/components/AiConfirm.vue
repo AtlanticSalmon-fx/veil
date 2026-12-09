@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { AI_DEFAULTS, aiHost, stripMention } from "../../src/client/ai.js";
 import type { ChatMessage } from "../../src/client/veil.js";
 import { aiSourceFor, ui } from "../session.js";
+import { Bot, TriangleAlert } from "@lucide/vue";
 
 const props = defineProps<{ roomId: string; typed: string; messages: ChatMessage[] }>();
 const src = computed(
@@ -27,7 +28,7 @@ const preview = (t: string) => (t.length > 120 ? t.slice(0, 120) + "…" : t);
 <template>
   <div class="overlay" @click.self="emit('close')">
     <div id="aiConfirm" class="dialog card">
-      <h3>🤖 问 AI</h3>
+      <h3 class="title"><Bot />问 AI</h3>
 
       <template v-if="src.source === 'none'">
         <p>本群没有共享的 AI Key，你自己也还没有设置。可以请群主在「成员」里设置共享 Key，或者先用你自己的 Key。</p>
@@ -41,11 +42,11 @@ const preview = (t: string) => (t.length > 120 ? t.slice(0, 120) + "…" : t);
       <template v-else>
         <div id="aiWarning" class="warn small">
           <template v-if="src.source === 'workers'">
-            ⚠️ <b>这条内容会离开加密范围。</b>下面的提问和你勾选的消息会以明文经过 <b>本站的 Veil 服务器</b>，交给 <b>Cloudflare</b> 上的模型处理
+            <TriangleAlert /><b>这条内容会离开加密范围。</b>下面的提问和你勾选的消息会以明文经过 <b>本站的 Veil 服务器</b>，交给 <b>Cloudflare</b> 上的模型处理
             （服务器不保存、不记录内容）。
           </template>
           <template v-else>
-            ⚠️ <b>这条内容会离开加密范围。</b>下面的提问和你勾选的消息会以明文发给 <b>{{ vendor }}</b>（{{ host }}），
+            <TriangleAlert /><b>这条内容会离开加密范围。</b>下面的提问和你勾选的消息会以明文发给 <b>{{ vendor }}</b>（{{ host }}），
             由对方按它的数据政策处理。请求从你的浏览器直接发出，用{{ src.source === "team" ? "群主共享" : "你自己" }}的 API Key，不经过 Veil 服务器。
           </template>
           AI 的回答会加密后发到群里，群成员能看到你发给 AI 的是哪几条消息。
@@ -69,7 +70,7 @@ const preview = (t: string) => (t.length > 120 ? t.slice(0, 120) + "…" : t);
           <li v-for="m in candidates" :key="m.id">
             <label class="opt">
               <input v-model="picked" type="checkbox" :value="m.id" />
-              <span class="who">{{ m.kind === "ai" ? "🤖 AI" : m.sender === ui.me?.name ? "我" : m.sender }}</span>
+              <span class="who">{{ m.kind === "ai" ? "AI" : m.sender === ui.me?.name ? "我" : m.sender }}</span>
               <span class="grow txt">{{ preview(m.text) }}</span>
             </label>
           </li>
@@ -96,6 +97,7 @@ const preview = (t: string) => (t.length > 120 ? t.slice(0, 120) + "…" : t);
 .q { white-space: pre-wrap; word-break: break-word; background: var(--bg); border-radius: 8px; padding: .45rem .7rem; max-height: 8rem; overflow-y: auto; }
 .ctx { list-style: none; margin: 0; padding: .3rem; border: 1px solid var(--line); border-radius: 8px; max-height: 16rem; overflow-y: auto; }
 .ctx li { padding: .15rem .2rem; }
+.title { display: flex; align-items: center; gap: .4rem; }
 .opt { display: flex; gap: .45rem; align-items: baseline; font-weight: normal !important; cursor: pointer; }
 .who { color: var(--muted); white-space: nowrap; font-size: 13px; }
 .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

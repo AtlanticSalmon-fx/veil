@@ -26,7 +26,7 @@ const OUT = "wrangler.deploy.jsonc";
 const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }; // non-interactive: no prompts
 
 const fail = (msg) => {
-  console.error(`\n❌ ${msg}`);
+  console.error(`\n失败：${msg}`);
   process.exit(1);
 };
 const step = (msg) => console.log(`\n▶ ${msg}`);
@@ -149,12 +149,12 @@ step("部署 Worker");
 const { out } = wrangler(["deploy", "-c", OUT]);
 const url = out.match(/https:\/\/[a-z0-9.-]+\.workers\.dev/)?.[0];
 
-console.log(`\n✅ 部署完成${url ? `：${url}` : ""}`);
+console.log(`\n部署完成${url ? `：${url}` : ""}`);
 if (process.env.GITHUB_STEP_SUMMARY) {
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
     [
-      "## ✅ Veil 已部署",
+      "## Veil 已部署",
       "",
       url ? `打开 **${url}** ，注册第一个账号（passkey + 24 词恢复密钥）。` : "在 Cloudflare 控制台 → Workers 和 Pages 里找到这个 Worker 的地址。",
       "",
