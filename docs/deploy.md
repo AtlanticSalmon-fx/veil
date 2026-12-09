@@ -24,23 +24,31 @@
 2. **开一次 Workers 页面**：左侧「计算（Workers）→ Workers 和 Pages」。第一次打开会让你选一个 `workers.dev` 子域（比如 `alice`），以后网址就是 `https://veil-poc.alice.workers.dev`。没有子域部署会失败。
 3. **开通 R2**：左侧「R2 对象存储」→ 开通。免费额度内不收钱，但 Cloudflare 一般要求先绑定付款方式。没开通的话部署会在「R2 桶」那一步停下并提示你。
 4. **Workers AI 不用开通**：账号自带，部署时会自动绑定。
-5. 记下**账号 ID**：Workers 和 Pages 页面右侧，或者控制台首页某个域名的概览页右下角「账户 ID」，是一串 32 位的十六进制。
+5. 记下**账号 ID**：登录后浏览器地址栏 `https://dash.cloudflare.com/<账户 ID>/...` 里那串 32 位字符；Workers 和 Pages 概览页右侧也有「账户 ID」。
+
+直达链接：[Workers 和 Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages)、[R2](https://dash.cloudflare.com/?to=/:account/r2/overview)、[Turnstile](https://dash.cloudflare.com/?to=/:account/turnstile)、[API 令牌](https://dash.cloudflare.com/profile/api-tokens)。
 
 ### 创建 API 令牌
 
-右上角头像 →「我的个人资料」→「API 令牌」→「创建令牌」→ 最下面「创建自定义令牌」，权限加这几条：
+**最快的办法**：打开 [这个预填好的链接](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Veil%20GitHub%20Actions)，它会建一个叫「Veil GitHub Actions」的自定义令牌，已经勾好前四条权限。在「权限」里用「+ 添加更多」补上后两条，最后正好是这六行：
 
-| 范围 | 资源 | 权限 |
-|---|---|---|
-| 账户 | Workers 脚本 | 编辑 |
-| 账户 | D1 | 编辑 |
-| 账户 | Workers R2 存储 | 编辑 |
-| 账户 | 账户设置 | 读取 |
-| 用户 | 用户详细信息 | 读取 |
+| 第一个框 | 第二个框 | 第三个框 | 用来 |
+|---|---|---|---|
+| 账户 Account | Workers 脚本 Workers Scripts | 编辑 Edit | 部署 Worker、设置 Worker 密钥 |
+| 账户 Account | D1 | 编辑 Edit | 建数据库、跑迁移 |
+| 账户 Account | Workers R2 存储 Workers R2 Storage | 编辑 Edit | 建附件桶 |
+| 账户 Account | 账户设置 Account Settings | 读取 Read | 查账户信息 |
+| 账户 Account | Turnstile | 编辑 Edit | 自动创建注册用的人机验证（**补**，可选，见「人机验证」） |
+| 用户 User | 用户详细信息 User Details | 读取 Read | 部署工具检查令牌（**补**） |
 
-「账户资源」选「包括 → 你要部署的那个账号」（不要选所有账户）。其他保持默认，创建后**复制令牌**，它只显示一次。
+每个下拉框都能直接打字搜索。然后：
 
-> 也可以用「编辑 Cloudflare Workers」模板，再手动加上「账户 → D1 → 编辑」。
+- 「账户资源」（Account Resources）把「所有账户」改成「**包括 → 你要部署的那个账号**」（不要选所有账户）；
+- 其他保持默认，「继续以显示摘要 → 创建令牌」，**复制令牌**，它只显示一次。
+
+链接打不开或是空白表单时：右上角头像 →「我的个人资料」→「API 令牌」→「创建令牌」→ 最下面「创建自定义令牌 → 开始使用」，按上表手动加六行。
+
+> Workers AI 不需要单独的令牌权限，部署时绑定即可。
 
 ## 第 2 步：Fork 仓库并配置 secrets
 
@@ -61,11 +69,18 @@
 3. 生成一份带你自己 `database_id` 的部署配置（不会改仓库里的 `wrangler.jsonc`）；
 4. 跑 D1 迁移（建表、升级表结构）；
 5. 构建网页；
-6. 部署 Worker。
+6. 部署 Worker；
+7. 用 API 令牌自动创建 Turnstile 人机验证组件（令牌没有 Turnstile 权限就跳过，不影响部署）。
 
 大约 2 分钟。跑完后点进这次运行，摘要里有你的网址。打开它，注册第一个账号：浏览器会创建一个 passkey，并显示 **24 词恢复密钥**，一定要抄下来，服务器上没有副本。
 
-然后在「新建群」建一个群，在「成员」里按用户名邀请朋友（他们要先在同一个网址注册）。
+## 第 4 步：部署后的第一件事
+
+1. **马上注册第一个账号**，它就是管理员（防止别人抢先注册）。24 词恢复密钥一定要抄下来。
+2. 你的 ID 在左下角名字下面（完整的在「个人资料」里）。想加更多管理员：仓库「Settings → Secrets and variables → Actions → **Variables**」加 `VEIL_ADMINS`（逗号分隔的 ID），再跑一次部署。
+3. 点左上角 `+` 建群，在成员面板里输入对方的 ID 或邀请链接（对方要先在同一个网址注册，并接受邀请）。
+4. 新账号默认不能用本站 Workers AI：管理员在左上角「管理」面板里开通；群主在成员面板里打开本群的 @AI。
+5. 想绑定自己的域名，最好在邀请别人之前做（passkey 和域名绑定，见下文）。
 
 ## 升级
 
