@@ -1,0 +1,288 @@
+// Devices: every browser a user signs in on is its own MLS member.
+//
+//   POST   /api/devices                  register this browser's device (needs a device certificate)
+//   GET    /api/devices                  my devices
+//   DELETE /api/devices/:id              revoke one of my other devices
+//   GET    /api/users/:name/devices      a user's devices, for members adding them to groups
+//
+// A device certificate is a signature by the user's identity key, which only
+// exists where the 24-word recovery key was typed in. A new browser without
+// it gets one from a device that has it ("linking"):
+//
+//   POST /api/devices/links              existing device: make a QR link (10 minutes)
+//   POST /api/devices/links/:id/claim    new browser (not logged in): "this is my key"
+//   POST /api/devices/requests           new browser (logged in, no identity key): ask
+//   GET  /api/devices/links              existing device: what is waiting for approval
+//   POST /api/devices/links/:id/approve  existing device: sign the new key
+//   POST /api/devices/links/:id/deny
+//   POST /api/devices/links/:id/poll     new browser: approved yet? (QR: also logs it in)
+//
+// Both screens show a safety code made from the new key, so a person can tell
+// that the device they approve is the one in their hand.
+//
+// Whenever a user's devices change, every room they are in is told (when a
+// new device has uploaded its first key packages, or when one is revoked);
+// members' clients then add the new device to the MLS group, or remove the
+// revoked one.
+import { Hono } from "hono";
+import { certMessage, deviceId, DEVICE_ID_RE, verify } from "../shared/identity.js";
+import { fromB64 } from "../shared/b64.js";
+import { randomB64url, requireUser, sameOrigin, session, sha256b64, startSession, type AuthEnv, type C, type Vars } from "./auth.js";
+import { hit, limitByIp, tooMany } from "./ratelimit.js";
+import { lookupUser } from "./keypackages.js";
+import type { Room } from "./worker.js";
+import { notifyRooms } from "./notify.js";
+
+export interface DevicesEnv extends AuthEnv {
+  ROOM: DurableObjectNamespace<Room>;
+}
+
+/** auth.ts helpers take the narrower context type. */
+const asC = (c: unknown) => c as C;
+
+const LINK_TTL = 10 * 60_000;
+const LINKS_PER_HOUR = { max: 20, windowMs: 3600_000 };
+const MAX_DEVICES = 20;
+
+export interface DeviceRow {
+  id: string;
+  label: string;
+  createdAt: number;
+  lastSeen: number | null;
+  revokedAt: number | null;
+}
+
+function cleanLabel(x: unknown): string {
+  const s = typeof x === "string" ? x.replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60) : "";
+  return s || "未命名设备";
+}
+
+function parseSigKey(x: unknown): Uint8Array | null {
+  if (typeof x !== "string" || x.length > 100) return null;
+  try {
+    const k = fromB64(x);
+    return k.length === 32 ? k : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Check a device certificate against the directory. */
+async function certOk(db: D1Database, user: string, sigKey: Uint8Array, cert: unknown): Promise<boolean> {
+  const ik = await lookupUser(db)(user);
+  return !!ik && typeof cert === "string" && (await verify(ik, cert, certMessage(user, sigKey)));
+}
+
+async function revoke(env: DevicesEnv, user: string, id: string) {
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE devices SET revoked_at=? WHERE id=? AND user=? AND revoked_at IS NULL").bind(now, id, user),
+    // Its sessions end now, and nobody can add it to a group any more.
+    env.DB.prepare("DELETE FROM sessions WHERE device=?").bind(id),
+    env.DB.prepare("DELETE FROM key_packages WHERE device=?").bind(id),
+  ]);
+  await notifyRooms(env, user, id);
+}
+
+/** Insert a new device (cert already checked). Returns an error message, or null. */
+async function addDevice(db: D1Database, user: string, id: string, sigKeyB64: string, cert: string, label: string): Promise<string | null> {
+  const n = await db.prepare("SELECT COUNT(*) AS n FROM devices WHERE user=? AND revoked_at IS NULL").bind(user).first<number>("n");
+  if ((n ?? 0) >= MAX_DEVICES) return `最多 ${MAX_DEVICES} 台设备，请先移除不用的设备`;
+  const now = Date.now();
+  await db.prepare("INSERT INTO devices (id, user, sig_key, cert, label, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(id, user, sigKeyB64, cert, label, now, now)
+    .run();
+  return null;
+}
+
+export const devices = new Hono<{ Bindings: DevicesEnv; Variables: Vars }>();
+devices.use("*", sameOrigin);
+
+// ---- my devices ---------------------------------------------------------------
+
+// Register (or re-announce) this browser's device and bind the session to it.
+devices.post("/devices", requireUser, async (c) => {
+  const body = await c.req.json<{ sigKey: string; cert: string; label?: string }>().catch(() => ({}) as Record<string, never>);
+  const user = c.var.user;
+  const sig = parseSigKey(body.sigKey);
+  if (!sig) return c.json({ error: "bad device key" }, 400);
+  if (!(await certOk(c.env.DB, user, sig, body.cert))) return c.json({ error: "设备证书无效" }, 403);
+  const id = deviceId(sig);
+  const row = await c.env.DB.prepare("SELECT user, revoked_at FROM devices WHERE id=?").bind(id).first<{ user: string; revoked_at: number | null }>();
+  if (row && row.user !== user) return c.json({ error: "这个设备属于别的账号" }, 409);
+  if (row?.revoked_at) return c.json({ error: "这台设备已被吊销", revoked: true }, 410);
+  if (!row) {
+    const err = await addDevice(c.env.DB, user, id, body.sigKey, body.cert, cleanLabel(body.label));
+    if (err) return c.json({ error: err }, 409);
+  } else {
+    await c.env.DB.prepare("UPDATE devices SET last_seen=? WHERE id=?").bind(Date.now(), id).run();
+  }
+  // This browser used to be another device and now shows a different key:
+  // the old keys are gone (site data cleared), so that device is dead.
+  const before = c.var.device;
+  await c.env.DB.prepare("UPDATE sessions SET device=? WHERE token_hash=?").bind(id, c.var.sessionHash).run();
+  if (before && before !== id) await revoke(c.env, user, before);
+  // Rooms hear about a new device once it has key packages (keypackages.ts).
+  return c.json({ id, created: !row });
+});
+
+devices.get("/devices", requireUser, async (c) => {
+  const rows = await c.env.DB.prepare(
+    "SELECT id, label, created_at AS createdAt, last_seen AS lastSeen, revoked_at AS revokedAt FROM devices WHERE user=? ORDER BY created_at",
+  )
+    .bind(c.var.user)
+    .all<DeviceRow>();
+  return c.json({ devices: rows.results, current: c.var.device });
+});
+
+devices.delete("/devices/:id", requireUser, async (c) => {
+  const id = c.req.param("id");
+  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  if (id === c.var.device) return c.json({ error: "不能在这台设备上吊销它自己；要停用这台设备，请在别的设备上操作" }, 400);
+  const row = await c.env.DB.prepare("SELECT revoked_at FROM devices WHERE id=? AND user=?").bind(id, c.var.user).first<{ revoked_at: number | null }>();
+  if (!row) return c.json({ error: "没有这台设备" }, 404);
+  if (!row.revoked_at) await revoke(c.env, c.var.user, id);
+  return c.json({ ok: true });
+});
+
+// A user's devices, for adding them to (or removing them from) groups. Labels
+// stay private. Clients check every certificate against the identity key they
+// pinned, so the server cannot slip in a device of its own.
+devices.get("/users/:name/devices", requireUser, async (c) => {
+  const rows = await c.env.DB.prepare("SELECT id, sig_key, cert, revoked_at FROM devices WHERE user=? ORDER BY created_at")
+    .bind(c.req.param("name"))
+    .all<{ id: string; sig_key: string; cert: string; revoked_at: number | null }>();
+  return c.json({
+    devices: rows.results.filter((r) => !r.revoked_at).map((r) => ({ id: r.id, sigKey: r.sig_key, cert: r.cert })),
+    revoked: rows.results.filter((r) => r.revoked_at).map((r) => r.id),
+  });
+});
+
+// ---- linking a new device ---------------------------------------------------------
+
+devices.post("/devices/links", requireUser, async (c) => {
+  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  const wait = await hit(c.env.DB, `links:${c.var.user}`, LINKS_PER_HOUR);
+  if (wait !== null) return tooMany(wait);
+  const id = randomB64url(16);
+  const now = Date.now();
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM device_links WHERE expires_at<?").bind(now - 3600_000),
+    c.env.DB.prepare("INSERT INTO device_links (id, user, kind, status, created_at, expires_at) VALUES (?, ?, 'qr', 'open', ?, ?)").bind(
+      id, c.var.user, now, now + LINK_TTL,
+    ),
+  ]);
+  return c.json({ id, expiresAt: now + LINK_TTL });
+});
+
+// The new browser, not logged in, opened the link: it hands over its public
+// key and gets a secret that only it knows, to collect the result with.
+devices.post("/devices/links/:id/claim", limitByIp("link", 30), async (c) => {
+  const body = await c.req.json<{ sigKey: string; label?: string }>().catch(() => ({}) as Record<string, never>);
+  if (!parseSigKey(body.sigKey)) return c.json({ error: "bad device key" }, 400);
+  const secret = randomB64url(32);
+  const row = await c.env.DB.prepare(
+    `UPDATE device_links SET status='claimed', sig_key=?, label=?, secret_hash=?
+     WHERE id=? AND kind='qr' AND status='open' AND expires_at>? RETURNING user`,
+  )
+    .bind(body.sigKey, cleanLabel(body.label), await sha256b64(secret), c.req.param("id"), Date.now())
+    .first<{ user: string }>();
+  if (!row) return c.json({ error: "链接无效、已被使用或已过期，请在已有设备上重新生成" }, 404);
+  return c.json({ secret, user: row.user });
+});
+
+// The new browser is logged in (synced passkey) but has no identity key.
+devices.post("/devices/requests", requireUser, async (c) => {
+  const body = await c.req.json<{ sigKey: string; label?: string }>().catch(() => ({}) as Record<string, never>);
+  if (!parseSigKey(body.sigKey)) return c.json({ error: "bad device key" }, 400);
+  const wait = await hit(c.env.DB, `links:${c.var.user}`, LINKS_PER_HOUR);
+  if (wait !== null) return tooMany(wait);
+  const id = randomB64url(16);
+  const now = Date.now();
+  await c.env.DB.prepare(
+    `INSERT INTO device_links (id, user, kind, status, sig_key, label, session_hash, created_at, expires_at)
+     VALUES (?, ?, 'request', 'claimed', ?, ?, ?, ?, ?)`,
+  )
+    .bind(id, c.var.user, body.sigKey, cleanLabel(body.label), c.var.sessionHash, now, now + LINK_TTL)
+    .run();
+  return c.json({ id, expiresAt: now + LINK_TTL });
+});
+
+devices.get("/devices/links", requireUser, async (c) => {
+  const rows = await c.env.DB.prepare(
+    `SELECT id, kind, status, sig_key AS sigKey, label, created_at AS createdAt, expires_at AS expiresAt
+     FROM device_links WHERE user=? AND status IN ('open', 'claimed') AND expires_at>? ORDER BY created_at`,
+  )
+    .bind(c.var.user, Date.now())
+    .all();
+  return c.json({ links: rows.results });
+});
+
+devices.post("/devices/links/:id/approve", requireUser, async (c) => {
+  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  const { cert } = await c.req.json<{ cert: string }>().catch(() => ({ cert: "" }));
+  const user = c.var.user;
+  const link = await c.env.DB.prepare(
+    "SELECT kind, sig_key, label, session_hash FROM device_links WHERE id=? AND user=? AND status='claimed' AND expires_at>?",
+  )
+    .bind(c.req.param("id"), user, Date.now())
+    .first<{ kind: string; sig_key: string; label: string; session_hash: string | null }>();
+  if (!link) return c.json({ error: "这个请求不存在或已过期" }, 404);
+  const sig = parseSigKey(link.sig_key)!;
+  if (!(await certOk(c.env.DB, user, sig, cert))) return c.json({ error: "设备证书无效" }, 403);
+  const id = deviceId(sig);
+  const existing = await c.env.DB.prepare("SELECT user FROM devices WHERE id=?").bind(id).first<{ user: string }>();
+  if (existing) return c.json({ error: "这台设备已经登记过" }, 409);
+  // Claim the approval first, so two devices approving at once add it once.
+  const won = await c.env.DB.prepare("UPDATE device_links SET status='approved', cert=? WHERE id=? AND status='claimed' RETURNING id")
+    .bind(cert, c.req.param("id"))
+    .first();
+  if (!won) return c.json({ error: "这个请求已经处理过了" }, 409);
+  const err = await addDevice(c.env.DB, user, id, link.sig_key, cert, link.label);
+  if (err) {
+    await c.env.DB.prepare("UPDATE device_links SET status='denied' WHERE id=?").bind(c.req.param("id")).run();
+    return c.json({ error: err }, 409);
+  }
+  if (link.kind === "request" && link.session_hash) {
+    await c.env.DB.prepare("UPDATE sessions SET device=? WHERE token_hash=? AND user=?").bind(id, link.session_hash, user).run();
+  }
+  return c.json({ device: id });
+});
+
+devices.post("/devices/links/:id/deny", requireUser, async (c) => {
+  await c.env.DB.prepare("UPDATE device_links SET status='denied' WHERE id=? AND user=? AND status IN ('open', 'claimed')")
+    .bind(c.req.param("id"), c.var.user)
+    .run();
+  return c.json({ ok: true });
+});
+
+// The new browser asks whether it was approved. For a QR link this is also
+// where it gets logged in (once): the secret from /claim proves it is the
+// browser that handed over the key.
+devices.post("/devices/links/:id/poll", async (c) => {
+  const { secret } = await c.req.json<{ secret?: string }>().catch(() => ({}) as { secret?: string });
+  const id = c.req.param("id");
+  const link = await c.env.DB.prepare(
+    "SELECT user, kind, status, sig_key, cert, secret_hash, session_hash, expires_at FROM device_links WHERE id=?",
+  )
+    .bind(id)
+    .first<{ user: string; kind: string; status: string; sig_key: string; cert: string | null; secret_hash: string | null; session_hash: string | null; expires_at: number }>();
+  if (!link) return c.json({ error: "没有这个请求" }, 404);
+  if (link.kind === "qr") {
+    if (!secret || link.secret_hash !== (await sha256b64(secret))) return c.json({ error: "没有这个请求" }, 404);
+  } else {
+    const s = await session(asC(c));
+    if (!s || s.hash !== link.session_hash) return c.json({ error: "没有这个请求" }, 404);
+  }
+  if (link.status === "claimed" && link.expires_at <= Date.now()) return c.json({ status: "expired" });
+  if (link.status !== "approved") return c.json({ status: link.status });
+  // Hand out the result exactly once.
+  const took = await c.env.DB.prepare("UPDATE device_links SET status='done' WHERE id=? AND status='approved' RETURNING id").bind(id).first();
+  if (!took) return c.json({ status: "done" });
+  const device = deviceId(fromB64(link.sig_key));
+  if (link.kind === "qr") await startSession(asC(c), link.user, device);
+  const identityKey = await lookupUser(c.env.DB)(link.user);
+  return c.json({ status: "approved", user: link.user, identityKey, cert: link.cert, device });
+});
+
+export const isDeviceId = (s: unknown): s is string => typeof s === "string" && DEVICE_ID_RE.test(s);

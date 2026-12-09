@@ -367,16 +367,20 @@ async function main() {
     restored && ownKept && alice2.messages.length >= before && alice2.stats.processed === 0 && same(all),
     `本地恢复 ${before} 条记录（含自己发的）；重连后无需重放旧消息（处理 ${alice2.stats.processed} 条）`,
   );
-  // Same for a brand-new device of the same person (another browser): its
-  // key packages must not be mixed up with the first device's.
+  // A second browser of the same person (its own session): it is a device of
+  // its own, and the two devices' key packages are kept apart.
   const kpBefore = await pAlice.http.fetch(`${BASE}/api/keypackages`).then((r) => r.json() as any);
-  const dAliceB = deviceFor(pAlice);
+  const httpB = browserLikeFetch(BASE);
+  await account.login({ baseUrl: BASE, fetch: httpB.fetch, authenticator: pAlice.authn });
+  const dAliceB = new VeilDevice({ name: pAlice.name, baseUrl: BASE, identityKey: pAlice.keyPair, fetch: httpB.fetch, wsHeaders: httpB.wsHeaders });
   await dAliceB.init();
   const kpAfter = await pAlice.http.fetch(`${BASE}/api/keypackages`).then((r) => r.json() as any);
+  const kpB = await httpB.fetch(`${BASE}/api/keypackages`).then((r) => r.json() as any);
   check(
-    "换一个浏览器登录：服务器上旧设备的 KeyPackage 被替换成新设备的",
-    kpAfter.count === 5 && kpAfter.refs.every((r: string) => dAliceB.kps.has(r)) && !kpAfter.refs.some((r: string) => kpBefore.refs.includes(r)),
-    `之前 ${kpBefore.count} 个，之后 ${kpAfter.count} 个，全部属于新设备`,
+    "换一个浏览器登录：新浏览器是一台新设备，两台设备各有自己的 KeyPackage，互不删除",
+    dAliceB.id !== dAlice.id && kpB.count === 5 && kpB.refs.every((r: string) => dAliceB.kps.has(r)) &&
+      kpAfter.count === 5 && kpAfter.refs.every((r: string) => kpBefore.refs.includes(r)),
+    `第一台 ${kpAfter.count} 个（没变），第二台 ${kpB.count} 个`,
   );
 
   // 7. Server stores only ciphertext. With the debug dump (local dev) we read
@@ -478,7 +482,9 @@ async function main() {
 
   // 12. Key package pool: single use, refs agree, joiner tops up.
   const claim = (p: Person, who: string) =>
-    p.http.fetch(`${BASE}/api/keypackages/${who}/claim`, { method: "POST" }).then((r) => ({ status: r.status, ref: r.headers.get("x-key-package-ref") }));
+    p.http
+      .fetch(`${BASE}/api/keypackages/${who}/claim`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+      .then(async (r) => ({ status: r.status, ref: ((await r.json()) as any).keyPackages?.[0]?.ref as string | undefined }));
   const daveCount = await pDave.http.fetch(`${BASE}/api/keypackages`).then((r) => r.json() as any);
   const c1 = await claim(pAlice, pBob.name);
   const c2 = await claim(pAlice, pBob.name);
