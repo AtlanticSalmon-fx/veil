@@ -4,8 +4,8 @@ Veil 是一个端到端加密、可自部署的团队聊天。技术验证已经
 
 已完成：Passkey 登录 + HttpOnly Cookie 会话、24 词恢复密钥、KeyPackage 池放在 D1、服务端和客户端双重身份校验、
 Vue 3 聊天界面（群列表、建群、邀请、收发消息、成员管理）、房间成员权限、登录限流、群状态和聊天记录本地持久化、
-端到端加密附件（R2）。
-还没做：@AI、多设备、一键部署。
+端到端加密附件（R2）、群聊里 @AI（浏览器直连，自带 API Key）。
+还没做：多设备、一键部署。
 
 > ⚠️ ts-mls 未经安全审计，只能用于验证，不能当真用。
 
@@ -20,6 +20,7 @@ src/server/keypackages.ts  KeyPackage 池（D1）：上传时校验签名和身�
 src/client/device.ts       一台设备：MLS 签名密钥、KeyPackage 池、钉住的目录、群列表接口
 src/client/veil.ts         一个群的 MLS 客户端（浏览器 / Node 通用）：建群、加人、移人、换密钥、收发、断线补拉、本地持久化
 src/client/files.ts        附件加解密（每个文件一把随机 AES-256-GCM 密钥）
+src/client/ai.ts           @AI：从浏览器直接调用 Claude（官方 SDK）或 OpenAI 兼容接口，拼提示词，流式读取
 src/client/store.ts        本地存储：浏览器里是 IndexedDB（AES-GCM 加密），Node 测试里是内存
 src/client/account.ts      注册 / 登录 / 找回流程，IndexedDB 里的身份密钥
 web/                       Vue 3 网页界面（Vite 构建到 dist/，由 Worker 当静态资源发出）
@@ -27,6 +28,7 @@ src/shared/identity.ts     身份密钥 / 设备证书
 src/shared/recovery.ts     24 词恢复密钥 → 身份密钥
 tests/e2e.ts               Node 端测试：账号流程 + 3 人端到端（用软件 passkey 走真实 WebAuthn 校验）
 tests/browser.ts           Chrome 端测试（Playwright + Chrome 虚拟 passkey）
+tests/ai.ts                @AI 单元测试（假的 fetch，不花钱、不联网）：提示词内容、两种接口的请求和流式解析、出错、中途停止
 tests/latency.ts           延迟测量，VEIL_URL 指向部署地址
 migrations/                D1 表结构（users、passkeys、sessions、auth_flows、key_packages、rooms、files）
 ```
@@ -39,6 +41,7 @@ npm run build               # 构建网页到 dist/（改了 web/ 之后要重�
 npm run dev                 # 本地 workerd，打开 http://localhost:8787（passkey 不支持 IP 地址，要用 localhost）
 # 另开终端
 npm test                    # Node 端测试
+npm run test:ai             # @AI 单元测试（不需要启动服务）
 npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 ```
 
@@ -105,6 +108,23 @@ VEIL_URL=https://veil-poc.<你的子域>.workers.dev npm run test:latency
 - **界面**：📎 按钮、粘贴、拖进聊天区都能发。PNG / JPEG / GIF / WebP / AVIF 图片（≤10MB）自动下载解密并直接显示，其他文件点击后下载。
   解密出的文件只当作图片或 `application/octet-stream` 下载交给浏览器，从不按发送者声明的类型渲染（例如 SVG、HTML），防止借附件在本站执行脚本。
 - 还没做：附件删除和过期清理（`files` 表已经记了群和上传者，留给以后）；离线缓存（刷新后图片会重新下载）；上传进度条；图片缩略图。
+
+## 群聊里 @AI
+
+- **怎么用**：在输入框里以 `@AI` 开头（或点 🤖 按钮）写问题，按发送。第一次会让你在「🤖 AI」设置里填服务商、模型和 API Key。
+- **发出前确认**：弹窗明确提示「这条内容会离开加密范围」，写明发给谁（Anthropic / 你填的接口域名）。默认只发提问本身；
+  要附带上下文，得在弹窗里逐条勾选（或点「最近 5 条」）。附件从不发给 AI。
+- **请求从哪发**：从提问者的浏览器直接发给 AI 服务商，用提问者自己的 API Key。Veil 服务器看不到 Key，也看不到提问、上下文和回答的明文。
+  - Claude：用官方 `@anthropic-ai/sdk`（浏览器模式，按需加载，不影响首屏），默认 `claude-opus-5-5`，可选 `claude-sonnet-5-5`、`claude-haiku-5-5`、`claude-fable-5-2`。
+    对当前这几个模型会带上 `effort: medium` 和服务端的拒答回退（`fallbacks: "default"`）。
+  - OpenAI 兼容：任意 Chat Completions 接口（OpenAI、OpenRouter、DeepSeek 等），默认 `https://api.openai.com/v1` + `gpt-6.2-sol`。
+    接口必须允许浏览器直接访问（CORS）；地址必须是 https（只有 localhost 允许 http）。
+- **回答怎么回到群里**：流式显示在提问者自己的界面上（只有他看得到），完成后作为一条普通 MLS 加密消息发到群里。
+  这条消息里带着模型名、提问和「分享给 AI 的消息 id」，所以**每个成员都能看到谁把哪几条消息发给了 AI**（被发出去的消息下面会标「已发给 AI」，点链接能定位）。
+  出错或中途停止时什么都不发到群里（提问那条 `@AI …` 已经作为普通消息发出）。
+- **API Key 存在哪**：默认只在内存里，关掉或刷新页面就没了。勾选「记住在这台设备上」才存进本机 IndexedDB，和聊天记录一样用不可导出的 AES-GCM 密钥加密。
+  这能防浏览器数据被拷走后直接读出 Key，但本页面里运行的代码仍然能用它，所以建议给 Veil 单独建一个有额度上限的 Key。「删除 Key」会同时清掉内存和本地的副本。
+- 还没做：团队共享 Key、本地模型、服务端代理（第二阶段）；把图片附件发给 AI；AI 回答的 Markdown 渲染（现在按纯文本显示，避免注入）。
 
 ## KeyPackage 池（D1）
 

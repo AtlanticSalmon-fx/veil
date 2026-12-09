@@ -29,7 +29,7 @@ async function main() {
     p.waitForFunction((v) => (window as any).veilReady === v || (window as any).veilError, v, { timeout: 20000 });
   let t = Date.now();
   for (const n of names) {
-    const ctx = await browser.newContext(); // separate storage = separate user
+    const ctx = await browser.newContext(process.env.VEIL_SHOTS ? { viewport: { width: 1200, height: 760 }, deviceScaleFactor: 2 } : {}); // separate storage = separate user
     const p = await ctx.newPage();
     // A platform passkey with fingerprint/PIN, always approved.
     const cdp = await ctx.newCDPSession(p);
@@ -98,6 +98,72 @@ async function main() {
   await a.waitForSelector("#log li:has-text('来自 bob 浏览器的消息')", { timeout: 10000 });
   await c.waitForSelector("#log li:has-text('来自 bob 浏览器的消息')", { timeout: 10000 });
   check("输入框回车发送，另外两个浏览器解密显示", true);
+
+  // @AI: alice asks Claude (a fake api.anthropic.com), sharing bob's message.
+  const aiRequests: any[] = [];
+  const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "POST, OPTIONS" };
+  await a.context().route("https://api.anthropic.com/**", async (route) => {
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    aiRequests.push({ headers: route.request().headers(), body: route.request().postDataJSON() });
+    const events: [string, unknown][] = [
+      ["message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-5", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } }],
+      ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+      ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "模拟回答：" } }],
+      ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "bob 发了一条消息。" } }],
+      ["content_block_stop", { type: "content_block_stop", index: 0 }],
+      ["message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } }],
+      ["message_stop", { type: "message_stop" }],
+    ];
+    await route.fulfill({
+      status: 200,
+      headers: { ...cors, "content-type": "text/event-stream" },
+      body: events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join(""),
+    });
+  });
+  await a.fill("#text", "@AI 总结一下");
+  await a.press("#text", "Enter");
+  await a.waitForSelector("#aiConfirm");
+  const noKey = await a.isVisible("#aiOpenSettings");
+  await a.click("#aiOpenSettings");
+  await a.fill("#aiKey", "sk-ant-browser-test");
+  await a.click("#aiSave");
+  await a.press("#text", "Enter");
+  await a.waitForSelector("#aiWarning");
+  const warning = (await a.textContent("#aiWarning")) ?? "";
+  await a.check("#aiContext li:has-text('来自 bob 浏览器的消息') input");
+  const shots = process.env.VEIL_SHOTS; // folder for UI screenshots (optional)
+  if (shots) await a.screenshot({ path: `${shots}/ai-confirm.png` });
+  t = Date.now();
+  await a.click("#aiSend");
+  const aiShown = await Promise.all(
+    pages.map((p) => p.waitForSelector("#log li.ai:has-text('模拟回答：bob 发了一条消息。')", { timeout: 15000 }).then(() => true, () => false)),
+  );
+  const req = aiRequests[0];
+  const sentText = JSON.stringify(req?.body ?? {});
+  check(
+    "@AI：先确认（提示「离开加密范围」），浏览器直连 Claude，回答加密发到群里",
+    noKey && warning.includes("离开加密范围") && warning.includes("Anthropic") && aiShown.every(Boolean) && aiRequests.length === 1,
+    `用时 ${Date.now() - t}ms`,
+  );
+  check(
+    "@AI：只发出提问和勾选的那条消息，Key 只发给 Anthropic",
+    sentText.includes("总结一下") && sentText.includes("来自 bob 浏览器的消息") && !sentText.includes("加入之前") &&
+      req.headers["anthropic-dangerous-direct-browser-access"] === "true" &&
+      (req.headers["x-api-key"] === "sk-ant-browser-test" || req.headers["authorization"] === "Bearer sk-ant-browser-test"),
+    `model=${req?.body?.model}`,
+  );
+  const tagged = await b.waitForSelector("#log li:has-text('来自 bob 浏览器的消息') .shared-tag", { timeout: 3000 }).then(() => true, () => false);
+  const foot = (await c.textContent("#log li.ai .ai-foot")) ?? "";
+  if (shots) await c.screenshot({ path: `${shots}/ai-answer.png` });
+  check("群成员能看到哪条消息被发给了 AI", tagged && foot.includes("1 条消息"), foot.replace(/\s+/g, " ").trim());
+  const aKeySaved = await ev<boolean>(a, `veilApp.device.store.get("ai:settings").then((s) => !!s?.apiKey)`);
+  await b.click("#aiSettingsBtn");
+  await b.fill("#aiKey", "sk-ant-bob");
+  await b.check("#aiRemember");
+  await b.click("#aiSave");
+  await b.waitForSelector("#aiSettings", { state: "detached" });
+  const bKeySaved = await ev<boolean>(b, `veilApp.device.store.get("ai:settings").then((s) => s?.apiKey === "sk-ant-bob")`);
+  check("API Key 默认只在内存里；勾选「记住」才加密存到本机", !aKeySaved && bKeySaved);
 
   // Attachments: an image shows inline for everyone, a file downloads intact.
   const png = Buffer.from(
@@ -184,6 +250,9 @@ async function main() {
     .waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>("#log li.file img")].some((i) => i.alt === "photo.png" && i.naturalWidth === 8), null, { timeout: 10000 })
     .then(() => true, () => false);
   check("刷新后自己发过的图片仍能显示（重新下载解密）", imgAfterReload);
+  const aiAfterReload = await a.isVisible("#log li.ai:has-text('模拟回答')");
+  const keyGone = !(await ev<boolean>(a, "veilApp.ui.ai.hasKey"));
+  check("刷新后 AI 回答还在，没勾选「记住」的 Key 已经忘掉", aiAfterReload && keyGone);
 
   // Permissions in the UI: bob is a plain member and gets no invite box.
   await b.click("#toggleMembers");

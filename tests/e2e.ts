@@ -241,6 +241,19 @@ async function main() {
   const xsite = await fetch(`${BASE}/api/rooms/${ROOM}/files`, { method: "POST", body: new Uint8Array(10), headers: { cookie: pBob.http.wsHeaders().cookie, origin: "https://evil.example" } }).then((r) => r.status);
   check("超过 25MB 的附件被拒（413），跨站上传被拒（403）", bigUp === 413 && xsite === 403, `大文件=${bigUp}；跨站=${xsite}`);
 
+  // @AI answers: posted by the asker, encrypted like any message, and they
+  // carry which messages were shared with the model.
+  const bobMsg = alice.messages.find((m) => m.kind === "text" && m.sender === N("bob"))!;
+  await alice.sendAiAnswer("AI-ANSWER-MARKER 这是回答", { model: "claude-opus-5-5", question: "总结一下", shared: [bobMsg.id] });
+  const gotAi = await waitFor(() => all.every((c) => c.messages.some((m) => m.kind === "ai" && m.text.startsWith("AI-ANSWER-MARKER"))));
+  const aiAt = (c: VeilClient) => c.messages.find((m) => m.kind === "ai");
+  check(
+    "@AI 回答：加密发到群里，所有人看到模型名、提问和被分享的消息",
+    gotAi && all.every((c) => aiAt(c)?.sender === N("alice") && aiAt(c)?.ai?.model === "claude-opus-5-5" && aiAt(c)?.ai?.question === "总结一下" && aiAt(c)?.ai?.shared[0] === bobMsg.id) &&
+      [bob, carol].every((c) => c.messages.some((m) => m.id === bobMsg.id)),
+    `被分享的消息 id ${bobMsg.id}`,
+  );
+
   // 3. Concurrent commits: everybody rotates keys at the same moment.
   t = performance.now();
   const ROUNDS = 10;
@@ -338,7 +351,7 @@ async function main() {
   const dump = dumpRes.ok ? await dumpRes.json() : { log: backlog };
   const blob = JSON.stringify(dump);
   const decoded = (dump.log as { data: string }[]).map((r) => atob(r.data)).join("");
-  const leaks = ["hi from", "chaos-", "while-bob-away", "after reload", "测试群"].filter((s) => blob.includes(s) || decoded.includes(s));
+  const leaks = ["hi from", "chaos-", "while-bob-away", "after reload", "测试群", "AI-ANSWER-MARKER"].filter((s) => blob.includes(s) || decoded.includes(s));
   check(
     "服务端只存密文（群名也是加密的）",
     leaks.length === 0 && dump.log.length > 0,
