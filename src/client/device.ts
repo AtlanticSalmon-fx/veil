@@ -311,8 +311,10 @@ export class VeilDevice {
    * The one-to-one room with `user`: the existing one, or a new empty one
    * we own (created: true; the caller starts its MLS group and adds them).
    */
-  openDm(user: string): Promise<{ id: string; created: boolean }> {
-    return this.json("POST", "/api/dm", { user });
+  openDm(user: string, fresh = false): Promise<{ id: string; created: boolean }> {
+    // With my own ID: the room that holds only my devices (favourites).
+    // `fresh` gives up the old one, when no device of mine can read it any more.
+    return this.json("POST", "/api/dm", fresh ? { user, fresh } : { user });
   }
 
   // ---- directory --------------------------------------------------------------

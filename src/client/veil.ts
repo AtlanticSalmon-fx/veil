@@ -1276,7 +1276,8 @@ export class VeilClient {
     // `th`: id of the message whose thread this goes into. A thread has one
     // level: a reply to a reply stays in the same thread.
     const root = opts.th ? this.messages.find((m) => m.id === opts.th) : undefined;
-    const th = root?.th ?? (opts.th ? this.quote(opts.th) : undefined);
+    // (When that message is not on this device, any reply in the thread says what it is.)
+    const th = root?.th ?? (opts.th ? this.quote(opts.th) ?? this.messages.find((m) => m.th?.id === opts.th)?.th : undefined);
     if (opts.th && !th) return Promise.reject(new Error("这条消息已经不在了"));
     if (th) p.th = th;
     return this.enqueue(() => this.sendAppNow(p));

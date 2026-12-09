@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { askAiInRoom, cancelAi, dismissAiRun, dmPeer, guard, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, systemText, toast, trustOf, ui } from "../session.js";
+import { askAiInRoom, cancelAi, dismissAiRun, dmPeer, guard, isFavorite, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
 import { mentionParts, mentionQuery, shorten, type Quote } from "../../src/shared/chat.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
@@ -9,7 +9,9 @@ import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, LockKeyhole, Paperclip, Reply, Search, ShieldAlert, SmilePlus, Timer, Users, X } from "@lucide/vue";
+import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, LockKeyhole, MessagesSquare, Paperclip, Pin, PinOff, Reply, Search, ShieldAlert, SmilePlus, Star, Timer, Users, X } from "@lucide/vue";
+import ThreadPanel from "./ThreadPanel.vue";
+import PinBar from "./PinBar.vue";
 import SearchPanel from "./SearchPanel.vue";
 import { notifyUi, setMuted } from "../notify.js";
 import { timerText } from "../../src/client/veil.js";
@@ -19,17 +21,70 @@ const entry = computed(() => (void ui.tick, room(props.id)));
 const c = computed(() => entry.value?.client);
 const text = ref("");
 const showMembers = ref(false);
+/** The open thread: id of the message it hangs off. */
+const thread = ref("");
+function openThread(id: string) {
+  showMembers.value = false;
+  thread.value = id;
+  tapped.value = "";
+}
+/** The thread a message leads to: its own, or (for a stand-in first reply) the one it belongs to. */
+const threadId = (m: Msg) => m.th?.id ?? m.id;
+function threadInfo(m: Msg) {
+  const all = threads.value.get(threadId(m)) ?? [];
+  // A stand-in is itself the first reply: the chip counts the ones after it.
+  const list = m.th ? all.slice(1) : all;
+  if (!list.length) return null;
+  const last = list[list.length - 1];
+  const seen = ui.threadSeen[`${props.id}:${threadId(m)}`] ?? 0;
+  return { n: list.length, last, fresh: list.some((x) => x.seq > seen && x.sender !== ui.me?.name) };
+}
+const pinned = computed(() => (void ui.tick, new Set((c.value?.pins ?? []).map((p) => p.id))));
+const togglePin = guard(async (m: Msg) => {
+  tapped.value = "";
+  await c.value!.pin(m.id, !pinned.value.has(m.id));
+});
+const toggleFav = guard(async (m: Msg) => {
+  tapped.value = "";
+  const on = !isFavorite(props.id, m.id);
+  await setFavorite(props.id, m.id, on);
+  toast(on ? "已收藏：只有你自己的设备看得到" : "已取消收藏");
+});
+/** Scroll to a message; one inside a thread opens the thread. */
+function goTo(id: string) {
+  const m = byId.value.get(id);
+  if (!m) return toast("原消息不在这台设备上：它可能已经消失，或者早于你加入");
+  if (m.th && !messages.value.includes(m)) return openThread(m.th.id);
+  showShared([id]);
+}
 const scroller = ref<HTMLElement>();
 const picker = ref<HTMLInputElement>();
 const dragging = ref(false);
 /** Matches the server's default FILE_MAX_MB; the server has the final say. */
 const MAX_MB = 25;
 
+/** Everything in the room, thread replies included. */
+const allMessages = computed(() => (void ui.tick, [...(c.value?.messages ?? [])]));
+/** Replies of each thread, by the id of the message it hangs off. */
+const threads = computed(() => {
+  const t = new Map<string, typeof allMessages.value>();
+  for (const m of allMessages.value) if (m.th) t.set(m.th.id, [...(t.get(m.th.id) ?? []), m]);
+  return t;
+});
+/**
+ * The main chat: thread replies stay in their thread. When the message a
+ * thread hangs off is not on this device (I joined later), its first reply
+ * stands in for it here, so the thread can still be found.
+ */
 const messages = computed(() => {
-  void ui.tick;
-  const all = c.value?.messages ?? [];
-  // A one-to-one chat has no "X invited Y to the group" to tell.
-  return dmPeer(entry.value) ? all.filter((m) => !(m.kind === "system" && /邀请 .+ 加入了群聊$/.test(m.text))) : all;
+  const all = allMessages.value;
+  const ids = new Set(all.map((m) => m.id));
+  const dm = !!dmPeer(entry.value);
+  return all.filter((m) => {
+    if (m.th) return !ids.has(m.th.id) && threads.value.get(m.th.id)?.[0] === m;
+    // A one-to-one chat has no "X invited Y to the group" to tell.
+    return !(dm && m.kind === "system" && /邀请 .+ 加入了群聊$/.test(m.text));
+  });
 });
 /** Members whose identity key showed up in another version (see SafetyDialog). */
 const keyChanged = computed(() => (void ui.tick, (c.value?.members ?? []).filter((u) => trustOf(u) === "changed")));
@@ -136,7 +191,7 @@ async function scrollDown(force = false) {
   await nextTick();
   if (stick && scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight;
 }
-watch(() => messages.value.length + outbox.value.length, () => {
+watch(() => allMessages.value.length + outbox.value.length, () => {
   scrollDown();
   markRead(props.id);
 });
@@ -147,6 +202,8 @@ async function jump() {
   const id = ui.jump;
   ui.jump = "";
   await nextTick();
+  const m = byId.value.get(id);
+  if (m?.th && !messages.value.includes(m)) return openThread(m.th.id);
   if (!document.querySelector(`#log li[data-id="${CSS.escape(id)}"]`)) return scrollDown(true);
   showShared([id]);
 }
@@ -176,7 +233,7 @@ const send = guard(async () => {
 const replyTo = ref("");
 /** The message whose actions show (touch screens have no hover): tapped last. */
 const tapped = ref("");
-const byId = computed(() => (void ui.tick, new Map(messages.value.map((m) => [m.id, m]))));
+const byId = computed(() => new Map(allMessages.value.map((m) => [m.id, m])));
 const whoOf = (sender: string, ai?: boolean) => (ai ? "AI" : sender === ui.me?.name ? "你" : nameOf(c.value!, sender));
 /** What a quote shows: the original if this device has it, else what the replier attached. */
 function quoteOf(q: Quote) {
@@ -195,10 +252,7 @@ function reply(m: Msg) {
   tapped.value = "";
   input.value?.focus();
 }
-function openQuote(q: Quote) {
-  if (byId.value.has(q.id)) showShared([q.id]);
-  else toast("原消息不在这台设备上：它可能已经消失，或者早于你加入");
-}
+const openQuote = (q: Quote) => goTo(q.id);
 
 // ---- @mentions ------------------------------------------------------------------------
 
@@ -364,7 +418,7 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <section v-if="c" class="room" :class="{ 'with-members': showMembers }">
+  <section v-if="c" class="room" :class="{ 'with-members': showMembers || !!thread }">
     <div
       class="main glass"
       :class="{ dragging }"
@@ -392,8 +446,9 @@ function onKey(e: KeyboardEvent) {
         <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
           <BellOff v-if="muted" /><Bell v-else />
         </button>
-        <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" :title="peer ? '聊天设置' : '成员和群设置'" @click="showMembers = !showMembers"><Users /><span class="sr-only">成员</span></button>
+        <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" :title="peer ? '聊天设置' : '成员和群设置'" @click="(showMembers = !showMembers), (thread = '')"><Users /><span class="sr-only">成员</span></button>
       </header>
+      <PinBar :id="id" :can-unpin="canSend" @open="goTo" />
 
       <div ref="scroller" class="scroll">
         <div class="notice" id="preJoinNotice">
@@ -440,6 +495,9 @@ function onKey(e: KeyboardEvent) {
                 <div v-if="showSender(i)" class="sender" :title="`ID：${m.sender}`">{{ nameOf(c, m.sender) }}</div>
                 <div class="brow">
                   <div class="bubble" :title="time(m.ts)" @click="tapped = tapped === m.id ? '' : m.id">
+                    <a v-if="m.th" href="#" class="re th" title="打开话题" @click.prevent.stop="openThread(m.th.id)">
+                      <b>话题 · {{ whoOf(m.th.sender, m.th.ai) }}</b><span>{{ m.th.text ?? "原消息不在这台设备上" }}</span>
+                    </a>
                     <a v-if="m.re" href="#" class="re" :class="{ missing: !quoteOf(m.re).here }" title="跳到原消息" @click.prevent.stop="openQuote(m.re)">
                       <b>{{ quoteOf(m.re).who }}</b><span>{{ quoteOf(m.re).text }}</span>
                     </a>
@@ -448,8 +506,16 @@ function onKey(e: KeyboardEvent) {
                     <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" />{{ clock(m.ts) }}</span>
                     <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
                   </div>
-                  <button v-if="canSend" type="button" class="icon-btn act reply-btn" title="回复" @click="reply(m)"><Reply /><span class="sr-only">回复</span></button>
+                  <span class="acts">
+                    <button v-if="canSend" type="button" class="icon-btn act reply-btn" title="回复" @click="reply(m)"><Reply /><span class="sr-only">回复</span></button>
+                    <button v-if="canSend || threadInfo(m)" type="button" class="icon-btn act thread-btn" title="话题：在旁边展开讨论，不刷屏" @click="openThread(threadId(m))"><MessagesSquare /><span class="sr-only">话题</span></button>
+                    <button v-if="canSend" type="button" class="icon-btn act pin-btn" :class="{ on: pinned.has(m.id) }" :title="pinned.has(m.id) ? '取消置顶' : '置顶：群里所有人都能在顶部看到'" @click="togglePin(m)"><PinOff v-if="pinned.has(m.id)" /><Pin v-else /><span class="sr-only">{{ pinned.has(m.id) ? "取消置顶" : "置顶" }}</span></button>
+                    <button type="button" class="icon-btn act fav-btn" :class="{ on: isFavorite(id, m.id) }" :title="isFavorite(id, m.id) ? '取消收藏' : '收藏：只有你自己看得到'" @click="toggleFav(m)"><Star /><span class="sr-only">{{ isFavorite(id, m.id) ? "取消收藏" : "收藏" }}</span></button>
+                  </span>
                 </div>
+                <button v-if="threadInfo(m)" type="button" class="thread-chip" :class="{ fresh: threadInfo(m)!.fresh }" :data-thread="threadId(m)" @click="openThread(threadId(m))">
+                  <MessagesSquare :size="13" /><b>{{ threadInfo(m)!.n }} 条回复</b><span class="muted">{{ whoOf(threadInfo(m)!.last.sender) }} · {{ time(threadInfo(m)!.last.ts) }}</span>
+                </button>
                 <button
                   v-if="receiptAt.has(m.id)"
                   type="button"
@@ -548,6 +614,7 @@ function onKey(e: KeyboardEvent) {
       </footer>
     </div>
     <MembersPanel v-if="showMembers" :id="id" @close="showMembers = false" />
+    <ThreadPanel v-else-if="thread" :key="thread" :id="id" :root="thread" @close="thread = ''" @open="goTo" />
     <AiConfirm v-if="asking" :room-id="id" :typed="asking" :messages="messages" @close="asking = ''" @confirm="askAi" @settings="openAiSettings" />
     <AiSettings v-if="showAiSettings" @close="showAiSettings = false" />
     <SearchPanel v-if="showSearch" :room="id" @close="showSearch = false" />
@@ -556,7 +623,7 @@ function onKey(e: KeyboardEvent) {
 
 <style scoped>
 .room { display: grid; grid-template-columns: 1fr; gap: var(--gap); min-height: 0; height: 100%; }
-.room.with-members { grid-template-columns: 1fr 340px; }
+.room.with-members { grid-template-columns: 1fr 360px; }
 .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; background: var(--surface); }
 .head { padding: .6rem .75rem .6rem 1.1rem; border-bottom: 1px solid var(--line); background: var(--head); gap: .25rem; padding-top: calc(.6rem + env(safe-area-inset-top)); }
 .head .avatar { margin-right: .5rem; }
@@ -626,7 +693,16 @@ function onKey(e: KeyboardEvent) {
 /* 气泡和它旁边的操作（回复）排成一行；操作在悬停或点一下气泡时出现 */
 .brow { display: flex; align-items: center; gap: .15rem; width: 100%; }
 .mine .brow { flex-direction: row-reverse; }
+.acts { display: flex; flex: none; }
 .act { width: 30px; height: 30px; min-height: 0; flex: none; border-radius: 50%; color: var(--muted); opacity: 0; transition: opacity .12s; }
+.act.on { color: var(--accent); }
+.fav-btn.on svg { fill: currentColor; }
+/* 话题：气泡下面一行「N 条回复」，点开在右边展开 */
+.thread-chip { display: inline-flex; align-items: center; gap: .35rem; margin: 3px 2px 2px; padding: .12rem .6rem; min-height: 0; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); box-shadow: none; font-size: 12.5px; font-weight: 400; line-height: 1.6; color: var(--accent); cursor: pointer; }
+.thread-chip b { font-weight: 600; }
+.thread-chip:hover { border-color: var(--line-strong); }
+.thread-chip.fresh { border-color: var(--accent); background: var(--accent-soft); }
+.thread-chip.fresh::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--fill); }
 .act svg { width: 16px; height: 16px; }
 .log li:hover .act, .log li.tapped .act, .act:focus-visible { opacity: 1; }
 @media (hover: none) { .log li:not(.tapped) .act { display: none; } }
