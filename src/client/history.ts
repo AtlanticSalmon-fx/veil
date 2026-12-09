@@ -35,6 +35,8 @@ export interface HistoryPayload {
   from: string;
   /** profiles: members' display names as this device knows them (user id, name). */
   rooms: { id: string; name: string; messages: ChatMessage[]; profiles?: [string, string][] }[];
+  /** People this device verified by safety number: (user id, identity key). */
+  verified?: [string, string][];
 }
 
 // ---- the request (new device) ---------------------------------------------------
@@ -165,6 +167,10 @@ function cleanPayload(v: any): HistoryPayload {
   const rooms = Array.isArray(v?.rooms) ? v.rooms : [];
   return {
     from: str(v?.from, 60),
+    verified: (Array.isArray(v?.verified) ? v.verified : [])
+      .filter((x: any) => Array.isArray(x) && typeof x[0] === "string" && ID_RE.test(x[0]) && typeof x[1] === "string" && /^[A-Za-z0-9+/]{43}=$/.test(x[1]))
+      .slice(0, 5000)
+      .map((x: any) => [x[0], x[1]] as [string, string]),
     rooms: rooms
       .filter((r: any) => typeof r?.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(r.id))
       .map((r: any) => ({

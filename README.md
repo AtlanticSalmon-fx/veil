@@ -64,6 +64,7 @@ npm run test:vanish         # 消息定时消失：权限、同步、本地/服�
 npm run test:push           # 推送通知：内容加密只有群编号、在场不推、免打扰、退出后不推
 npm run test:pwa            # Chrome：可安装、断网打开、推送显示为通知（先 npm run build）
 npm run test:search         # 本地搜索：匹配规则 + Chrome 里搜索、高亮、跳转（先 npm run build）
+npm run test:safety         # 安全码：两边一致、已验证、密钥异常提醒；Chrome 里核对、打开链接、摄像头扫码（先 npm run build）
 npm run test:invites        # 邀请制注册：邀请码只能用一次、撤销、抢用；Chrome 里用邀请链接注册（先 npm run build）
 npm run test:abuse          # 防滥用：Turnstile、每 IP 注册上限、本站 AI 按人开通 + 每日上限、拉人进群要本人同意（先 npm run build）
 npm run test:security       # 安全审查发现的问题：藏在加密提交里的成员变动、KeyPackage 领取限流、安全响应头
@@ -248,6 +249,11 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 - 每台设备一把 **MLS 签名密钥**，由身份密钥签发「设备证书」，证书放在 MLS 凭证里。
 - **服务端**在接收 KeyPackage 时校验：名字与路径一致、身份公钥与目录一致、设备证书有效。
 - **客户端**通过 ts-mls 的 `AuthenticationService` 对加人、入群、提交里出现的每个凭证做同样的校验，并把目录返回的公钥钉住（TOFU）。即使服务端作恶换了 KeyPackage，客户端也会拒绝。
+- **安全码**（`src/shared/safety.ts`）：防止服务器第一次就给一个假的身份公钥。两个人在成员面板里点「安全码」，
+  对比 60 位数字（双方各 30 位：SHA-512 迭代 5200 次，做法同 Signal），或用摄像头扫对方的二维码（二维码是一个
+  `#verify=` 链接，手机相机直接扫也能打开）。一致就标记为「已验证」，只存在本机，新设备同步历史时带过去并钉住公钥。
+  身份公钥不会变，所以一旦出现另一个版本（目录重新查询不同、群成员凭证不同、另一台设备验证的不同），就在成员列表、
+  聊天上方提醒「密钥异常」，并且不能再标记为已验证。
 
 ## 排序设计
 
@@ -308,7 +314,7 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 - ~~房间还没有成员权限~~ → 按成员名单限制，见「群和成员权限」。
 - ~~注册 / 登录接口还没有限流~~ → 见「限流」。
 - 新群邀请靠每 15 秒拉一次群列表发现；以后可以加一个每用户的通知通道。
-- 安全码（safety number）比对，用来发现服务端替换身份公钥。
+- ~~安全码（safety number）比对~~ → 见「身份校验」。
 
 ## 许可证
 
