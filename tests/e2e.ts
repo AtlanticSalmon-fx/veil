@@ -4,8 +4,10 @@
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
+import { decryptFile } from "../src/client/files.ts";
 import http from "node:http";
 import https from "node:https";
+import { randomBytes } from "node:crypto";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
@@ -206,6 +208,39 @@ async function main() {
   const notes = carol.messages.filter((m) => m.kind === "system").map((m) => m.text);
   check("新成员时间线里有「加入前的消息看不到」提示", notes.some((n) => n.includes("加入之前的消息看不到")), notes.join(" / "));
 
+  // 2b. Encrypted attachments: encrypted in the sender's client, ciphertext in
+  // R2, key inside the MLS message.
+  const plain = new Uint8Array(randomBytes(300_000));
+  plain.set(new TextEncoder().encode("VEIL-PLAINTEXT-MARKER"), 1000);
+  t = performance.now();
+  const ref = await alice.sendFile(plain, "报告.pdf", "application/pdf");
+  const gotFile = await waitFor(() => [bob, carol].every((c) => c.messages.some((m) => m.kind === "file" && m.file?.id === ref.id)));
+  const fileMsg = bob.messages.find((m) => m.file?.id === ref.id);
+  const [bobBytes, carolBytes] = await Promise.all([bob.fetchFile(fileMsg!.file!), carol.fetchFile(fileMsg!.file!)]);
+  const eq = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+  check(
+    "加密附件：发出后其他成员收到消息，下载解密后和原文件一致",
+    gotFile && fileMsg?.text === "报告.pdf" && fileMsg.file?.mime === "application/pdf" && eq(bobBytes, plain) && eq(carolBytes, plain),
+    `300KB，上传到对方可解 ${(performance.now() - t).toFixed(0)}ms`,
+  );
+  check("发送方自己的时间线里也有这个附件", alice.messages.some((m) => m.kind === "file" && m.file?.id === ref.id));
+  const raw = new Uint8Array(await (await pBob.http.fetch(`${BASE}/api/rooms/${ROOM}/files/${ref.id}`)).arrayBuffer());
+  const marker = Buffer.from(raw).includes(Buffer.from("VEIL-PLAINTEXT-MARKER"));
+  check("服务端存的附件是密文（长度 = 原文 + 16 字节 GCM 标签，找不到原文片段）", raw.length === plain.length + 16 && !marker && !eq(raw.subarray(0, 100), plain.subarray(0, 100)), `${raw.length} 字节`);
+  const flipped = raw.slice();
+  flipped[5000] ^= 1;
+  const tamperErr = await decryptFile(ref, flipped).then(() => "ok", (e) => String(e.message));
+  const wrongKey = await decryptFile({ ...ref, key: Buffer.alloc(32, 7).toString("base64") }, raw).then(() => "ok", (e) => String(e.message));
+  check("附件被改动一个比特或用错密钥都解不开", tamperErr !== "ok" && wrongKey !== "ok", tamperErr);
+  const pEve = await person(N("eve"));
+  const eveGet = await pEve.http.fetch(`${BASE}/api/rooms/${ROOM}/files/${ref.id}`).then((r) => r.status);
+  const evePut = await pEve.http.fetch(`${BASE}/api/rooms/${ROOM}/files`, { method: "POST", body: new Uint8Array(10) }).then((r) => r.status);
+  const anonGet = await fetch(`${BASE}/api/rooms/${ROOM}/files/${ref.id}`).then((r) => r.status);
+  check("不是群成员不能下载或上传附件，未登录也不行", eveGet === 403 && evePut === 403 && anonGet === 401, `eve 下载=${eveGet} 上传=${evePut}；未登录=${anonGet}`);
+  const bigUp = await pBob.http.fetch(`${BASE}/api/rooms/${ROOM}/files`, { method: "POST", body: new Uint8Array(25 * 1024 * 1024 + 1) }).then((r) => r.status);
+  const xsite = await fetch(`${BASE}/api/rooms/${ROOM}/files`, { method: "POST", body: new Uint8Array(10), headers: { cookie: pBob.http.wsHeaders().cookie, origin: "https://evil.example" } }).then((r) => r.status);
+  check("超过 25MB 的附件被拒（413），跨站上传被拒（403）", bigUp === 413 && xsite === 403, `大文件=${bigUp}；跨站=${xsite}`);
+
   // 3. Concurrent commits: everybody rotates keys at the same moment.
   t = performance.now();
   const ROUNDS = 10;
@@ -342,6 +377,8 @@ async function main() {
       !texts(carol).has(`${N("alice")}:secret after carol left`) && carolBack === 403 && !carolRooms.some((r) => r.id === ROOM),
     `成员=${alice2.members.join(",")}；carol 重连 → ${carolBack}`,
   );
+  const carolFile = await carol.fetchFile(ref).then(() => "ok", (e) => String(e.status ?? e.message));
+  check("被移出后不能再下载这个群的附件", carolFile === "403", `carol 下载 → ${carolFile}`);
 
   // 10. Server refuses a frame whose MLS header lies about the epoch (replay).
   const reply = await new Promise<any>((res) => {

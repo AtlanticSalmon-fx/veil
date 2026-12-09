@@ -28,9 +28,11 @@ import {
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
 import { decodeIdentity } from "../shared/identity.js";
-import { VeilDevice, type VeilDeviceOptions } from "./device.js";
+import { VeilDevice, HttpError, type VeilDeviceOptions } from "./device.js";
+import { type FileRef, encryptFile, decryptFile, parseFileRef } from "./files.js";
 
 export { CIPHERSUITE, VeilDevice, HttpError } from "./device.js";
+export type { FileRef } from "./files.js";
 
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -42,16 +44,30 @@ export interface ChatMessage {
   id: string;
   seq: number;
   /** "system" for joins, removals and renames. */
-  kind: "text" | "system";
+  kind: "text" | "system" | "file";
   sender: string;
+  /** For "file": the file name (so previews and search have something to show). */
   text: string;
+  /** Attachment (kind "file"): where it is and the key that opens it. */
+  file?: FileRef;
   epoch: number;
   /** Sender's clock (inside the encryption), ms. */
   ts: number;
 }
 
 /** What goes inside an MLS application message. */
-type Payload = { type: "text"; text: string; ts: number } | { type: "meta"; name: string; ts: number };
+type Payload =
+  | { type: "text"; text: string; ts: number }
+  | { type: "meta"; name: string; ts: number }
+  | { type: "file"; file: FileRef; ts: number };
+
+/** Something we are sending that the server has not confirmed yet (for the UI). */
+export interface OutgoingItem {
+  kind: "text" | "file";
+  text: string;
+  /** Files only: still encrypting / uploading (not yet in the room). */
+  uploading?: boolean;
+}
 
 type SavedRoom = {
   state?: string;
@@ -102,6 +118,8 @@ export class VeilClient {
   private queue: Promise<unknown> = Promise.resolve();
   private pending = new Map<string, Pending>();
   private pendingApp = new Map<string, { payload: Payload }>();
+  /** Attachments being encrypted and uploaded (before their message goes out). */
+  private uploading = new Map<string, string>();
   /** Outbox entries loaded from disk; any not in the backlog never reached the server. */
   private restoredOutbox = new Set<string>();
   private pendingOps = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
@@ -151,9 +169,15 @@ export class VeilClient {
     return this.role === "owner" || this.role === "admin";
   }
 
-  /** Texts we sent that the server has not confirmed yet. */
-  get outbox(): string[] {
-    return [...this.pendingApp.values()].flatMap((p) => (p.payload.type === "text" ? [p.payload.text] : []));
+  /** Messages and files we sent that the server has not confirmed yet. */
+  get outbox(): OutgoingItem[] {
+    const out: OutgoingItem[] = [];
+    for (const { payload: p } of this.pendingApp.values()) {
+      if (p.type === "text") out.push({ kind: "text", text: p.text });
+      else if (p.type === "file") out.push({ kind: "file", text: p.file.name });
+    }
+    for (const name of this.uploading.values()) out.push({ kind: "file", text: name, uploading: true });
+    return out;
   }
 
   /** Load saved state and history for this room (and set up the device if this client owns it). */
@@ -470,6 +494,10 @@ export class VeilClient {
       }
       return;
     }
+    if (p.type === "file") {
+      this.push({ id: String(seq), seq, kind: "file", sender, text: p.file.name, file: p.file, epoch, ts: p.ts });
+      return;
+    }
     this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts });
   }
 
@@ -529,6 +557,47 @@ export class VeilClient {
 
   sendText(text: string): Promise<void> {
     return this.enqueue(() => this.sendAppNow({ type: "text", text, ts: Date.now() }));
+  }
+
+  /**
+   * Send an attachment: encrypt it here with a fresh key, upload the
+   * ciphertext to the room's file store, then send the key and name to the
+   * group in an MLS message. Resolves once the message is on its way.
+   */
+  async sendFile(data: Uint8Array, name: string, mime = ""): Promise<FileRef> {
+    if (!this.state || this.removed) throw new Error("not in a group");
+    const tmp = crypto.randomUUID();
+    this.uploading.set(tmp, name);
+    this.onChange?.();
+    try {
+      const enc = await encryptFile(data);
+      const res = await this.device.fetch(this.api("/files"), {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: enc.data as Uint8Array<ArrayBuffer>,
+        credentials: "same-origin",
+      });
+      const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+      if (!res.ok || !body.id) throw new HttpError(res.status, body.error ?? `上传失败（HTTP ${res.status}）`);
+      const file: FileRef = { id: body.id, name, mime, size: data.byteLength, key: enc.key, iv: enc.iv };
+      await this.enqueue(() => this.sendAppNow({ type: "file", file, ts: Date.now() }));
+      return file;
+    } finally {
+      this.uploading.delete(tmp);
+      this.onChange?.();
+    }
+  }
+
+  /** Download an attachment's ciphertext and decrypt it with the key from its message. */
+  async fetchFile(file: FileRef): Promise<Uint8Array> {
+    const res = await this.device.fetch(this.api(`/files/${encodeURIComponent(file.id)}`), { credentials: "same-origin" });
+    if (!res.ok) {
+      const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
+      throw new HttpError(res.status, res.status === 404 ? "附件不存在（可能已被删除）" : err ?? `下载失败（HTTP ${res.status}）`);
+    }
+    const plain = await decryptFile(file, new Uint8Array(await res.arrayBuffer()));
+    if (plain.byteLength !== file.size) throw new Error("附件大小不对");
+    return plain;
   }
 
   /** Rename the group. The name is encrypted like any message. */
@@ -665,6 +734,11 @@ export class VeilClient {
 function parsePayload(bytes: Uint8Array): Payload {
   const v = JSON.parse(td.decode(bytes));
   if (v?.type === "meta" && typeof v.name === "string") return { type: "meta", name: v.name.slice(0, 100), ts: Number(v.ts) || 0 };
+  if (v?.type === "file") {
+    const file = parseFileRef(v.file);
+    if (file) return { type: "file", file, ts: Number(v.ts) || 0 };
+    return { type: "text", text: "[无法识别的附件]", ts: Number(v.ts) || 0 };
+  }
   return { type: "text", text: String(v?.text ?? ""), ts: Number(v?.ts) || 0 };
 }
 
