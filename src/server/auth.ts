@@ -19,12 +19,15 @@ import {
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { recoverMessage, registerMessage, verify } from "../shared/identity.js";
+import { hit, limitByIp, tooMany } from "./ratelimit.js";
 
 export interface AuthEnv {
   DB: D1Database;
   /** Optional overrides; by default both come from the request URL. */
   RP_ID?: string;
   ORIGIN?: string;
+  /** Passkey ceremonies one IP may start per minute (default 30). */
+  AUTH_RATE_LIMIT?: string;
 }
 export type Vars = { user: string };
 type C = Context<{ Bindings: AuthEnv; Variables: Vars }>;
@@ -160,6 +163,13 @@ async function registrationOptions(c: C, name: string, userHandle: string, exclu
 
 export const auth = new Hono<{ Bindings: AuthEnv; Variables: Vars }>();
 auth.use("*", sameOrigin);
+// One shared per-IP budget for starting a register / login / recover.
+const ceremonyLimit = limitByIp("auth", 30);
+auth.use("/register/options", ceremonyLimit);
+auth.use("/login/options", ceremonyLimit);
+auth.use("/recover/options", ceremonyLimit);
+/** Guessing someone's recovery key is hopeless (256 bits), but cap tries per account anyway. */
+const RECOVER_PER_NAME = { max: 5, windowMs: 15 * 60_000 };
 
 // ---- register ---------------------------------------------------------------
 
@@ -240,6 +250,8 @@ auth.post("/login/verify", async (c) => {
 
 auth.post("/recover/options", async (c) => {
   const { name } = await c.req.json<{ name: string }>();
+  const wait = await hit(c.env.DB, `recover:${String(name).slice(0, 64)}`, RECOVER_PER_NAME);
+  if (wait !== null) return tooMany(wait);
   const u = await c.env.DB.prepare("SELECT user_handle FROM users WHERE name=?").bind(name ?? "").first<{ user_handle: string | null }>();
   // Same answer for unknown names and PoC accounts without a handle, so this
   // endpoint does not reveal which names exist beyond what /api/users does.

@@ -1,14 +1,16 @@
 {
   "name": "veil",
   "version": "0.0.1",
-  "description": "Veil PoC: MLS end-to-end encrypted group chat on Cloudflare Workers + Durable Objects",
+  "description": "Veil: MLS end-to-end encrypted team chat on Cloudflare Workers + Durable Objects",
   "scripts": {
-    "test": "tsx tests/e2e.ts",
+    "build": "vite build",
+    "build:watch": "vite build --watch",
     "dev": "wrangler d1 migrations apply veil --local && wrangler dev --port 8787 --ip 127.0.0.1 --var VEIL_DEBUG:1",
-    "typecheck": "tsc -p .",
-    "build:client": "esbuild src/client/browser.ts --bundle --format=esm --minify --outfile=public/client.js --sourcemap",
+    "test": "tsx tests/e2e.ts",
     "test:browser": "tsx tests/browser.ts",
-    "test:latency": "tsx tests/latency.ts"
+    "test:latency": "tsx tests/latency.ts",
+    "typecheck": "tsc -p .",
+    "deploy": "wrangler d1 migrations apply veil --remote && vite build && wrangler deploy"
   },
   "dependencies": {
     "@noble/hashes": "^2.4.0",
@@ -16,14 +18,17 @@
     "@simplewebauthn/browser": "^14.2.0",
     "@simplewebauthn/server": "^14.2.0",
     "hono": "^5.0.0",
-    "ts-mls": "^2.0.0"
+    "ts-mls": "^2.0.0",
+    "vue": "^3.5.47"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261207.1",
+    "@vitejs/plugin-vue": "^6.1.1",
     "esbuild": "^0.28.2",
     "playwright-core": "^1.63.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
+    "vite": "^8.4.2",
     "wrangler": "^4.172.1"
   },
   "type": "module",

@@ -1,14 +1,13 @@
-// Veil client: one MLS member talking to a room Durable Object.
-// Runs unchanged in browsers and Node 22+ (uses global WebSocket/fetch/crypto).
-// The caller logs in first (account.ts); every request rides on the session
-// cookie, and the server takes our user name from that session.
+// Veil client for one room: one MLS group, talking to the room's Durable
+// Object over a WebSocket. Runs unchanged in browsers and Node 22+.
+// Several rooms share one VeilDevice (device.ts): key packages, the device's
+// MLS signature key and the pinned directory belong to the device.
+//
+// Group state, the read position and the plaintext history are saved to the
+// device's store after every change, so a reload picks up where it left off
+// (and our own messages, which MLS does not let us decrypt, stay readable).
 import {
   type ClientState,
-  type MlsContext,
-  type CiphersuiteImpl,
-  type Credential,
-  type KeyPackage,
-  type PrivateKeyPackage,
   type Proposal,
   createApplicationMessage,
   createCommit,
@@ -16,116 +15,111 @@ import {
   joinGroup,
   processMessage,
   processKeyPackage,
-  getCiphersuiteImpl,
-  generateKeyPackageWithKey,
-  generateSignatureKeyPair,
-  type SignatureKeyPair,
-  type AuthenticationService,
   getGroupMembers,
-  defaultCredentialTypes,
   defaultProposalTypes,
   encode,
   decode,
   mlsMessageEncoder,
   mlsMessageDecoder,
-  keyPackageDecoder,
-  keyPackageEncoder,
-  makeKeyPackageRef,
   clientStateEncoder,
   clientStateDecoder,
-  protocolVersions,
   wireformats,
   zeroOutUint8Array,
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
-import {
-  certMessage,
-  checkLeaf,
-  decodeIdentity,
-  encodeIdentity,
-  exportPublic,
-  sign,
-} from "../shared/identity.js";
+import { decodeIdentity } from "../shared/identity.js";
+import { VeilDevice, type VeilDeviceOptions } from "./device.js";
 
-// X25519 + AES-128-GCM + Ed25519: needs no extra deps and is fast on phones.
-export const CIPHERSUITE = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519" as const;
+export { CIPHERSUITE, VeilDevice, HttpError } from "./device.js";
 
 const te = new TextEncoder();
 const td = new TextDecoder();
 
+export type Role = "owner" | "admin" | "member";
+
 export interface ChatMessage {
+  /** Unique within the room: the log seq, plus ".n" for system notes from one commit. */
+  id: string;
   seq: number;
+  /** "system" for joins, removals and renames. */
+  kind: "text" | "system";
   sender: string;
   text: string;
   epoch: number;
+  /** Sender's clock (inside the encryption), ms. */
+  ts: number;
 }
 
-export interface VeilClientOptions {
-  /** Must be the logged-in user's name. */
+/** What goes inside an MLS application message. */
+type Payload = { type: "text"; text: string; ts: number } | { type: "meta"; name: string; ts: number };
+
+type SavedRoom = {
+  state?: string;
+  since: number;
+  joinEpoch: number;
+  removed: boolean;
   name: string;
-  /** e.g. http://localhost:8787 */
-  baseUrl: string;
-  room: string;
-  /** Long-lived user identity key (derived from the recovery key). */
-  identityKey: CryptoKeyPair;
-  /** Key packages to keep waiting on the server. */
-  keyPackagePool?: number;
-  /** Node only: a fetch that carries the session cookie. Browsers use cookies. */
-  fetch?: typeof fetch;
-  /** Node only: headers (Cookie, Origin) for the WebSocket upgrade. */
-  wsHeaders?: () => Record<string, string>;
-  log?: (...a: unknown[]) => void;
-}
+  joinedAt?: number;
+  /** Sent but not yet confirmed: kept so a reload neither loses nor duplicates them. */
+  outbox?: { id: string; payload: Payload }[];
+};
 
-type KP = { publicPackage: KeyPackage; privatePackage: PrivateKeyPackage };
-type Pending = { resolve: (ok: boolean) => void; newState: ClientState; consumed: Uint8Array[] };
+export type VeilClientOptions = {
+  room: string;
+  log?: (...a: unknown[]) => void;
+  /** Reconnect after the socket drops (browser UI). Default false. */
+  autoReconnect?: boolean;
+} & ({ device: VeilDevice } | VeilDeviceOptions);
+
+type Verdict = { ok: true } | { ok: false; error?: string };
+type Pending = { resolve: (v: Verdict) => void; newState: ClientState; consumed: Uint8Array[]; before: string[] };
 
 export class VeilClient {
+  readonly device: VeilDevice;
   readonly name: string;
-  readonly baseUrl: string;
   readonly room: string;
   state: ClientState | undefined;
   removed = false;
+  connected = false;
+  /** Group name, as members set it (encrypted, the server never sees it). */
+  groupName = "";
   /** Highest log seq applied; used to resume after reconnect. */
   since = 0;
   messages: ChatMessage[] = [];
+  /** Server-side roles (who may add / remove). */
+  roles = new Map<string, Role>();
+  /** When we joined (Date.now()), for the "earlier messages are hidden" note. */
+  joinedAt = 0;
   stats = { commitsSent: 0, commitRejects: 0, appRejects: 0, processed: 0, skippedPreJoin: 0 };
   onMessage?: (m: ChatMessage) => void;
   onChange?: () => void;
   errors: unknown[] = [];
 
-  private ctx!: MlsContext;
-  private impl!: CiphersuiteImpl;
-  /** Our key packages on the server, by KeyPackageRef (base64). */
-  private kps = new Map<string, KP>();
-  private poolSize: number;
-  private fetch: typeof fetch;
-  private wsHeaders?: () => Record<string, string>;
   private ws: WebSocket | undefined;
+  private wantOpen = false;
+  private autoReconnect: boolean;
+  private retryMs = 1000;
   private queue: Promise<unknown> = Promise.resolve();
   private pending = new Map<string, Pending>();
-  private pendingApp = new Map<string, string>();
+  private pendingApp = new Map<string, { payload: Payload }>();
+  /** Outbox entries loaded from disk; any not in the backlog never reached the server. */
+  private restoredOutbox = new Set<string>();
+  private pendingOps = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
   private commitLock: Promise<unknown> = Promise.resolve();
   /** Keys consumed while a commit of ours was in flight; see wipe(). */
   private deferredWipe: Uint8Array[] = [];
   private log: (...a: unknown[]) => void;
-  private identityKey: CryptoKeyPair;
-  private ikB64 = "";
-  private deviceKey!: SignatureKeyPair;
-  /** Directory answers, pinned for the life of this client (TOFU). */
-  private pinned = new Map<string, string | null>();
   /** Epoch at which we joined; earlier-epoch messages were never meant for us. */
   private joinEpoch = -1;
+  private ownDevice: boolean;
 
   constructor(o: VeilClientOptions) {
-    this.name = o.name;
-    this.identityKey = o.identityKey;
-    this.poolSize = o.keyPackagePool ?? 5;
-    this.fetch = o.fetch ?? ((...a) => fetch(...a));
-    this.wsHeaders = o.wsHeaders;
-    this.baseUrl = o.baseUrl.replace(/\/$/, "");
+    this.ownDevice = !("device" in o);
+    this.device = "device" in o ? o.device : new VeilDevice(o);
+    this.name = this.device.name;
     this.room = o.room;
-    this.log = o.log ?? (() => {});
+    this.log = o.log ?? this.device.log;
+    this.autoReconnect = o.autoReconnect ?? false;
   }
 
   get epoch(): number {
@@ -138,146 +132,142 @@ export class VeilClient {
     return toB64(this.state.groupContext.confirmedTranscriptHash).slice(0, 16);
   }
 
+  /** Members according to the MLS group (what our keys actually encrypt to). */
   get members(): string[] {
     if (!this.state) return [];
     return getGroupMembers(this.state).map((l) => userOf((l.credential as { identity: Uint8Array }).identity));
   }
 
-  /** Directory lookup, pinned on first answer. */
-  lookup = async (u: string): Promise<string | null> => {
-    if (this.pinned.has(u)) return this.pinned.get(u)!;
-    const res = await this.fetch(`${this.baseUrl}/api/users/${encodeURIComponent(u)}`);
-    const ik = res.ok ? ((await res.json()) as { identityKey: string }).identityKey : null;
-    if (ik) this.pinned.set(u, ik);
-    return ik;
-  };
+  get role(): Role | undefined {
+    return this.roles.get(this.name);
+  }
 
-  /** Checks every credential MLS hands us (adds, welcomes, commits, updates). */
-  private authService: AuthenticationService = {
-    batchSize: 16,
-    validateCredentialBatch: async (batches) => {
-      for (const batch of batches) {
-        for (const item of batch) {
-          const r = await checkLeaf(
-            (item.credential as { identity?: Uint8Array }).identity ?? new Uint8Array(),
-            item.signaturePublicKey,
-            this.lookup,
-          );
-          if (!r.ok) return { kind: "error", error: r.error };
-          if (item.oldCredential) {
-            const prev = decodeIdentity((item.oldCredential.credential as { identity?: Uint8Array }).identity ?? new Uint8Array());
-            if (prev?.u !== r.user) return { kind: "error", error: "a leaf may not change its user" };
-          }
-        }
+  /** We were added to an existing group (so earlier messages are not ours to read). */
+  get joinedLater(): boolean {
+    return this.joinEpoch > 0;
+  }
+
+  get canManage(): boolean {
+    return this.role === "owner" || this.role === "admin";
+  }
+
+  /** Texts we sent that the server has not confirmed yet. */
+  get outbox(): string[] {
+    return [...this.pendingApp.values()].flatMap((p) => (p.payload.type === "text" ? [p.payload.text] : []));
+  }
+
+  /** Load saved state and history for this room (and set up the device if this client owns it). */
+  async init() {
+    if (this.ownDevice) await this.device.init();
+    const saved = await this.device.store.get<SavedRoom>(`room:${this.room}`);
+    if (saved) {
+      if (saved.state) {
+        const s = decode(clientStateDecoder, fromB64(saved.state));
+        if (!s) throw new Error("bad saved state");
+        this.state = s;
       }
-      return { kind: "ok" };
-    },
-  };
+      this.since = saved.since;
+      this.joinEpoch = saved.joinEpoch;
+      this.removed = saved.removed;
+      this.groupName = saved.name;
+      this.joinedAt = saved.joinedAt ?? 0;
+      for (const o of saved.outbox ?? []) {
+        this.pendingApp.set(o.id, { payload: o.payload });
+        this.restoredOutbox.add(o.id);
+      }
+      this.messages = (await this.device.store.list<ChatMessage>(`msg:${this.room}:`)).map(([, m]) => m);
+    }
+  }
+
+  // ---- persistence ------------------------------------------------------------
+
+  private saving = Promise.resolve();
+  private unsaved: ChatMessage[] = [];
+  private saveQueued = false;
+
+  /** Save state + read position together, after the current step finishes. */
+  private save() {
+    if (this.saveQueued) return;
+    this.saveQueued = true;
+    this.saving = this.saving.then(async () => {
+      this.saveQueued = false;
+      // Snapshot synchronously so state and `since` always match.
+      const rec: SavedRoom = {
+        state: this.state ? toB64(encode(clientStateEncoder, this.state)) : undefined,
+        since: this.since,
+        joinEpoch: this.joinEpoch,
+        removed: this.removed,
+        name: this.groupName,
+        joinedAt: this.joinedAt,
+        outbox: [...this.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
+      };
+      const msgs = this.unsaved.splice(0);
+      // History first: if we stop in between, the next start replays from the
+      // old position and rewrites the same keys, so nothing is lost.
+      for (const m of msgs) await this.device.store.put(msgKey(this.room, m), m);
+      await this.device.store.put(`room:${this.room}`, rec);
+    }).catch((e) => this.fail(e));
+  }
+
+  /** Resolves once everything changed so far is on disk. */
+  async flush() {
+    await this.idle();
+    await this.saving;
+  }
+
+  // ---- connection -------------------------------------------------------------
 
   private api(path: string) {
-    return `${this.baseUrl}/api/rooms/${encodeURIComponent(this.room)}${path}`;
-  }
-
-  async init() {
-    this.impl = await getCiphersuiteImpl(CIPHERSUITE);
-    this.ctx = { cipherSuite: this.impl, authService: this.authService };
-    this.ikB64 = await exportPublic(this.identityKey);
-    // One MLS signature key per device, certified by the user identity key.
-    this.deviceKey = await generateSignatureKeyPair(this.impl);
-    // This client has no private halves for key packages an earlier session
-    // left on the server, so replace them with fresh ones.
-    // TODO(persistence): keep private key packages in IndexedDB instead.
-    await this.http("DELETE", "/api/keypackages");
-    await this.topUpKeyPackages();
-  }
-
-  private async http(method: string, path: string, body?: unknown): Promise<Response> {
-    return this.fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers: body === undefined ? {} : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      credentials: "same-origin",
-    });
-  }
-
-  private async credential(): Promise<Credential> {
-    const cert = await sign(this.identityKey, certMessage(this.name, this.deviceKey.publicKey));
-    return {
-      credentialType: defaultCredentialTypes.basic,
-      identity: encodeIdentity({ u: this.name, ik: this.ikB64, cert }),
-    };
-  }
-
-  private async newKeyPackage(): Promise<KP> {
-    return generateKeyPackageWithKey({
-      credential: await this.credential(),
-      signatureKeyPair: this.deviceKey,
-      cipherSuite: this.impl,
-    });
-  }
-
-  /**
-   * Generate `n` key packages and upload them. Returns the HTTP status (so
-   * tests can see refusals) and the refs the server computed.
-   */
-  async publishKeyPackages(n: number, make: () => Promise<KP> = () => this.newKeyPackage()): Promise<{ status: number; refs: string[] }> {
-    const batch: { ref: string; kp: KP }[] = [];
-    for (let i = 0; i < n; i++) {
-      const kp = await make();
-      batch.push({ ref: toB64(await makeKeyPackageRef(kp.publicPackage, this.impl.hash)), kp });
-    }
-    const res = await this.http("POST", "/api/keypackages", {
-      keyPackages: batch.map((b) => toB64(encode(keyPackageEncoder, b.kp.publicPackage))),
-    });
-    if (!res.ok) {
-      if (res.status !== 403 && res.status !== 409) throw new Error(`publish key packages: ${res.status} ${await res.text()}`);
-      return { status: res.status, refs: [] };
-    }
-    for (const b of batch) this.kps.set(b.ref, b.kp);
-    return { status: res.status, refs: ((await res.json()) as { refs: string[] }).refs };
-  }
-
-  /** Make sure `poolSize` key packages are waiting on the server. */
-  async topUpKeyPackages() {
-    const res = await this.http("GET", "/api/keypackages");
-    if (!res.ok) throw new Error(`key package count: ${res.status}`);
-    const { count } = (await res.json()) as { count: number };
-    if (count < this.poolSize) await this.publishKeyPackages(this.poolSize - count);
-  }
-
-  /** Number of key packages this client holds private keys for. */
-  get keyPackagesHeld(): number {
-    return this.kps.size;
+    return `${this.device.baseUrl}/api/rooms/${encodeURIComponent(this.room)}${path}`;
   }
 
   connect(): Promise<void> {
+    this.wantOpen = true;
     const url = this.api("/ws").replace(/^http/, "ws");
     // Node's WebSocket (undici) accepts extra headers; browsers send cookies.
-    const ws = this.wsHeaders
-      ? new WebSocket(url, { headers: this.wsHeaders() } as unknown as string[])
+    const ws = this.device.wsHeaders
+      ? new WebSocket(url, { headers: this.device.wsHeaders() } as unknown as string[])
       : new WebSocket(url);
     this.ws = ws;
     return new Promise((resolve, reject) => {
       let backlogSeen = false;
       ws.onopen = () => ws.send(JSON.stringify({ t: "hello", since: this.since }));
-      ws.onerror = (e) => reject(e);
-      ws.onclose = () => {
-        if (this.ws === ws) this.ws = undefined;
+      ws.onerror = (e) => {
+        if (!backlogSeen) reject(new Error(`cannot connect to room ${this.room}`, { cause: e }));
+      };
+      ws.onclose = (ev) => {
+        if (this.ws !== ws) return;
+        this.ws = undefined;
+        this.connected = false;
+        for (const [, op] of this.pendingOps) op.reject(new Error("连接断开"));
+        this.pendingOps.clear();
+        if (ev.code === 4003) this.markRemoved();
+        this.onChange?.();
+        if (this.wantOpen && this.autoReconnect && !this.removed) {
+          setTimeout(() => this.wantOpen && !this.ws && this.connect().catch(() => {}), this.retryMs);
+          this.retryMs = Math.min(this.retryMs * 2, 30_000);
+        }
       };
       ws.onmessage = (ev) => {
         const msg = JSON.parse(typeof ev.data === "string" ? ev.data : td.decode(ev.data as ArrayBuffer));
         this.enqueue(() => this.handle(msg)).catch((e) => this.fail(e));
         if (msg.t === "backlog" && !backlogSeen) {
           backlogSeen = true;
-          this.enqueue(async () => {}).then(() => resolve());
+          this.retryMs = 1000;
+          this.enqueue(async () => {
+            this.connected = true;
+            this.onChange?.();
+          }).then(() => resolve());
         }
       };
     });
   }
 
   disconnect() {
+    this.wantOpen = false;
     this.ws?.close();
     this.ws = undefined;
+    this.connected = false;
   }
 
   /** Wait until everything received so far has been processed. */
@@ -287,7 +277,7 @@ export class VeilClient {
 
   private fail(e: unknown) {
     this.errors.push(e);
-    this.log(`[${this.name}] ERROR`, e);
+    this.log(`[${this.name}/${this.room}] ERROR`, e);
   }
 
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
@@ -297,21 +287,46 @@ export class VeilClient {
   }
 
   private send(obj: unknown) {
-    if (!this.ws || this.ws.readyState !== 1) throw new Error("not connected");
+    if (!this.ws || this.ws.readyState !== 1) throw new Error("没有连上服务器");
     this.ws.send(JSON.stringify(obj));
+  }
+
+  private markRemoved() {
+    if (this.removed) return;
+    this.removed = true;
+    this.wantOpen = false;
+    this.log(`[${this.name}] was removed from ${this.room}`);
+    this.save();
   }
 
   // ---- incoming ------------------------------------------------------------
 
   private async handle(msg: any) {
     switch (msg.t) {
+      case "members":
+        this.roles = new Map((msg.members as { user: string; role: Role }[]).map((m) => [m.user, m.role]));
+        this.onChange?.();
+        return;
       case "welcome":
         return this.handleWelcome(msg.seq, msg.data);
       case "backlog":
         for (const item of msg.items) await this.handleLogItem(item);
+        // Saved outbox entries the server never stored: send them again.
+        for (const id of this.restoredOutbox) {
+          const p = this.pendingApp.get(id);
+          this.pendingApp.delete(id);
+          if (p && this.state && !this.removed) this.enqueue(() => this.sendAppNow(p.payload)).catch((e) => this.fail(e));
+        }
+        this.restoredOutbox.clear();
         return;
       case "msg":
         return this.handleLogItem(msg);
+      case "ok": {
+        const op = this.pendingOps.get(msg.id);
+        this.pendingOps.delete(msg.id);
+        op?.resolve();
+        return;
+      }
       case "reject": {
         const p = this.pending.get(msg.id);
         if (p) {
@@ -321,20 +336,26 @@ export class VeilClient {
           // We stay on the old state, so keys consumed meanwhile can go now.
           this.deferredWipe.forEach(zeroOutUint8Array);
           this.deferredWipe = [];
-          p.resolve(false);
+          p.resolve(msg.reason === "forbidden" ? { ok: false, error: msg.error } : { ok: false });
         }
-        const text = this.pendingApp.get(msg.id);
-        if (text !== undefined) {
+        const app = this.pendingApp.get(msg.id);
+        if (app) {
           this.pendingApp.delete(msg.id);
           this.stats.appRejects++;
           // Epoch moved under us; the commit that moved it is already queued
           // ahead of us, so re-encrypting now uses the new epoch.
-          this.enqueue(() => this.sendAppNow(text)).catch((e) => this.fail(e));
+          this.enqueue(() => this.sendAppNow(app.payload)).catch((e) => this.fail(e));
         }
         return;
       }
-      case "error":
+      case "error": {
+        const op = msg.id && this.pendingOps.get(msg.id);
+        if (op) {
+          this.pendingOps.delete(msg.id);
+          return op.reject(new Error(msg.error));
+        }
         this.fail(new Error(msg.error));
+      }
     }
   }
 
@@ -343,20 +364,25 @@ export class VeilClient {
     const m = decode(mlsMessageDecoder, fromB64(data));
     if (!m || m.wireformat !== wireformats.mls_welcome) throw new Error("bad welcome");
     // The Welcome names which of our key packages it was built for.
-    const ref = m.welcome.secrets.map((x) => toB64(x.newMember)).find((r) => this.kps.has(r));
-    if (!ref) throw new Error("welcome is not for any key package this client holds");
-    const kp = this.kps.get(ref)!;
+    const found = this.device.keyPackageFor(m.welcome.secrets.map((x) => toB64(x.newMember)));
+    if (!found) throw new Error("welcome is not for any key package this device holds");
+    const [ref, kp] = found;
     this.state = await joinGroup({
-      context: this.ctx,
+      context: this.device.ctx,
       welcome: m.welcome,
       keyPackage: kp.publicPackage,
       privateKeys: kp.privatePackage,
     });
-    this.kps.delete(ref); // single use
-    this.topUpKeyPackages().catch((e) => this.fail(e));
     this.since = seq; // the commit that added us is already reflected
     this.joinEpoch = this.epoch;
-    this.log(`[${this.name}] joined at epoch ${this.epoch}`);
+    this.joinedAt = Date.now();
+    this.removed = false;
+    this.system(seq, 0, `你加入了群聊。加入之前的消息看不到：那些消息不是加密给你的。`);
+    this.save();
+    await this.saving; // state on disk before the key package is forgotten
+    await this.device.dropKeyPackage(ref); // single use
+    this.device.topUpKeyPackages().catch((e) => this.fail(e));
+    this.log(`[${this.name}] joined ${this.room} at epoch ${this.epoch}`);
     this.onChange?.();
   }
 
@@ -375,15 +401,18 @@ export class VeilClient {
         // from, so zeroing them now would corrupt its previous-epoch keys.
         this.deferredWipe = [];
         this.since = item.seq;
-        p.resolve(true);
+        this.noteMembership(item.seq, item.sender, p.before);
+        this.save();
+        p.resolve({ ok: true });
         this.onChange?.();
         return;
       }
-      const text = this.pendingApp.get(item.id);
-      if (text !== undefined) {
+      const app = this.pendingApp.get(item.id);
+      if (app) {
         this.pendingApp.delete(item.id);
-        this.push({ seq: item.seq, sender: this.name, text, epoch: item.epoch });
         this.since = item.seq;
+        this.applyPayload(item.seq, item.epoch, this.name, app.payload);
+        this.save();
         return;
       }
     }
@@ -392,12 +421,14 @@ export class VeilClient {
       // joined: it was never encrypted for us. Skip it.
       this.since = item.seq;
       this.stats.skippedPreJoin++;
+      this.save();
       return;
     }
-    if (item.sender === this.name) {
-      // Our own message from before a reconnect: we cannot decrypt our own
-      // MLS ciphertext (by design). A real client keeps a local copy.
+    if (item.sender === this.name && item.kind === "app") {
+      // Our own message whose echo we missed (e.g. reload while in flight):
+      // MLS does not let us decrypt our own ciphertext, and we kept no copy.
       this.since = item.seq;
+      this.save();
       return;
     }
 
@@ -405,9 +436,10 @@ export class VeilClient {
     if (!m || (m.wireformat !== wireformats.mls_private_message && m.wireformat !== wireformats.mls_public_message)) {
       throw new Error("bad frame");
     }
+    const before = this.members;
     let res;
     try {
-      res = await processMessage({ context: this.ctx, state: this.state, message: m });
+      res = await processMessage({ context: this.device.ctx, state: this.state, message: m });
     } catch (e) {
       throw new Error(
         `${this.name} @epoch ${this.epoch}: cannot process ${item.kind} #${item.seq} from ${item.sender} (epoch ${item.epoch}): ${e}`,
@@ -418,15 +450,40 @@ export class VeilClient {
     this.since = item.seq;
     this.stats.processed++;
     if (res.kind === "applicationMessage") {
-      const { text } = JSON.parse(td.decode(res.message));
-      this.push({ seq: item.seq, sender: item.sender, text, epoch: item.epoch });
+      this.applyPayload(item.seq, item.epoch, item.sender, parsePayload(res.message));
     } else {
-      if (!this.members.includes(this.name)) {
-        this.removed = true;
-        this.log(`[${this.name}] was removed at epoch ${this.epoch}`);
-      }
+      if (!this.members.includes(this.name)) this.markRemoved();
+      this.noteMembership(item.seq, item.sender, before);
       this.onChange?.();
     }
+    this.save();
+  }
+
+  private applyPayload(seq: number, epoch: number, sender: string, p: Payload) {
+    if (p.type === "meta") {
+      if (p.name !== this.groupName) {
+        const first = !this.groupName;
+        this.groupName = p.name;
+        // The adder re-sends the name for each new member; only note real renames.
+        if (!first) this.system(seq, 0, `${sender === this.name ? "你" : sender} 把群名改成了「${p.name}」`);
+        this.onChange?.();
+      }
+      return;
+    }
+    this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts });
+  }
+
+  /** System notes for who joined / left in a commit. */
+  private noteMembership(seq: number, by: string, before: string[]) {
+    const after = this.members;
+    const who = (u: string) => (u === this.name ? "你" : u);
+    let n = 1;
+    for (const u of after) if (!before.includes(u)) this.system(seq, n++, `${who(by)} 邀请 ${who(u)} 加入了群聊`);
+    for (const u of before) if (!after.includes(u)) this.system(seq, n++, `${who(by)} 把 ${who(u)} 移出了群聊`);
+  }
+
+  private system(seq: number, n: number, text: string) {
+    this.push({ id: `${seq}.${n}`, seq, kind: "system", sender: "", text, epoch: this.epoch, ts: Date.now() });
   }
 
   /**
@@ -442,60 +499,79 @@ export class VeilClient {
   }
 
   private push(m: ChatMessage) {
+    if (this.messages.some((x) => x.id === m.id)) return;
     this.messages.push(m);
+    this.unsaved.push(m);
+    this.save();
     this.onMessage?.(m);
   }
 
   // ---- outgoing ------------------------------------------------------------
 
+  /** Start the MLS group for a room we just created on the server (we are its only member). */
   createGroup(groupName: string) {
     return this.enqueue(async () => {
-      const kp = await this.newKeyPackage(); // our own leaf; never uploaded
+      if (this.state) throw new Error("already in a group");
+      const kp = await this.device.newKeyPackage(); // our own leaf; never uploaded
       this.state = await createGroup({
-        context: this.ctx,
-        groupId: te.encode(groupName),
+        context: this.device.ctx,
+        groupId: te.encode(this.room),
         keyPackage: kp.publicPackage,
         privateKeyPackage: kp.privatePackage,
       });
+      this.groupName = groupName;
+      this.joinEpoch = 0;
+      this.joinedAt = Date.now();
+      this.save();
       this.onChange?.();
     });
   }
 
   sendText(text: string): Promise<void> {
-    return this.enqueue(() => this.sendAppNow(text));
+    return this.enqueue(() => this.sendAppNow({ type: "text", text, ts: Date.now() }));
   }
 
-  private async sendAppNow(text: string) {
+  /** Rename the group. The name is encrypted like any message. */
+  rename(name: string): Promise<void> {
+    return this.enqueue(async () => {
+      await this.sendAppNow({ type: "meta", name, ts: Date.now() });
+    });
+  }
+
+  private async sendAppNow(payload: Payload) {
     if (!this.state || this.removed) throw new Error("not in a group");
+    if (!this.ws || this.ws.readyState !== 1) throw new Error("没有连上服务器");
     const res = await createApplicationMessage({
-      context: this.ctx,
+      context: this.device.ctx,
       state: this.state,
-      message: te.encode(JSON.stringify({ text })),
+      message: te.encode(JSON.stringify(payload)),
     });
     this.state = res.newState;
     this.wipe(res.consumed);
     const id = crypto.randomUUID();
-    this.pendingApp.set(id, text);
+    this.pendingApp.set(id, { payload });
     this.send({ t: "app", id, epoch: this.epoch, data: toB64(encode(mlsMessageEncoder, res.message)) });
+    this.save();
+    this.onChange?.();
   }
 
   /** Add a member by name, claiming one of the key packages they published. */
   async add(user: string) {
-    const res = await this.http("POST", `/api/keypackages/${encodeURIComponent(user)}/claim`);
-    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `no key package for ${user}`);
-    const kpBytes = new Uint8Array(await res.arrayBuffer());
-    const keyPackage = decode(keyPackageDecoder, kpBytes);
-    if (!keyPackage) throw new Error("bad key package");
-    return this.commit(async (state) => {
-      const proposal: Proposal = await processKeyPackage({ context: this.ctx, state, keyPackage });
+    if (this.members.includes(user)) throw new Error(`${user} 已经在群里`);
+    const keyPackage = await this.device.claimKeyPackage(user);
+    await this.commit(async (state) => {
+      const proposal: Proposal = await processKeyPackage({ context: this.device.ctx, state, keyPackage });
       return { proposals: [proposal], welcomeFor: user };
     });
+    // New members cannot read anything from before they joined, so tell them
+    // the group's name again (encrypted, now also to them).
+    if (this.groupName) await this.rename(this.groupName);
   }
 
   async remove(user: string) {
     return this.commit(async (state) => {
       const idx = getGroupMembers(state).findIndex((l) => userOf((l.credential as any).identity) === user);
-      if (idx < 0) throw new Error(`${user} not in group`);
+      if (idx < 0) throw new Error(`${user} 不在群里`);
       // getGroupMembers skips blanks, so map back to the real leaf index.
       const leaves = state.ratchetTree.filter((_, i) => i % 2 === 0);
       let leafIndex = -1;
@@ -505,6 +581,7 @@ export class VeilClient {
       }
       return {
         proposals: [{ proposalType: defaultProposalTypes.remove, remove: { removed: leafIndex } } as Proposal],
+        removes: [user],
       };
     });
   }
@@ -514,33 +591,54 @@ export class VeilClient {
     return this.commit(async () => ({ proposals: [] }));
   }
 
+  /** Owner only: make someone an admin (may add / remove people) or a plain member again. */
+  setRole(user: string, role: "admin" | "member"): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const id = crypto.randomUUID();
+      this.pendingOps.set(id, { resolve, reject });
+      try {
+        this.send({ t: "role", id, user, role });
+      } catch (e) {
+        this.pendingOps.delete(id);
+        reject(e);
+      }
+    });
+  }
+
   /**
    * Build a commit on the current epoch and ask the room to accept it.
    * If someone else's commit won the epoch, catch up and rebuild.
    */
-  private commit(build: (s: ClientState) => Promise<{ proposals: Proposal[]; welcomeFor?: string }>) {
+  private commit(build: (s: ClientState) => Promise<{ proposals: Proposal[]; welcomeFor?: string; removes?: string[] }>) {
     const run = async () => {
       for (let attempt = 0; attempt < 50; attempt++) {
         const { done } = await this.enqueue(async () => {
           if (!this.state || this.removed) throw new Error("not in a group");
-          const { proposals, welcomeFor } = await build(this.state);
+          const { proposals, welcomeFor, removes } = await build(this.state);
           const r = await createCommit({
-            context: this.ctx,
+            context: this.device.ctx,
             state: this.state,
             extraProposals: proposals,
             ratchetTreeExtension: true,
           });
           const id = crypto.randomUUID();
-          const done = new Promise<boolean>((resolve) =>
-            this.pending.set(id, { resolve, newState: r.newState, consumed: r.consumed }),
+          const done = new Promise<Verdict>((resolve) =>
+            this.pending.set(id, { resolve, newState: r.newState, consumed: r.consumed, before: this.members }),
           );
           const welcomes =
             welcomeFor && r.welcome ? [{ user: welcomeFor, data: toB64(encode(mlsMessageEncoder, r.welcome)) }] : [];
           this.stats.commitsSent++;
-          this.send({ t: "commit", id, epoch: this.epoch, data: toB64(encode(mlsMessageEncoder, r.commit)), welcomes });
+          try {
+            this.send({ t: "commit", id, epoch: this.epoch, data: toB64(encode(mlsMessageEncoder, r.commit)), welcomes, removes });
+          } catch (e) {
+            this.pending.delete(id);
+            throw e;
+          }
           return { done }; // wrapped so the queue does not wait for the verdict
         });
-        if (await done) return attempt;
+        const v = await done;
+        if (v.ok) return attempt;
+        if (v.error) throw new Error(v.error);
         // Rejected: the winning commit is already in our queue. Retry after it.
       }
       throw new Error("commit kept losing; giving up");
@@ -550,7 +648,7 @@ export class VeilClient {
     return p;
   }
 
-  // ---- persistence (what IndexedDB would hold) -----------------------------
+  // ---- raw state (tests) -----------------------------------------------------
 
   exportState(): Uint8Array {
     if (!this.state) throw new Error("no state");
@@ -564,8 +662,14 @@ export class VeilClient {
   }
 }
 
+function parsePayload(bytes: Uint8Array): Payload {
+  const v = JSON.parse(td.decode(bytes));
+  if (v?.type === "meta" && typeof v.name === "string") return { type: "meta", name: v.name.slice(0, 100), ts: Number(v.ts) || 0 };
+  return { type: "text", text: String(v?.text ?? ""), ts: Number(v?.ts) || 0 };
+}
+
+const msgKey = (room: string, m: ChatMessage) => `msg:${room}:${String(m.seq).padStart(12, "0")}.${m.id.split(".")[1] ?? ""}`;
+
 function userOf(identity: Uint8Array): string {
   return decodeIdentity(identity)?.u ?? "?";
 }
-
-export { protocolVersions };
