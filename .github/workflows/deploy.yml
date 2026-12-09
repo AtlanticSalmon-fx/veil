@@ -66,4 +66,6 @@ jobs:
           VEIL_TURNSTILE_SECRET: ${{ secrets.VEIL_TURNSTILE_SECRET }}
           VEIL_TURNSTILE_DOMAINS: ${{ vars.VEIL_TURNSTILE_DOMAINS }}
           VEIL_AI_NEW_USERS: ${{ vars.VEIL_AI_NEW_USERS }}
+          VEIL_ADD_POLICY: ${{ vars.VEIL_ADD_POLICY }}
+          VEIL_ADMINS: ${{ vars.VEIL_ADMINS }}
           VEIL_AI_PER_DAY: ${{ vars.VEIL_AI_PER_DAY }}

@@ -85,7 +85,14 @@
 | `VEIL_WORKERS_AI` | 设成 `off` 关掉内置的 Workers AI（成员仍可以用自己或群主的 API Key 来 @AI） |
 | `VEIL_AI_MODEL` | 换 Workers AI 模型，默认 `@cf/qwen/qwen3.8-27b` |
 | `VEIL_RETENTION_DAYS` | 服务器保留消息密文和附件的天数，默认 `30`，`0` 表示永久。群主可以给自己的群设更短的，不能更长。见 [metadata.md](metadata.md) |
-| `VEIL_REGISTRATION` | 设成 `open` 允许任何人注册。默认只限邀请，见下面「谁能注册」 |
+| `VEIL_REGISTRATION` | 设成 `invite` 改为只限邀请注册。默认开放注册，见下面「谁能注册」 |
+| `VEIL_REGISTER_PER_HOUR` | 每个 IP 每小时最多注册几个账号，默认 10，`0` 不限 |
+| `VEIL_TURNSTILE` | 设成 `off` 关掉注册时的人机验证。默认自动配置，见「人机验证（Turnstile）」 |
+| `VEIL_TURNSTILE_SITE_KEY` / `VEIL_TURNSTILE_DOMAINS` | 手动配置 Turnstile 时填站点密钥；额外的域名（逗号分隔，绑定自己域名时用） |
+| `VEIL_AI_NEW_USERS` | 设成 `on` 让新账号默认就能用本站 Workers AI。默认关，由管理员逐个开通 |
+| `VEIL_AI_PER_DAY` | 每人每天最多用几次本站 Workers AI，默认 100，`0` 不限 |
+| `VEIL_ADD_POLICY` | 设成 `anyone` 让新账号默认允许被直接拉进群。默认 `ask`（要本人同意） |
+| `VEIL_ADMINS` | 额外的管理员 ID，逗号分隔（第一个注册的账号本来就是管理员） |
 | `VEIL_AUTO_DEPLOY` | `true`：push 到 main 自动部署 |
 
 名字只能用小写字母、数字和连字符。手动运行时填的三个输入框优先于这些变量，方便临时部署一个测试实例。
@@ -94,13 +101,37 @@
 
 ## 谁能注册
 
-默认**只限邀请**：知道网址的陌生人注册不了，也就用不了你账户里的 Workers AI、R2 空间。
+默认**开放注册**，但有三道防线：
 
-- **第一个账号不需要邀请**。部署完成后请马上自己注册，别让别人抢先。
-- 之后，任何已有账号的人都可以在「个人资料 → 邀请新用户注册」里生成邀请链接（`https://…/#join=…`）发给对方。
-  每个链接只能用一次，7 天有效，没用过可以撤销；每人同时最多 20 个没用过的邀请，每天最多生成 20 个。
-- 服务器只存邀请码的哈希；邀请列表里能看到每个邀请被谁用了。
-- 想开放注册：把仓库变量 `VEIL_REGISTRATION` 设成 `open` 再部署一次（本地开发 `npm run dev` 默认就是开放的）。
+- **人机验证（Turnstile）**：注册前要过 Cloudflare 的人机验证，挡住脚本批量注册。配置见下一节。
+- **每个 IP 每小时最多注册 10 个账号**（`VEIL_REGISTER_PER_HOUR`）。
+- **新账号默认不能用本站的 Workers AI**：要管理员在「管理」面板里逐个开通（见「管理员」）。用自己 Key 的 @AI 不受影响。每人每天最多 100 次（`VEIL_AI_PER_DAY`）。
+
+陌生人注册后**什么也看不到**：群是端到端加密的，只有被拉进群才能看到；而且默认**拉人进群要对方先同意**（对方会看到「X 邀请你加入一个 N 人的群」，可以加入或拒绝）。每个人可以在「个人资料 → 谁能直接把我拉进群」里改成「任何人」。
+
+想只限邀请：把仓库变量 `VEIL_REGISTRATION` 设成 `invite` 再部署。这时第一个账号不需要邀请，之后的人要用已有账号在「个人资料 → 邀请新用户注册」里生成的链接（`https://…/#join=…`，单次、7 天有效，服务器只存哈希）。
+
+### 人机验证（Turnstile）
+
+一般**不用做什么**：部署脚本会用 API Token 自动在你的 Cloudflare 账户里建一个 Turnstile 组件（名字 `veil-<Worker 名>`，域名是 Worker 网址），把站点密钥和密钥存成 Worker 的密钥。前提是 Token 有 **「账户 → Turnstile → 编辑」** 权限：
+
+1. Cloudflare 控制台右上角头像 →「我的个人资料 → API 令牌」，找到给 GitHub 用的那个 Token，点「编辑」。
+2. 「权限」里加一行：**账户 / Turnstile / 编辑**，保存（Token 的值不变，不用改仓库 secret）。
+3. 重新运行「部署到 Cloudflare」。部署日志最后的表格里「人机验证」一行显示「已启用」就好了。
+
+不想给 Token 这个权限，也可以手动建：
+
+1. 控制台左侧「Turnstile」→「添加组件」，名字随意，域名填 Worker 的域名（例如 `veil-poc.xxx.workers.dev`，绑了自己的域名就一起加上），模式选「托管」。
+2. 把显示的**站点密钥**填进仓库变量 `VEIL_TURNSTILE_SITE_KEY`，**密钥**填进仓库 secret `VEIL_TURNSTILE_SECRET`。
+3. 重新部署。
+
+自动配置失败时部署不会失败，只是不开人机验证，日志里会写原因和上面的步骤。想关掉人机验证就设 `VEIL_TURNSTILE=off`。绑定自己的域名后要把域名加进 `VEIL_TURNSTILE_DOMAINS` 再部署一次（手动建的就在控制台里加）。
+
+### 管理员
+
+部署后**第一个注册的账号**是管理员（从旧版本升级的部署：最早注册的账号）。也可以用仓库变量 `VEIL_ADMINS`（逗号分隔的 ID）指定更多管理员。管理员在界面左上角有「管理」按钮，能搜索账号、给谁开 / 关本站 AI。管理员能看到所有账号的 ID 和注册时间，看不到任何聊天内容。
+
+升级时已有的账号保留本站 AI 权限，拉人进群改为「要本人同意」。
 
 ## 绑定自己的域名（可选）
 
@@ -121,7 +152,7 @@ Cloudflare 控制台 → 这个 Worker →「设置 → 域和路由」→ 添�
 | Workers AI | 每天 10,000 Neurons | 免费计划：当天之后 @AI 报错；付费计划 $0.011 / 1000 Neurons |
 
 - WebSocket 连接按 Durable Object 时长计费，Veil 用的是可休眠的 WebSocket，没人说话时基本不计时长。
-- Workers AI 的 10,000 Neurons 能支撑多少次 @AI 取决于问题、勾选的上下文、回答长度和模型，小团队日常偶尔问一问一般够用，可以在控制台 Workers AI 页面看实际用量。**这部分费用由部署者承担**，每人每小时默认最多 30 次（`AI_PER_HOUR`）。担心用量可以设 `VEIL_WORKERS_AI=off`，让成员用自己的 Key。
+- Workers AI 的 10,000 Neurons 能支撑多少次 @AI 取决于问题、勾选的上下文、回答长度和模型，小团队日常偶尔问一问一般够用，可以在控制台 Workers AI 页面看实际用量。**这部分费用由部署者承担**，新账号要管理员开通，每人每小时默认最多 30 次（`AI_PER_HOUR`）、每天 100 次（`AI_PER_DAY`）。担心用量可以设 `VEIL_WORKERS_AI=off`，让成员用自己的 Key。
 - 附件每个文件最多 25 MB、每人总共 1 GB（`FILE_MAX_MB`、`FILE_QUOTA_MB`）。
 
 想加更多额度：升级到 Workers Paid（每月 5 美元起），所有服务都会变成「超出按量计费」而不是报错。
