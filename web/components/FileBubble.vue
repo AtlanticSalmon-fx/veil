@@ -73,10 +73,10 @@ onMounted(() => {
 <style scoped>
 .file { max-width: 320px; }
 .img-link { display: block; }
-.img { display: block; max-width: 100%; max-height: 320px; border-radius: 10px; }
-.card { display: flex; gap: .6rem; align-items: center; text-align: left; background: transparent; border: 0; padding: 0; color: inherit; cursor: pointer; font: inherit; }
-.icon { font-size: 26px; display: flex; color: var(--accent); }
+.img { display: block; max-width: 100%; max-height: 320px; border-radius: 13px; }
+.card { box-shadow: none; margin: 0; min-height: 0; border-radius: 0; white-space: normal; display: flex; gap: .6rem; align-items: center; text-align: left; background: transparent; border: 0; padding: 0; color: inherit; cursor: pointer; font: inherit; }
+.icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: color-mix(in srgb, currentColor 12%, transparent); font-size: 19px; flex: none; }
 .meta { display: flex; flex-direction: column; min-width: 0; }
 .fname { font-weight: 600; word-break: break-all; }
-.err { color: #c0392b; margin-top: .2rem; }
+.err { margin-top: .2rem; }
 </style>
