@@ -84,6 +84,23 @@ export function registerPerHour(c: Ctx): number {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 10;
 }
 
+/**
+ * A group invite link (links.ts) that still works: not expired, not used up, and made by
+ * someone who is still owner or admin of the room.
+ */
+export async function goodLink(db: D1Database, code: unknown): Promise<{ id: string; room: string; by: string } | null> {
+  if (typeof code !== "string" || !CODE_RE.test(code)) return null;
+  const l = await db
+    .prepare(
+      `SELECT l.id, l.room, l.created_by AS by, m.role FROM room_links l
+       LEFT JOIN room_members m ON m.room = l.room AND m.user = l.created_by
+       WHERE l.code_hash=? AND l.expires_at>? AND l.uses < l.max_uses`,
+    )
+    .bind(await hashInvite(code), Date.now())
+    .first<{ id: string; room: string; by: string; role: string | null }>();
+  return l && (l.role === "owner" || l.role === "admin") ? { id: l.id, room: l.room, by: l.by } : null;
+}
+
 /** No accounts yet: the first one may register without an invite. */
 async function noUsers(db: D1Database): Promise<boolean> {
   return !(await db.prepare("SELECT 1 AS x FROM users LIMIT 1").first("x"));
@@ -105,7 +122,8 @@ export async function checkInvite(c: Ctx & { env: { DB: D1Database } }, code: un
   const row = await c.env.DB.prepare("SELECT used_by, expires_at FROM invites WHERE code_hash=?")
     .bind(await sha256b64(code))
     .first<{ used_by: string | null; expires_at: number }>();
-  if (!row) return "邀请码无效";
+  // A group invite link also lets its holder register (links.ts).
+  if (!row) return (await goodLink(c.env.DB, code)) ? null : "邀请码无效";
   if (row.used_by) return "这个邀请已经被用过了";
   if (row.expires_at <= Date.now()) return "这个邀请已过期";
   return null;
@@ -123,7 +141,9 @@ export async function takeInvite(c: Ctx & { env: { DB: D1Database } }, code: unk
   const row = await c.env.DB.prepare("UPDATE invites SET used_by=?, used_at=? WHERE code_hash=? AND used_by IS NULL AND expires_at>? RETURNING id")
     .bind(user, now, hash, now)
     .first("id");
-  return row ? { ok: true, hash } : { ok: false };
+  if (row) return { ok: true, hash };
+  // A group link is not used up by registering: joining the group counts.
+  return (await goodLink(c.env.DB, code)) ? { ok: true } : { ok: false };
 }
 
 /** Registration failed after the invite was taken: give it back. */

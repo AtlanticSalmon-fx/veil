@@ -1,15 +1,25 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { guard, invitedText, nameOf, recheckKeys, room, roomInvitesOf, toast, trustOf, ui } from "../session.js";
+import { dmPeer, guard, invitedText, nameOf, recheckKeys, room, roomInvitesOf, startDm, toast, trustOf, ui } from "../session.js";
+import GroupLinks from "./GroupLinks.vue";
 import { parseInvite } from "../../src/shared/ids.js";
 import { TIMER_CHOICES, timerText, type Role } from "../../src/client/veil.js";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { Bot, Clock, Fingerprint, ShieldAlert, ShieldCheck, Timer, TriangleAlert, X } from "@lucide/vue";
+import { Bot, Clock, Fingerprint, MessageCircle, ShieldAlert, ShieldCheck, Timer, TriangleAlert, X } from "@lucide/vue";
 
 const props = defineProps<{ id: string }>();
-defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: [] }>();
 const c = computed(() => (void ui.tick, room(props.id)?.client));
+/** A one-to-one chat: nobody to add, nothing to rename. */
+const dm = computed(() => (void ui.tick, dmPeer(room(props.id))));
+/** Open the one-to-one chat with a member (the existing one, if there is one). */
+const message = (u: string) =>
+  busyRun(async () => {
+    await startDm(u);
+    // On a phone the panel covers the chat: get out of the way.
+    if (window.matchMedia("(max-width: 720px)").matches) emit("close");
+  });
 const addName = ref("");
 const newName = ref("");
 const busy = ref(false);
@@ -131,15 +141,17 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 <template>
   <aside v-if="c" id="membersPanel" class="panel glass">
     <header class="row">
-      <b class="grow heading">成员<span class="muted n">{{ members.length }}</span></b>
+      <b class="grow heading">{{ dm ? "聊天设置" : "成员" }}<span v-if="!dm" class="muted n">{{ members.length }}</span></b>
       <button class="icon-btn" title="关闭" @click="$emit('close')"><X /><span class="sr-only">关闭</span></button>
     </header>
 
-    <form v-if="c.canManage && active" class="row add" @submit.prevent="add">
+    <GroupLinks v-if="c.canManage && active && !dm" :id="id" />
+    <div v-if="c.canManage && active && !dm" class="label by-id">或者按 ID 邀请</div>
+    <form v-if="c.canManage && active && !dm" class="row add" @submit.prevent="add">
       <input id="addName" v-model="addName" class="grow" placeholder="对方的 ID 或邀请链接" autocomplete="off" />
       <button id="add" class="primary" :disabled="busy || !addName.trim()">邀请</button>
     </form>
-    <p v-if="c.canManage && active" class="muted small hint">对方在「个人资料」里能找到自己的 ID 和邀请链接。TA 需要至少登录过一次 Veil，所有设备会一起加入。新成员看不到入群之前的消息。除非对方设了「允许直接拉我进群」，要等 TA 同意才会加入。</p>
+    <p v-if="c.canManage && active && !dm" class="muted small hint">对方在「个人资料」里能找到自己的 ID 和邀请链接。TA 需要至少登录过一次 Veil，所有设备会一起加入。新成员看不到入群之前的消息。除非对方设了「允许直接拉我进群」，要等 TA 同意才会加入。</p>
     <ul v-if="invited.length" id="invited" class="members">
       <li v-for="i in invited" :key="i.user" :data-user="i.user" class="row">
         <Avatar :id="i.user" :name="i.user" :size="34" />
@@ -165,6 +177,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
         </span>
         <span v-if="roleLabel[m.role]" class="badge">{{ roleLabel[m.role] }}</span>
         <span class="actions">
+          <button v-if="m.user !== ui.me?.name && !dm" class="link small ico-link dm" :disabled="busy" title="和 TA 一对一聊天（同样端到端加密）" @click="message(m.user)"><MessageCircle :size="13" />发消息</button>
           <button
             v-if="m.user !== ui.me?.name"
             class="link small verify"
@@ -172,19 +185,19 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
             @click="verify(m.user)"
           >{{ m.trust === "verified" ? "安全码（已验证）" : "安全码" }}</button>
           <button
-            v-if="myRole === 'owner' && m.role !== 'owner' && active"
+            v-if="myRole === 'owner' && m.role !== 'owner' && active && !dm"
             class="link small"
             :disabled="busy"
             @click="setRole(m.user, m.role === 'admin' ? 'member' : 'admin')"
           >{{ m.role === "admin" ? "取消管理员" : "设为管理员" }}</button>
-          <button v-if="canRemove(m.user, m.role) && active" class="link small danger remove" :disabled="busy" @click="remove(m.user)">
+          <button v-if="canRemove(m.user, m.role) && active && !dm" class="link small danger remove" :disabled="busy" @click="remove(m.user)">
             {{ confirmRemove === m.user ? "确认移出" : "移出" }}
           </button>
         </span>
       </li>
     </ul>
 
-    <div v-if="active" class="section">
+    <div v-if="active && !dm" class="section">
       <div class="label">群名<span class="muted">（加密，只有成员能看到）</span></div>
       <form class="row" @submit.prevent="rename">
         <input id="renameInput" v-model="newName" class="grow" :placeholder="c.groupName || '未命名'" maxlength="100" />
@@ -273,7 +286,8 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 .panel > header { min-height: 42px; margin-right: -.45rem; }
 .heading { font-size: 16px; }
 .n { font-weight: 500; margin-left: .4rem; }
-.add { margin: .6rem 0 .4rem; }
+.add { margin: .4rem 0 .4rem; }
+.by-id { margin-top: .9rem; }
 .hint { margin: 0 0 .5rem; }
 .members { list-style: none; padding: 0; margin: .4rem 0 0; }
 .members li { padding: .4rem 0; gap: .6rem; flex-wrap: wrap; }
@@ -282,6 +296,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 .member-name.is-id { font-family: var(--mono); font-size: 12px; word-break: break-all; }
 .member-id { font-family: var(--mono); font-size: 11px; word-break: break-all; }
 .actions { display: flex; flex-basis: 100%; padding-left: 40px; margin-top: -.2rem; gap: .2rem; flex-wrap: wrap; }
+.ico-link { display: inline-flex; align-items: center; gap: .2rem; }
 .trust-ico { vertical-align: -2px; margin-left: .25rem; }
 .trust-ico.ok { color: var(--ok); }
 .trust-ico.bad { color: var(--danger); }

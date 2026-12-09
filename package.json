@@ -24,6 +24,7 @@
     "test:invites": "tsx tests/invites.ts",
     "test:abuse": "tsx tests/abuse.ts",
     "test:safety": "tsx tests/safety.ts",
+    "test:links": "tsx tests/links.ts",
     "test:live": "tsx tests/live.ts"
   },
   "dependencies": {
