@@ -1,0 +1,204 @@
+<p align="center"><img src="web/public/icons/icon-192.png" width="72" alt="Veil 图标"></p>
+
+<h1 align="center">Veil</h1>
+
+<p align="center"><b>可以自己部署、能在群里 @AI 的端到端加密团队聊天。</b><br>
+整个跑在你自己的 Cloudflare 账号上：不用管服务器，不用手机号。</p>
+
+<p align="center"><a href="README.md">English</a> · 简体中文</p>
+
+> [!WARNING]
+> Veil 还很年轻，**没有经过第三方安全审计**，它用的 MLS 库 [ts-mls](https://github.com/LukaJCB/ts-mls) 也没有。
+> 适合想自己掌握聊天工具的小团队；一旦泄露就会危及人身安全的场合请不要用。
+> 防得住什么、防不住什么，写在[威胁模型](docs/threat-model.md)里。
+
+![Veil 群聊和 AI 回答](docs/screenshots/chat.png)
+
+## 适合谁
+
+重视隐私的小团队（几个人到几十人），想要：
+
+- 群聊内容**服务器上只有密文**，哪怕服务器在别人的云上；
+- 部署**归自己**：自己的 Cloudflare 账号、自己的域名、自己定保留多久；
+- 群里有个能 `@` 的 **AI 助手**，并且每次都能看到、确认哪些内容离开了加密；
+- **大约 15 分钟搭好**，小团队在 Cloudflare 免费额度内基本够用。
+
+## 功能
+
+**加密**
+- 群消息、群名、显示名、附件都用 [MLS（RFC 9420）](https://www.rfc-editor.org/rfc/rfc9420)端到端加密。MLS 是 IETF 的群聊加密标准：前向保密、泄露后自愈，成员一变就换密钥。
+- 密封发送者：服务器存的消息里没有发送者，看不出谁说了什么；消息长度补齐到固定档位。
+- 服务器上的密文默认 30 天后删除（可改）；每个群可以开消息定时消失。
+- 安全码（60 位数字或二维码）核对对方密钥没被调包，密钥变化会提醒。
+
+**账号和设备**
+- 不要手机号和邮箱。用 **passkey**（指纹、面容或 PIN）登录；丢了 passkey 用 **24 词恢复密钥**找回，恢复密钥只在你自己手里。
+- 默认是随机 ID，也可以自选用户名。
+- 多设备：扫码添加新设备，每台设备是独立的 MLS 成员；旧设备可以把历史记录端到端加密传给新设备。移除设备要当场再验证一次 passkey。
+
+**聊天**
+- 群主 / 管理员 / 成员三种角色；默认拉人进群要本人同意。
+- 加密的文件和图片附件（密文存在 R2）。
+- 本地全文搜索：只在你自己设备上已解密的记录里搜。
+- 可以安装成应用（PWA），推送通知里不带消息内容。
+- 浅色 / 深色自动切换，电脑和手机布局。
+
+**群里 @AI**
+- 在群里输入 `@AI`。发出之前会弹出确认框：显示提问，让你勾选要附带的最近几条消息（默认一条都不带），并明确提示这些内容会离开加密范围。
+- 开箱即用：默认用你自己账号上的 **Cloudflare Workers AI**（不需要 API Key，费用由部署者承担）。成员也可以用自己的 Claude 或 OpenAI 兼容接口的 Key，**从浏览器直接请求**，不经过你的服务器；群主可以通过 MLS 把 Key 共享给全群。
+- 每个群默认关闭，只有群主能打开；管理员决定哪些账号能用本站的 Workers AI，并有每日上限。
+
+**运营一个站点**
+- 开放注册 + Cloudflare Turnstile 人机验证 + 每 IP 限额，或者改成只限邀请。
+- 管理面板控制谁能用本站 AI。管理员看不到任何聊天内容。
+
+<table>
+  <tr>
+    <td width="58%"><img src="docs/screenshots/ai-confirm.png" alt="发给 AI 之前的确认"><br><sub>@AI 发出前先确认哪些内容离开加密</sub></td>
+    <td><img src="docs/screenshots/mobile-chat.png" alt="手机布局" width="200"> <img src="docs/screenshots/mobile-list.png" alt="手机群列表" width="200"><br><sub>手机布局，可以装到桌面</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/members.png" alt="成员面板"><br><sub>成员、角色、ID、群设置</sub></td>
+    <td><img src="docs/screenshots/devices.png" alt="扫码添加设备"><br><sub>扫码添加新设备</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/chat-dark.png" alt="深色模式" width="58%"><br><sub>跟随系统深色模式</sub></td>
+  </tr>
+</table>
+
+## 和 Signal、Session 比
+
+Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代它们，它是给想**自己托管**加密聊天、并且想在群里用 AI 的团队用的。如实对比：
+
+| | **Veil** | **Signal** | **Session** |
+|---|---|---|---|
+| 服务器谁在运营 | **你自己**，在你的 Cloudflare 账号上 | Signal 基金会 | 社区节点组成的去中心化网络 |
+| 注册需要 | 什么都不要（passkey + 恢复密钥） | 手机号 | 什么都不要（恢复密钥） |
+| 群聊加密 | MLS（RFC 9420） | Signal 协议 | Session 自己的协议 |
+| 安全审计 | **还没有**（用的库也没有） | 大量审计和学术研究 | 做过审计 |
+| 对服务器隐藏 IP | 不能（Cloudflare 看得到） | 不能（但存的信息很少） | **能**，洋葱路由 |
+| 服务器知道谁在哪个群 | **知道**（运营方能看到） | 不知道（私密群组） | 和你的 IP 关联不上（洋葱路由） |
+| 客户端 | 网页 / 可安装的 PWA | iOS、Android、桌面原生应用 | iOS、Android、桌面原生应用 |
+| 语音视频通话 | 没有 | 有 | 有 |
+| 群里用 AI | **有**，默认关，每次确认 | 没有 | 没有 |
+| 保留多久 | 在你的服务器上自己定 | 消息定时消失 | 消息定时消失 |
+| 开源许可 | AGPL-3.0 | AGPL-3.0 | GPL-3.0 |
+
+**这些情况请选 Signal 或 Session**：需要经过审计的加密、要防强大的对手、要通话、要原生应用，或者（Session）要隐藏谁在和谁说话。
+**这些情况可以选 Veil**：团队想要一个完全由自己掌控、跑在自己基础设施上、不用手机号、按自己的规则内置 AI 助手的聊天工具，并且接受上面这些局限。
+
+所有网页端加密聊天（包括 Veil）都有一个共同的局限：页面代码由同一台服务器下发，掌握部署的人可以换成被改过的页面。自己部署时，这个人就是你。详见[威胁模型](docs/threat-model.md)。
+
+## 部署到你的 Cloudflare
+
+需要一个 **Cloudflare 账号**（免费计划就够）和一个 **GitHub 账号**，电脑上不用装任何东西。大约 15 分钟；以后升级点一下就行。
+
+> 暂时没有「Deploy to Cloudflare」按钮：Veil 部署时还要自动创建 Turnstile 人机验证组件、设置 Worker 密钥，这个按钮做不到。下面的 GitHub Actions 流程会把这些都做完。
+
+### 第 1 步：准备 Cloudflare（只做一次）
+
+1. 在 [dash.cloudflare.com](https://dash.cloudflare.com/) 注册或登录。
+2. **选一个 workers.dev 子域**：打开一次 [Workers 和 Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages)。第一次打开会让你选子域，比如 `alice`，以后聊天网址就是 `https://veil-poc.alice.workers.dev`。
+3. **开通 R2**（存加密附件）：打开 [R2 对象存储](https://dash.cloudflare.com/?to=/:account/r2/overview) 点开通。免费额度内不收钱，但 Cloudflare 一般要求先绑定付款方式。
+4. **复制账户 ID**：登录后浏览器地址栏里 `https://dash.cloudflare.com/` 后面那串 32 位字符就是（`https://dash.cloudflare.com/<账户 ID>/...`）。Workers 和 Pages 概览页右侧也有「账户 ID」。
+
+### 第 2 步：创建 API 令牌
+
+打开这个链接，它会预先填好一个叫「Veil GitHub Actions」的令牌和大部分权限：
+**[创建带 Veil 所需权限的令牌](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Veil%20GitHub%20Actions)**
+
+然后在这个页面上：
+
+1. 「**权限**」（Permissions）里核对下面这些行，并用「**+ 添加更多**」（+ Add more）补上链接填不了的两行（标了「补」）。最后必须正好是这六行：
+
+   | 第一个框 | 第二个框 | 第三个框 | 用来 |
+   |---|---|---|---|
+   | 账户 Account | Workers 脚本 Workers Scripts | 编辑 Edit | 部署 Worker、设置它的密钥 |
+   | 账户 Account | D1 | 编辑 Edit | 建数据库、跑迁移 |
+   | 账户 Account | Workers R2 存储 Workers R2 Storage | 编辑 Edit | 建附件桶 |
+   | 账户 Account | 账户设置 Account Settings | 读取 Read | 查账户信息 |
+   | 账户 Account | Turnstile | 编辑 Edit | **补** · 自动创建注册用的人机验证 |
+   | 用户 User | 用户详细信息 User Details | 读取 Read | **补** · 部署工具用它检查令牌 |
+
+   小技巧：每个下拉框里都能直接打字搜索，输入 `Turnstile` 或 `User Details`（中文界面输入「用户详细信息」）就能找到。
+2. 「**账户资源**」（Account Resources）把「所有账户」改成「**包括 → 你的账号**」。
+3. 其他保持默认，点「**继续以显示摘要 → 创建令牌**」（Continue to summary → Create Token），然后**复制令牌**。它只显示这一次。
+
+如果链接打开后是空白表单：到 [API 令牌](https://dash.cloudflare.com/profile/api-tokens) 页面，最下面「创建自定义令牌 → 开始使用」（Create Custom Token → Get started），按上表手动加六行。Turnstile 这行可以不加：部署照样成功，只是注册时没有人机验证（见 [docs/deploy.md](docs/deploy.md#人机验证turnstile)）。
+
+### 第 3 步：复制仓库，加两个 secret
+
+1. 点本页右上角的 **Fork**。
+2. 在你 Fork 出来的仓库里打开「**Settings → Secrets and variables → Actions**」，停在 **Secrets** 标签页，点两次「**New repository secret**」：
+
+   | Name | Secret |
+   |---|---|
+   | `CLOUDFLARE_API_TOKEN` | 第 2 步复制的令牌 |
+   | `CLOUDFLARE_ACCOUNT_ID` | 第 1 步复制的账户 ID |
+
+3. 打开「**Actions**」标签页。Fork 出来的仓库默认关着 Actions，点「**I understand my workflows, go ahead and enable them**」。
+
+### 第 4 步：运行部署
+
+「**Actions → 部署到 Cloudflare → Run workflow → Run workflow**」（三个输入框都可以留空）。
+
+大约 2 分钟，它会创建（或复用）D1 数据库和 R2 桶、跑数据库迁移、配置 Turnstile、构建网页、部署 Worker。点进跑完的这次运行，**摘要里有你的聊天网址**。
+
+### 第 5 步：部署后的第一件事
+
+1. **马上注册第一个账号。** 新站点的第一个账号就是**管理员**。打开网址注册（浏览器会创建 passkey），**把 24 词恢复密钥抄下来**：服务器上没有副本，passkey 丢了只能靠它。
+2. **找到你的 ID**：在左下角你的名字下面（完整的在「个人资料」里）。想让更多人当管理员：在仓库「Settings → Secrets and variables → Actions」的 **Variables** 标签页加变量 `VEIL_ADMINS`，值是逗号分隔的 ID，再跑一次部署。
+3. **建群**：点左上角 `+`，然后在成员面板里输入对方的 ID 或邀请链接。对方要先在同一个网址注册，并接受你的邀请。
+4. **决定 AI 怎么用**：新账号默认不能用你的 Workers AI，管理员在左上角「**管理**」面板里逐个开通。然后各群群主可以在群里打开 @AI。
+5. **可选**：改成只限邀请注册（`VEIL_REGISTRATION=invite`）、改保留天数、绑定自己的域名。域名最好在**邀请别人之前**定下来，因为 passkey 和域名绑定。
+
+### 可选设置（仓库变量）
+
+在「Settings → Secrets and variables → Actions → **Variables**」里加，加完重新跑一次部署。都可以不设。
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `VEIL_ADMINS` | 无 | 额外的管理员 ID，逗号分隔。第一个账号始终是管理员 |
+| `VEIL_REGISTRATION` | `open` | `invite`：只限邀请注册 |
+| `VEIL_REGISTER_PER_HOUR` | `10` | 每 IP 每小时最多注册几个（`0` 不限） |
+| `VEIL_TURNSTILE` | 开 | `off`：关掉注册人机验证 |
+| `VEIL_WORKERS_AI` | 开 | `off`：关掉内置 Workers AI（成员仍可用自己的 Key） |
+| `VEIL_AI_MODEL` | `@cf/qwen/qwen3.8-27b` | Workers AI 模型 |
+| `VEIL_AI_NEW_USERS` | `off` | `on`：新账号不用管理员开通就能用本站 AI |
+| `VEIL_AI_PER_DAY` | `100` | 每人每天用本站 AI 的次数 |
+| `VEIL_ADD_POLICY` | `ask` | `anyone`：拉人进群不需要本人同意 |
+| `VEIL_RETENTION_DAYS` | `30` | 服务器保留消息密文的天数（`0` 永久） |
+| `VEIL_WORKER_NAME`、`VEIL_D1_NAME`、`VEIL_R2_BUCKET` | `veil-poc`、`veil`、`veil-files` | 资源名字。要在第一次部署前定；之后改名等于换成空的新库 |
+| `VEIL_AUTO_DEPLOY` | `false` | `true`：每次 push 到 `main` 自动部署 |
+
+**升级**：在你 Fork 的仓库首页点「**Sync fork → Update branch**」，再跑一次部署。数据都保留，只跑新的迁移。
+
+完整部署文档（费用、绑定域名、手动配置 Turnstile、部署者能看到什么、常见问题）见 **[docs/deploy.md](docs/deploy.md)**。
+
+### 费用
+
+小团队一般在 Cloudflare 免费额度内（Workers、Durable Objects、D1、R2，Workers AI 每天 10,000 Neurons）。@AI 用 Workers AI 的费用由部署者承担；担心的话设 `VEIL_WORKERS_AI=off`，让成员用自己的 Key。费用表见 [docs/deploy.md](docs/deploy.md#费用)。
+
+## 安全
+
+- [威胁模型](docs/threat-model.md)：保护什么、不保护什么、防谁。
+- [元数据](docs/metadata.md)：服务器能知道和不能知道的。
+- [内部安全审查](docs/security-review.md)（2026 年 12 月，不是第三方审计）。
+- **私下报告漏洞**：本仓库 **Security → Report a vulnerability**，见 [SECURITY.md](SECURITY.md)。请不要在公开 Issue 里报安全问题。
+
+## 开发
+
+```bash
+npm install
+npm run build      # 构建网页到 dist/
+npm run dev        # 本地服务 http://localhost:8787（要用 localhost，passkey 不支持 IP 地址）
+npm test           # 端到端测试（另开一个终端）
+```
+
+架构、全部测试命令，以及账号、设备、附件、元数据保护的设计细节见 [docs/development.md](docs/development.md)。
+
+用到了 Cloudflare Workers、Durable Objects（每个群一个，给 MLS 提交排序、存密文）、D1、R2、Workers AI、[ts-mls](https://github.com/LukaJCB/ts-mls)、[Hono](https://hono.dev) 和 Vue 3。
+
+## 许可证
+
+[AGPL-3.0](LICENSE)。如果你把改过的 Veil 提供给别人使用，需要向他们提供你这个版本的源代码。
