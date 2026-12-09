@@ -40,12 +40,12 @@ import { pad, unpad } from "../shared/pad.js";
 import { toB64, fromB64 } from "../shared/b64.js";
 import { decodeIdentity, deviceId } from "../shared/identity.js";
 import { VeilDevice, HttpError, type VeilDeviceOptions } from "./device.js";
-import { type FileRef, encryptFile, decryptFile, parseFileRef } from "./files.js";
+import { type FileRef, type VoiceInfo, encryptFile, decryptFile, parseFileRef, isVoice, formatDuration } from "./files.js";
 import { cleanDisplayName } from "../shared/ids.js";
 import { type Quote, QUOTE_MAX, cleanMentions, cleanQuote, shorten } from "../shared/chat.js";
 
 export { CIPHERSUITE, VeilDevice, HttpError } from "./device.js";
-export type { FileRef } from "./files.js";
+export type { FileRef, VoiceInfo } from "./files.js";
 export type { Quote } from "../shared/chat.js";
 export type { Task } from "../shared/tasks.js";
 import { cleanTaskOp, makeRoom, sortTasks, TASKS_SYNC_MAX, type Task, type TaskOp } from "../shared/tasks.js";
@@ -104,6 +104,13 @@ export interface ChatMessage {
   /** Taken back: what is left is a note (kind "system") in its place. */
   recalled?: boolean;
 }
+
+/** What a file message shows where only text fits (previews, search, quotes). */
+export const fileText = (f: FileRef) => (isVoice(f) ? `语音消息 ${formatDuration(f.voice!.dur)}` : f.name);
+
+/** The same with its kind in front: "[附件] 报告.pdf", "[语音] 0:07". */
+export const fileLabel = (m: Pick<ChatMessage, "text" | "file">) =>
+  m.file && isVoice(m.file) ? `[语音] ${formatDuration(m.file.voice!.dur)}` : `[附件] ${m.text}`;
 
 /** The group's announcement, shown at the top of the chat. Empty text: none. */
 export interface Notice {
@@ -1225,7 +1232,7 @@ export class VeilClient {
       return;
     }
     if (p.type === "file") {
-      this.push({ id: String(seq), seq, kind: "file", sender, text: p.file.name, file: p.file, epoch, ts: p.ts, ...timed, ...recv });
+      this.push({ id: String(seq), seq, kind: "file", sender, text: fileText(p.file), file: p.file, epoch, ts: p.ts, ...timed, ...recv });
       return;
     }
     if (p.type === "ai") {
@@ -1424,7 +1431,7 @@ export class VeilClient {
       p.re = { id: orig.id, sender: orig.sender };
       if (orig.kind === "ai") p.re.ai = true;
       // With a timer on, the quote would keep the text past its time: id only.
-      if (!this.timer && !orig.expiresAt) p.re.text = shorten(orig.kind === "file" ? `[附件] ${orig.text}` : orig.text, QUOTE_MAX);
+      if (!this.timer && !orig.expiresAt) p.re.text = shorten(orig.kind === "file" ? fileLabel(orig) : orig.text, QUOTE_MAX);
     }
     return this.enqueue(() => this.sendAppNow(p));
   }
@@ -1559,10 +1566,10 @@ export class VeilClient {
    * ciphertext to the room's file store, then send the key and name to the
    * group in an MLS message. Resolves once the message is on its way.
    */
-  async sendFile(data: Uint8Array, name: string, mime = ""): Promise<FileRef> {
+  async sendFile(data: Uint8Array, name: string, mime = "", voice?: VoiceInfo): Promise<FileRef> {
     if (!this.state || this.removed) throw new Error("not in a group");
     const tmp = crypto.randomUUID();
-    this.uploading.set(tmp, name);
+    this.uploading.set(tmp, voice ? "语音消息" : name);
     this.onChange?.();
     try {
       const enc = await encryptFile(data);
@@ -1575,6 +1582,7 @@ export class VeilClient {
       const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
       if (!res.ok || !body.id) throw new HttpError(res.status, body.error ?? `上传失败（HTTP ${res.status}）`);
       const file: FileRef = { id: body.id, name, mime, size: data.byteLength, key: enc.key, iv: enc.iv };
+      if (voice) file.voice = voice;
       await this.enqueue(() => this.sendAppNow({ type: "file", file, ts: Date.now() }));
       return file;
     } finally {

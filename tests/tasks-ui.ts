@@ -228,6 +228,8 @@ async function main() {
     await b.click("#openTasks");
     await shot(b, "mobile-tasks");
     await b.click("#tasksPanel button:has-text('关闭')");
+    await b.click("#moreBtn");
+    await shot(b, "mobile-more");
     await b.click("#summarize");
     await shot(b, "mobile-summary");
   }

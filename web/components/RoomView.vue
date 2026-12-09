@@ -10,12 +10,17 @@ import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
-import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, ListPlus, ListTodo, LockKeyhole, Megaphone, Paperclip, Pencil, Reply, Search, ShieldAlert, SmilePlus, Sparkles, Timer, MessageSquareX, Users, X } from "@lucide/vue";
-import SearchPanel from "./SearchPanel.vue";
 import SummaryDialog from "./SummaryDialog.vue";
 import TasksPanel from "./TasksPanel.vue";
+import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, Ellipsis, FolderOpen, ListPlus, ListTodo, LockKeyhole, Megaphone, Mic, Sparkles, Paperclip, Pencil, Reply, Search, ShieldAlert, SmilePlus, Timer, MessageSquareX, Users, X } from "@lucide/vue";
+import SearchPanel from "./SearchPanel.vue";
+import FilesPanel from "./FilesPanel.vue";
+import VoiceBubble from "./VoiceBubble.vue";
+import VoiceRecorder from "./VoiceRecorder.vue";
+import { isVoice } from "../../src/client/files.js";
+import { canRecord, voiceFileName, type Recording } from "../voice.js";
 import { notifyUi, setMuted } from "../notify.js";
-import { ALL_TAG, timerText } from "../../src/client/veil.js";
+import { ALL_TAG, fileLabel, timerText } from "../../src/client/veil.js";
 
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
@@ -54,6 +59,8 @@ const highlight = ref<string[]>([]);
 const showSearch = ref(false);
 // AI summary and to-dos.
 const showSummary = ref(false);
+/** Phones: the strip of less-used header buttons is open. */
+const showMore = ref(false);
 /** Messages that were unread when this room was opened (what the summary offers first). */
 const unreadCount = computed(() => (void ui.tick, unreadWhenOpened(props.id).filter((m) => summarizable(m) && m.sender !== ui.me?.name).length));
 const showTasks = ref(false);
@@ -243,7 +250,7 @@ const whoOf = (sender: string, ai?: boolean) => (ai ? "AI" : sender === ui.me?.n
 function quoteOf(q: Quote) {
   const o = byId.value.get(q.id);
   if (o?.recalled) return { who: whoOf(o.sender), text: "消息已撤回", here: true };
-  if (o && o.kind !== "system") return { who: whoOf(o.sender, o.kind === "ai"), text: shorten(o.kind === "file" ? `[附件] ${o.text}` : o.text, 140), here: true };
+  if (o && o.kind !== "system") return { who: whoOf(o.sender, o.kind === "ai"), text: shorten(o.kind === "file" ? fileLabel(o) : o.text, 140), here: true };
   return { who: whoOf(q.sender, q.ai), text: q.text ?? "原消息不在这台设备上", here: false };
 }
 const replying = computed(() => {
@@ -377,6 +384,25 @@ const sendFiles = guard(async (list: File[]) => {
   for (const f of list) await c.value.sendFile(new Uint8Array(await f.arrayBuffer()), f.name || "image.png", f.type);
 });
 
+// Voice messages: recorded here, then sent like any attachment (encrypted
+// and padded in this browser), with the length and a waveform in the message.
+const showFiles = ref(false);
+const recording = ref(false);
+function startRecording() {
+  if (!canRecord()) return toast("这个浏览器不支持录音");
+  recording.value = true;
+}
+function stopRecording(error?: string) {
+  recording.value = false;
+  if (error) toast(error);
+}
+const sendVoice = guard(async (rec: Recording) => {
+  recording.value = false;
+  if (!c.value) return;
+  scrollDown(true);
+  await c.value.sendFile(rec.data, voiceFileName(rec.mime), rec.mime, { dur: rec.dur, wave: rec.wave });
+});
+
 function onPick() {
   const files = [...(picker.value?.files ?? [])];
   if (picker.value) picker.value.value = "";
@@ -458,14 +484,19 @@ function onKey(e: KeyboardEvent) {
             <span v-if="timer" id="timerBadge" class="timer-badge" :title="`新消息送达 ${timerText(timer)}后从所有设备上删除`"> · <Timer :size="12" />{{ timerText(timer) }}后消失</span>
           </div>
         </div>
-        <button v-if="aiOn" id="summarize" class="icon-btn" title="AI 摘要：让 AI 总结没读的消息（会先让你确认）" @click="showSummary = true"><Sparkles /><span class="sr-only">AI 摘要</span></button>
         <button id="openTasks" class="icon-btn tasks-btn" :title="openTasks.length ? `待办：${openTasks.length} 条没完成${myTasks ? `，其中 ${myTasks} 条交给你` : ''}` : '待办'" @click="showTasks = true">
           <ListTodo /><span class="sr-only">待办</span><span v-if="openTasks.length" class="dot" :class="{ mine: myTasks }">{{ myTasks || openTasks.length }}</span>
         </button>
-        <button id="searchRoom" class="icon-btn" title="在这个群里搜索聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
-        <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
-          <BellOff v-if="muted" /><Bell v-else />
-        </button>
+        <!-- Phones: the less-used buttons fold into a strip under this one. -->
+        <button id="moreBtn" type="button" class="icon-btn more-btn" :class="{ on: showMore }" title="更多" @click.stop="showMore = !showMore"><Ellipsis /><span class="sr-only">更多</span></button>
+        <div class="more" :class="{ open: showMore }" @click="showMore = false">
+          <button v-if="aiOn" id="summarize" class="icon-btn" title="AI 摘要：让 AI 总结没读的消息（会先让你确认）" @click="showSummary = true"><Sparkles /><span class="sr-only">AI 摘要</span></button>
+          <button id="searchRoom" class="icon-btn" title="在这个群里搜索聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
+          <button id="openFiles" class="icon-btn" title="图片、文件和链接（只看本机已解密的记录）" @click="showFiles = true"><FolderOpen /><span class="sr-only">图片、文件和链接</span></button>
+          <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
+            <BellOff v-if="muted" /><Bell v-else />
+          </button>
+        </div>
         <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" :title="peer ? '聊天设置' : '成员和群设置'" @click="showMembers = !showMembers"><Users /><span class="sr-only">成员</span></button>
       </header>
 
@@ -527,7 +558,8 @@ function onKey(e: KeyboardEvent) {
                     <a v-if="m.re" href="#" class="re" :class="{ missing: !quoteOf(m.re).here }" title="跳到原消息" @click.prevent.stop="openQuote(m.re)">
                       <b>{{ quoteOf(m.re).who }}</b><span>{{ quoteOf(m.re).text }}</span>
                     </a>
-                    <FileBubble v-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
+                    <VoiceBubble v-if="m.kind === 'file' && m.file && isVoice(m.file)" :client="c" :file="m.file" />
+                    <FileBubble v-else-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
                     <span v-else class="text"><template v-for="(p, k) in parts(m)" :key="k"><span v-if="p.user" class="at" :class="{ me: p.user === ui.me?.name || (p.user === EVERYONE && !isMine(m)) }" :title="p.user === EVERYONE ? '群里每个人' : `ID：${p.user}`">{{ p.text }}</span><template v-else>{{ p.text }}</template></template></span>
                     <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" /><span v-if="m.edited" class="edited" :title="`${time(m.edited)} 编辑过`">已编辑 · </span>{{ clock(m.ts) }}</span>
                     <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
@@ -610,7 +642,8 @@ function onKey(e: KeyboardEvent) {
           <span class="grow"><b>编辑消息</b><span class="muted">{{ byId.get(editing)?.text }}</span></span>
           <button type="button" class="icon-btn" title="取消编辑（Esc）" @click="cancelEdit"><X /><span class="sr-only">取消编辑</span></button>
         </div>
-        <form v-if="!gone" id="form" class="box" @submit.prevent="send">
+        <VoiceRecorder v-if="!gone && recording" @send="sendVoice" @cancel="stopRecording" />
+        <form v-if="!gone" v-show="!recording" id="form" class="box" @submit.prevent="send">
           <input id="filePicker" ref="picker" type="file" multiple hidden @change="onPick" />
           <button
             type="button"
@@ -637,6 +670,7 @@ function onKey(e: KeyboardEvent) {
             @blur="pick = null"
             @paste="onPaste"
           ></textarea>
+          <button v-if="!text.trim()" type="button" id="record" class="icon-btn" title="录一条语音消息（加密后发送）" :disabled="!canSend" @click="startRecording"><Mic /><span class="sr-only">语音消息</span></button>
           <button id="send" class="primary send" title="发送（Enter）" :disabled="!canSend || !text.trim()"><ArrowUp /><span class="sr-only">发送</span></button>
         </form>
       </footer>
@@ -648,6 +682,7 @@ function onKey(e: KeyboardEvent) {
     <SearchPanel v-if="showSearch" :room="id" @close="showSearch = false" />
     <SummaryDialog v-if="showSummary" :room-id="id" :messages="messages" @close="showSummary = false" @settings="((showSummary = false), (showAiSettings = true))" />
     <TasksPanel v-if="showTasks" :room-id="id" :from="taskFrom" @close="closeTasks" />
+    <FilesPanel v-if="showFiles" :room="id" @close="showFiles = false" />
   </section>
 </template>
 
@@ -728,6 +763,8 @@ function onKey(e: KeyboardEvent) {
 .pick.on { background: var(--accent-soft); }
 @media (hover: none) { .add-react.corner { opacity: .85; } }
 /* 气泡和它旁边的操作（回复）排成一行；操作在悬停或点一下气泡时出现 */
+.more { display: contents; }
+.more-btn { display: none; }
 .tasks-btn { position: relative; }
 .tasks-btn .dot { position: absolute; top: 2px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--muted); color: var(--surface); font-size: 10.5px; font-weight: 600; line-height: 15px; text-align: center; }
 .tasks-btn .dot.mine { background: var(--fill); color: var(--on-accent); }
@@ -800,6 +837,10 @@ function onKey(e: KeyboardEvent) {
 .gone-note { text-align: center; padding: .6rem; }
 
 @media (max-width: 720px) {
+  .head { position: relative; }
+  .more-btn { display: inline-grid; }
+  .more { display: none; }
+  .more.open { display: flex; gap: .25rem; position: absolute; z-index: 5; backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); right: .5rem; top: calc(100% + 6px); padding: 4px; background: var(--raised); border: 1px solid var(--glass-line); border-radius: 999px; box-shadow: var(--shadow-1); }
   .back { display: inline-grid; }
   .main { border-radius: 0; border: 0; }
   .head { padding-left: .75rem; }
