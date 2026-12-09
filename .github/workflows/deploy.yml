@@ -34,7 +34,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      # 本仓库用 SHA-256 对象格式，actions/checkout 会先建 SHA-1 仓库再按提交号拉取，拉不到；
+      # 直接 git clone 会自动识别格式。
+      - name: 拉取代码
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+          echo "提交 $(git rev-parse HEAD)（object-format: $(git rev-parse --show-object-format)）"
       - uses: actions/setup-node@v5
         with:
           node-version: 22
