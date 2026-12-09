@@ -207,10 +207,11 @@ export async function setMuted(room: string, muted: boolean) {
 
 /**
  * A message arrived while this page is open. Without push, and with the page
- * in the background, the page shows the notification itself.
+ * in the background, the page shows the notification itself. A message
+ * that mentions me is shown even if the room is muted.
  */
-export async function localNotify(room: string) {
-  if (notifyUi.push || notifyUi.permission !== "granted" || document.visibilityState !== "hidden" || isMuted(room)) return;
+export async function localNotify(room: string, mention = false) {
+  if (notifyUi.push || notifyUi.permission !== "granted" || document.visibilityState !== "hidden" || (isMuted(room) && !mention)) return;
   const note = hooks?.describe(room, notifyUi.preview);
   if (!note) return;
   const reg = await navigator.serviceWorker?.getRegistration();
