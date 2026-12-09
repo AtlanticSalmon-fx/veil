@@ -33,6 +33,10 @@ export const ui = reactive({
   displayName: "",
   /** Someone's personal invite link was opened: their ID, until handled. */
   invite: "",
+  /** A registration invite (#join=<code>) was opened: the code, until used. */
+  joinCode: "",
+  /** What registering here needs (registration.ts on the server). */
+  registration: { mode: "open" as "open" | "invite", needInvite: false },
   /** The ID of an account just registered (shown with the recovery key). */
   newId: "",
   error: "",
@@ -122,12 +126,32 @@ function takeInviteFromHash() {
 // Also when the link is opened in a tab where Veil is already open.
 window.addEventListener("hashchange", takeInviteFromHash);
 
+/** A registration invite link (#join=<code>): keep the code until registering. */
+function takeJoinFromHash() {
+  const code = new URLSearchParams(location.hash.slice(1)).get("join");
+  if (code) {
+    sessionStorage.setItem("veil:join", code);
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  ui.joinCode = sessionStorage.getItem("veil:join") ?? "";
+}
+window.addEventListener("hashchange", takeJoinFromHash);
+
+/** The code from a pasted invite link, or the code itself. */
+export function parseJoinCode(input: string): string {
+  const t = input.trim();
+  const m = t.match(/[#&]join=([A-Za-z0-9_-]+)/);
+  return m ? m[1] : t;
+}
+
 export async function start() {
   const who = await account.me(api);
   ui.me = who;
   const linkId = new URLSearchParams(location.hash.slice(1)).get("link");
   takeInviteFromHash();
+  takeJoinFromHash();
   if (!who) {
+    ui.registration = await account.registrationInfo(api).catch(() => ui.registration);
     if (linkId) {
       history.replaceState(null, "", location.pathname + location.search);
       ui.view = "link";
@@ -159,8 +183,12 @@ export async function login() {
 let pendingDisplayName = "";
 
 /** New account. No username = a random ID (the default). */
-export async function register(username: string, displayName = "") {
-  const acct = await account.register(api, username);
+export async function register(username: string, displayName = "", invite = "") {
+  const code = parseJoinCode(invite || ui.joinCode);
+  if (ui.registration.needInvite && !code) throw new Error("这个部署只接受邀请注册：请向已有账号的人要一个邀请链接");
+  const acct = await account.register(api, username, ui.registration.needInvite ? code : "");
+  sessionStorage.removeItem("veil:join");
+  ui.joinCode = "";
   await account.saveIdentity(acct.name, acct.keyPair);
   pendingAccount = { name: acct.name, keyPair: acct.keyPair };
   pendingDisplayName = displayName.trim();
@@ -773,3 +801,30 @@ export function cancelAi(roomId: string) {
 export function dismissAiRun(roomId: string) {
   if (!aiAborts.has(roomId)) delete ui.aiRuns[roomId];
 }
+
+// ---- registration invites (src/server/invites.ts) ----------------------------------
+
+export interface RegInvite {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  usedBy: string | null;
+  usedAt: number | null;
+}
+
+async function inviteApi<T>(method: string, path: string): Promise<T> {
+  const res = await fetch(`/api${path}`, { method, credentials: "same-origin" });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data;
+}
+
+export const listRegInvites = () => inviteApi<{ invites: RegInvite[]; mode: "invite" | "open" }>("GET", "/invites");
+
+/** A new single-use registration link (the code is only in the link; the server keeps its hash). */
+export async function createRegInvite(): Promise<{ id: string; url: string; expiresAt: number }> {
+  const r = await inviteApi<{ id: string; code: string; expiresAt: number }>("POST", "/invites");
+  return { id: r.id, url: `${location.origin}/#join=${r.code}`, expiresAt: r.expiresAt };
+}
+
+export const revokeRegInvite = (id: string) => inviteApi("DELETE", `/invites/${encodeURIComponent(id)}`);

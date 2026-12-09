@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { guard, login, recover, register, ui } from "../session.js";
 import { ChevronRight, KeyRound, MonitorSmartphone, UserPlus } from "@lucide/vue";
 
 const displayName = ref("");
 const username = ref("");
 const recPhrase = ref("");
+const joinCode = ref(ui.joinCode);
+watch(() => ui.joinCode, (v) => v && (joinCode.value = v));
 const busy = ref(false);
 
 const run = (fn: () => Promise<unknown>) =>
@@ -19,7 +21,7 @@ const run = (fn: () => Promise<unknown>) =>
   })();
 
 const doLogin = () => run(login);
-const doRegister = () => run(() => register(username.value.trim().toLowerCase(), displayName.value));
+const doRegister = () => run(() => register(username.value.trim().toLowerCase(), displayName.value, joinCode.value));
 const doRecover = () =>
   run(async () => {
     await recover(recPhrase.value);
@@ -40,13 +42,17 @@ const doRecover = () =>
     <div class="card">
       <h3>第一次用？创建账号</h3>
       <form @submit.prevent="doRegister">
+        <div v-if="ui.registration.needInvite" id="joinBox">
+          <input id="joinCode" v-model="joinCode" class="wide" placeholder="邀请码或邀请链接" autocomplete="off" />
+          <p class="muted small">这个 Veil 只允许受邀请的人注册。请向已经在用的人要一个邀请链接（「个人资料」里可以生成）。</p>
+        </div>
         <input id="regDisplayName" v-model="displayName" class="wide" placeholder="显示名（可选，只有群成员看得到）" maxlength="40" autocomplete="off" />
         <details id="usernameBox" class="small fold">
           <summary class="muted"><ChevronRight class="chev" :size="14" />改用自己起的用户名</summary>
           <input id="regName" v-model="username" class="wide" placeholder="用户名（小写字母、数字、- _，3 到 32 位）" autocomplete="username" />
           <p class="muted">用户名好记，但别人也能猜到、试出来；随机 ID 不会暴露你是谁。留空就用随机 ID。</p>
         </details>
-        <button id="register" class="block" :disabled="busy">创建账号</button>
+        <button id="register" class="block" :disabled="busy || (ui.registration.needInvite && !joinCode.trim())">创建账号</button>
         <p class="muted small">
           不需要用户名：系统会给你一个随机 ID，别人用它（或你的邀请链接）把你加进群。显示名只在群里加密传递，服务器看不到。
         </p>

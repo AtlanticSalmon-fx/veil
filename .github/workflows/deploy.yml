@@ -59,3 +59,4 @@ jobs:
           VEIL_WORKERS_AI: ${{ vars.VEIL_WORKERS_AI }}
           VEIL_AI_MODEL: ${{ vars.VEIL_AI_MODEL }}
           VEIL_RETENTION_DAYS: ${{ vars.VEIL_RETENTION_DAYS }}
+          VEIL_REGISTRATION: ${{ vars.VEIL_REGISTRATION }}

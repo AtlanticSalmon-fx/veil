@@ -17,6 +17,7 @@
 //   VEIL_WORKERS_AI         optional, "off" turns off the built-in Workers AI for @AI
 //   VEIL_AI_MODEL           optional, Workers AI model id for @AI
 //   VEIL_RETENTION_DAYS     optional, days the server keeps messages and attachments (default 30, 0 = forever)
+//   VEIL_REGISTRATION       optional, "open" lets anyone register (default: invite only)
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -135,6 +136,7 @@ const deployCfg = {
     ...(process.env.VEIL_WORKERS_AI?.trim() ? { WORKERS_AI: process.env.VEIL_WORKERS_AI.trim() } : {}),
     ...(process.env.VEIL_AI_MODEL?.trim() ? { AI_MODEL: process.env.VEIL_AI_MODEL.trim() } : {}),
     ...(process.env.VEIL_RETENTION_DAYS?.trim() ? { RETENTION_DAYS: process.env.VEIL_RETENTION_DAYS.trim() } : {}),
+    ...(process.env.VEIL_REGISTRATION?.trim() ? { REGISTRATION: process.env.VEIL_REGISTRATION.trim() } : {}),
   },
 };
 if (!Object.keys(deployCfg.vars).length) delete deployCfg.vars;
@@ -158,7 +160,9 @@ if (process.env.GITHUB_STEP_SUMMARY) {
     [
       "## Veil 已部署",
       "",
-      url ? `打开 **${url}** ，注册第一个账号（passkey + 24 词恢复密钥）。` : "在 Cloudflare 控制台 → Workers 和 Pages 里找到这个 Worker 的地址。",
+      url
+        ? `打开 **${url}** ，马上注册第一个账号（passkey + 24 词恢复密钥）：第一个账号不需要邀请，之后的人要用已有账号生成的邀请链接注册。`
+        : "在 Cloudflare 控制台 → Workers 和 Pages 里找到这个 Worker 的地址。",
       "",
       `| | |`,
       `|---|---|`,
@@ -167,6 +171,7 @@ if (process.env.GITHUB_STEP_SUMMARY) {
       `| R2 | \`${bucket}\` |`,
       `| 服务器保留消息 | ${deployCfg.vars?.RETENTION_DAYS === "0" ? "永久" : `${deployCfg.vars?.RETENTION_DAYS ?? 30} 天`} |`,
       `| @AI 内置 Workers AI | ${deployCfg.vars?.WORKERS_AI === "off" ? "关" : "开"} |`,
+      `| 注册 | ${deployCfg.vars?.REGISTRATION?.toLowerCase() === "open" ? "任何人都能注册" : "只限邀请"} |`,
       "",
     ].join("\n"),
   );
