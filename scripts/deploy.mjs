@@ -147,6 +147,8 @@ const deployCfg = {
     ...(process.env.VEIL_REGISTRATION?.trim() ? { REGISTRATION: process.env.VEIL_REGISTRATION.trim() } : {}),
     ...(process.env.VEIL_REGISTER_PER_HOUR?.trim() ? { REGISTER_PER_HOUR: process.env.VEIL_REGISTER_PER_HOUR.trim() } : {}),
     ...(process.env.VEIL_AI_NEW_USERS?.trim() ? { AI_NEW_USERS: process.env.VEIL_AI_NEW_USERS.trim() } : {}),
+    ...(process.env.VEIL_ADD_POLICY?.trim() ? { ADD_POLICY: process.env.VEIL_ADD_POLICY.trim() } : {}),
+    ...(process.env.VEIL_ADMINS?.trim() ? { ADMINS: process.env.VEIL_ADMINS.trim() } : {}),
     ...(process.env.VEIL_AI_PER_DAY?.trim() ? { AI_PER_DAY: process.env.VEIL_AI_PER_DAY.trim() } : {}),
   },
 };
