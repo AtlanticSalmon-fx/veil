@@ -1,0 +1,293 @@
+// Multi-device test: one person on several browsers, each its own MLS member.
+//   - a new browser with the recovery key joins all the person's groups by itself
+//   - adding someone adds all their devices
+//   - a new browser linked by QR code (not logged in) or approved by an existing
+//     device (logged in, no recovery key), with matching safety codes
+//   - revoking a device: logged out, removed from every group, cannot come back
+//   - what the server refuses
+// Run: npm run dev  (in another shell), then npm run test:devices
+// (Uses a few logins; if `npm test` just ran, wait a minute for the rate limit.)
+import { VeilClient, VeilDevice, HttpError } from "../src/client/veil.ts";
+import { DeviceRevokedError } from "../src/client/device.ts";
+import { MemoryStore } from "../src/client/store.ts";
+import * as account from "../src/client/account.ts";
+import { safetyCode, certMessage, sign } from "../src/shared/identity.ts";
+import { fromB64 } from "../src/shared/b64.ts";
+import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
+import { encode, keyPackageEncoder } from "ts-mls";
+import http from "node:http";
+import https from "node:https";
+
+/** HTTP status of a WebSocket upgrade attempt (fetch cannot send Upgrade). */
+function wsStatus(url: string, headers: Record<string, string> = {}): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = (url.startsWith("https:") ? https : http).request(url, {
+      headers: { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", ...headers },
+    });
+    req.on("response", (r) => (resolve(r.statusCode!), r.resume()));
+    req.on("upgrade", (r, sock) => (resolve(r.statusCode!), sock.destroy()));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
+const RUN = Date.now().toString(36);
+const N = (n: string) => `${n}-${RUN}`;
+let failures = 0;
+
+function check(name: string, ok: boolean, detail = "") {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
+  if (!ok) failures++;
+}
+
+async function waitFor(cond: () => boolean, ms = 20000) {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) return false;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return true;
+}
+
+const texts = (c: VeilClient) => c.messages.filter((m) => m.kind === "text").map((m) => `${m.sender}:${m.text}`);
+const notes = (c: VeilClient) => c.messages.filter((m) => m.kind === "system").map((m) => m.text);
+const same = (cs: VeilClient[]) => new Set(cs.map((c) => `${c.epoch}/${c.fingerprint}`)).size === 1;
+
+type Browser = ReturnType<typeof browserLikeFetch>;
+
+async function person(name: string) {
+  const authn = new SoftAuthenticator(BASE);
+  const http = browserLikeFetch(BASE);
+  const acct = await account.register({ baseUrl: BASE, fetch: http.fetch, authenticator: authn }, name);
+  return { name, authn, http, ...acct };
+}
+type Person = Awaited<ReturnType<typeof person>>;
+
+const device = (p: Person, http: Browser, o: { identity?: boolean; store?: MemoryStore; label?: string } = {}) =>
+  new VeilDevice({
+    name: p.name,
+    baseUrl: BASE,
+    identityKey: o.identity === false ? undefined : p.keyPair,
+    fetch: http.fetch,
+    wsHeaders: http.wsHeaders,
+    store: o.store,
+    label: o.label,
+  });
+
+/** Another browser of `p`, logged in with their (synced) passkey. */
+async function loggedIn(p: Person): Promise<Browser> {
+  const http = browserLikeFetch(BASE);
+  await account.login({ baseUrl: BASE, fetch: http.fetch, authenticator: p.authn });
+  return http;
+}
+
+/** Open a room on a device, the way the web app does (reconnects, syncs devices). */
+async function open(d: VeilDevice, room: string) {
+  const c = new VeilClient({ device: d, room, autoReconnect: true });
+  await c.init();
+  await c.connect();
+  return c;
+}
+
+async function main() {
+  const [alice, bob, carol] = await Promise.all(["alice", "bob", "carol"].map((n) => person(N(n))));
+  const a1 = device(alice, alice.http, { label: "Laptop" });
+  const b1 = device(bob, bob.http);
+  const c1 = device(carol, carol.http);
+  await Promise.all([a1.init(), b1.init(), c1.init()]);
+
+  // Alice's group with bob, some history.
+  const room = await a1.createRoom();
+  const A1 = await open(a1, room);
+  await A1.createGroup("多设备测试");
+  await A1.add(bob.name);
+  const B1 = await open(b1, room);
+  await waitFor(() => !!B1.state);
+  await A1.sendText("before a2");
+  await B1.sendText("bob before a2");
+  await waitFor(() => texts(A1).includes(`${bob.name}:bob before a2`));
+
+  // 1. A second browser with the recovery key: joins the group by itself.
+  const httpA2 = await loggedIn(alice);
+  const a2 = device(alice, httpA2, { label: "Phone" });
+  await a2.init();
+  const A2 = await open(a2, room);
+  const t0 = performance.now();
+  const joined = await waitFor(() => !!A2.state && same([A1, A2, B1]));
+  check(
+    "新设备（输入恢复密钥）自动加入用户已在的群",
+    joined && A1.deviceCount(alice.name) === 2 && B1.deviceCount(alice.name) === 2,
+    `${(performance.now() - t0).toFixed(0)}ms，群里 alice 有 ${B1.deviceCount(alice.name)} 台设备`,
+  );
+  check(
+    "新设备看不到加入前的消息，并有提示",
+    !texts(A2).some((t) => t.includes("before a2")) && notes(A2).some((n) => n.includes("这台设备加入了群聊")),
+    notes(A2).join(" / "),
+  );
+  check("其他成员看到「alice 的一台新设备加入了群聊」", notes(B1).some((n) => n.includes(`${alice.name} 的一台新设备加入了群聊`)), notes(B1).at(-1));
+  check("群名也同步给了新设备", A2.groupName === "多设备测试", A2.groupName);
+
+  await A2.sendText("hello from phone");
+  await A1.sendText("hello from laptop");
+  await B1.sendText("hi both");
+  const synced = await waitFor(
+    () =>
+      texts(A1).includes(`${alice.name}:hello from phone`) &&
+      texts(B1).includes(`${alice.name}:hello from phone`) &&
+      texts(A2).includes(`${alice.name}:hello from laptop`) &&
+      texts(A2).includes(`${bob.name}:hi both`) &&
+      texts(A1).includes(`${bob.name}:hi both`),
+  );
+  check("同一个人的两台设备互相看到对方发的消息（算作自己发的），别人也都收到", synced, texts(A2).join(" | "));
+
+  // 2. Being added to a group adds all of one's devices.
+  const room2 = await c1.createRoom();
+  const C1 = await open(c1, room2);
+  await C1.createGroup("carol 的群");
+  const added = await C1.add(alice.name);
+  const [A1r2, A2r2] = [await open(a1, room2), await open(a2, room2)];
+  const both = await waitFor(() => !!A1r2.state && !!A2r2.state && same([C1, A1r2, A2r2]));
+  await C1.sendText("to both of alice's devices");
+  const got2 = await waitFor(() => [A1r2, A2r2].every((c) => texts(c).includes(`${carol.name}:to both of alice's devices`)));
+  check("邀请一个人时，他的所有设备一起加入", both && got2 && added.devices === 2, `加了 ${added.devices} 台，缺 ${added.missing} 台`);
+
+  // 3. QR link: a browser that is not logged in at all.
+  const storeA3 = new MemoryStore();
+  const httpA3 = browserLikeFetch(BASE);
+  const apiA3 = { baseUrl: BASE, fetch: httpA3.fetch };
+  const link = await a1.createLink();
+  const keyA3 = await VeilDevice.pendingKey(storeA3);
+  const claim = await account.claimLink(apiA3, link.id, keyA3, "Tablet");
+  const again = await account.claimLink({ baseUrl: BASE, fetch: browserLikeFetch(BASE).fetch }, link.id, keyA3, "x").then(() => 200, (e) => e.status);
+  const waiting = (await a1.pendingLinks()).find((l) => l.id === link.id);
+  const codeOld = waiting?.sigKey ? safetyCode(waiting.sigKey) : "";
+  check(
+    "扫码添加：新设备认领链接，两边显示同一个安全码；链接只能认领一次",
+    claim.user === alice.name && codeOld === safetyCode(keyA3) && again === 404 && waiting?.label === "Tablet",
+    `安全码 ${codeOld}；第二次认领 → ${again}`,
+  );
+  const before = await account.pollLink(apiA3, link.id, claim.secret);
+  const wrongSecret = await account.pollLink(apiA3, link.id, "nope").then(() => 200, (e) => e.status);
+  await a1.approveLink({ id: link.id, sigKey: waiting!.sigKey! });
+  const res = await account.pollLink(apiA3, link.id, claim.secret);
+  const twice = await account.pollLink(apiA3, link.id, claim.secret);
+  check(
+    "确认前新设备拿不到结果；确认后拿到证书并登录（只给一次）",
+    before.status === "claimed" && wrongSecret === 404 && res.status === "approved" && twice.status === "done" &&
+      (await account.me(apiA3))?.name === alice.name,
+    `确认前 ${before.status}，错误 secret → ${wrongSecret}，第二次 → ${twice.status}`,
+  );
+  if (res.status !== "approved") throw new Error("link not approved");
+  await VeilDevice.acceptCert(storeA3, res.user, res.identityKey, res.cert);
+  const a3 = device(alice, httpA3, { identity: false, store: storeA3 });
+  await a3.init();
+  const [A3, A3r2] = [await open(a3, room), await open(a3, room2)];
+  const a3joined = await waitFor(() => !!A3.state && !!A3r2.state && same([A1, A2, A3, B1]) && same([C1, A1r2, A2r2, A3r2]));
+  await B1.sendText("hello tablet");
+  const a3got = await waitFor(() => texts(A3).includes(`${bob.name}:hello tablet`));
+  check(
+    "扫码添加的设备（没有恢复密钥）自动加入两个群，能收发消息，但不能再批准别的设备",
+    a3joined && a3got && !a3.canApprove && a3.id === res.device,
+    `群 1 里 alice 有 ${B1.deviceCount(alice.name)} 台设备，群 2 里 ${C1.deviceCount(alice.name)} 台`,
+  );
+  const pk = await account.addPasskey({ baseUrl: BASE, fetch: httpA3.fetch, authenticator: new SoftAuthenticator(BASE) }).then(() => "ok", (e) => String(e.status));
+  check("扫码添加的设备可以给自己建一个 passkey", pk === "ok", pk);
+
+  // 4. Logged in with a synced passkey but no recovery key: ask, an existing device approves.
+  const httpA4 = await loggedIn(alice);
+  const apiA4 = { baseUrl: BASE, fetch: httpA4.fetch };
+  const storeA4 = new MemoryStore();
+  const keyA4 = await VeilDevice.pendingKey(storeA4);
+  // A session without a registered device may not join rooms.
+  const unregistered = await wsStatus(`${BASE}/api/rooms/${room}/ws`, httpA4.wsHeaders());
+  const req = await account.requestApproval(apiA4, keyA4, "Work PC");
+  const deny = await account.requestApproval(apiA4, keyA4, "Work PC");
+  const seen = await a2.pendingLinks();
+  await a2.denyLink(deny.id);
+  const cannot = await a3.approveLink({ id: req.id, sigKey: keyA4 }).then(() => "ok", (e) => String(e.message));
+  await a2.approveLink({ id: req.id, sigKey: keyA4 });
+  const r4 = await account.pollLink(apiA4, req.id);
+  const denied = await account.pollLink(apiA4, deny.id);
+  check(
+    "已登录但没有恢复密钥的新设备请求加入，已有设备确认（拒绝也可以）；没有身份密钥的设备不能批准",
+    seen.some((l) => l.id === req.id && l.kind === "request" && l.sigKey === keyA4) && r4.status === "approved" && denied.status === "denied" &&
+      cannot.includes("不能批准") && unregistered === 409,
+    `请求 → ${r4.status}，另一个 → ${denied.status}；未登记设备连房间 → ${unregistered}`,
+  );
+  if (r4.status !== "approved") throw new Error("request not approved");
+  await VeilDevice.acceptCert(storeA4, r4.user, r4.identityKey, r4.cert);
+  const a4 = device(alice, httpA4, { identity: false, store: storeA4 });
+  await a4.init();
+  const A4 = await open(a4, room);
+  const a4joined = await waitFor(() => !!A4.state && same([A1, A2, A3, A4, B1]));
+  check("确认后的设备自动入群", a4joined, `alice 设备数 ${B1.deviceCount(alice.name)}`);
+
+  const mine = await a1.myDevices();
+  const theirs = await b1.json<any>("GET", `/api/users/${alice.name}/devices`);
+  check(
+    "设备列表：自己能看到名字和时间；别人只看到公钥和证书，看不到设备名",
+    mine.devices.length === 4 && mine.current === a1.id && mine.devices.some((d) => d.label === "Tablet") &&
+      theirs.devices.length === 4 && !JSON.stringify(theirs).includes("Tablet"),
+    mine.devices.map((d) => d.label).join(", "),
+  );
+
+  // 5. Revoke the tablet: logged out, out of both groups, cannot come back.
+  let revokedSeen = false;
+  a3.onRevoked = () => (revokedSeen = true);
+  const self = await a1.revokeDevice(a1.id).then(() => "ok", (e) => String(e.status));
+  const other = await b1.revokeDevice(a3.id).then(() => "ok", (e) => String(e.status));
+  await a1.revokeDevice(a3.id);
+  const out = await waitFor(() => revokedSeen && !A1.leaves.some((l) => l.device === a3.id) && !A1r2.leaves.some((l) => l.device === a3.id));
+  const sessionGone = (await account.me(apiA3)) === null;
+  const agree = await waitFor(() => same([A1, A2, A4, B1]) && same([C1, A1r2, A2r2]));
+  await A1.sendText("after revoke");
+  await waitFor(() => texts(B1).includes(`${alice.name}:after revoke`));
+  await new Promise((r) => setTimeout(r, 500));
+  check(
+    "吊销设备：立刻断线并退出登录，从所有群里移除，之后的消息它收不到",
+    out && sessionGone && agree && !texts(A3).includes(`${alice.name}:after revoke`) && notes(B1).some((n) => n.includes(`${alice.name} 的一台设备已移出群聊`)),
+    `群 1 alice 剩 ${B1.deviceCount(alice.name)} 台；群 2 剩 ${C1.deviceCount(alice.name)} 台`,
+  );
+  check("不能吊销正在用的这台设备，也不能吊销别人的设备", self === "400" && other === "404", `自己 → ${self}，别人的 → ${other}`);
+  const httpA3b = await loggedIn(alice);
+  const back = await device(alice, httpA3b, { identity: false, store: storeA3 })
+    .init()
+    .then(() => "ok", (e) => (e instanceof DeviceRevokedError ? "revoked" : String(e)));
+  check("被吊销的设备即使重新登录也不能再用原来的密钥", back === "revoked", back);
+  const kpsLeft = await b1.claimKeyPackages(alice.name, [a3.id]).then((r) => r.kps.length, (e) => (e instanceof HttpError ? e.status : -1));
+  check("被吊销设备的 KeyPackage 被删掉，没人能再把它加回群", kpsLeft === 404, `领取 → ${kpsLeft}`);
+
+  // 6. What the server refuses.
+  // bob is a plain member: he may add alice's new devices, but not remove one she still uses.
+  const removeActive = await (B1 as any)
+    .commit(async () => ({ proposals: [], removeDevices: [{ user: alice.name, device: a2.id }] }))
+    .then(() => "ok", (e: Error) => e.message);
+  await Promise.all([A1, B1].map((c) => c.idle()));
+  check("普通成员不能移除别人正在用的设备（服务端拒绝）", removeActive.includes("不能移除别人正在使用的设备") && same([A1, A2, A4, B1]), removeActive);
+  const kpOfA2 = await a2.newKeyPackage();
+  const wrongDevice = await alice.http.fetch(`${BASE}/api/keypackages`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ keyPackages: [Buffer.from(encode(keyPackageEncoder, kpOfA2.publicPackage)).toString("base64")] }),
+  });
+  check("不能用一台设备的登录上传另一台设备的 KeyPackage（403）", wrongDevice.status === 403, `status=${wrongDevice.status}`);
+  const link2 = await a1.createLink();
+  const k5 = await VeilDevice.pendingKey(new MemoryStore());
+  await account.claimLink({ baseUrl: BASE, fetch: browserLikeFetch(BASE).fetch }, link2.id, k5, "evil");
+  const forged = await sign(carol.keyPair, certMessage(alice.name, fromB64(k5)));
+  const bad = await a1.json("POST", `/api/devices/links/${link2.id}/approve`, { cert: forged }).then(() => 200, (e) => e.status);
+  check("用别人的身份密钥签的设备证书被拒（403）", bad === 403, `status=${bad}`);
+
+  const errs = [A1, A2, A4, B1, C1, A1r2, A2r2].flatMap((c) => c.errors);
+  check("客户端无异常", errs.length === 0, errs.map(String).join("; "));
+
+  for (const c of [A1, A2, A3, A4, B1, C1, A1r2, A2r2, A3r2]) c.disconnect();
+  console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

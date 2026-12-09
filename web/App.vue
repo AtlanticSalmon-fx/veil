@@ -4,6 +4,9 @@ import AuthScreen from "./components/AuthScreen.vue";
 import PhraseScreen from "./components/PhraseScreen.vue";
 import UnlockScreen from "./components/UnlockScreen.vue";
 import ChatScreen from "./components/ChatScreen.vue";
+import LinkScreen from "./components/LinkScreen.vue";
+
+const reload = () => (location.href = location.pathname);
 </script>
 
 <template>
@@ -21,6 +24,13 @@ import ChatScreen from "./components/ChatScreen.vue";
     <AuthScreen v-else-if="ui.view === 'auth'" />
     <PhraseScreen v-else-if="ui.view === 'phrase'" />
     <UnlockScreen v-else-if="ui.view === 'unlock'" />
+    <LinkScreen v-else-if="ui.view === 'link'" />
+    <section v-else-if="ui.view === 'revoked'" id="revokedView" class="card">
+      <h3>这台设备已被移除</h3>
+      <p class="muted small">你在另一台设备上移除了它。它已退出登录，并离开了所有的群；这台设备上的密钥和聊天记录已清除。</p>
+      <p class="muted small">要重新使用这个浏览器，请登录后作为新设备添加。</p>
+      <button @click="reload">好的</button>
+    </section>
   </main>
 </template>
 
