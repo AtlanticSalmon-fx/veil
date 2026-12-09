@@ -1,14 +1,24 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { createRoom, guard, lastText, logout, roomTitle, select, sortedRooms, ui, unread } from "../session.js";
+import { createRoom, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, type RoomEntry } from "../session.js";
 import RoomView from "./RoomView.vue";
 import AiSettings from "./AiSettings.vue";
 import DevicesPanel from "./DevicesPanel.vue";
+import ProfilePanel from "./ProfilePanel.vue";
+import InviteDialog from "./InviteDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
-import { Bot, MonitorSmartphone, Plus } from "@lucide/vue";
+import { Bot, MonitorSmartphone, Plus, UserRound } from "@lucide/vue";
 
 const showAi = ref(false);
 const showDevices = ref(false);
+const showProfile = ref(false);
+/** "Sender: text" for the room list. */
+function preview(r: RoomEntry) {
+  const m = lastText(r)!;
+  if (m.kind === "system") return systemText(r.client, m.text);
+  const who = m.sender === ui.me?.name ? "我" : nameOf(r.client, m.sender);
+  return `${who}：${m.kind === "file" ? "[附件] " : m.kind === "ai" ? "[AI] " : ""}${m.text}`;
+}
 const waitingDevices = computed(() => ui.pendingLinks.filter((l) => l.status === "claimed").length);
 
 const creating = ref(false);
@@ -36,10 +46,11 @@ const out = guard(logout);
     <aside class="side">
       <header class="me row">
         <VeilLogo class="logo" :size="30" />
-        <div class="grow">
-          <div id="who"><b>{{ ui.me?.name }}</b></div>
-          <div class="muted small">端到端加密</div>
-        </div>
+        <button id="profileBtn" class="grow who-btn" title="个人资料：显示名、我的 ID、邀请链接" @click="showProfile = true">
+          <div id="who"><b>{{ ui.displayName || ui.me?.name }}</b></div>
+          <div class="muted small" id="whoId">{{ ui.displayName ? ui.me?.name : "端到端加密" }}</div>
+        </button>
+        <button class="link ico-btn" title="个人资料：显示名、我的 ID、邀请链接" @click="showProfile = true"><UserRound /></button>
         <button id="devicesBtn" class="link ico-btn" title="我的设备：添加新设备、移除旧设备" @click="showDevices = true">
           <MonitorSmartphone /><span v-if="waitingDevices" class="unread">{{ waitingDevices }}</span>
         </button>
@@ -69,9 +80,7 @@ const out = guard(logout);
           <div class="muted small preview">
             <template v-if="r.client.removed || !r.info">已不在这个群里</template>
             <template v-else-if="!r.client.state">等待把这台设备加进群…</template>
-            <template v-else-if="lastText(r)">
-              {{ lastText(r)!.kind === "system" ? "" : (lastText(r)!.sender === ui.me?.name ? "我" : lastText(r)!.sender) + "：" }}{{ lastText(r)!.kind === "file" ? "[附件] " : lastText(r)!.kind === "ai" ? "[AI] " : "" }}{{ lastText(r)!.text }}
-            </template>
+            <template v-else-if="lastText(r)">{{ preview(r) }}</template>
             <template v-else>还没有消息</template>
           </div>
         </li>
@@ -85,6 +94,8 @@ const out = guard(logout);
     </section>
     <AiSettings v-if="showAi" @close="showAi = false" />
     <DevicesPanel v-if="showDevices" @close="showDevices = false" />
+    <ProfilePanel v-if="showProfile" @close="showProfile = false" />
+    <InviteDialog v-if="ui.invite" />
     <div v-if="ui.toast" class="toast">{{ ui.toast }}</div>
     <div v-if="ui.error" id="authError" class="toast err" @click="ui.error = ''">{{ ui.error }}</div>
   </div>
@@ -96,6 +107,7 @@ const out = guard(logout);
 .me { padding: .8rem 1rem; border-bottom: 1px solid var(--line); }
 .me { gap: .5rem; }
 .me .grow { min-width: 0; }
+.who-btn { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; }
 #who, .me .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .me button { white-space: nowrap; padding-left: .25rem; padding-right: .25rem; }
 .new { padding: .7rem 1rem; }

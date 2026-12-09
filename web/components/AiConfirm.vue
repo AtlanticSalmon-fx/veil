@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import { AI_DEFAULTS, aiHost, stripMention } from "../../src/client/ai.js";
 import type { ChatMessage } from "../../src/client/veil.js";
-import { aiSourceFor, ui } from "../session.js";
+import { aiSourceFor, nameOf, room, ui } from "../session.js";
 import { Bot, TriangleAlert } from "@lucide/vue";
 
 const props = defineProps<{ roomId: string; typed: string; messages: ChatMessage[] }>();
@@ -10,6 +10,7 @@ const src = computed(
   () => (void ui.tick, void ui.ai.hasKey, void ui.ai.model, void ui.ai.provider, void ui.workersAi.available, aiSourceFor(props.roomId)),
 );
 const sourceLabel: Record<string, string> = { team: "用群主共享的 Key", personal: "用你自己的 Key", workers: "用本站自带的 Workers AI，不需要 Key" };
+const client = computed(() => (void ui.tick, room(props.roomId)?.client));
 const emit = defineEmits<{ confirm: [shared: string[]]; close: []; settings: [] }>();
 
 /** Recent messages the member may share, newest last. Files are never sent. */
@@ -70,7 +71,7 @@ const preview = (t: string) => (t.length > 120 ? t.slice(0, 120) + "…" : t);
           <li v-for="m in candidates" :key="m.id">
             <label class="opt">
               <input v-model="picked" type="checkbox" :value="m.id" />
-              <span class="who">{{ m.kind === "ai" ? "AI" : m.sender === ui.me?.name ? "我" : m.sender }}</span>
+              <span class="who">{{ m.kind === "ai" ? "AI" : m.sender === ui.me?.name ? "我" : client ? nameOf(client, m.sender) : m.sender }}</span>
               <span class="grow txt">{{ preview(m.text) }}</span>
             </label>
           </li>

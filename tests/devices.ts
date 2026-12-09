@@ -125,7 +125,7 @@ async function main() {
     !texts(A2).some((t) => t.includes("before a2")) && notes(A2).some((n) => n.includes("这台设备加入了群聊")),
     notes(A2).join(" / "),
   );
-  check("其他成员看到「alice 的一台新设备加入了群聊」", notes(B1).some((n) => n.includes(`${alice.name} 的一台新设备加入了群聊`)), notes(B1).at(-1));
+  check("其他成员看到「alice 的一台新设备加入了群聊」", notes(B1).some((n) => n.includes(`{@${alice.name}} 的一台新设备加入了群聊`)), notes(B1).at(-1));
   check("群名也同步给了新设备", A2.groupName === "多设备测试", A2.groupName);
 
   await A2.sendText("hello from phone");
@@ -325,7 +325,7 @@ async function main() {
   await new Promise((r) => setTimeout(r, 500));
   check(
     "吊销设备：立刻断线并退出登录，从所有群里移除，之后的消息它收不到",
-    out && sessionGone && agree && !texts(A3).includes(`${alice.name}:after revoke`) && notes(B1).some((n) => n.includes(`${alice.name} 的一台设备已移出群聊`)),
+    out && sessionGone && agree && !texts(A3).includes(`${alice.name}:after revoke`) && notes(B1).some((n) => n.includes(`{@${alice.name}} 的一台设备已移出群聊`)),
     `群 1 alice 剩 ${B1.deviceCount(alice.name)} 台；群 2 剩 ${C1.deviceCount(alice.name)} 台`,
   );
   check("不能吊销正在用的这台设备，也不能吊销别人的设备", self === "400" && other === "404", `自己 → ${self}，别人的 → ${other}`);

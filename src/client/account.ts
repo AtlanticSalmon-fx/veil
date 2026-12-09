@@ -57,14 +57,15 @@ export interface Account {
 /**
  * New account: makes the 24-word recovery key, derives the identity key from
  * it, creates a passkey and logs in. The caller must show `phrase` to the
- * user once; it is not stored anywhere.
+ * user once; it is not stored anywhere. Without a username the server picks
+ * a random ID (the default); `name` in the result is the account's ID.
  */
-export async function register(api: AccountApi, name: string): Promise<Account & { phrase: string }> {
+export async function register(api: AccountApi, username = ""): Promise<Account & { phrase: string }> {
   const auth = api.authenticator ?? browserAuthenticator;
   const phrase = newRecoveryPhrase();
   const id = await identityFromPhrase(phrase);
-  const { flowId, options } = await call<{ flowId: string; options: PublicKeyCredentialCreationOptionsJSON }>(
-    api, "/register/options", { name },
+  const { flowId, options, name } = await call<{ flowId: string; options: PublicKeyCredentialCreationOptionsJSON; name: string }>(
+    api, "/register/options", username ? { name: username } : {},
   );
   const response = await auth.create(options);
   const sig = await sign(id.keyPair, registerMessage(name, id.publicKey));
@@ -80,12 +81,16 @@ export async function login(api: AccountApi): Promise<string> {
   return (await call<{ name: string }>(api, "/login/verify", { flowId, response })).name;
 }
 
-/** Lost the passkey but have the 24 words: prove it and add a new passkey. */
-export async function recover(api: AccountApi, name: string, phrase: string): Promise<Account> {
+/**
+ * Lost the passkey but have the 24 words: prove it and add a new passkey.
+ * The words alone find the account (by the identity key they derive), so the
+ * ID does not have to be remembered.
+ */
+export async function recover(api: AccountApi, phrase: string): Promise<Account> {
   const auth = api.authenticator ?? browserAuthenticator;
   const id = await identityFromPhrase(phrase);
-  const { flowId, options } = await call<{ flowId: string; options: PublicKeyCredentialCreationOptionsJSON }>(
-    api, "/recover/options", { name },
+  const { flowId, options, name } = await call<{ flowId: string; options: PublicKeyCredentialCreationOptionsJSON; name: string }>(
+    api, "/recover/options", { identityKey: id.publicKey },
   );
   const sig = await sign(id.keyPair, recoverMessage(name, options.challenge));
   const response = await auth.create(options);
