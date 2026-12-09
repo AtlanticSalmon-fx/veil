@@ -9,10 +9,12 @@
     "test": "tsx tests/e2e.ts",
     "test:browser": "tsx tests/browser.ts",
     "test:latency": "tsx tests/latency.ts",
+    "test:ai": "tsx tests/ai.ts",
     "typecheck": "tsc -p .",
     "deploy": "wrangler d1 migrations apply veil --remote && vite build && wrangler deploy"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
     "@noble/hashes": "^2.4.0",
     "@scure/bip39": "^2.4.0",
     "@simplewebauthn/browser": "^14.2.0",
