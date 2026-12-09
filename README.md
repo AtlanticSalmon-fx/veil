@@ -18,6 +18,7 @@ src/server/ratelimit.ts    登录相关接口限流（D1 计数）
 src/server/devices.ts      设备：登记、列表、吊销；扫码 / 已有设备确认添加新设备（安全码）
 src/server/notify.ts       用户的设备有变化时通知他所在的每个房间
 src/server/push.ts         推送通知：VAPID、RFC 8291 加密（只带群编号）、订阅和免打扰接口
+src/client/search.ts       本地搜索：在本机已解密的记录里搜（多关键词、全角半角、发送者），高亮
 web/notify.ts              通知设置、免打扰、安装到桌面、图标未读数
 web/public/sw.js           Service Worker：缓存界面（不碰 /api）、显示推送通知
 src/server/files.ts        加密附件：上传 / 下载密文（R2），只限群成员，大小和配额限制
@@ -56,6 +57,7 @@ npm run test:metadata       # 元数据保护：匿名发送、长度填充、�
 npm run test:vanish         # 消息定时消失：权限、同步、本地/服务器删除、历史同步
 npm run test:push           # 推送通知：内容加密只有群编号、在场不推、免打扰、退出后不推
 npm run test:pwa            # Chrome：可安装、断网打开、推送显示为通知（先 npm run build）
+npm run test:search         # 本地搜索：匹配规则 + Chrome 里搜索、高亮、跳转（先 npm run build）
 npm run test:ai             # @AI 单元测试（不需要启动服务）
 npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 ```
@@ -184,6 +186,12 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 详细说明见 [docs/notifications.md](docs/notifications.md)。Veil 可以装到手机桌面（PWA，iOS 要用 Safari「添加到主屏幕」）。
 通知默认关闭，在左上角铃铛里打开：推送里只有加密的群编号，推送服务和服务器都看不到内容和群名，通知文字在设备上生成；
 预览（发送者和内容）默认关闭；单个群可以免打扰。
+
+## 本地搜索
+
+服务器只有密文，搜索只能在设备上做：左侧「搜索」搜所有群，群标题栏的放大镜默认只搜本群。在本机已解密的记录里匹配
+（空格分开的多个关键词都要包含，引号里是词组，不分大小写和全角半角，也能搜发送者名字），附件文件名和 AI 回答能搜到，
+系统提示、已消失的消息搜不到；点结果跳到那条消息。关键词不离开设备。只能搜到这台设备上有的记录。
 
 ## 群聊里 @AI
 
