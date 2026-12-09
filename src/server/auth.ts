@@ -179,6 +179,7 @@ const ceremonyLimit = limitByIp("auth", 30);
 auth.use("/register/options", ceremonyLimit);
 auth.use("/login/options", ceremonyLimit);
 auth.use("/recover/options", ceremonyLimit);
+auth.use("/stepup/options", ceremonyLimit);
 /** Guessing someone's recovery key is hopeless (256 bits), but cap tries per account anyway. */
 const RECOVER_PER_NAME = { max: 5, windowMs: 15 * 60_000 };
 
@@ -228,21 +229,22 @@ auth.post("/login/options", async (c) => {
   return c.json({ flowId, options });
 });
 
-auth.post("/login/verify", async (c) => {
-  const { flowId, response } = await c.req.json<{ flowId: string; response: AuthenticationResponseJSON }>();
-  const flow = await takeFlow(c, flowId, "login");
-  if (!flow) return c.json({ error: "登录流程已过期，请重试" }, 400);
+/**
+ * Check a passkey assertion against a challenge. Returns the passkey's user,
+ * or an error message.
+ */
+async function verifyAssertion(c: C, challenge: string, response: AuthenticationResponseJSON): Promise<{ user: string } | { error: string }> {
   const row = await c.env.DB.prepare("SELECT user, public_key, counter, transports FROM passkeys WHERE id=?")
     .bind(response?.id ?? "")
     .first<{ user: string; public_key: ArrayBuffer | number[]; counter: number; transports: string }>();
-  if (!row) return c.json({ error: "这个 passkey 没有注册过" }, 400);
+  if (!row) return { error: "这个 passkey 没有注册过" };
   const { id, origin } = rp(c);
   let verified = false;
   let newCounter = row.counter;
   try {
     const v = await verifyAuthenticationResponse({
       response,
-      expectedChallenge: flow.challenge,
+      expectedChallenge: challenge,
       expectedOrigin: origin,
       expectedRPID: id,
       requireUserVerification: true,
@@ -251,11 +253,49 @@ auth.post("/login/verify", async (c) => {
     verified = v.verified;
     newCounter = v.authenticationInfo.newCounter;
   } catch {}
-  if (!verified) return c.json({ error: "passkey 验证失败" }, 400);
+  if (!verified) return { error: "passkey 验证失败" };
   await c.env.DB.prepare("UPDATE passkeys SET counter=?, last_used_at=? WHERE id=?").bind(newCounter, Date.now(), response.id).run();
-  await startSession(c, row.user);
-  return c.json({ name: row.user });
+  return { user: row.user };
+}
+
+auth.post("/login/verify", async (c) => {
+  const { flowId, response } = await c.req.json<{ flowId: string; response: AuthenticationResponseJSON }>();
+  const flow = await takeFlow(c, flowId, "login");
+  if (!flow) return c.json({ error: "登录流程已过期，请重试" }, 400);
+  const r = await verifyAssertion(c, flow.challenge, response);
+  if ("error" in r) return c.json({ error: r.error }, 400);
+  await startSession(c, r.user);
+  return c.json({ name: r.user });
 });
+
+// ---- step-up: confirm a sensitive action with a passkey ------------------------
+// A session cookie alone is not enough to remove a device: someone holding an
+// unlocked (or stolen) browser could otherwise lock the owner out of their
+// own devices. The action must come with a fresh passkey assertion
+// (fingerprint / face / PIN) for the same account, single use, 5 minutes.
+
+auth.post("/stepup/options", requireUser, async (c) => {
+  const creds = await c.env.DB.prepare("SELECT id, transports FROM passkeys WHERE user=?").bind(c.var.user).all<{ id: string; transports: string }>();
+  if (!creds.results.length) return c.json({ error: "这个账号还没有 passkey" }, 400);
+  const options = await generateAuthenticationOptions({
+    rpID: rp(c).id,
+    userVerification: "required",
+    allowCredentials: creds.results.map((r) => ({ id: r.id, transports: JSON.parse(r.transports || "[]") })),
+  });
+  const flowId = await newFlow(c, "stepup", options.challenge, c.var.user, null);
+  return c.json({ flowId, options });
+});
+
+/** A fresh passkey confirmation by the logged-in user (from /stepup/options). Single use. */
+export async function checkStepUp(c: C, proof: { flowId?: string; response?: AuthenticationResponseJSON } | undefined): Promise<string | null> {
+  if (!proof?.flowId || !proof.response) return "需要用 passkey 确认";
+  const flow = await takeFlow(c, proof.flowId, "stepup");
+  if (!flow || flow.user !== c.var.user) return "确认已过期，请重试";
+  const r = await verifyAssertion(c, flow.challenge, proof.response);
+  if ("error" in r) return r.error;
+  if (r.user !== c.var.user) return "这不是这个账号的 passkey";
+  return null;
+}
 
 // ---- recover: lost passkey, still have the 24 words ------------------------
 

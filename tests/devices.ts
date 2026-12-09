@@ -235,9 +235,31 @@ async function main() {
   // 5. Revoke the tablet: logged out, out of both groups, cannot come back.
   let revokedSeen = false;
   a3.onRevoked = () => (revokedSeen = true);
-  const self = await a1.revokeDevice(a1.id).then(() => "ok", (e) => String(e.status));
-  const other = await b1.revokeDevice(a3.id).then(() => "ok", (e) => String(e.status));
-  await a1.revokeDevice(a3.id);
+  const apiA1 = { baseUrl: BASE, fetch: alice.http.fetch, authenticator: alice.authn };
+  const self = await a1.revokeDevice(a1.id, await account.stepUp(apiA1)).then(() => "ok", (e) => String(e.status));
+  const other = await b1
+    .revokeDevice(a3.id, await account.stepUp({ baseUrl: BASE, fetch: bob.http.fetch, authenticator: bob.authn }))
+    .then(() => "ok", (e) => String(e.status));
+  // Without a passkey confirmation, with someone else's, or reusing one: refused.
+  const noProof = await a1.revokeDevice(a3.id).then(() => "ok", (e) => String(e.status));
+  const bobProof = await account.stepUp({ baseUrl: BASE, fetch: bob.http.fetch, authenticator: bob.authn });
+  const wrongUser = await a1.revokeDevice(a3.id, bobProof).then(() => "ok", (e) => String(e.status));
+  // alice's flow answered by bob's passkey (a different account's credential)
+  const opts = await alice.http
+    .fetch(`${BASE}/api/auth/stepup/options`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+    .then((r) => r.json() as any);
+  const bobAssert = await bob.authn.get({ ...opts.options, allowCredentials: [] }).catch(() => null);
+  const foreignKey = bobAssert ? await a1.revokeDevice(a3.id, { flowId: opts.flowId, response: bobAssert }).then(() => "ok", (e) => String(e.status)) : "no-cred";
+  const stillThere = (await a1.myDevices()).devices.find((d) => d.id === a3.id)?.revokedAt == null;
+  check(
+    "移除设备必须当场用 passkey 确认：没有确认、用别人的确认、用别的账号的 passkey 都被拒（401）",
+    noProof === "401" && wrongUser === "401" && foreignKey === "401" && stillThere,
+    `没确认 → ${noProof}，别人的确认 → ${wrongUser}，别的账号的 passkey → ${foreignKey}`,
+  );
+  const proof = await account.stepUp(apiA1);
+  await a1.revokeDevice(a3.id, proof);
+  const reuse = await a1.revokeDevice(a4.id, proof).then(() => "ok", (e) => String(e.status));
+  check("passkey 确认只能用一次", reuse === "401", `再用一次 → ${reuse}`);
   const out = await waitFor(() => revokedSeen && !A1.leaves.some((l) => l.device === a3.id) && !A1r2.leaves.some((l) => l.device === a3.id));
   const sessionGone = (await account.me(apiA3)) === null;
   const agree = await waitFor(() => same([A1, A2, A4, B1]) && same([C1, A1r2, A2r2]));

@@ -2,7 +2,7 @@
 //
 //   POST   /api/devices                  register this browser's device (needs a device certificate)
 //   GET    /api/devices                  my devices
-//   DELETE /api/devices/:id              revoke one of my other devices
+//   DELETE /api/devices/:id              revoke one of my other devices (needs a fresh passkey confirmation)
 //   GET    /api/users/:name/devices      a user's devices, for members adding them to groups
 //
 // A device certificate is a signature by the user's identity key, which only
@@ -25,9 +25,10 @@
 // members' clients then add the new device to the MLS group, or remove the
 // revoked one.
 import { Hono } from "hono";
+import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { certMessage, deviceId, DEVICE_ID_RE, verify } from "../shared/identity.js";
 import { fromB64 } from "../shared/b64.js";
-import { randomB64url, requireUser, sameOrigin, session, sha256b64, startSession, type AuthEnv, type C, type Vars } from "./auth.js";
+import { checkStepUp, randomB64url, requireUser, sameOrigin, session, sha256b64, startSession, type AuthEnv, type C, type Vars } from "./auth.js";
 import { hit, limitByIp, tooMany } from "./ratelimit.js";
 import { lookupUser } from "./keypackages.js";
 import type { Room } from "./worker.js";
@@ -139,6 +140,10 @@ devices.delete("/devices/:id", requireUser, async (c) => {
   const id = c.req.param("id");
   if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
   if (id === c.var.device) return c.json({ error: "不能在这台设备上吊销它自己；要停用这台设备，请在别的设备上操作" }, 400);
+  // Removing a device needs a fresh passkey confirmation, not just the cookie.
+  const proof = await c.req.json<{ flowId?: string; response?: AuthenticationResponseJSON }>().catch(() => undefined);
+  const denied = await checkStepUp(asC(c), proof);
+  if (denied) return c.json({ error: denied, stepUp: true }, 401);
   const row = await c.env.DB.prepare("SELECT revoked_at FROM devices WHERE id=? AND user=?").bind(id, c.var.user).first<{ revoked_at: number | null }>();
   if (!row) return c.json({ error: "没有这台设备" }, 404);
   if (!row.revoked_at) await revoke(c.env, c.var.user, id);

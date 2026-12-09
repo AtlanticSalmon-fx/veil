@@ -113,7 +113,7 @@ const deny = (l: DeviceLink) =>
         </li>
       </ul>
       <p v-if="confirmRevoke" class="small warn">
-        移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。
+        需要用 passkey（指纹、面容或 PIN）确认。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。
       </p>
 
       <div class="section">
