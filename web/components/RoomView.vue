@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { guard, markRead, room, roomTitle, select, ui } from "../session.js";
+import { askAiInRoom, cancelAi, dismissAiRun, guard, markRead, room, roomTitle, select, ui } from "../session.js";
+import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
+import AiConfirm from "./AiConfirm.vue";
+import AiSettings from "./AiSettings.vue";
 
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
@@ -19,6 +22,17 @@ const messages = computed(() => (void ui.tick, c.value?.messages ?? []));
 const outbox = computed(() => (void ui.tick, c.value?.outbox ?? []));
 const gone = computed(() => (void ui.tick, !!c.value && (c.value.removed || !entry.value?.info)));
 const canSend = computed(() => (void ui.tick, !!c.value?.state && !gone.value && c.value.connected));
+const aiRun = computed(() => ui.aiRuns[props.id]);
+/** Ids of messages someone has shared with an AI (marked in the log). */
+const sharedWithAi = computed(() => {
+  void ui.tick; // the message array is mutated in place
+  const s = new Set<string>();
+  for (const m of messages.value) if (m.kind === "ai") m.ai?.shared.forEach((id) => s.add(id));
+  return s;
+});
+const asking = ref(""); // the @AI text waiting for confirmation
+const showAiSettings = ref(false);
+const highlight = ref<string[]>([]);
 const memberCount = computed(() => (void ui.tick, c.value?.members.length ?? 0));
 
 const time = (ts: number) => {
@@ -55,10 +69,40 @@ onMounted(() => scrollDown(true));
 const send = guard(async () => {
   const v = text.value.trim();
   if (!v || !c.value) return;
+  if (isAiMention(v)) {
+    asking.value = v; // confirm first: this leaves the encryption
+    return;
+  }
   text.value = "";
   scrollDown(true);
   await c.value.sendText(v);
 });
+
+const askAi = guard(async (shared: string[]) => {
+  const v = asking.value;
+  asking.value = "";
+  if (!v) return;
+  text.value = "";
+  scrollDown(true);
+  await askAiInRoom(props.id, v, shared);
+});
+
+function openAiSettings() {
+  asking.value = "";
+  showAiSettings.value = true;
+}
+
+function mentionAi() {
+  if (!/^\s*[@＠]ai\b/i.test(text.value)) text.value = "@AI " + text.value;
+  document.getElementById("text")?.focus();
+}
+
+function showShared(ids: string[]) {
+  highlight.value = ids;
+  const first = ids.map((id) => document.querySelector(`#log li[data-id="${CSS.escape(id)}"]`)).find(Boolean);
+  first?.scrollIntoView({ block: "center", behavior: "smooth" });
+  setTimeout(() => (highlight.value = []), 2500);
+}
 
 // Attachments: picked, pasted or dropped. Each is encrypted in this browser
 // before it is uploaded; the key goes to the group inside an MLS message.
@@ -128,21 +172,54 @@ function onKey(e: KeyboardEvent) {
           正在等待加入这个群…如果一直停在这里，可能是你换过浏览器：请群主或管理员把你移出再重新邀请。
         </div>
         <ul id="log" class="log">
-          <li v-for="(m, i) in messages" :key="m.id" :class="[m.kind, { mine: m.kind !== 'system' && m.sender === ui.me?.name }]">
+          <li
+            v-for="(m, i) in messages"
+            :key="m.id"
+            :data-id="m.id"
+            :class="[m.kind, { mine: m.kind !== 'system' && m.kind !== 'ai' && m.sender === ui.me?.name, flash: highlight.includes(m.id) }]"
+          >
             <template v-if="m.kind === 'system'">{{ m.text }}</template>
             <template v-else>
-              <div v-if="showSender(i)" class="sender small muted">{{ m.sender }}</div>
-              <div class="bubble" :title="time(m.ts)">
-                <FileBubble v-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
-                <span v-else class="text">{{ m.text }}</span>
-                <span class="ts">{{ time(m.ts) }}</span>
-              </div>
+              <template v-if="m.kind === 'ai' && m.ai">
+                <div class="sender small muted">🤖 {{ m.ai.model }} · {{ m.sender === ui.me?.name ? "你" : m.sender }} 问的</div>
+                <div class="bubble ai-bubble" :title="time(m.ts)">
+                  <div v-if="m.ai.question" class="quote small">{{ m.ai.question }}</div>
+                  <span class="text">{{ m.text }}</span>
+                  <div class="ai-foot small">
+                    <span>{{ m.sender === ui.me?.name ? "你" : m.sender }} 把提问<template v-if="m.ai.shared.length">和 </template></span>
+                    <a v-if="m.ai.shared.length" href="#" class="shared-link" @click.prevent="showShared(m.ai.shared)">{{ m.ai.shared.length }} 条消息</a>
+                    <span>发给了 AI（离开了加密范围）</span>
+                    <span class="ts">{{ time(m.ts) }}</span>
+                  </div>
+                </div>
+              </template>
+              <template v-else>
+                <div v-if="showSender(i)" class="sender small muted">{{ m.sender }}</div>
+                <div class="bubble" :title="time(m.ts)">
+                  <FileBubble v-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
+                  <span v-else class="text">{{ m.text }}</span>
+                  <span class="ts">{{ time(m.ts) }}</span>
+                </div>
+                <div v-if="sharedWithAi.has(m.id)" class="shared-tag small muted">已发给 AI</div>
+              </template>
             </template>
           </li>
           <li v-for="(t, i) in outbox" :key="'out' + i" class="mine sending" :class="t.kind">
             <div class="bubble">
-              <span class="text">{{ t.kind === "file" ? "📎 " + t.text : t.text }}</span>
+              <span class="text">{{ t.kind === "file" ? "📎 " + t.text : t.kind === "ai" ? "🤖 " + t.text : t.text }}</span>
               <span class="ts">{{ t.uploading ? "加密上传中" : "发送中" }}</span>
+            </div>
+          </li>
+          <li v-if="aiRun" id="aiRun" class="ai">
+            <div class="sender small muted">🤖 {{ ui.ai.model }} · 只有你看得到，完成后加密发到群里</div>
+            <div class="bubble ai-bubble">
+              <div v-if="aiRun.question" class="quote small">{{ aiRun.question }}</div>
+              <span v-if="aiRun.error" class="err">{{ aiRun.error }}</span>
+              <span v-else class="text">{{ aiRun.text || "思考中…" }}</span>
+              <div class="ai-foot small">
+                <button v-if="!aiRun.error" type="button" id="aiStop" class="link" @click="cancelAi(id)">停止</button>
+                <button v-else type="button" class="link" @click="dismissAiRun(id)">关闭</button>
+              </div>
             </div>
           </li>
         </ul>
@@ -152,13 +229,14 @@ function onKey(e: KeyboardEvent) {
         <div v-if="gone" class="muted small">你已经不在这个群里了，只能查看以前的记录。</div>
         <form v-else id="form" class="row" @submit.prevent="send">
           <input id="filePicker" ref="picker" type="file" multiple hidden @change="onPick" />
+          <button type="button" id="mentionAi" class="attach" title="问 AI（会先让你确认要发出去的内容）" :disabled="!canSend" @click="mentionAi">🤖</button>
           <button type="button" id="attach" class="attach" title="发送文件或图片（加密后上传）" :disabled="!canSend" @click="picker?.click()">📎</button>
           <textarea
             id="text"
             v-model="text"
             class="grow"
             rows="1"
-            :placeholder="canSend ? '说点什么（Enter 发送，Shift+Enter 换行）' : '连接中…'"
+            :placeholder="canSend ? '说点什么（Enter 发送，Shift+Enter 换行，@AI 提问）' : '连接中…'"
             :disabled="!c.state"
             @keydown="onKey"
             @paste="onPaste"
@@ -168,6 +246,8 @@ function onKey(e: KeyboardEvent) {
       </footer>
     </div>
     <MembersPanel v-if="showMembers" :id="id" @close="showMembers = false" />
+    <AiConfirm v-if="asking" :typed="asking" :messages="messages" @close="asking = ''" @confirm="askAi" @settings="openAiSettings" />
+    <AiSettings v-if="showAiSettings" @close="showAiSettings = false" />
   </section>
 </template>
 
@@ -188,6 +268,14 @@ function onKey(e: KeyboardEvent) {
 .attach { font-size: 18px; padding: 0 .5rem; }
 .main.dragging { outline: 2px dashed var(--mine); outline-offset: -6px; }
 .log li.mine { align-self: flex-end; }
+.log li.ai { align-self: flex-start; max-width: 85%; }
+.bubble.ai-bubble { background: var(--accent-soft); border-color: var(--accent-soft); }
+.quote { border-left: 3px solid var(--accent); padding-left: .5rem; margin-bottom: .35rem; opacity: .8; white-space: pre-wrap; }
+.ai-foot { display: flex; flex-wrap: wrap; gap: .25rem; align-items: baseline; margin-top: .35rem; color: var(--muted); }
+.ai-foot .ts { margin-left: auto; }
+.shared-tag { font-size: 11px; margin: .05rem .4rem 0; }
+.log li.mine .shared-tag { text-align: right; }
+.log li.flash .bubble { outline: 2px solid #f5a623; outline-offset: 2px; }
 .sender { margin: .4rem 0 .1rem .3rem; }
 .bubble { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: .4rem .75rem; white-space: pre-wrap; word-break: break-word; }
 .mine .bubble { background: var(--mine); color: #fff; border-color: var(--mine); }

@@ -2,6 +2,9 @@
 import { computed, ref } from "vue";
 import { createRoom, guard, lastText, logout, roomTitle, select, sortedRooms, ui, unread } from "../session.js";
 import RoomView from "./RoomView.vue";
+import AiSettings from "./AiSettings.vue";
+
+const showAi = ref(false);
 
 const creating = ref(false);
 const newName = ref("");
@@ -32,6 +35,7 @@ const out = guard(logout);
           <div id="who"><b>{{ ui.me?.name }}</b></div>
           <div class="muted small">端到端加密</div>
         </div>
+        <button id="aiSettingsBtn" class="link" title="设置 @AI 用的模型和 API Key" @click="showAi = true">🤖 AI</button>
         <button id="logout" class="link" @click="out">退出</button>
       </header>
       <div class="new">
@@ -58,7 +62,7 @@ const out = guard(logout);
             <template v-if="r.client.removed || !r.info">已不在这个群里</template>
             <template v-else-if="!r.client.state">等待加入…</template>
             <template v-else-if="lastText(r)">
-              {{ lastText(r)!.kind === "system" ? "" : (lastText(r)!.sender === ui.me?.name ? "我" : lastText(r)!.sender) + "：" }}{{ lastText(r)!.kind === "file" ? "[附件] " : "" }}{{ lastText(r)!.text }}
+              {{ lastText(r)!.kind === "system" ? "" : (lastText(r)!.sender === ui.me?.name ? "我" : lastText(r)!.sender) + "：" }}{{ lastText(r)!.kind === "file" ? "[附件] " : lastText(r)!.kind === "ai" ? "🤖 " : "" }}{{ lastText(r)!.text }}
             </template>
             <template v-else>还没有消息</template>
           </div>
@@ -71,6 +75,7 @@ const out = guard(logout);
       <p>选一个群开始聊天</p>
       <p class="small">消息在你的浏览器里加密，服务器只转发密文。</p>
     </section>
+    <AiSettings v-if="showAi" @close="showAi = false" />
     <div v-if="ui.toast" class="toast">{{ ui.toast }}</div>
     <div v-if="ui.error" id="authError" class="toast err" @click="ui.error = ''">{{ ui.error }}</div>
   </div>
