@@ -85,7 +85,7 @@ npm run test:all            # 全部；每套测试各起一份全新的本地�
 npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；也可以直接写名字：npm run test:all -- e2e links
 ```
 
-新加的测试文件要登记到 `scripts/test-all.mjs` 的 `SUITES` 里，CI 才会跑。
+新加的测试要登记到 `scripts/test-all.mjs` 的 `SUITES` 里，CI 才会跑（`package.json` 里有、`SUITES` 里没有的，`test:all` 会直接报错提醒）。
 
 `npm test` 最后会测限流，会把本机 IP 这一分钟的登录额度用完，接着跑 `npm run test:browser` 要等一分钟。
 
@@ -98,8 +98,8 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 | 任务 | 内容 |
 |---|---|
 | 类型检查、构建、版本记录 | `tsc`、`vite build`、@AI 单元测试；`package.json` 的版本在 CHANGELOG 里有记录；PR 不能改动或删除已有的迁移文件，新迁移的编号要排在最后 |
-| 测试（node） | e2e、devices、ids、metadata、vanish、push、security |
-| 测试（browser） | browser、pwa、search、invites、abuse、safety、onboarding、links（runner 自带的 Chrome） |
+| 测试（node） | e2e、devices、ids、metadata、vanish、push、security、chat |
+| 测试（browser） | browser、pwa、search、invites、abuse、safety、onboarding、links、chat-ui（runner 自带的 Chrome） |
 | ci | 汇总：上面任何一个没过它就不过。**分支保护只需要把这一项设为必须通过** |
 
 失败的那套测试会自动在全新的服务上再跑一次（`VEIL_TEST_RETRIES`），两次都不过才算失败；运行摘要里有每套的结果和用时。
