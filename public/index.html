@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Veil PoC</title>
+<link rel="icon" href="data:," />
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
+  #state { color: #555; font-size: 13px; }
+  #log { list-style: none; padding: 0; border: 1px solid #ddd; min-height: 200px; padding: .5rem; }
+  input, button { font: inherit; }
+  .row { display: flex; gap: .5rem; margin: .5rem 0; }
+</style>
+<h2 id="who">Veil</h2>
+<div id="state">加载中…</div>
+<div class="row">
+  <button id="create">建群</button>
+  <input id="addName" placeholder="成员名" />
+  <button id="add">加人</button>
+  <button id="remove">移除</button>
+  <button id="rotate">换密钥</button>
+</div>
+<ul id="log"></ul>
+<form id="form" class="row"><input id="text" placeholder="说点什么" style="flex:1" /><button>发送</button></form>
+<script type="module" src="/client.js"></script>
+</html>
