@@ -25,6 +25,7 @@ import { hit, tooMany } from "./ratelimit.js";
 import { files } from "./files.js";
 import { ai, type AiEnv } from "./ai.js";
 import { devices, isDeviceId } from "./devices.js";
+import { history } from "./history.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -85,6 +86,7 @@ app.route("/api/keypackages", keypackages);
 app.route("/api/rooms", files);
 app.route("/api", ai);
 app.route("/api", devices);
+app.route("/api", history);
 
 // ---- user directory (D1): name -> identity public key ----------------------
 // The identity key is bound to the name at registration and never changes

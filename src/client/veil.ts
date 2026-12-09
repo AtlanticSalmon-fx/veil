@@ -283,8 +283,41 @@ export class VeilClient {
         this.pendingApp.set(o.id, { payload: o.payload });
         this.restoredOutbox.add(o.id);
       }
-      this.messages = (await this.device.store.list<ChatMessage>(`msg:${this.room}:`)).map(([, m]) => m);
     }
+    // Also history imported from another of our devices before we joined.
+    this.messages = (await this.device.store.list<ChatMessage>(`msg:${this.room}:`)).map(([, m]) => m);
+  }
+
+  /**
+   * Merge history that another of our devices sent (history.ts): messages
+   * from before this device joined, which MLS could never give it. Messages
+   * we already have are skipped; the other device's own notes only fill the
+   * time before our first message. Returns how many were added.
+   */
+  async importHistory(msgs: ChatMessage[], name: string, fromLabel: string): Promise<number> {
+    return this.enqueue(async () => {
+      const have = new Set(this.messages.map((m) => m.id));
+      const firstSeq = this.messages.length ? Math.min(...this.messages.map((m) => m.seq)) : Infinity;
+      const add = msgs.filter((m) => !have.has(m.id) && (m.kind !== "system" || m.seq < firstSeq));
+      if (!add.length) return 0;
+      const lastSeq = Math.max(...add.map((m) => m.seq));
+      add.push({
+        id: `${lastSeq}.h`,
+        seq: lastSeq,
+        kind: "system",
+        sender: "",
+        text: `以上 ${add.length} 条之前的聊天记录来自你的另一台设备${fromLabel ? `「${fromLabel}」` : ""}，在你的设备之间加密传输，服务器看不到内容。`,
+        epoch: 0,
+        ts: Date.now(),
+      });
+      const key = (m: ChatMessage) => [m.seq, Number(m.id.split(".")[1] ?? -1) || (m.id.endsWith(".h") ? 1e9 : 0)] as const;
+      this.messages = [...this.messages, ...add].sort((a, b) => key(a)[0] - key(b)[0] || key(a)[1] - key(b)[1]);
+      if (!this.groupName && name) this.groupName = name;
+      this.unsaved.push(...add);
+      this.save();
+      this.onChange?.();
+      return add.length - 1;
+    });
   }
 
   // ---- persistence ------------------------------------------------------------
@@ -507,7 +540,7 @@ export class VeilClient {
       seq,
       0,
       otherOfMine
-        ? `这台设备加入了群聊。加入之前的消息在这台设备上看不到：MLS 只把消息加密给当时在群里的设备。你的其他设备上仍然能看到。`
+        ? `这台设备加入了群聊。加入之前的消息不是加密给这台设备的（MLS 只加密给当时在群里的设备），可以由你的其他设备加密同步过来。`
         : `你加入了群聊。加入之前的消息看不到：那些消息不是加密给你的。`,
     );
     this.save();

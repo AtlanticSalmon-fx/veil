@@ -33,9 +33,11 @@ import { hit, limitByIp, tooMany } from "./ratelimit.js";
 import { lookupUser } from "./keypackages.js";
 import type { Room } from "./worker.js";
 import { notifyRooms } from "./notify.js";
+import { dropHistoryFor } from "./history.js";
 
 export interface DevicesEnv extends AuthEnv {
   ROOM: DurableObjectNamespace<Room>;
+  FILES: R2Bucket;
 }
 
 /** auth.ts helpers take the narrower context type. */
@@ -82,6 +84,7 @@ async function revoke(env: DevicesEnv, user: string, id: string) {
     env.DB.prepare("DELETE FROM sessions WHERE device=?").bind(id),
     env.DB.prepare("DELETE FROM key_packages WHERE device=?").bind(id),
   ]);
+  await dropHistoryFor(env, id);
   await notifyRooms(env, user, id);
 }
 

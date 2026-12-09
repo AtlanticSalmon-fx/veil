@@ -46,6 +46,10 @@ export const ui = reactive({
   /** My devices (for the devices panel), and new devices waiting for approval. */
   devices: { list: [] as MyDevice[], current: "" as string | null, canApprove: false },
   pendingLinks: [] as (DeviceLink & { code: string })[],
+  /** My new devices asking this one for chat history. */
+  historyRequests: [] as { device: string; label: string; pub: string; createdAt: number }[],
+  /** This device asked my other devices for history and is waiting for it. */
+  historyWaiting: false,
   /**
    * This browser, while it is being added as a new device: the safety code
    * it shows, and how far along it is.
@@ -64,7 +68,7 @@ let pendingAccount: account.Account | undefined;
 
 const w = window as any;
 const setReady = (v: string) => (w.veilReady = v);
-w.veilApp = { ui, rooms, get device() { return device; }, account, refreshRooms: () => refreshRooms(), client: (id: string) => rooms.get(id)?.client };
+w.veilApp = { ui, rooms, get device() { return device; }, account, refreshRooms: () => refreshRooms(), collectHistory: () => collectHistory(), refreshLinks: () => refreshLinks(), client: (id: string) => rooms.get(id)?.client };
 
 const bump = () => ui.tick++;
 
@@ -177,6 +181,9 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
     throw e;
   }
   ui.devices.canApprove = device.canApprove;
+  // A brand-new device: ask my other devices for the history they have.
+  if (device.isNew) await device.requestHistory().catch((e) => console.warn("history request", e));
+  ui.historyWaiting = await device.wantsHistory();
   ui.lastRead = (await store.get<Record<string, string>>("ui:lastRead")) ?? {};
   await loadAiSettings();
   // Rooms we have local history for, including ones we were removed from.
@@ -187,9 +194,11 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   pollTimer = setInterval(() => {
     refreshRooms().catch(() => {});
     refreshLinks().catch(() => {});
+    collectHistory().catch(() => {});
   }, 15_000);
   window.addEventListener("focus", () => refreshRooms().catch(() => {}));
   refreshLinks().catch(() => {});
+  collectHistory().catch(() => {});
   setReady("chat");
 }
 
@@ -218,6 +227,78 @@ export async function refreshLinks() {
   ui.pendingLinks = links.map((l) => ({ ...l, code: l.sigKey ? safetyCode(l.sigKey) : "" }));
   const fresh = ui.pendingLinks.filter((l) => l.status === "claimed" && !before.has(l.id));
   if (fresh.length && device.canApprove) toast(`有新设备请求加入：「${fresh[0].label}」。在「设备」里确认。`);
+  await refreshHistoryRequests();
+}
+
+// ---- chat history for a new device ---------------------------------------------
+//
+// A new device asks; my other devices send what they have, encrypted to it.
+// If I approved the device here and ticked "send history", it goes out
+// without asking again; otherwise the request waits in the devices panel.
+
+async function autoHistory(): Promise<string[]> {
+  return (await device!.store.get<string[]>("ui:autoHistory")) ?? [];
+}
+
+async function refreshHistoryRequests() {
+  if (!device) return;
+  const reqs = await device.historyRequests();
+  const auto = await autoHistory();
+  for (const r of reqs.filter((r) => auto.includes(r.device))) {
+    await sendHistoryTo(r).catch(showError);
+  }
+  const before = new Set(ui.historyRequests.map((r) => r.device));
+  ui.historyRequests = reqs.filter((r) => !auto.includes(r.device));
+  const fresh = ui.historyRequests.filter((r) => !before.has(r.device));
+  if (fresh.length) toast(`你的新设备「${fresh[0].label}」想要这台设备上的聊天记录。在「设备」里确认。`);
+}
+
+export async function sendHistoryTo(r: { device: string; label: string; pub: string }) {
+  const res = await device!.sendHistory(r);
+  await device!.store.put("ui:autoHistory", (await autoHistory()).filter((d) => d !== r.device));
+  ui.historyRequests = ui.historyRequests.filter((x) => x.device !== r.device);
+  toast(`已把 ${res.rooms} 个群的 ${res.messages} 条聊天记录加密发给「${r.label}」`);
+}
+
+export async function declineHistoryTo(r: { device: string }) {
+  await device!.declineHistory(r.device);
+  ui.historyRequests = ui.historyRequests.filter((x) => x.device !== r.device);
+}
+
+/** Ask my other devices again (e.g. the first request was declined). */
+export async function requestHistoryAgain() {
+  await device!.requestHistory();
+  ui.historyWaiting = true;
+  toast("已请求你的其他设备发送聊天记录，它们打开 Veil 时会看到");
+}
+
+let collecting = false;
+/** New device: import history my other devices sent. */
+async function collectHistory() {
+  if (!device || !ui.historyWaiting || collecting) return;
+  collecting = true;
+  try {
+    const payloads = await device.receiveHistory();
+    let rooms = 0;
+    let msgs = 0;
+    for (const p of payloads) {
+      for (const r of p.rooms) {
+        const entry = await ensureRoom(r.id);
+        const n = await entry.client.importHistory(r.messages, r.name, p.from);
+        if (n) rooms++, (msgs += n);
+        const last = entry.client.messages.at(-1);
+        if (last && !ui.lastRead[r.id]) ui.lastRead[r.id] = last.id;
+      }
+    }
+    if (payloads.length) {
+      ui.historyWaiting = await device.wantsHistory();
+      device.store.put("ui:lastRead", { ...ui.lastRead }).catch(() => {});
+      toast(`已从你的另一台设备同步 ${rooms} 个群的 ${msgs} 条聊天记录`);
+      bump();
+    }
+  } finally {
+    collecting = false;
+  }
 }
 
 export async function revokeDevice(id: string) {
@@ -240,9 +321,11 @@ export async function createDeviceLink(): Promise<{ id: string; url: string; exp
   return { ...l, url: `${location.origin}/#link=${l.id}` };
 }
 
-export async function approveDevice(link: DeviceLink) {
+export async function approveDevice(link: DeviceLink, sendHistory = true) {
   if (!link.sigKey) throw new Error("新设备还没有扫码");
-  await device!.approveLink({ id: link.id, sigKey: link.sigKey });
+  const id = await device!.approveLink({ id: link.id, sigKey: link.sigKey });
+  // Send it our history as soon as it asks, without another question.
+  if (sendHistory) await device!.store.put("ui:autoHistory", [...(await autoHistory()), id]);
   await loadDevices();
 }
 

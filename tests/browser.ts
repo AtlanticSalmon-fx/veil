@@ -367,7 +367,19 @@ async function main() {
       `安全码 ${codeD}，用时 ${Date.now() - t}ms`,
     );
     const dLog = (await d.textContent("#log")) ?? "";
-    check("新设备看不到加入前的消息，界面上有说明", !dLog.includes("来自 bob 浏览器的消息") && dLog.includes("这台设备加入了群聊"), dLog.slice(0, 80));
+    check("新设备自己解不开加入前的消息，界面上有说明", dLog.includes("这台设备加入了群聊"), dLog.slice(0, 80));
+    // alice approved with "send history" ticked: her first browser sends its
+    // history (encrypted to the new device) as soon as the new device asks.
+    let synced = false;
+    for (let i = 0; i < 60 && !synced; i++) {
+      await ev(a, "veilApp.refreshLinks()");
+      await ev(d, "veilApp.collectHistory()");
+      synced = !!(await d.locator("#log li:has-text('来自 bob 浏览器的消息')").count());
+      if (!synced) await sleep(250);
+    }
+    const note = await d.locator("#log li:has-text('来自你的另一台设备')").count();
+    if (process.env.VEIL_SHOTS) await d.screenshot({ path: `${process.env.VEIL_SHOTS}/device-history.png` });
+    check("确认时勾选了「同时发送聊天记录」：新设备收到之前的聊天记录（端到端加密传输）", synced && note === 1);
     await d.fill("#text", "来自 alice 第二台设备");
     await d.press("#text", "Enter");
     await b.waitForSelector("#log li:has-text('来自 alice 第二台设备')", { timeout: 10000 });
