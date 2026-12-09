@@ -59,7 +59,7 @@ function go(p: Saved) {
 .n { color: var(--muted); font-size: 12px; flex: none; font-variant-numeric: tabular-nums; }
 .chev { color: var(--muted); flex: none; transition: transform .15s; }
 .open .chev { transform: rotate(180deg); }
-.list { list-style: none; margin: 0; padding: .2rem .5rem .5rem; max-height: min(50vh, 420px); overflow-y: auto; position: absolute; left: 0; right: 0; top: 100%; background: var(--raised); border-bottom: 1px solid var(--line); box-shadow: var(--shadow-2); border-radius: 0 0 16px 16px; }
+.list { list-style: none; margin: 0; padding: .2rem .5rem .5rem; max-height: min(50vh, 420px); overflow-y: auto; position: absolute; left: 0; right: 0; top: 100%; background: var(--sheet); border-bottom: 1px solid var(--line); box-shadow: var(--shadow-2); border-radius: 0 0 16px 16px; }
 .list li { display: flex; align-items: flex-start; gap: .3rem; padding: .45rem .3rem .45rem .65rem; border-radius: 12px; }
 .list li:hover { background: var(--side-hover); }
 .body { flex: 1; min-width: 0; }
