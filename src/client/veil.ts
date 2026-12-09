@@ -16,6 +16,7 @@ import {
   type ClientState,
   type KeyPackage,
   type Proposal,
+  type IncomingMessageCallback,
   createApplicationMessage,
   createCommit,
   createGroup,
@@ -778,7 +779,18 @@ export class VeilClient {
     this.scheduleProfile();
   }
 
-  private async handleLogItem(item: { seq: number; kind: string; sender: string; device?: string | null; data: string; id?: string; epoch: number; at?: number }) {
+  private async handleLogItem(item: {
+    seq: number;
+    kind: string;
+    sender: string;
+    device?: string | null;
+    data: string;
+    id?: string;
+    epoch: number;
+    at?: number;
+    /** Commits: the membership changes the room allowed (absent on commits from before this check). */
+    changes?: CommitChanges;
+  }) {
     if (item.seq <= this.since) return;
     if (!this.state || this.removed) return; // not a member (yet / anymore)
 
@@ -838,8 +850,20 @@ export class VeilClient {
     const before = this.leaves;
     const beforeEpoch = this.epoch;
     let res;
+    // A commit may only change what the room checked and allowed. Without
+    // this, a plain member could hide a removal inside the encrypted commit
+    // and declare nothing to the server.
+    let refused: string | null = null;
+    const callback: IncomingMessageCallback | undefined =
+      item.kind === "commit"
+        ? (incoming) => {
+            if (incoming.kind !== "commit") return "reject";
+            refused = checkCommit(before, item.changes, item.device ?? null, incoming.senderLeafIndex, incoming.proposals.map((p) => p.proposal));
+            return refused ? "reject" : "accept";
+          }
+        : undefined;
     try {
-      res = await processMessage({ context: this.device.ctx, state: this.state, message: m });
+      res = await processMessage({ context: this.device.ctx, state: this.state, message: m, callback });
     } catch (e) {
       if (item.kind === "app") {
         // A chat message we cannot open: one of our own whose echo we
@@ -855,6 +879,11 @@ export class VeilClient {
       throw new Error(
         `${this.name} @epoch ${this.epoch}: cannot process ${item.kind} #${item.seq} from ${item.sender} (epoch ${item.epoch}): ${e}`,
       );
+    }
+    if (refused) {
+      // Everyone honest refuses the same commit, so the group cannot move on
+      // from here; better stuck and loud than quietly changed.
+      throw new Error(`${this.name} @epoch ${this.epoch}: refusing commit #${item.seq} from ${item.sender}: ${refused}`);
     }
     this.state = res.newState;
     this.wipe(res.consumed);
@@ -1605,6 +1634,57 @@ function leavesOf(state: ClientState): Leaf[] {
     });
   });
   return out;
+}
+
+/** What the room allowed a commit to change (server: worker.ts CommitChanges). */
+export type CommitChanges = {
+  adds: { user: string; device: string }[];
+  removes: string[];
+  removeDevices: { user: string; device: string }[];
+};
+
+/**
+ * Does a commit's (decrypted) content stay within what the room allowed?
+ * The room checks who may add and remove people, but it cannot read the
+ * commit, only what the committer declared. Here every member checks that
+ * the commit adds no device and removes no leaf beyond that declaration.
+ * `before`: the group's leaves before the commit. `changes` absent: a commit
+ * from before the room recorded this; accepted as before. Returns why the
+ * commit is refused, or null.
+ */
+export function checkCommit(
+  before: Leaf[],
+  changes: CommitChanges | undefined,
+  senderDevice: string | null,
+  senderLeafIndex: number | undefined,
+  proposals: Proposal[],
+): string | null {
+  if (senderLeafIndex === undefined) return "commit not sent by a member";
+  const sender = before.find((l) => l.index === senderLeafIndex);
+  if (!sender) return "commit from an unknown leaf";
+  if (senderDevice && sender.device !== senderDevice) return "commit signed by another device than the one that sent it";
+  if (!changes) return null;
+  for (const p of proposals) {
+    if (p.proposalType === defaultProposalTypes.update) continue;
+    if (p.proposalType === defaultProposalTypes.add) {
+      const leaf = (p as Extract<Proposal, { add: unknown }>).add.keyPackage.leafNode;
+      const user = userOf((leaf.credential as { identity: Uint8Array }).identity);
+      const device = deviceId(leaf.signaturePublicKey);
+      if (!changes.adds.some((a) => a.user === user && a.device === device)) return `adds ${user}/${device}, which the room did not allow`;
+      continue;
+    }
+    if (p.proposalType === defaultProposalTypes.remove) {
+      const removed = (p as Extract<Proposal, { remove: unknown }>).remove.removed;
+      const leaf = before.find((l) => l.index === removed);
+      if (!leaf) return "removes an empty leaf";
+      if (!changes.removes.includes(leaf.user) && !changes.removeDevices.some((d) => d.device === leaf.device && d.user === leaf.user)) {
+        return `removes ${leaf.user}/${leaf.device}, which the room did not allow`;
+      }
+      continue;
+    }
+    return `proposal type ${p.proposalType} is not used by Veil`;
+  }
+  return null;
 }
 
 const removeProposal = (leafIndex: number) => ({ proposalType: defaultProposalTypes.remove, remove: { removed: leafIndex } }) as Proposal;

@@ -1,0 +1,13 @@
+# Security headers for the web app (Cloudflare Workers static assets).
+# Veil is end-to-end encrypted in the page itself, so the page must run only
+# the scripts this deployment shipped: no inline scripts, no eval, no other
+# origins, and it must not be framed by other sites.
+# connect-src allows https: because @AI can call a provider the user picks
+# (any OpenAI-compatible URL) or a local model on localhost.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin

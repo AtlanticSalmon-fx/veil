@@ -7,7 +7,9 @@ Vue 3 聊天界面（群列表、建群、邀请、收发消息、成员管理�
 端到端加密附件（R2）、群聊里 @AI（默认 Workers AI，也可用自己或群主的 Key）、一键部署（GitHub Actions）、
 多设备（每台设备一个 MLS 成员，扫码或已有设备确认添加，新设备自动入群，可吊销）。
 
-> **注意：**ts-mls 未经安全审计，只能用于验证，不能当真用。
+> **注意：**Veil 和它使用的 MLS 库 ts-mls 都**没有经过第三方安全审计**。能防什么、防不了什么见
+> **[docs/threat-model.md](docs/threat-model.md)**（威胁模型），内部代码审查结果见 [docs/security-review.md](docs/security-review.md)，
+> 报告漏洞见 [SECURITY.md](SECURITY.md)。
 
 ## 结构
 
@@ -58,6 +60,7 @@ npm run test:vanish         # 消息定时消失：权限、同步、本地/服�
 npm run test:push           # 推送通知：内容加密只有群编号、在场不推、免打扰、退出后不推
 npm run test:pwa            # Chrome：可安装、断网打开、推送显示为通知（先 npm run build）
 npm run test:search         # 本地搜索：匹配规则 + Chrome 里搜索、高亮、跳转（先 npm run build）
+npm run test:security       # 安全审查发现的问题：藏在加密提交里的成员变动、KeyPackage 领取限流、安全响应头
 npm run test:ai             # @AI 单元测试（不需要启动服务）
 npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 ```
