@@ -1,5 +1,7 @@
-// Veil PoC client: one MLS member talking to a room Durable Object.
+// Veil client: one MLS member talking to a room Durable Object.
 // Runs unchanged in browsers and Node 22+ (uses global WebSocket/fetch/crypto).
+// The caller logs in first (account.ts); every request rides on the session
+// cookie, and the server takes our user name from that session.
 import {
   type ClientState,
   type MlsContext,
@@ -28,6 +30,7 @@ import {
   mlsMessageDecoder,
   keyPackageDecoder,
   keyPackageEncoder,
+  makeKeyPackageRef,
   clientStateEncoder,
   clientStateDecoder,
   protocolVersions,
@@ -41,8 +44,6 @@ import {
   decodeIdentity,
   encodeIdentity,
   exportPublic,
-  generateIdentityKey,
-  registerMessage,
   sign,
 } from "../shared/identity.js";
 
@@ -60,17 +61,23 @@ export interface ChatMessage {
 }
 
 export interface VeilClientOptions {
+  /** Must be the logged-in user's name. */
   name: string;
-  /** e.g. http://127.0.0.1:8787 */
+  /** e.g. http://localhost:8787 */
   baseUrl: string;
   room: string;
-  /** Long-lived user identity key. Generated if omitted. */
-  identityKey?: CryptoKeyPair;
-  /** Skip directory registration (used by tests that impersonate). */
-  skipRegister?: boolean;
+  /** Long-lived user identity key (derived from the recovery key). */
+  identityKey: CryptoKeyPair;
+  /** Key packages to keep waiting on the server. */
+  keyPackagePool?: number;
+  /** Node only: a fetch that carries the session cookie. Browsers use cookies. */
+  fetch?: typeof fetch;
+  /** Node only: headers (Cookie, Origin) for the WebSocket upgrade. */
+  wsHeaders?: () => Record<string, string>;
   log?: (...a: unknown[]) => void;
 }
 
+type KP = { publicPackage: KeyPackage; privatePackage: PrivateKeyPackage };
 type Pending = { resolve: (ok: boolean) => void; newState: ClientState; consumed: Uint8Array[] };
 
 export class VeilClient {
@@ -89,7 +96,11 @@ export class VeilClient {
 
   private ctx!: MlsContext;
   private impl!: CiphersuiteImpl;
-  private kp!: { publicPackage: KeyPackage; privatePackage: PrivateKeyPackage };
+  /** Our key packages on the server, by KeyPackageRef (base64). */
+  private kps = new Map<string, KP>();
+  private poolSize: number;
+  private fetch: typeof fetch;
+  private wsHeaders?: () => Record<string, string>;
   private ws: WebSocket | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private pending = new Map<string, Pending>();
@@ -98,10 +109,9 @@ export class VeilClient {
   /** Keys consumed while a commit of ours was in flight; see wipe(). */
   private deferredWipe: Uint8Array[] = [];
   private log: (...a: unknown[]) => void;
-  private identityKey?: CryptoKeyPair;
+  private identityKey: CryptoKeyPair;
   private ikB64 = "";
   private deviceKey!: SignatureKeyPair;
-  private skipRegister: boolean;
   /** Directory answers, pinned for the life of this client (TOFU). */
   private pinned = new Map<string, string | null>();
   /** Epoch at which we joined; earlier-epoch messages were never meant for us. */
@@ -110,7 +120,9 @@ export class VeilClient {
   constructor(o: VeilClientOptions) {
     this.name = o.name;
     this.identityKey = o.identityKey;
-    this.skipRegister = !!o.skipRegister;
+    this.poolSize = o.keyPackagePool ?? 5;
+    this.fetch = o.fetch ?? ((...a) => fetch(...a));
+    this.wsHeaders = o.wsHeaders;
     this.baseUrl = o.baseUrl.replace(/\/$/, "");
     this.room = o.room;
     this.log = o.log ?? (() => {});
@@ -134,7 +146,7 @@ export class VeilClient {
   /** Directory lookup, pinned on first answer. */
   lookup = async (u: string): Promise<string | null> => {
     if (this.pinned.has(u)) return this.pinned.get(u)!;
-    const res = await fetch(`${this.baseUrl}/api/users/${encodeURIComponent(u)}`);
+    const res = await this.fetch(`${this.baseUrl}/api/users/${encodeURIComponent(u)}`);
     const ik = res.ok ? ((await res.json()) as { identityKey: string }).identityKey : null;
     if (ik) this.pinned.set(u, ik);
     return ik;
@@ -169,57 +181,85 @@ export class VeilClient {
   async init() {
     this.impl = await getCiphersuiteImpl(CIPHERSUITE);
     this.ctx = { cipherSuite: this.impl, authService: this.authService };
-    this.identityKey ??= await generateIdentityKey();
     this.ikB64 = await exportPublic(this.identityKey);
-    if (!this.skipRegister) await this.register();
     // One MLS signature key per device, certified by the user identity key.
     this.deviceKey = await generateSignatureKeyPair(this.impl);
-    await this.publishKeyPackage();
+    // This client has no private halves for key packages an earlier session
+    // left on the server, so replace them with fresh ones.
+    // TODO(persistence): keep private key packages in IndexedDB instead.
+    await this.http("DELETE", "/api/keypackages");
+    await this.topUpKeyPackages();
   }
 
-  async register() {
-    const res = await fetch(`${this.baseUrl}/api/users`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        name: this.name,
-        identityKey: this.ikB64,
-        sig: await sign(this.identityKey!, registerMessage(this.name, this.ikB64)),
-      }),
+  private async http(method: string, path: string, body?: unknown): Promise<Response> {
+    return this.fetch(`${this.baseUrl}${path}`, {
+      method,
+      headers: body === undefined ? {} : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: "same-origin",
     });
-    if (!res.ok) throw new Error(`register ${this.name}: ${res.status} ${await res.text()}`);
   }
 
   private async credential(): Promise<Credential> {
-    const cert = await sign(this.identityKey!, certMessage(this.name, this.deviceKey.publicKey));
+    const cert = await sign(this.identityKey, certMessage(this.name, this.deviceKey.publicKey));
     return {
       credentialType: defaultCredentialTypes.basic,
       identity: encodeIdentity({ u: this.name, ik: this.ikB64, cert }),
     };
   }
 
-  /** Returns the HTTP status so tests can see refusals. */
-  async publishKeyPackage(): Promise<number> {
-    this.kp = await generateKeyPackageWithKey({
+  private async newKeyPackage(): Promise<KP> {
+    return generateKeyPackageWithKey({
       credential: await this.credential(),
       signatureKeyPair: this.deviceKey,
       cipherSuite: this.impl,
     });
-    const res = await fetch(this.api(`/keypackages/${encodeURIComponent(this.name)}`), {
-      method: "PUT",
-      body: encode(keyPackageEncoder, this.kp.publicPackage) as BodyInit,
+  }
+
+  /**
+   * Generate `n` key packages and upload them. Returns the HTTP status (so
+   * tests can see refusals) and the refs the server computed.
+   */
+  async publishKeyPackages(n: number, make: () => Promise<KP> = () => this.newKeyPackage()): Promise<{ status: number; refs: string[] }> {
+    const batch: { ref: string; kp: KP }[] = [];
+    for (let i = 0; i < n; i++) {
+      const kp = await make();
+      batch.push({ ref: toB64(await makeKeyPackageRef(kp.publicPackage, this.impl.hash)), kp });
+    }
+    const res = await this.http("POST", "/api/keypackages", {
+      keyPackages: batch.map((b) => toB64(encode(keyPackageEncoder, b.kp.publicPackage))),
     });
-    if (!res.ok && res.status !== 403) throw new Error(`publish key package: ${res.status}`);
-    return res.status;
+    if (!res.ok) {
+      if (res.status !== 403 && res.status !== 409) throw new Error(`publish key packages: ${res.status} ${await res.text()}`);
+      return { status: res.status, refs: [] };
+    }
+    for (const b of batch) this.kps.set(b.ref, b.kp);
+    return { status: res.status, refs: ((await res.json()) as { refs: string[] }).refs };
+  }
+
+  /** Make sure `poolSize` key packages are waiting on the server. */
+  async topUpKeyPackages() {
+    const res = await this.http("GET", "/api/keypackages");
+    if (!res.ok) throw new Error(`key package count: ${res.status}`);
+    const { count } = (await res.json()) as { count: number };
+    if (count < this.poolSize) await this.publishKeyPackages(this.poolSize - count);
+  }
+
+  /** Number of key packages this client holds private keys for. */
+  get keyPackagesHeld(): number {
+    return this.kps.size;
   }
 
   connect(): Promise<void> {
     const url = this.api("/ws").replace(/^http/, "ws");
-    const ws = new WebSocket(url);
+    // Node's WebSocket (undici) accepts extra headers; browsers send cookies.
+    const ws = this.wsHeaders
+      ? new WebSocket(url, { headers: this.wsHeaders() } as unknown as string[])
+      : new WebSocket(url);
     this.ws = ws;
     return new Promise((resolve, reject) => {
       let backlogSeen = false;
-      ws.onopen = () => ws.send(JSON.stringify({ t: "hello", user: this.name, since: this.since }));
+      ws.onopen = () => ws.send(JSON.stringify({ t: "hello", since: this.since }));
       ws.onerror = (e) => reject(e);
       ws.onclose = () => {
         if (this.ws === ws) this.ws = undefined;
@@ -302,12 +342,18 @@ export class VeilClient {
     if (this.state) return;
     const m = decode(mlsMessageDecoder, fromB64(data));
     if (!m || m.wireformat !== wireformats.mls_welcome) throw new Error("bad welcome");
+    // The Welcome names which of our key packages it was built for.
+    const ref = m.welcome.secrets.map((x) => toB64(x.newMember)).find((r) => this.kps.has(r));
+    if (!ref) throw new Error("welcome is not for any key package this client holds");
+    const kp = this.kps.get(ref)!;
     this.state = await joinGroup({
       context: this.ctx,
       welcome: m.welcome,
-      keyPackage: this.kp.publicPackage,
-      privateKeys: this.kp.privatePackage,
+      keyPackage: kp.publicPackage,
+      privateKeys: kp.privatePackage,
     });
+    this.kps.delete(ref); // single use
+    this.topUpKeyPackages().catch((e) => this.fail(e));
     this.since = seq; // the commit that added us is already reflected
     this.joinEpoch = this.epoch;
     this.log(`[${this.name}] joined at epoch ${this.epoch}`);
@@ -404,11 +450,12 @@ export class VeilClient {
 
   createGroup(groupName: string) {
     return this.enqueue(async () => {
+      const kp = await this.newKeyPackage(); // our own leaf; never uploaded
       this.state = await createGroup({
         context: this.ctx,
         groupId: te.encode(groupName),
-        keyPackage: this.kp.publicPackage,
-        privateKeyPackage: this.kp.privatePackage,
+        keyPackage: kp.publicPackage,
+        privateKeyPackage: kp.privatePackage,
       });
       this.onChange?.();
     });
@@ -432,10 +479,10 @@ export class VeilClient {
     this.send({ t: "app", id, epoch: this.epoch, data: toB64(encode(mlsMessageEncoder, res.message)) });
   }
 
-  /** Add a member by name, using the key package they published. */
+  /** Add a member by name, claiming one of the key packages they published. */
   async add(user: string) {
-    const res = await fetch(this.api(`/keypackages/${encodeURIComponent(user)}`));
-    if (!res.ok) throw new Error(`no key package for ${user}`);
+    const res = await this.http("POST", `/api/keypackages/${encodeURIComponent(user)}/claim`);
+    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `no key package for ${user}`);
     const kpBytes = new Uint8Array(await res.arrayBuffer());
     const keyPackage = decode(keyPackageDecoder, kpBytes);
     if (!keyPackage) throw new Error("bad key package");

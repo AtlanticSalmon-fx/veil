@@ -1,25 +1,27 @@
 # Veil · 技术验证（PoC）
 
-Veil 是一个端到端加密、可自部署的团队聊天。本仓库目前只是**技术验证 demo**：3 人 MLS 加密群聊，验证两件事：
+Veil 是一个端到端加密、可自部署的团队聊天。技术验证已经完成（ts-mls 在浏览器里稳定运行；用 Durable Object 给 MLS 提交排序可行），现在进入 MVP 阶段。
 
-1. **ts-mls 能否在浏览器里稳定运行**
-2. **用 Durable Object 给 MLS 提交（commit）排序是否可行**
+已完成：Passkey 登录 + HttpOnly Cookie 会话、24 词恢复密钥、KeyPackage 池放在 D1、服务端和客户端双重身份校验。
+还没做：正式聊天界面、群列表和房间权限、附件、@AI、本地持久化群状态。
 
-AI、账号、Passkey、附件、完整界面都还没做。
-
-> ⚠️ ts-mls 未经安全审计；用户名目前是「先到先得」，还没有 Passkey 登录，只能用于验证，不能当真用。
+> ⚠️ ts-mls 未经安全审计，只能用于验证，不能当真用。
 
 ## 结构
 
 ```
-src/server/worker.ts   Hono Worker + 每房间一个 Durable Object（SQLite 存密文、按 epoch 排序提交、WebSocket 广播）
-src/client/veil.ts     MLS 客户端（浏览器 / Node 通用）：建群、加人、移人、换密钥、收发、断线补拉、状态导出
-src/client/browser.ts  极简网页界面（public/index.html）
-tests/e2e.ts           Node 端 3 人端到端测试
-tests/browser.ts       Chrome 端 3 个标签页的端到端测试（Playwright）
-tests/latency.ts       延迟测量，VEIL_URL 指向部署地址
-src/shared/identity.ts 身份密钥 / 设备证书
-migrations/            D1 表结构（users：用户名 → 身份公钥）
+src/server/worker.ts       Hono Worker + 每房间一个 Durable Object（SQLite 存密文、按 epoch 排序提交、WebSocket 广播）
+src/server/auth.ts         Passkey 注册 / 登录 / 找回，Cookie 会话，同源检查
+src/server/keypackages.ts  KeyPackage 池（D1）：上传时校验签名和身份、单次领取
+src/client/veil.ts         MLS 客户端（浏览器 / Node 通用）：建群、加人、移人、换密钥、收发、断线补拉、状态导出
+src/client/account.ts      注册 / 登录 / 找回流程，IndexedDB 里的身份密钥
+src/client/browser.ts      极简网页界面（public/index.html）
+src/shared/identity.ts     身份密钥 / 设备证书
+src/shared/recovery.ts     24 词恢复密钥 → 身份密钥
+tests/e2e.ts               Node 端测试：账号流程 + 3 人端到端（用软件 passkey 走真实 WebAuthn 校验）
+tests/browser.ts           Chrome 端测试（Playwright + Chrome 虚拟 passkey）
+tests/latency.ts           延迟测量，VEIL_URL 指向部署地址
+migrations/                D1 表结构（users、passkeys、sessions、auth_flows、key_packages）
 ```
 
 ## 运行
@@ -27,29 +29,45 @@ migrations/            D1 表结构（users：用户名 → 身份公钥）
 ```bash
 npm install
 npm run build:client
-npm run dev                 # 本地 workerd，http://127.0.0.1:8787
+npm run dev                 # 本地 workerd，打开 http://localhost:8787（passkey 不支持 IP 地址，要用 localhost）
 # 另开终端
 npm test                    # Node 端测试
 npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 ```
 
-手动体验：浏览器开三个窗口（最好一个普通、一个无痕、一个别的浏览器）：
-`/?name=alice&room=demo`、`/?name=bob&room=demo`、`/?name=carol&room=demo`，
-alice 点「建群」，再输入 bob / carol 点「加人」，然后就能互发消息。
+手动体验：开三个互不共享数据的浏览器窗口（一个普通、一个无痕、一个别的浏览器），都打开 `/?room=demo`，
+各自注册一个账号（会创建 passkey 并显示 24 词恢复密钥）。alice 点「建群」，再输入 bob / carol 点「加人」，然后就能互发消息。
+
+`npm run dev` 会打开调试接口（`VEIL_DEBUG=1`，测试用它证明服务端只存密文）；部署到线上时没有这个变量，调试接口返回 404。
 
 ## 部署到 Cloudflare
 
 ```bash
 npx wrangler login
 npx wrangler d1 create veil          # 把输出的 database_id 填进 wrangler.jsonc
-npx wrangler d1 migrations apply veil --remote
+npx wrangler d1 migrations apply veil --remote   # 每次升级都要先跑，建新表
 npm run build:client && npx wrangler deploy
 VEIL_URL=https://veil-poc.<你的子域>.workers.dev npm run test:latency
 ```
 
+## 账号、登录和恢复密钥
+
+- **注册**：选用户名 → 浏览器生成 **24 词恢复密钥**（BIP-39，256 位随机数）→ 用 HKDF 从它派生出 Ed25519 **身份密钥** → 创建 passkey（必须有指纹 / 面容 / PIN 验证）→ 服务端校验 passkey，并校验身份公钥的持有证明，然后在一个事务里写入账号和 passkey。恢复密钥只在页面上显示一次，服务器上没有副本。
+- **登录**：用 passkey（可发现凭证，不用输用户名）。成功后服务端发一个随机 256 位会话令牌，放在 `HttpOnly; SameSite=Strict; Path=/` 的 Cookie 里（HTTPS 下是 `__Host-` 前缀加 `Secure`），D1 里只存它的 SHA-256。有效期 30 天，退出时服务端删除。
+- **身份密钥存在哪**：浏览器 IndexedDB，作为**不可导出**的 CryptoKey：页面脚本能用它签名，但读不出私钥本身。换浏览器或清了数据，登录后输入 24 词即可在本地恢复（和目录里的公钥比对）。
+- **passkey 丢了**：输入用户名 + 24 词。客户端用派生出的身份密钥对服务端给的一次性挑战签名，服务端核对目录里的公钥后，给账号绑定新 passkey 并登录。
+- **防跨站**：会改数据的请求和 WebSocket 升级只要带了 `Origin` 且不是本站就拒绝；Cookie 本身也是 `SameSite=Strict`。
+- 除登录接口外，所有接口都要登录；WebSocket 的身份取自会话，客户端在 `hello` 里自称谁都无效。
+
+## KeyPackage 池（D1）
+
+- 每个客户端登录后在 D1 预存 5 个一次性 KeyPackage（每人最多 50 个），别人加你进群时领走一个（`DELETE … RETURNING`，同一条语句里删除，不会被领两次），入群后自动补满。
+- 上传时服务端校验：密码套件、KeyPackage 签名、凭证里的用户名就是当前登录用户、身份公钥和目录一致、设备证书有效、有效期。用别人的名字或篡改过的包都会被拒。
+- 目前 MLS 群状态和 KeyPackage 私钥还没有持久化，所以每次打开页面会先清空自己旧的 KeyPackage 再重新上传（否则别人可能领到一个私钥已经丢了的包）。做本地持久化时再改。
+
 ## 身份校验
 
-- 每个用户一把长期 **身份密钥**（Ed25519，WebCrypto）。首次使用时把公钥登记到 D1 的 `users` 表，登记请求要用私钥签名证明持有；同一个名字之后不能换密钥（先到先得，之后接 Passkey）。
+- 每个用户一把长期 **身份密钥**（Ed25519，由恢复密钥派生）。注册时公钥登记到 D1 的 `users` 表，之后不能通过 API 更换。
 - 每台设备一把 **MLS 签名密钥**，由身份密钥签发「设备证书」，证书放在 MLS 凭证里。
 - **服务端**在接收 KeyPackage 时校验：名字与路径一致、身份公钥与目录一致、设备证书有效。
 - **客户端**通过 ts-mls 的 `AuthenticationService` 对加人、入群、提交里出现的每个凭证做同样的校验，并把目录返回的公钥钉住（TOFU）。即使服务端作恶换了 KeyPackage，客户端也会拒绝。
@@ -108,6 +126,8 @@ VEIL_URL=https://veil-poc.<你的子域>.workers.dev npm run test:latency
 ### 发现的问题 / 下一步
 
 - 自己发出的消息自己解不开（MLS 设计如此），需要本地保存明文副本（IndexedDB 加密存储）。
-- Key Package 暂存在房间 DO 里，正式版放 D1，并且每人预存多个。
-- WebSocket 的 `hello` 还没鉴权（任何人可以自称某人来收密文，但解不开）；接 Passkey 后用会话 Cookie 绑定。
-- 用户名先到先得；接 Passkey 和安全码（safety number）比对后再收紧。
+- ~~Key Package 暂存在房间 DO 里~~ → 已移到 D1，每人预存多个。
+- ~~WebSocket 的 `hello` 还没鉴权~~ → 已用会话 Cookie 绑定。
+- 房间还没有成员权限：任何登录用户都能连上任何房间收密文（解不开），也能往里塞垃圾帧。下一步做群列表时按成员名单限制。
+- 注册 / 登录接口还没有限流，上线前在 Cloudflare 上加 Rate Limiting 规则。
+- 安全码（safety number）比对，用来发现服务端替换身份公钥。
