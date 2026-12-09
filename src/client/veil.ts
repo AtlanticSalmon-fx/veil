@@ -43,10 +43,12 @@ import { VeilDevice, HttpError, type VeilDeviceOptions } from "./device.js";
 import { type FileRef, type VoiceInfo, encryptFile, decryptFile, parseFileRef, isVoice, formatDuration } from "./files.js";
 import { cleanDisplayName } from "../shared/ids.js";
 import { type Quote, QUOTE_MAX, cleanMentions, cleanQuote, shorten } from "../shared/chat.js";
+import { type Saved, type SavedDraft, FAVS_MAX, PINS_MAX, PIN_TEXT_MAX, cleanSaved, cleanSavedEntry, cut, savedKey } from "./saved.js";
 
 export { CIPHERSUITE, VeilDevice, HttpError } from "./device.js";
 export type { FileRef, VoiceInfo } from "./files.js";
 export type { Quote } from "../shared/chat.js";
+export type { Saved } from "./saved.js";
 export type { Task } from "../shared/tasks.js";
 import { cleanTaskOp, makeRoom, sortTasks, TASKS_SYNC_MAX, type Task, type TaskOp } from "../shared/tasks.js";
 
@@ -95,6 +97,11 @@ export interface ChatMessage {
   re?: Quote;
   /** IDs of the members it mentions (kind "text"). */
   at?: string[];
+  /**
+   * Set on a reply inside a thread (kind "text"): the message the thread
+   * hangs off. Such a message shows in that thread, not in the main chat.
+   */
+  th?: Quote;
   /** It mentions everyone ("@所有人", from the owner or an admin). */
   all?: boolean;
   /** When the room received it (server clock, ms): what the edit / recall time limit counts from. */
@@ -211,7 +218,7 @@ export interface AiMeta {
  * the sender's disappearing-message timer (seconds) when they sent it.
  */
 type Payload =
-  | { type: "text"; text: string; ts: number; exp?: number; re?: Quote; at?: string[]; all?: boolean }
+  | { type: "text"; text: string; ts: number; exp?: number; re?: Quote; at?: string[]; all?: boolean; th?: Quote }
   | { type: "meta"; name: string; ts: number }
   | { type: "file"; file: FileRef; ts: number; exp?: number }
   | { type: "ai"; text: string; ai: AiMeta; ts: number; exp?: number }
@@ -231,6 +238,10 @@ type Payload =
   | { type: "read"; upTo: number; ts: number }
   /** Add (on) or take back the sender's emoji reaction to the message with id `target`. */
   | { type: "react"; target: string; emoji: string; on: boolean; ts: number }
+  /** Pin a message for the whole group (with a copy of it), or take the pin down. */
+  | { type: "pin"; on: boolean; item: SavedDraft; ts: number }
+  /** The pins again, for members and devices that joined after they were made. */
+  | { type: "pins"; list: Saved[]; ts: number }
   /** A to-do created, changed or removed (shared/tasks.ts). */
   | ({ type: "task"; ts: number; exp?: number } & TaskOp)
   /** Something a newer client sent that this one does not know: ignored. */
@@ -289,6 +300,10 @@ type SavedRoom = {
   timer?: number;
   /** Read receipts: how far each member said they have read (log seq). */
   reads?: [string, number][];
+  /** Pinned messages (in my own room: favourites). */
+  pins?: Saved[];
+  /** Log seq at which this device joined (0: it started the group). */
+  joinSeq?: number;
   /** The group's to-dos. */
   tasks?: Task[];
   editWindow?: number;
@@ -371,6 +386,16 @@ export class VeilClient {
    * group inside MLS. The server cannot tell a receipt from any other message.
    */
   reads = new Map<string, number>();
+  /**
+   * Pinned messages, oldest pin first. Every member's devices hold the same
+   * list; the server only ever saw ciphertext. In the room that holds only
+   * my own devices (`personal`), these are my favourites.
+   */
+  pins: Saved[] = [];
+  /** My own room: nobody to tell about a pin, and room for more of them. */
+  personal = false;
+  /** Log seq at which this device joined: pins from before it reach us as a list sent again. */
+  private joinSeq = 0;
   /** The group's to-dos, by id (the log seq that created each). */
   tasks = new Map<string, Task>();
   /** Another device of mine read up to here (log seq). */
@@ -508,6 +533,8 @@ export class VeilClient {
       this.profileSent = saved.profileSent ?? 0;
       this.timer = cleanTimer(saved.timer);
       this.reads = new Map(saved.reads ?? []);
+      this.pins = (saved.pins ?? []).filter((p) => !(p.expiresAt !== undefined && p.expiresAt <= Date.now()));
+      this.joinSeq = saved.joinSeq ?? 0;
       const nowT = Date.now();
       this.tasks = new Map((saved.tasks ?? []).filter((t) => !(t.expiresAt && t.expiresAt <= nowT)).map((t) => [t.id, t]));
       this.editWindow = cleanEditWindow(saved.editWindow);
@@ -532,7 +559,7 @@ export class VeilClient {
   /** Make sure the next message to disappear does so on time. */
   private scheduleSweep() {
     let due = Infinity;
-    for (const m of this.messages) if (m.expiresAt !== undefined && m.expiresAt < due) due = m.expiresAt;
+    for (const m of [...this.messages, ...this.pins]) if (m.expiresAt !== undefined && m.expiresAt < due) due = m.expiresAt;
     for (const t of this.tasks.values()) if (t.expiresAt !== undefined && t.expiresAt < due) due = t.expiresAt;
     if (due === this.sweepDue && this.sweepTimer) return;
     if (this.sweepTimer) clearTimeout(this.sweepTimer);
@@ -566,6 +593,12 @@ export class VeilClient {
         })
         .catch((e) => this.fail(e));
       this.onExpire?.(gone);
+      this.onChange?.();
+    }
+    // A pinned copy goes when its message does.
+    if (this.pins.some((p) => p.expiresAt !== undefined && p.expiresAt <= now)) {
+      this.pins = this.pins.filter((p) => !(p.expiresAt !== undefined && p.expiresAt <= now));
+      this.save();
       this.onChange?.();
     }
     // To-dos made while a timer was on go the same way.
@@ -660,6 +693,8 @@ export class VeilClient {
         profileSent: this.profileSent,
         timer: this.timer,
         reads: [...this.reads],
+        pins: this.pins,
+        joinSeq: this.joinSeq,
         tasks: [...this.tasks.values()],
         editWindow: this.editWindow,
         notice: this.notice,
@@ -884,6 +919,7 @@ export class VeilClient {
       privateKeys: kp.privatePackage,
     });
     this.since = seq; // the commit that added us is already reflected
+    this.joinSeq = seq;
     this.joinEpoch = this.epoch;
     this.joinedAt = Date.now();
     this.removed = false;
@@ -1076,12 +1112,44 @@ export class VeilClient {
       return;
     }
     if (p.type === "unknown") return;
+    if (p.type === "pin") {
+      const k = savedKey(p.item);
+      const had = this.pins.some((x) => savedKey(x) === k);
+      const rest = this.pins.filter((x) => savedKey(x) !== k);
+      if (p.on) {
+        // Already up: it keeps its place, and whoever pinned it first.
+        if (had || rest.length >= (this.personal ? FAVS_MAX : PINS_MAX)) return;
+        const item: Saved = { ...p.item, by: sender, seq };
+        // Never longer than the message itself would live here.
+        const orig = item.room ? undefined : this.messages.find((m) => m.id === item.id);
+        const exp = orig ? orig.expiresAt : item.expiresAt ?? (this.timer && !this.personal ? Date.now() + this.timer * 1000 : undefined);
+        if (exp === undefined) delete item.expiresAt;
+        else item.expiresAt = exp;
+        if (exp !== undefined && exp <= Date.now()) return;
+        rest.push(item);
+      } else if (!had) return;
+      this.pins = rest;
+      if (!this.personal && had !== p.on) this.system(seq, 0, `${sender === this.name ? "你" : userToken(sender)}${p.on ? "置顶了一条消息" : "取消了一条置顶"}`);
+      this.scheduleSweep();
+      this.save();
+      this.onChange?.();
+      return;
+    }
     if (p.type === "task") return this.applyTask(seq, sender, p, at);
     if (p.type === "edit" || p.type === "recall") {
       // On a message this device has. Its author may, within the group's
       // time limit (counted on the server's clock, the same for everyone);
       // the owner and admins may recall anyone's, any time.
       const m = this.messages.find((x) => x.id === p.target);
+      // A pinned copy follows its message. (On a device that joined later and
+      // has only the copy, there is no arrival time to check the limit against.)
+      const pin = this.pins.find((x) => !x.room && x.id === p.target);
+      if (pin && !m && (pin.sender === sender || (p.type === "recall" && this.canRecallOthers(sender, pin.sender)))) {
+        if (p.type === "recall") this.pins = this.pins.filter((x) => x !== pin);
+        else if (pin.kind === "text" && p.text.trim()) pin.text = cut(p.text, PIN_TEXT_MAX);
+        this.save();
+        this.onChange?.();
+      }
       if (!m || m.kind === "system") return;
       const late = this.editWindow > 0 && (Number(at) || Date.now()) - (m.recv ?? m.ts) > this.editWindow * 1000;
       const mine = m.sender === sender && !late;
@@ -1092,6 +1160,7 @@ export class VeilClient {
         if (p.at?.length) m.at = p.at;
         else delete m.at;
         if (m.all && !p.text.includes(ALL_TAG)) delete m.all;
+        if (pin) pin.text = cut(p.text, PIN_TEXT_MAX);
       } else {
         const role = this.roles.get(sender);
         // Not in a chat of two: there, each can only take back their own.
@@ -1109,10 +1178,24 @@ export class VeilClient {
         delete m.all;
         delete m.reactions;
         delete m.edited;
-        // Its decrypted attachment goes too.
+        // Its decrypted attachment goes too, and its pin.
         if (before.file) this.onExpire?.([before]);
+        if (pin) this.pins = this.pins.filter((x) => x !== pin);
       }
       if (!this.unsaved.includes(m)) this.unsaved.push(m);
+      this.save();
+      this.onChange?.();
+      return;
+    }
+    if (p.type === "pins") {
+      // Only what this device could not have seen itself: pins made before it
+      // joined. Anything later it has from the log, unpinning included.
+      const have = new Set(this.pins.map(savedKey));
+      const now = Date.now();
+      const add = p.list.filter((x) => x.seq <= this.joinSeq && !have.has(savedKey(x)) && !(x.expiresAt !== undefined && x.expiresAt <= now));
+      if (!add.length) return;
+      this.pins = [...add, ...this.pins].sort((a, b) => a.seq - b.seq).slice(-(this.personal ? FAVS_MAX : PINS_MAX));
+      this.scheduleSweep();
       this.save();
       this.onChange?.();
       return;
@@ -1239,8 +1322,9 @@ export class VeilClient {
       this.push({ id: String(seq), seq, kind: "ai", sender, text: p.text, ai: p.ai, epoch, ts: p.ts, ...timed, ...recv });
       return;
     }
-    const extra: Pick<ChatMessage, "re" | "at" | "all"> = {};
+    const extra: Pick<ChatMessage, "re" | "at" | "all" | "th"> = {};
     if (p.re) extra.re = p.re;
+    if (p.th) extra.th = p.th;
     if (p.at?.length) extra.at = p.at;
     // "@所有人" counts only from the owner and admins.
     if (p.all && p.text.includes(ALL_TAG) && ["owner", "admin"].includes(this.roles.get(sender) ?? "")) extra.all = true;
@@ -1338,6 +1422,8 @@ export class VeilClient {
     if (added && !byMe && this.role === "owner" && this.timer) {
       this.resendTimer().catch((e) => this.log(`[${this.name}] resend timer: ${e}`));
     }
+    // And for what is pinned.
+    if (added && !byMe && this.role === "owner") this.resendPins().catch((e) => this.log(`[${this.name}] resend pins: ${e}`));
     // And the announcement.
     if (added && !byMe && this.role === "owner" && this.notice?.text) {
       this.resendNotice().catch((e) => this.log(`[${this.name}] resend notice: ${e}`));
@@ -1418,7 +1504,7 @@ export class VeilClient {
    * mentions (the text holds their names as typed). Both are encrypted with
    * the text.
    */
-  sendText(text: string, opts: { re?: string; at?: string[]; all?: boolean } = {}): Promise<void> {
+  sendText(text: string, opts: { re?: string; at?: string[]; all?: boolean; th?: string } = {}): Promise<void> {
     const p: Extract<Payload, { type: "text" }> = { type: "text", text, ts: Date.now() };
     const at = cleanMentions(opts.at);
     if (at.length) p.at = at;
@@ -1426,14 +1512,78 @@ export class VeilClient {
       if (!this.canManage) return Promise.reject(new Error("只有群主和管理员能 @所有人"));
       if (text.includes(ALL_TAG)) p.all = true;
     }
-    const orig = opts.re ? this.messages.find((m) => m.id === opts.re && m.kind !== "system") : undefined;
-    if (orig) {
-      p.re = { id: orig.id, sender: orig.sender };
-      if (orig.kind === "ai") p.re.ai = true;
-      // With a timer on, the quote would keep the text past its time: id only.
-      if (!this.timer && !orig.expiresAt) p.re.text = shorten(orig.kind === "file" ? fileLabel(orig) : orig.text, QUOTE_MAX);
-    }
+    const re = opts.re ? this.quote(opts.re) : undefined;
+    if (re) p.re = re;
+    // `th`: id of the message whose thread this goes into. A thread has one
+    // level: a reply to a reply stays in the same thread.
+    const root = opts.th ? this.messages.find((m) => m.id === opts.th) : undefined;
+    // (When that message is not on this device, any reply in the thread says what it is.)
+    const th = root?.th ?? (opts.th ? this.quote(opts.th) ?? this.messages.find((m) => m.th?.id === opts.th)?.th : undefined);
+    if (opts.th && !th) return Promise.reject(new Error("这条消息已经不在了"));
+    if (th) p.th = th;
     return this.enqueue(() => this.sendAppNow(p));
+  }
+
+  /** Whether `by` (owner or admin) may take back a message of `author`. */
+  private canRecallOthers(by: string, author: string): boolean {
+    const role = this.roles.get(by);
+    return (role === "owner" || role === "admin") && by !== author && this.roles.get(author) !== "owner" && this.members.length > 2;
+  }
+
+  /** A message of this room as a quote (for a reply, or as the start of a thread). */
+  private quote(id: string): Quote | undefined {
+    const orig = this.messages.find((m) => m.id === id && m.kind !== "system");
+    if (!orig) return undefined;
+    const q: Quote = { id: orig.id, sender: orig.sender };
+    if (orig.kind === "ai") q.ai = true;
+    // With a timer on, the quote would keep the text past its time: id only.
+    if (!this.timer && !orig.expiresAt) q.text = shorten(orig.kind === "file" ? fileLabel(orig) : orig.text, QUOTE_MAX);
+    return q;
+  }
+
+  // ---- pins and favourites --------------------------------------------------------
+
+  /** A message of this room as the copy that gets pinned (or kept as a favourite). */
+  copyOf(id: string, max = PIN_TEXT_MAX): SavedDraft | undefined {
+    const m = this.messages.find((x) => x.id === id && x.kind !== "system");
+    if (!m || m.kind === "system") return undefined;
+    const d: SavedDraft = { id: m.id, sender: m.sender, kind: m.kind, text: cut(m.text, max), ts: m.ts };
+    const name = this.displayName(m.sender);
+    if (name !== m.sender) d.name = name;
+    if (m.file) d.file = m.file;
+    if (m.expiresAt !== undefined) d.expiresAt = m.expiresAt;
+    return d;
+  }
+
+  /**
+   * Pin a message of this room for everyone in it, or take the pin down.
+   * Any member may. Encrypted like a message: the server cannot tell a pin
+   * from anything else, or which message it is about.
+   */
+  pin(id: string, on = true): Promise<void> {
+    const have = this.pins.find((p) => !p.room && p.id === id);
+    const item = on ? this.copyOf(id) : have;
+    if (!item) return on ? Promise.reject(new Error("这条消息已经不在了")) : Promise.resolve();
+    return this.keep(item, on);
+  }
+
+  /** Put a copy on this room's list, or take it off. (pin() for a message of this room.) */
+  keep(item: SavedDraft, on = true): Promise<void> {
+    const max = this.personal ? FAVS_MAX : PINS_MAX;
+    if (on && !this.pins.some((p) => savedKey(p) === savedKey(item)) && this.pins.length >= max) {
+      return Promise.reject(new Error(this.personal ? `收藏最多 ${max} 条，先删掉几条` : `一个群最多置顶 ${max} 条，先取消几条`));
+    }
+    const { by: _by, seq: _seq, ...draft } = item as Saved;
+    return this.enqueue(() => this.sendAppNow({ type: "pin", on, item: draft, ts: Date.now() }));
+  }
+
+  /** Tell the group the pins again (new members and devices cannot read the earlier ones). */
+  private async resendPins(): Promise<void> {
+    // A few at a time: a favourite can hold a long text.
+    for (let i = 0; i < this.pins.length; i += 8) {
+      const list = this.pins.slice(i, i + 8);
+      await this.enqueue(() => this.sendAppNow({ type: "pins", list, ts: Date.now() }));
+    }
   }
 
   // ---- to-dos ------------------------------------------------------------------
@@ -1827,6 +1977,7 @@ export class VeilClient {
     if (this.groupName) await this.rename(this.groupName);
     if (this.role === "owner" && this.hasSettings) await this.updateSettings({});
     if (this.canManage && this.timer) await this.resendTimer();
+    await this.resendPins();
     await this.syncTasks();
     if (this.canManage && this.notice?.text) await this.resendNotice();
     await this.syncProfile(true);
@@ -2096,6 +2247,14 @@ function parsePayload(bytes: Uint8Array): Payload {
   if (v?.type === "settings") {
     return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: Number(v.ts) || 0, ...(v.edit === undefined ? {} : { edit: cleanEditWindow(v.edit) }) };
   }
+  if (v?.type === "pin") {
+    const item = cleanSaved(v.item);
+    return item ? { type: "pin", on: v.on !== false, item, ts: Number(v.ts) || 0 } : { type: "unknown" };
+  }
+  if (v?.type === "pins") {
+    const list = (Array.isArray(v.list) ? v.list.slice(0, FAVS_MAX) : []).map(cleanSavedEntry).filter((x: Saved | null): x is Saved => !!x);
+    return { type: "pins", list, ts: Number(v.ts) || 0 };
+  }
   if (v?.type === "edit" || v?.type === "recall") {
     if (typeof v.target !== "string" || !/^\d{1,16}$/.test(v.target)) return { type: "unknown" };
     if (v.type === "recall") return { type: "recall", target: v.target, ts: Number(v.ts) || 0 };
@@ -2125,6 +2284,8 @@ function parsePayload(bytes: Uint8Array): Payload {
   if (re) out.re = re;
   const at = cleanMentions(v?.at);
   if (at.length) out.at = at;
+  const th = cleanQuote(v?.th);
+  if (th) out.th = th;
   if (v?.all === true) out.all = true;
   return out;
 }
