@@ -43,7 +43,7 @@ const OUT = "wrangler.deploy.jsonc";
 const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }; // non-interactive: no prompts
 
 const fail = (msg) => {
-  console.error(`\n失败：${msg}`);
+  console.error(`\nFailed: ${msg}`);
   process.exit(1);
 };
 const step = (msg) => console.log(`\n▶ ${msg}`);
@@ -54,7 +54,7 @@ function run(cmd, args, { quiet = false, allowFail = false, input = undefined } 
   if (!quiet) process.stdout.write(out);
   if (r.status !== 0 && !allowFail) {
     if (quiet) process.stdout.write(out);
-    fail(`命令失败：${cmd} ${args.join(" ")}\n${hint(out)}`);
+    fail(`command failed: ${cmd} ${args.join(" ")}\n${hint(out)}`);
   }
   return { ok: r.status === 0, out, stdout: r.stdout ?? "" };
 }
@@ -64,12 +64,12 @@ const wrangler = (args, opts) => run("npx", ["--no-install", "wrangler", ...args
 
 // Turn the usual Cloudflare errors into something a first-time deployer can act on.
 function hint(out) {
-  if (/enable R2|10042/i.test(out)) return "这个账号还没开通 R2：到 Cloudflare 控制台 → R2 对象存储 → 开通（免费额度内不收费，但需要绑定付款方式），然后重新运行。";
+  if (/enable R2|10042/i.test(out)) return "R2 is not enabled on this account yet: Cloudflare dashboard → R2 Object Storage → enable it (free within the free allowance, but a payment method is required), then run this again.";
   if (/workers\.dev subdomain|register a workers\.dev/i.test(out))
-    return "这个账号还没有 workers.dev 子域：到 Cloudflare 控制台 → Workers 和 Pages 打开一次（会让你选一个子域），然后重新运行。";
+    return "This account has no workers.dev subdomain yet: open Cloudflare dashboard → Workers & Pages once (it asks you to pick a subdomain), then run this again.";
   if (/Authentication error|10000|Invalid access token|9109/i.test(out))
-    return "API 令牌无效或权限不够：检查令牌是否包含 Workers 脚本、D1、Workers R2 存储（编辑）、帐户设置（读取）和用户详细信息（读取）权限（docs/deploy.md 有预填链接），并且「账户资源」选的是要部署的账号。";
-  if (/more than one account|multiple accounts/i.test(out)) return "令牌能访问多个账号：请设置 CLOUDFLARE_ACCOUNT_ID。";
+    return "The API token is invalid or lacks permissions: it needs Workers Scripts, D1 and Workers R2 Storage (Edit), Account Settings (Read) and User Details (Read) (docs/deploy.md has a pre-filled link), and its Account Resources must include the account you are deploying to.";
+  if (/more than one account|multiple accounts/i.test(out)) return "The token can reach more than one account: set CLOUDFLARE_ACCOUNT_ID.";
   return "";
 }
 
@@ -97,24 +97,24 @@ function parseJsonc(text) {
 
 const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 function checkName(kind, v) {
-  if (!NAME_RE.test(v)) fail(`${kind}「${v}」不合法：只能用小写字母、数字和连字符，不能以连字符开头或结尾，最长 63 个字符。`);
+  if (!NAME_RE.test(v)) fail(`${kind} "${v}" is not valid: use only lowercase letters, digits and hyphens, no hyphen at the start or end, at most 63 characters.`);
   return v;
 }
 
 const cfg = parseJsonc(readFileSync(join(root, "wrangler.jsonc"), "utf8"));
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
-if (!accountId) fail("没有设置 CLOUDFLARE_ACCOUNT_ID（要部署到的 Cloudflare 账号 ID）。在 GitHub 里是仓库的 Actions secret。");
-if (!/^[0-9a-f]{32}$/.test(accountId)) fail("CLOUDFLARE_ACCOUNT_ID 格式不对：应该是 32 位十六进制，在 Cloudflare 控制台首页右侧或 Workers 页面能找到。");
-if (process.env.GITHUB_ACTIONS && !process.env.CLOUDFLARE_API_TOKEN) fail("没有设置 CLOUDFLARE_API_TOKEN（仓库的 Actions secret）。");
+if (!accountId) fail("CLOUDFLARE_ACCOUNT_ID is not set (the ID of the Cloudflare account to deploy to). On GitHub it is an Actions secret of the repository.");
+if (!/^[0-9a-f]{32}$/.test(accountId)) fail("CLOUDFLARE_ACCOUNT_ID has the wrong format: it is 32 hexadecimal characters, shown on the right of the Cloudflare dashboard home page and on the Workers page.");
+if (process.env.GITHUB_ACTIONS && !process.env.CLOUDFLARE_API_TOKEN) fail("CLOUDFLARE_API_TOKEN is not set (an Actions secret of the repository).");
 
-const workerName = checkName("Worker 名", process.env.VEIL_WORKER_NAME?.trim() || cfg.name);
-const d1Name = checkName("D1 数据库名", process.env.VEIL_D1_NAME?.trim() || cfg.d1_databases[0].database_name);
-const bucket = checkName("R2 桶名", process.env.VEIL_R2_BUCKET?.trim() || cfg.r2_buckets[0].bucket_name);
+const workerName = checkName("Worker name", process.env.VEIL_WORKER_NAME?.trim() || cfg.name);
+const d1Name = checkName("D1 database name", process.env.VEIL_D1_NAME?.trim() || cfg.d1_databases[0].database_name);
+const bucket = checkName("R2 bucket name", process.env.VEIL_R2_BUCKET?.trim() || cfg.r2_buckets[0].bucket_name);
 // Demo mode wipes everything daily, so it must never land on the instance a team
 // uses: all three resources need "demo" in their names.
 const demo = ["on", "1", "true"].includes((process.env.VEIL_DEMO ?? "").trim().toLowerCase());
 if (demo && ![workerName, d1Name, bucket].every((n) => n.includes("demo"))) {
-  fail(`VEIL_DEMO=on 会每天清空所有数据，只能用在单独的演示实例上：Worker、D1、R2 的名字都要带 demo（现在是「${workerName}」「${d1Name}」「${bucket}」）。例如 VEIL_WORKER_NAME=veil-demo、VEIL_D1_NAME=veil-demo、VEIL_R2_BUCKET=veil-demo-files；用 GitHub Actions 部署时勾选「演示站」即可。见 docs/demo.md。`);
+  fail(`VEIL_DEMO=on wipes all data every day, so it is only for a separate demo instance: the Worker, D1 and R2 names must all contain "demo" (they are "${workerName}", "${d1Name}", "${bucket}"). For example VEIL_WORKER_NAME=veil-demo, VEIL_D1_NAME=veil-demo, VEIL_R2_BUCKET=veil-demo-files; with GitHub Actions, just tick "Deploy a public demo". See docs/demo.md.`);
 }
 // The workflow's "demo" box: the repository's variables describe the main
 // instance, so the demo takes none of them, only the demo defaults.
@@ -123,43 +123,43 @@ const DEMO_DEFAULTS = { VEIL_REGISTER_PER_HOUR: "5", VEIL_AI_NEW_USERS: "on", VE
 /** A deploy setting: the environment variable, or on a demo its demo default. */
 const setting = (name) => (demoRun ? "" : process.env[name]?.trim()) || (demo ? DEMO_DEFAULTS[name] : "") || "";
 const version = currentVersion();
-console.log(`Veil ${version}，账号 ${accountId.slice(0, 6)}…，Worker「${workerName}」，D1「${d1Name}」，R2「${bucket}」`);
+console.log(`Veil ${version}, account ${accountId.slice(0, 6)}…, Worker "${workerName}", D1 "${d1Name}", R2 "${bucket}"`);
 
-step("检查登录");
+step("Checking the login");
 wrangler(["whoami"], { quiet: true });
 
-step("现在线上的版本");
+step("Version that is live now");
 const upgrade = await upgradeInfo();
 console.log(upgrade.line);
-if (upgrade.notes) console.log(`\n升级须知（这次升级跨过的版本）：\n\n${upgrade.notes}\n`);
+if (upgrade.notes) console.log(`\nUpgrade notes (for the versions this upgrade passes):\n\n${upgrade.notes}\n`);
 
-step(`D1 数据库「${d1Name}」`);
+step(`D1 database "${d1Name}"`);
 const findD1 = () => {
   const { stdout } = wrangler(["d1", "list", "--json"], { quiet: true });
   const list = JSON.parse(stdout.slice(stdout.search(/^\s*\[/m)));
   return list.find((d) => d.name === d1Name)?.uuid;
 };
 let databaseId = findD1();
-if (databaseId) console.log(`已存在，复用（${databaseId}）`);
+if (databaseId) console.log(`Exists, reusing it (${databaseId})`);
 else {
   wrangler(["d1", "create", d1Name]);
-  databaseId = findD1() ?? fail("D1 数据库创建后没找到，请重新运行一次。");
-  console.log(`已创建（${databaseId}）`);
+  databaseId = findD1() ?? fail("The D1 database was created but could not be found. Run this once more.");
+  console.log(`Created (${databaseId})`);
 }
 
-step(`R2 桶「${bucket}」`);
-if (wrangler(["r2", "bucket", "info", bucket], { quiet: true, allowFail: true }).ok) console.log("已存在，复用");
+step(`R2 bucket "${bucket}"`);
+if (wrangler(["r2", "bucket", "info", bucket], { quiet: true, allowFail: true }).ok) console.log("Exists, reusing it");
 else {
   const r = wrangler(["r2", "bucket", "create", bucket], { quiet: true, allowFail: true });
-  if (r.ok) console.log("已创建");
-  else if (/already exists|10004/i.test(r.out)) console.log("已存在，复用");
+  if (r.ok) console.log("Created");
+  else if (/already exists|10004/i.test(r.out)) console.log("Exists, reusing it");
   else {
     process.stdout.write(r.out);
-    fail(`R2 桶创建失败。\n${hint(r.out)}`);
+    fail(`could not create the R2 bucket.\n${hint(r.out)}`);
   }
 }
 
-step(`生成 ${OUT}`);
+step(`Writing ${OUT}`);
 const deployCfg = {
   ...cfg,
   name: workerName,
@@ -189,57 +189,61 @@ const deployCfg = {
 };
 if (!Object.keys(deployCfg.vars).length) delete deployCfg.vars;
 writeFileSync(join(root, OUT), `// Generated by scripts/deploy.mjs — do not edit, do not commit.\n${JSON.stringify(deployCfg, null, 2)}\n`);
-console.log("好了");
+console.log("Done");
 
-step("D1 迁移");
+step("D1 migrations");
 wrangler(["d1", "migrations", "apply", d1Name, "--remote", "-c", OUT]);
 
-step("构建网页");
+step("Building the web app");
 run("npx", ["--no-install", "vite", "build"]);
 
-step("部署 Worker");
+step("Deploying the Worker");
 const { out } = wrangler(["deploy", "-c", OUT]);
 const url = out.match(/https:\/\/[a-z0-9.-]+\.workers\.dev/)?.[0];
 
-step("人机验证（Turnstile）");
+step("Sign-up bot check (Turnstile)");
 const turnstileState = await setUpTurnstile(url);
 console.log(turnstileState.note);
 
-step("故障报警");
+step("Alerts");
 const alertState = setUpAlerts();
 console.log(alertState.note);
 
-console.log(`\n部署完成${url ? `：${url}` : ""}`);
+const inviteOnly = deployCfg.vars?.REGISTRATION?.toLowerCase() === "invite";
+const firstStep = (u) =>
+  `Open **${u}** and register the first account right away (a passkey plus a 24-word recovery key).` +
+  (inviteOnly ? " The first account needs no invite; everyone after it signs up with an invite link made by an existing account." : "");
+console.log(`\nDeployed${url ? `: ${url}` : ""}`);
 if (process.env.GITHUB_STEP_SUMMARY) {
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
     [
-      `## Veil ${version} 已部署`,
+      `## Veil ${version} deployed`,
       "",
       upgrade.line,
       "",
-      ...(upgrade.notes ? ["### 升级须知", "", "这次升级跨过的版本里，有需要你留意或动手的地方：", "", upgrade.notes, ""] : []),
-      ...(demo ? ["**演示模式**：这是公开演示站，页面顶部有提示，**所有数据每天清空**，没有管理员（docs/demo.md）。", ""] : []),
+      ...(upgrade.notes ? ["### Upgrade notes", "", "The versions this upgrade passes have things for you to check or do:", "", upgrade.notes, ""] : []),
+      ...(demo ? ["**Demo mode**: this is a public demo. The page carries a notice, **all data is wiped every day**, and there is no admin (docs/demo.md).", ""] : []),
       demo
         ? url
-          ? `演示站地址：**${url}**`
-          : "在 Cloudflare 控制台 → Workers 和 Pages 里找到这个 Worker 的地址。"
+          ? `Demo address: **${url}**`
+          : "Find this Worker's address in Cloudflare dashboard → Workers & Pages."
         : url
-        ? `打开 **${url}** ，马上注册第一个账号（passkey + 24 词恢复密钥）：第一个账号不需要邀请，之后的人要用已有账号生成的邀请链接注册。`
-        : "在 Cloudflare 控制台 → Workers 和 Pages 里找到这个 Worker 的地址。",
+        ? firstStep(url)
+        : "Find this Worker's address in Cloudflare dashboard → Workers & Pages.",
       "",
       `| | |`,
       `|---|---|`,
       `| Worker | \`${workerName}\` |`,
       `| D1 | \`${d1Name}\` (\`${databaseId}\`) |`,
       `| R2 | \`${bucket}\` |`,
-      `| 服务器保留消息 | ${deployCfg.vars?.RETENTION_DAYS === "0" ? "永久" : `${deployCfg.vars?.RETENTION_DAYS ?? 30} 天`} |`,
-      `| @AI 内置 Workers AI | ${deployCfg.vars?.WORKERS_AI === "off" ? "关" : "开"} |`,
-      `| 注册 | ${deployCfg.vars?.REGISTRATION?.toLowerCase() === "invite" ? "只限邀请" : "任何人都能注册"} |`,
-      `| 注册人机验证（Turnstile） | ${turnstileState.on ? "开" : "关"} |`,
-      ...(demo ? [`| 演示模式 | 开：每天清空，附件单个 5 MB、每人 20 MB，每人每天用站点 AI ${deployCfg.vars?.AI_PER_DAY ?? 100} 次 |`] : []),
-      `| 数据库每日备份到 R2 | ${demo ? "关（演示模式不备份）" : deployCfg.vars?.BACKUP?.toLowerCase() === "off" ? "关" : `开，保留 ${deployCfg.vars?.BACKUP_KEEP_DAYS ?? 30} 天`} |`,
-      `| 故障报警 | ${alertState.on ? "开（Webhook）" : "只在管理面板里显示"} |`,
+      `| Messages kept on the server | ${deployCfg.vars?.RETENTION_DAYS === "0" ? "forever" : `${deployCfg.vars?.RETENTION_DAYS ?? 30} days`} |`,
+      `| Built-in Workers AI for @AI | ${deployCfg.vars?.WORKERS_AI === "off" ? "off" : "on"} |`,
+      `| Sign-up | ${inviteOnly ? "by invite only" : "open to anyone"} |`,
+      `| Sign-up bot check (Turnstile) | ${turnstileState.on ? "on" : "off"} |`,
+      ...(demo ? [`| Demo mode | on: wiped daily, attachments up to 5 MB each and 20 MB per person, ${deployCfg.vars?.AI_PER_DAY ?? 100} uses of the site AI per person per day |`] : []),
+      `| Daily database backup to R2 | ${demo ? "off (a demo is not backed up)" : deployCfg.vars?.BACKUP?.toLowerCase() === "off" ? "off" : `on, kept for ${deployCfg.vars?.BACKUP_KEEP_DAYS ?? 30} days`} |`,
+      `| Alerts | ${alertState.on ? "on (webhook)" : "shown in the admin panel only"} |`,
       ...(turnstileState.on ? [] : ["", `> ${turnstileState.note}`]),
       ...(alertState.on ? [] : ["", `> ${alertState.note}`]),
       "",
@@ -251,59 +255,60 @@ if (process.env.GITHUB_OUTPUT && url) appendFileSync(process.env.GITHUB_OUTPUT, 
 /** The alert webhook is a Worker secret (the URL is the credential). */
 function setUpAlerts() {
   const v = process.env.VEIL_ALERT_WEBHOOK?.trim();
-  if (!v) return { on: false, note: "没有配置报警地址：出问题时只会显示在「管理」面板里。想收到提醒：把 Webhook 地址填进仓库 secret VEIL_ALERT_WEBHOOK 再部署（docs/monitoring.md）。" };
+  if (!v) return { on: false, note: "No alert address is set: problems only show in the Admin panel. To be notified, put a webhook address in the repository secret VEIL_ALERT_WEBHOOK and deploy again (docs/monitoring.md)." };
   if (v.toLowerCase() === "off") {
     run("npx", ["--no-install", "wrangler", "secret", "delete", "ALERT_WEBHOOK", "-c", OUT], { quiet: true, allowFail: true, input: "y\n" });
-    return { on: false, note: "已关闭报警地址（VEIL_ALERT_WEBHOOK=off）。" };
+    return { on: false, note: "The alert address is removed (VEIL_ALERT_WEBHOOK=off)." };
   }
-  if (!/^https:\/\//i.test(v)) return { on: false, note: "VEIL_ALERT_WEBHOOK 要是 https:// 开头的地址，已忽略。" };
+  if (!/^https:\/\//i.test(v)) return { on: false, note: "VEIL_ALERT_WEBHOOK must be an address starting with https://. It was ignored." };
   const r = putSecret("ALERT_WEBHOOK", v);
-  if (!r.ok) return { on: false, note: `写入报警地址失败。\n${hint(r.out)}` };
-  return { on: true, note: "已开启：出问题时会发到你配置的 Webhook。部署后可以在「管理」面板里点「发送测试报警」。" };
+  if (!r.ok) return { on: false, note: `Could not save the alert address.\n${hint(r.out)}` };
+  return { on: true, note: "On: problems are sent to your webhook. After deploying you can press \"Send a test alert\" in the Admin panel." };
 }
 
 /**
  * What this deploy replaces: the Worker's current VEIL_VERSION variable (set by
- * an earlier run of this script), and the "升级须知" parts of every CHANGELOG
+ * an earlier run of this script), and the upgrade notes ("### 升级须知" or
+ * "### Upgrade notes") of every CHANGELOG
  * section in between. Only informs, never stops a deploy; any failure here
  * (no token, first deploy, API change) just means no notes.
  */
 async function upgradeInfo() {
   const none = (line) => ({ line, notes: "" });
   const token = process.env.CLOUDFLARE_API_TOKEN;
-  if (!token) return none("没有 CLOUDFLARE_API_TOKEN，查不到线上的版本（不影响部署）。升级前请看 CHANGELOG.md 里的「升级须知」。");
+  if (!token) return none("Without CLOUDFLARE_API_TOKEN the live version cannot be looked up (the deployment is not affected). Before upgrading, read the upgrade notes in CHANGELOG.md.");
   let prev;
   try {
     const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${workerName}/settings`, {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(15000),
     });
-    if (res.status === 404) return none("第一次部署这个 Worker。");
+    if (res.status === 404) return none("First deployment of this Worker.");
     const j = await res.json();
     if (!res.ok || !j.success) throw new Error(`${res.status}`);
     prev = (j.result?.bindings ?? []).find((b) => b.name === "VEIL_VERSION" && b.type === "plain_text")?.text ?? "";
   } catch (e) {
-    return none(`查不到线上的版本（${e.message}，不影响部署）。升级前请看 CHANGELOG.md 里的「升级须知」。`);
+    return none(`The live version could not be looked up (${e.message}; the deployment is not affected). Before upgrading, read the upgrade notes in CHANGELOG.md.`);
   }
   try {
     const log = parseChangelog();
     // Deployments from before versions were recorded count as older than everything.
     const from = SEMVER.test(prev) ? prev : "0.0.0";
-    if (cmp(from, version) === 0) return none(`线上已经是 ${version}，重新部署。`);
+    if (cmp(from, version) === 0) return none(`${version} is already live; deploying it again.`);
     if (cmp(from, version) > 0) {
       const skipped = log.filter((e) => cmp(e.version, version) > 0 && cmp(e.version, from) <= 0 && upgradeNotes(e.body));
       return {
-        line: `**降级**：线上是 ${from}，这次部署的是更旧的 ${version}。数据库迁移不会回退，见 docs/upgrade.md 的「退回旧版本」。`,
-        notes: skipped.map((e) => `**${e.version}**（线上已经做过这些改动，旧代码未必认识）\n\n${upgradeNotes(e.body)}`).join("\n\n"),
+        line: `**Downgrade**: ${from} is live and this deploys the older ${version}. Database migrations are not undone; see "Deploying a specific version, and rolling back" in docs/upgrade.md.`,
+        notes: skipped.map((e) => `**${e.version}** (these changes are already live, and the older code may not know them)\n\n${upgradeNotes(e.body)}`).join("\n\n"),
       };
     }
     const between = log.filter((e) => cmp(e.version, from) > 0 && cmp(e.version, version) <= 0 && upgradeNotes(e.body)).reverse();
     return {
-      line: prev ? `从 ${from} 升级到 ${version}。` : `线上是没有版本号的旧部署，升级到 ${version}。`,
+      line: prev ? `Upgrading from ${from} to ${version}.` : `The live deployment is an old one without a version number; upgrading to ${version}.`,
       notes: between.map((e) => `**${e.version}**\n\n${upgradeNotes(e.body)}`).join("\n\n"),
     };
   } catch (e) {
-    return none(`读不了 CHANGELOG.md（${e.message}），升级须知请到仓库里看。`);
+    return none(`CHANGELOG.md could not be read (${e.message}). Look up the upgrade notes in the repository.`);
   }
 }
 
@@ -318,20 +323,20 @@ async function setUpTurnstile(url) {
   const install = (siteKey, secret) => {
     const a = putSecret("TURNSTILE_SITE_KEY", siteKey);
     const b = putSecret("TURNSTILE_SECRET", secret);
-    if (!a.ok || !b.ok) return { on: false, note: `写入 Turnstile 密钥失败，注册暂时没有人机验证。\n${hint(a.out + b.out)}` };
-    return { on: true, note: "已开启：注册时要先通过 Cloudflare Turnstile 人机验证。" };
+    if (!a.ok || !b.ok) return { on: false, note: `Could not save the Turnstile keys, so sign-up has no bot check for now.\n${hint(a.out + b.out)}` };
+    return { on: true, note: "On: signing up requires passing the Cloudflare Turnstile check first." };
   };
   if (mode === "off") {
     for (const n of ["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET"]) run("npx", ["--no-install", "wrangler", "secret", "delete", n, "-c", OUT], { quiet: true, allowFail: true, input: "y\n" });
-    return { on: false, note: "已关闭（VEIL_TURNSTILE=off）：注册没有人机验证，只有按 IP 的频率限制。" };
+    return { on: false, note: "Off (VEIL_TURNSTILE=off): sign-up has no bot check, only the per-IP rate limit." };
   }
   if (given.siteKey && given.secret) return install(given.siteKey, given.secret);
-  const manual = "要开启：给 API 令牌加上「账户 → Turnstile → 编辑」权限后重新部署；或者在 Cloudflare 控制台 → Turnstile 里自己添加一个小组件（主机名填这个 Worker 的地址），把站点密钥和密钥填到仓库的 VEIL_TURNSTILE_SITE_KEY（变量）和 VEIL_TURNSTILE_SECRET（Secret）。";
+  const manual = "To turn it on: give the API token the Account → Turnstile → Edit permission and deploy again. Or add a widget yourself in Cloudflare dashboard → Turnstile (hostname: this Worker's address) and put its site key and secret key in the repository's VEIL_TURNSTILE_SITE_KEY (variable) and VEIL_TURNSTILE_SECRET (secret).";
   const token = process.env.CLOUDFLARE_API_TOKEN;
-  if (!token) return { on: false, note: `注册没有人机验证：自动设置需要 CLOUDFLARE_API_TOKEN。${manual}` };
+  if (!token) return { on: false, note: `Sign-up has no bot check: setting it up automatically needs CLOUDFLARE_API_TOKEN. ${manual}` };
   const host = url ? new URL(url).hostname : "";
   const domains = [host, ...(process.env.VEIL_TURNSTILE_DOMAINS ?? "").split(",").map((d) => d.trim()).filter(Boolean)].filter(Boolean);
-  if (!domains.length) return { on: false, note: `注册没有人机验证：不知道这个 Worker 的地址。${manual}` };
+  if (!domains.length) return { on: false, note: `Sign-up has no bot check: this Worker's address is not known. ${manual}` };
   const api = async (method, path, body) => {
     const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/challenges/widgets${path}`, {
       method,
@@ -348,16 +353,16 @@ async function setUpTurnstile(url) {
     let w = list.find((x) => x.name === name);
     if (!w) {
       w = await api("POST", "", { name, domains, mode: "managed" });
-      console.log(`已创建 Turnstile 小组件「${name}」`);
+      console.log(`Created the Turnstile widget "${name}"`);
     } else {
       const missing = domains.filter((d) => !w.domains?.includes(d));
       if (missing.length) await api("PUT", `/${w.sitekey}`, { name, domains: [...new Set([...(w.domains ?? []), ...domains])], mode: w.mode ?? "managed" });
       w = await api("GET", `/${w.sitekey}`);
-      console.log(`复用 Turnstile 小组件「${name}」`);
+      console.log(`Reusing the Turnstile widget "${name}"`);
     }
-    if (!w.secret) throw new Error("没拿到小组件的密钥");
+    if (!w.secret) throw new Error("the widget's secret key was not returned");
     return install(w.sitekey, w.secret);
   } catch (e) {
-    return { on: false, note: `注册没有人机验证：自动设置 Turnstile 失败（${e.message}）。${manual}` };
+    return { on: false, note: `Sign-up has no bot check: setting up Turnstile automatically failed (${e.message}). ${manual}` };
   }
 }

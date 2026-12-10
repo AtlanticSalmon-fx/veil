@@ -2,7 +2,7 @@
 # 这个 workflow 发现 main 上的版本还没有对应的 tag，就先跑一遍全部测试，再打 tag（v主.次.修订）
 # 并创建 GitHub Release，正文取自 CHANGELOG.md。步骤见 docs/development.md「发布新版本」。
 # Fork 出来的仓库不会发布（同步上游时不会在你的仓库里冒出 Release）。
-name: 发布新版本
+name: Release
 
 on:
   push:

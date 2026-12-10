@@ -160,7 +160,7 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 
 ### 第 4 步：运行部署
 
-「**Actions → 部署到 Cloudflare → Run workflow → Run workflow**」（三个输入框都可以留空）。
+「**Actions → Deploy to Cloudflare → Run workflow → Run workflow**」（三个输入框都可以留空）。
 
 大约 2 分钟，它会创建（或复用）D1 数据库和 R2 桶、跑数据库迁移、配置 Turnstile、构建网页、部署 Worker。点进跑完的这次运行，**摘要里有你的聊天网址**。
 
@@ -195,7 +195,7 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 | `VEIL_WORKER_NAME`、`VEIL_D1_NAME`、`VEIL_R2_BUCKET` | `veil-poc`、`veil`、`veil-files` | 资源名字。要在第一次部署前定；之后改名等于换成空的新库 |
 | `VEIL_AUTO_DEPLOY` | `false` | `true`：每次 push 到 `main` 自动部署 |
 
-**公开演示站**：运行部署时勾选「部署成公开演示站」，会另外部署一个 `veil-demo` 实例：页面有提示，所有数据每天清空，正式实例不受影响（[docs/demo.md](docs/demo.zh-CN.md)）。
+**公开演示站**：运行部署时勾选「Deploy a public demo」，会另外部署一个 `veil-demo` 实例：页面有提示，所有数据每天清空，正式实例不受影响（[docs/demo.md](docs/demo.zh-CN.md)）。
 
 **升级**：在你 Fork 的仓库首页点「**Sync fork → Update branch**」，再跑一次部署。数据都保留，只跑新的迁移。每个版本改了什么见 [CHANGELOG.md](CHANGELOG.md)，升级和退回旧版本的细节见 [docs/upgrade.md](docs/upgrade.zh-CN.md)。想在出新版本时收到通知，在本仓库点「Watch → Custom → Releases」。
 

@@ -34,9 +34,9 @@ export function parseChangelog(text = readFileSync(join(root, "CHANGELOG.md"), "
   return out;
 }
 
-/** The "### 升级须知" part of a section ("" when there is none). */
+/** The "### 升级须知" or "### Upgrade notes" part of a section ("" when there is none). */
 export function upgradeNotes(body) {
-  const m = body.match(/^### 升级须知[^\n]*\n([\s\S]*?)(?=^### |(?![\s\S]))/m);
+  const m = body.match(/^### (?:升级须知|upgrade notes)[^\n]*\n([\s\S]*?)(?=^### |(?![\s\S]))/im);
   return m ? m[1].trim() : "";
 }
 
