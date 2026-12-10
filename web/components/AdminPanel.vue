@@ -4,6 +4,7 @@
 import { onMounted, ref } from "vue";
 import { adminUsers, guard, opsAlertTest, opsBackupNow, opsStatus, setUserAi, toast, ui, type AdminUser, type OpsStatus } from "../session.js";
 import { BellRing, DatabaseBackup, Search, ShieldCheck, TriangleAlert, X } from "@lucide/vue";
+import { $t, locale } from "../i18n/index.js";
 
 defineEmits<{ close: [] }>();
 
@@ -25,12 +26,12 @@ const toggle = guard(async (u: AdminUser) => {
   try {
     await setUserAi(u.name, !u.ai);
     u.ai = !u.ai;
-    toast(u.ai ? `已给 ${u.name} 开通本站 AI` : `已关闭 ${u.name} 的本站 AI`);
+    toast(u.ai ? $t("已给 {name} 开通本站 AI", { name: u.name }) : $t("已关闭 {name} 的本站 AI", { name: u.name }));
   } finally {
     busy.value = "";
   }
 });
-const day = (t: number) => new Date(t).toLocaleDateString();
+const day = (t: number) => new Date(t).toLocaleDateString(locale());
 
 const ops = ref<OpsStatus | null>(null);
 const opsBusy = ref("");
@@ -42,7 +43,7 @@ const backupNow = guard(async () => {
   opsBusy.value = "backup";
   try {
     await opsBackupNow();
-    toast("已备份数据库");
+    toast($t("已备份数据库"));
     await loadOps();
   } finally {
     opsBusy.value = "";
@@ -52,12 +53,12 @@ const alertTest = guard(async () => {
   opsBusy.value = "alert";
   try {
     await opsAlertTest();
-    toast("测试报警已发出，去看看收到没有");
+    toast($t("测试报警已发出，去看看收到没有"));
   } finally {
     opsBusy.value = "";
   }
 });
-const when = (t: number) => new Date(t).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const when = (t: number) => new Date(t).toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const size = (n = 0) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 </script>
 
@@ -65,55 +66,54 @@ const size = (n = 0) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFix
   <div class="overlay" @click.self="$emit('close')">
     <section id="adminPanel" class="dialog">
       <header class="row">
-        <h3 class="grow row"><ShieldCheck :size="18" />管理</h3>
-        <button class="icon-btn" title="关闭" @click="$emit('close')"><X /></button>
+        <h3 class="grow row"><ShieldCheck :size="18" />{{ $t('管理') }}</h3>
+        <button class="icon-btn" :title="$t('关闭')" @click="$emit('close')"><X /></button>
       </header>
       <div v-if="ops" id="opsStatus" class="ops">
         <p v-for="w in ops.warnings" :key="w.kind" class="warn small row" :data-warn="w.kind"><TriangleAlert :size="15" /><span class="grow">{{ w.text }}</span></p>
         <div class="row line">
           <DatabaseBackup :size="16" />
           <span id="opsBackup" class="grow small">
-            <template v-if="!ops.backup.enabled">数据库备份已关闭</template>
-            <template v-else-if="ops.backup.last?.ok">数据库上次备份：{{ when(ops.backup.last.at) }}（{{ size(ops.backup.last.bytes) }}）<br /><span class="muted">每天自动备份一次，保留 {{ ops.backup.keepDays }} 天，现有 {{ ops.backupCount }} 份</span></template>
-            <template v-else>数据库还没有备份<br /><span class="muted">每天自动备份一次，保留 {{ ops.backup.keepDays }} 天</span></template>
+            <template v-if="!ops.backup.enabled">{{ $t('数据库备份已关闭') }}</template>
+            <template v-else-if="ops.backup.last?.ok">{{ $t('数据库上次备份：{when}（{size}）', { when: when(ops.backup.last.at), size: size(ops.backup.last.bytes) }) }}<br /><span class="muted">{{ $t('每天自动备份一次，保留 {keepDays} 天，现有 {backupCount} 份', { keepDays: ops.backup.keepDays, backupCount: ops.backupCount }) }}</span></template>
+            <template v-else>{{ $t('数据库还没有备份') }}<br /><span class="muted">{{ $t('每天自动备份一次，保留 {keepDays} 天', { keepDays: ops.backup.keepDays }) }}</span></template>
           </span>
-          <button v-if="ops.backup.enabled" id="opsBackupNow" class="small" :disabled="!!opsBusy" @click="backupNow">立即备份</button>
+          <button v-if="ops.backup.enabled" id="opsBackupNow" class="small" :disabled="!!opsBusy" @click="backupNow">{{ $t('立即备份') }}</button>
         </div>
         <div class="row line">
           <BellRing :size="16" />
           <span id="opsCounts" class="grow small">
-            最近 24 小时：出错的请求 {{ ops.errors.last24h }} 个<template v-if="ops.ai.offered">，本站 AI 调用 {{ ops.ai.last24h }} 次</template><br />
-            <span class="muted">{{ ops.webhook ? "超过阈值会发到部署者配置的报警地址" : "没有配置报警地址，超过阈值只在这里显示" }}</span>
+            {{ $t('最近 24 小时：出错的请求 {n} 个', { n: ops.errors.last24h }) }}<template v-if="ops.ai.offered">{{ $t('，本站 AI 调用 {n} 次', { n: ops.ai.last24h }) }}</template><br />
+            <span class="muted">{{ ops.webhook ? $t('超过阈值会发到部署者配置的报警地址') : $t('没有配置报警地址，超过阈值只在这里显示') }}</span>
           </span>
-          <button v-if="ops.webhook" id="opsAlertTest" class="small" :disabled="!!opsBusy" @click="alertTest">发送测试报警</button>
+          <button v-if="ops.webhook" id="opsAlertTest" class="small" :disabled="!!opsBusy" @click="alertTest">{{ $t('发送测试报警') }}</button>
         </div>
       </div>
       <p class="muted small">
-        本站自带的 AI（Cloudflare Workers AI）费用记在部署者的账户上。新注册的账号默认不能用，在这里给信任的人开通。
-        没开通的人仍然可以用自己的 API Key 或群主共享的 Key。这里只显示账号 ID 和注册日期，看不到显示名、群和消息。
+        {{ $t('本站自带的 AI（Cloudflare Workers AI）费用记在部署者的账户上。新注册的账号默认不能用，在这里给信任的人开通。没开通的人仍然可以用自己的 API Key 或群主共享的 Key。这里只显示账号 ID 和注册日期，看不到显示名、群和消息。') }}
       </p>
       <form class="row" @submit.prevent="load">
-        <input id="adminSearch" v-model="q" class="grow" placeholder="按 ID 搜索" autocomplete="off" />
-        <button class="icon-btn" title="搜索"><Search /></button>
+        <input id="adminSearch" v-model="q" class="grow" :placeholder="$t('按 ID 搜索')" autocomplete="off" />
+        <button class="icon-btn" :title="$t('搜索')"><Search /></button>
       </form>
-      <p class="muted small">共 {{ total }} 个账号{{ users.length < total ? `，显示最新的 ${users.length} 个` : "" }}</p>
+      <p class="muted small">{{ users.length < total ? $t('共 {total} 个账号，显示最新的 {n} 个', { total, n: users.length }) : $t('共 {total} 个账号', { total }) }}</p>
       <ul id="adminUsers" class="users">
         <li v-for="u in users" :key="u.name" class="row" :data-user="u.name">
           <span class="grow">
             <code>{{ u.name }}</code>
-            <span v-if="u.name === ui.me?.name" class="muted small">（我）</span>
-            <span v-if="u.admin" class="muted small">管理员</span>
-            <br /><span class="muted small">{{ day(u.createdAt) }} 注册</span>
+            <span v-if="u.name === ui.me?.name" class="muted small">{{ $t('（我）') }}</span>{{ " " }}
+            <span v-if="u.admin" class="muted small">{{ $t('管理员') }}</span>
+            <br /><span class="muted small">{{ $t('{day} 注册', { day: day(u.createdAt) }) }}</span>
           </span>
           <label class="row small">
-            <input type="checkbox" class="ai-toggle" :checked="u.ai" :disabled="u.admin || busy === u.name" @change="toggle(u)" />本站 AI
+            <input type="checkbox" class="ai-toggle" :checked="u.ai" :disabled="u.admin || busy === u.name" @change="toggle(u)" />{{ $t('本站 AI') }}
           </label>
         </li>
       </ul>
       <p id="adminVersion" class="muted small">
         Veil {{ version }} ·
-        <a href="https://github.com/AtlanticSalmon-fx/veil/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">更新记录</a> ·
-        <a href="https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/upgrade.md" target="_blank" rel="noopener noreferrer">怎么升级</a>
+        <a href="https://github.com/AtlanticSalmon-fx/veil/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">{{ $t('更新记录') }}</a> ·
+        <a href="https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/upgrade.md" target="_blank" rel="noopener noreferrer">{{ $t('怎么升级') }}</a>
       </p>
     </section>
   </div>

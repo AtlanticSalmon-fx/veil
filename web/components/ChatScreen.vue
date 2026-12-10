@@ -22,6 +22,7 @@ import SafetyDialog from "./SafetyDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
 import Avatar from "./Avatar.vue";
 import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, ScanLine, Search, ShieldCheck, Star, X } from "@lucide/vue";
+import { $t, locale } from "../i18n/index.js";
 
 const showAi = ref(false);
 const showDevices = ref(false);
@@ -41,8 +42,8 @@ const notifyOn = computed(() => notifyUi.push || (notifyUi.permission === "grant
 function preview(r: RoomEntry) {
   const m = lastText(r)!;
   if (m.kind === "system") return systemText(r.client, m.text);
-  const who = m.sender === ui.me?.name ? "我" : nameOf(r.client, m.sender);
-  return `${who}：${m.kind === "file" ? fileLabel(m) : m.kind === "ai" ? `[AI] ${m.text}` : m.text}`;
+  const who = m.sender === ui.me?.name ? $t("我") : nameOf(r.client, m.sender);
+  return $t("{who}：{text}", { who, text: m.kind === "file" ? fileLabel(m) : m.kind === "ai" ? `[AI] ${m.text}` : m.text });
 }
 /** Time of the last message, short: today "14:05", this year "12/3", else the date. */
 function when(r: RoomEntry) {
@@ -50,9 +51,9 @@ function when(r: RoomEntry) {
   if (!ts) return "";
   const d = new Date(ts);
   const now = new Date();
-  if (now.toDateString() === d.toDateString()) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  if (now.getFullYear() === d.getFullYear()) return d.toLocaleDateString([], { month: "numeric", day: "numeric" });
-  return d.toLocaleDateString();
+  if (now.toDateString() === d.toDateString()) return d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (now.getFullYear() === d.getFullYear()) return d.toLocaleDateString(locale(), { month: "numeric", day: "numeric" });
+  return d.toLocaleDateString(locale());
 }
 const waitingDevices = computed(() => ui.pendingLinks.filter((l) => l.status === "claimed").length);
 // A new device is waiting for a yes / no: show the request right away instead
@@ -89,15 +90,15 @@ const out = guard(logout);
       <header class="top row">
         <VeilLogo class="logo" :size="28" />
         <b class="wordmark grow">Veil</b>
-        <button id="searchAll" class="icon-btn" title="搜索所有群的聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
-        <button id="favoritesBtn" class="icon-btn" title="收藏：你存下的消息，只有你自己的设备看得到" @click="showFavorites = true"><Star /></button>
-        <button id="scanBtn" class="icon-btn" title="扫一扫：扫群邀请二维码进群" @click="ui.scanning = true"><ScanLine /></button>
-        <button id="newRoom" class="icon-btn" :class="{ on: creating }" title="新建群" @click="creating = !creating"><Plus /></button>
+        <button id="searchAll" class="icon-btn" :title="$t('搜索所有群的聊天记录（只在本机搜索）')" @click="showSearch = true"><Search /></button>
+        <button id="favoritesBtn" class="icon-btn" :title="$t('收藏：你存下的消息，只有你自己的设备看得到')" @click="showFavorites = true"><Star /></button>
+        <button id="scanBtn" class="icon-btn" :title="$t('扫一扫：扫群邀请二维码进群')" @click="ui.scanning = true"><ScanLine /></button>
+        <button id="newRoom" class="icon-btn" :class="{ on: creating }" :title="$t('新建群')" @click="creating = !creating"><Plus /></button>
       </header>
       <form v-if="creating" class="new row" @submit.prevent="create">
-        <input id="newRoomName" v-model="newName" class="grow" placeholder="群名（只有成员能看到）" maxlength="100" autofocus />
-        <button id="createRoom" class="primary" :disabled="busy || !newName.trim()">创建</button>
-        <button type="button" class="icon-btn" title="取消" @click="creating = false"><X /></button>
+        <input id="newRoomName" v-model="newName" class="grow" :placeholder="$t('群名（只有成员能看到）')" maxlength="100" autofocus />
+        <button id="createRoom" class="primary" :disabled="busy || !newName.trim()">{{ $t('创建') }}</button>
+        <button type="button" class="icon-btn" :title="$t('取消')" @click="creating = false"><X /></button>
       </form>
       <IosInstallHint @open="showNotify = true" />
       <GuideCard v-if="!onboarding.guideDone" @open="(p) => (p === 'notify' ? (showNotify = true) : (showProfile = true))" />
@@ -119,46 +120,46 @@ const out = guard(logout);
             </div>
             <div class="row line">
               <span class="grow preview">
-                <template v-if="r.client.removed || !r.info">{{ r.info?.dm ? "已不在这个聊天里" : "已不在这个群里" }}</template>
-                <template v-else-if="!r.client.state">等待把这台设备加进群…</template>
-                <template v-else-if="lastText(r)"><span v-if="unreadMention(r)" class="at-me">{{ unreadMention(r) === "all" ? "[@所有人]" : "[有人@我]" }}</span><span v-else-if="unseenNotice(r)" class="at-me">[群公告]</span>{{ preview(r) }}</template>
-                <template v-else>还没有消息</template>
+                <template v-if="r.client.removed || !r.info">{{ r.info?.dm ? $t('已不在这个聊天里') : $t('已不在这个群里') }}</template>
+                <template v-else-if="!r.client.state">{{ $t('等待把这台设备加进群…') }}</template>
+                <template v-else-if="lastText(r)"><span v-if="unreadMention(r)" class="at-me">{{ unreadMention(r) === "all" ? $t('[@所有人]') : $t('[有人@我]') }}</span><span v-else-if="unseenNotice(r)" class="at-me">{{ $t('[群公告]') }}</span>{{ preview(r) }}</template>
+                <template v-else>{{ $t('还没有消息') }}</template>
               </span>
-              <BellOff v-if="notifyUi.muted.includes(r.id)" class="mute" :size="13" title="免打扰" />
+              <BellOff v-if="notifyUi.muted.includes(r.id)" class="mute" :size="13" :title="$t('免打扰')" />
               <span v-if="unread(r)" class="count unread">{{ unread(r) }}</span>
             </div>
           </div>
         </li>
         <li v-if="!list.length" class="empty">
-          <p>还没有群</p>
-          <p class="small">新建一个再生成邀请链接拉人，或者打开（扫）别人发来的群邀请。</p>
-          <button v-if="!creating" class="primary ico-btn" @click="creating = true"><Plus />新建群</button>
+          <p>{{ $t('还没有群') }}</p>
+          <p class="small">{{ $t('新建一个再生成邀请链接拉人，或者打开（扫）别人发来的群邀请。') }}</p>
+          <button v-if="!creating" class="primary ico-btn" @click="creating = true"><Plus />{{ $t('新建群') }}</button>
         </li>
       </ul>
       <footer class="me row">
-        <button id="profileBtn" class="grow who-btn row" title="个人资料：显示名、我的 ID、邀请链接" @click="showProfile = true">
+        <button id="profileBtn" class="grow who-btn row" :title="$t('个人资料：显示名、我的 ID、邀请链接')" @click="showProfile = true">
           <Avatar :id="ui.me?.name ?? ''" :name="ui.displayName || ui.me?.name || ''" :img="ui.avatar" :size="34" />
           <span class="grow">
             <span id="who"><b>{{ ui.displayName || ui.me?.name }}</b></span>
-            <span id="whoId" :class="{ id: !!ui.displayName }">{{ ui.displayName ? ui.me?.name : "端到端加密" }}</span>
+            <span id="whoId" :class="{ id: !!ui.displayName }">{{ ui.displayName ? ui.me?.name : $t('端到端加密') }}</span>
           </span>
         </button>
-        <button id="devicesBtn" class="icon-btn" title="我的设备：添加新设备、移除旧设备" @click="showDevices = true">
+        <button id="devicesBtn" class="icon-btn" :title="$t('我的设备：添加新设备、移除旧设备')" @click="showDevices = true">
           <MonitorSmartphone /><span v-if="waitingDevices" class="count dot">{{ waitingDevices }}</span>
         </button>
-        <button id="notifyBtn" class="icon-btn" title="通知与安装到桌面" @click="showNotify = true">
+        <button id="notifyBtn" class="icon-btn" :title="$t('通知与安装到桌面')" @click="showNotify = true">
           <Bell v-if="notifyOn" /><BellOff v-else />
         </button>
-        <button id="aiSettingsBtn" class="icon-btn" title="设置 @AI 用的模型和 API Key" @click="showAi = true"><Bot /></button>
-        <button v-if="ui.me?.admin" id="adminBtn" class="icon-btn" title="管理：给谁开通本站 AI" @click="showAdmin = true"><ShieldCheck /></button>
-        <button id="logout" class="icon-btn" title="退出登录" @click="out"><LogOut /><span class="sr-only">退出</span></button>
+        <button id="aiSettingsBtn" class="icon-btn" :title="$t('设置 @AI 用的模型和 API Key')" @click="showAi = true"><Bot /></button>
+        <button v-if="ui.me?.admin" id="adminBtn" class="icon-btn" :title="$t('管理：给谁开通本站 AI')" @click="showAdmin = true"><ShieldCheck /></button>
+        <button id="logout" class="icon-btn" :title="$t('退出登录')" @click="out"><LogOut /><span class="sr-only">{{ $t('退出') }}</span></button>
       </footer>
     </aside>
     <RoomView v-if="ui.activeId" :key="ui.activeId" :id="ui.activeId" />
     <section v-else class="placeholder glass">
       <VeilLogo class="mark" :size="56" />
-      <p class="lead">选一个群开始聊天</p>
-      <p class="small muted"><LockKeyhole :size="13" /> 消息在你的浏览器里加密，服务器只转发密文。</p>
+      <p class="lead">{{ $t('选一个群开始聊天') }}</p>
+      <p class="small muted"><LockKeyhole :size="13" /> {{ $t('消息在你的浏览器里加密，服务器只转发密文。') }}</p>
     </section>
     <AiSettings v-if="showAi" @close="showAi = false" />
     <DevicesPanel v-if="showDevices" @close="showDevices = false" />

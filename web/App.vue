@@ -7,6 +7,8 @@ import UnlockScreen from "./components/UnlockScreen.vue";
 import ChatScreen from "./components/ChatScreen.vue";
 import LinkScreen from "./components/LinkScreen.vue";
 import VeilLogo from "./components/VeilLogo.vue";
+import LangSwitch from "./components/LangSwitch.vue";
+import { $t } from "./i18n/index.js";
 
 const reload = () => (location.href = location.pathname);
 // A public demo (DEMO=on on the server): a thin notice above everything.
@@ -14,26 +16,31 @@ watchEffect(() => document.documentElement.classList.toggle("demo", !!ui.registr
 </script>
 
 <template>
-  <p v-if="ui.registration.demo" id="demoBanner" class="demo-banner">演示站：所有数据每天清空，请不要存放真实内容</p>
+  <p v-if="ui.registration.demo" id="demoBanner" class="demo-banner">{{ $t('演示站：所有数据每天清空，请不要存放真实内容') }}</p>
   <ChatScreen v-if="ui.view === 'chat'" />
   <main v-else class="center">
     <div class="brand">
       <VeilLogo class="logo" :size="52" />
       <h1>Veil</h1>
-      <p class="muted">端到端加密的团队聊天</p>
+      <p class="muted">{{ $t('端到端加密的团队聊天') }}</p>
     </div>
     <p v-if="ui.error" id="authError" class="err">{{ ui.error }}</p>
-    <p v-if="ui.view === 'loading'" class="muted">加载中…</p>
+    <p v-if="ui.view === 'loading'" class="muted">{{ $t('加载中…') }}</p>
     <AuthScreen v-else-if="ui.view === 'auth'" />
     <PhraseScreen v-else-if="ui.view === 'phrase'" />
     <UnlockScreen v-else-if="ui.view === 'unlock'" />
     <LinkScreen v-else-if="ui.view === 'link'" />
     <section v-else-if="ui.view === 'revoked'" id="revokedView" class="card">
-      <h3>这台设备已被移除</h3>
-      <p class="muted small">你在另一台设备上移除了它。它已退出登录，并离开了所有的群；这台设备上的密钥和聊天记录已清除。</p>
-      <p class="muted small">要重新使用这个浏览器，请登录后作为新设备添加。</p>
-      <button @click="reload">好的</button>
+      <h3>{{ $t('这台设备已被移除') }}</h3>
+      <p class="muted small">{{ $t('你在另一台设备上移除了它。它已退出登录，并离开了所有的群；这台设备上的密钥和聊天记录已清除。') }}</p>
+      <p class="muted small">{{ $t('要重新使用这个浏览器，请登录后作为新设备添加。') }}</p>
+      <button @click="reload">{{ $t('好的') }}</button>
     </section>
+    <p class="lang-row"><LangSwitch /></p>
   </main>
 </template>
+
+<style scoped>
+.lang-row { display: flex; justify-content: center; margin: 1.4rem 0 0; }
+</style>
 

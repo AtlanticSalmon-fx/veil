@@ -17,6 +17,7 @@ import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { notifyRooms, type NotifyEnv } from "./notify.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { mayAdd } from "./consent.js";
+import { tr } from "./lang.js";
 
 /** MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 */
 const CIPHERSUITE_ID = 1;
@@ -108,7 +109,7 @@ keypackages.post("/", async (c) => {
   }
   const user = c.var.user;
   const device = needDevice(c);
-  if (!device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  if (!device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   if ((await countFor(c.env.DB, user))! + keyPackages.length > POOL_MAX) {
     return c.json({ error: `at most ${POOL_MAX} key packages may wait on the server` }, 409);
   }
@@ -141,7 +142,7 @@ keypackages.post("/", async (c) => {
 // the ones it holds no private keys for).
 keypackages.get("/", async (c) => {
   const device = needDevice(c);
-  if (!device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  if (!device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   const rows = await c.env.DB.prepare("SELECT ref FROM key_packages WHERE user=? AND device=? AND expires_at>?")
     .bind(c.var.user, device, Date.now())
     .all<{ ref: string }>();
@@ -153,7 +154,7 @@ keypackages.get("/", async (c) => {
 // claimed one afterwards would build a Welcome nobody can open.
 keypackages.delete("/", async (c) => {
   const device = needDevice(c);
-  if (!device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  if (!device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   const body = await c.req.json<{ refs?: string[] }>().catch(() => ({}) as { refs?: string[] });
   if (Array.isArray(body.refs)) {
     const refs = body.refs.filter((r) => typeof r === "string").slice(0, POOL_MAX);
@@ -180,13 +181,13 @@ keypackages.post("/:user/claim", async (c) => {
   // per claimer and target, and per claimer overall.
   for (const [key, limit] of [[`claim:${c.var.user}:${user.slice(0, 64)}`, CLAIMS_PER_TARGET], [`claim:${c.var.user}`, CLAIMS_PER_HOUR]] as const) {
     const wait = await hit(c.env.DB, key, limit);
-    if (wait !== null) return tooMany(wait);
+    if (wait !== null) return tooMany(wait, c);
   }
   const body = await c.req.json<{ devices?: string[]; room?: string }>().catch(() => ({}) as { devices?: string[]; room?: string });
   // Consent (consent.ts): someone else's key packages only for a room they
   // are in, or have accepted an invite to, unless they let anyone add them.
   if (user !== c.var.user && !(await mayAdd(c.env.DB, typeof body.room === "string" ? body.room : "", user))) {
-    return c.json({ error: `${user} 还没有同意加入这个群`, consent: true }, 403);
+    return c.json({ error: tr(c, "{user} 还没有同意加入这个群", { user }), consent: true }, 403);
   }
   let devices = (
     await c.env.DB.prepare("SELECT id FROM devices WHERE user=? AND revoked_at IS NULL ORDER BY created_at").bind(user).all<{ id: string }>()
@@ -205,7 +206,7 @@ keypackages.post("/:user/claim", async (c) => {
       )
     : [];
   const got = res.map((r) => r.results[0]).filter(Boolean);
-  if (!got.length) return c.json({ error: `${user} 没有可用的 KeyPackage，需要对方上线一次` }, 404);
+  if (!got.length) return c.json({ error: tr(c, "{user} 没有可用的 KeyPackage，需要对方上线一次", { user }) }, 404);
   return c.json({
     // D1 may hand BLOBs back as number[] rather than ArrayBuffer.
     keyPackages: got.map((r) => ({ device: r.device, ref: r.ref, data: toB64(new Uint8Array(r.data as ArrayBuffer)) })),

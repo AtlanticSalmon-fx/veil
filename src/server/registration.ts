@@ -1,6 +1,7 @@
 // Who may register: helpers for auth.ts (see invites.ts for the routes).
 import { demoEnv } from "./demo.js";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
+import { tr } from "./lang.js";
 
 const sha256b64 = async (s: string) =>
   isoBase64URL.fromBuffer(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
@@ -63,7 +64,7 @@ export function turnstile(c: Ctx): { siteKey: string; secret: string; verifyUrl:
 export async function checkTurnstile(c: Ctx & { req: { url: string } }, token: unknown, ip: string): Promise<string | null> {
   const t = turnstile(c);
   if (!t) return null;
-  if (typeof token !== "string" || !token || token.length > 4096) return "请先完成人机验证";
+  if (typeof token !== "string" || !token || token.length > 4096) return tr(c, "请先完成人机验证");
   try {
     const form = new FormData();
     form.append("secret", t.secret);
@@ -71,14 +72,14 @@ export async function checkTurnstile(c: Ctx & { req: { url: string } }, token: u
     if (ip && ip !== "local") form.append("remoteip", ip);
     const res = await fetch(t.verifyUrl, { method: "POST", body: form });
     const r = (await res.json()) as { success?: boolean; hostname?: string; action?: string; "error-codes"?: string[] };
-    if (!r.success) return "人机验证没有通过，请重试";
+    if (!r.success) return tr(c, "人机验证没有通过，请重试");
     // A token made for another site or another form does not count.
-    if (r.hostname && r.hostname !== new URL(c.req.url).hostname) return "人机验证没有通过，请重试";
-    if (r.action && r.action !== "register") return "人机验证没有通过，请重试";
+    if (r.hostname && r.hostname !== new URL(c.req.url).hostname) return tr(c, "人机验证没有通过，请重试");
+    if (r.action && r.action !== "register") return tr(c, "人机验证没有通过，请重试");
     return null;
   } catch (e) {
     console.log(`turnstile verify failed: ${(e as Error)?.message ?? e}`);
-    return "人机验证服务暂时不可用，请稍后再试";
+    return tr(c, "人机验证服务暂时不可用，请稍后再试");
   }
 }
 
@@ -124,14 +125,14 @@ export async function registrationInfo(c: Ctx & { env: { DB: D1Database; DEMO?: 
  */
 export async function checkInvite(c: Ctx & { env: { DB: D1Database } }, code: unknown): Promise<string | null> {
   if (!inviteOnly(c) || (await noUsers(c.env.DB))) return null;
-  if (typeof code !== "string" || !CODE_RE.test(code)) return "这个部署只接受邀请注册：请向已有账号的人要一个邀请链接";
+  if (typeof code !== "string" || !CODE_RE.test(code)) return tr(c, "这个部署只接受邀请注册：请向已有账号的人要一个邀请链接");
   const row = await c.env.DB.prepare("SELECT used_by, expires_at FROM invites WHERE code_hash=?")
     .bind(await sha256b64(code))
     .first<{ used_by: string | null; expires_at: number }>();
   // A group invite link also lets its holder register (links.ts).
-  if (!row) return (await goodLink(c.env.DB, code)) ? null : "邀请码无效";
-  if (row.used_by) return "这个邀请已经被用过了";
-  if (row.expires_at <= Date.now()) return "这个邀请已过期";
+  if (!row) return (await goodLink(c.env.DB, code)) ? null : tr(c, "邀请码无效");
+  if (row.used_by) return tr(c, "这个邀请已经被用过了");
+  if (row.expires_at <= Date.now()) return tr(c, "这个邀请已过期");
   return null;
 }
 

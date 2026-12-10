@@ -6,6 +6,7 @@
 // tag makes any change to the stored bytes fail decryption.
 import { toB64, fromB64 } from "../shared/b64.js";
 import { pad, fileBucket } from "../shared/pad.js";
+import { $t } from "../shared/i18n/index.js";
 
 /** Everything a member needs to fetch and open an attachment. Travels inside MLS only. */
 export interface FileRef {
@@ -58,7 +59,7 @@ export async function decryptFile(ref: Pick<FileRef, "key" | "iv">, data: Uint8A
   try {
     return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf(fromB64(ref.iv)), additionalData: AAD }, key, buf(data)));
   } catch {
-    throw new Error("附件解密失败：文件被改动过，或者不是这条消息的附件");
+    throw new Error($t("附件解密失败：文件被改动过，或者不是这条消息的附件"));
   }
 }
 

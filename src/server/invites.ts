@@ -18,6 +18,7 @@ import { Hono } from "hono";
 import { randomB64url, requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { INVITE_TTL, hashInvite, registrationInfo, type InviteEnv } from "./registration.js";
+import { tr } from "./lang.js";
 
 const INVITES_PER_DAY = { max: 20, windowMs: 86400_000 };
 /** Most open (unused, unexpired) invites one user may have at once. */
@@ -31,9 +32,9 @@ invites.post("/invites", requireUser, async (c) => {
   const open = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM invites WHERE created_by=? AND used_by IS NULL AND expires_at>?")
     .bind(c.var.user, now)
     .first<number>("n");
-  if ((open ?? 0) >= OPEN_MAX) return c.json({ error: `最多同时有 ${OPEN_MAX} 个没用过的邀请，请先撤销一些` }, 409);
+  if ((open ?? 0) >= OPEN_MAX) return c.json({ error: tr(c, "最多同时有 {max} 个没用过的邀请，请先撤销一些", { max: OPEN_MAX }) }, 409);
   const wait = await hit(c.env.DB, `invites:${c.var.user}`, INVITES_PER_DAY);
-  if (wait !== null) return tooMany(wait);
+  if (wait !== null) return tooMany(wait, c);
   const id = randomB64url(9);
   const code = randomB64url(16);
   await c.env.DB.prepare("INSERT INTO invites (id, code_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")

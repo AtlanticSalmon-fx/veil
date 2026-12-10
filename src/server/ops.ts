@@ -20,6 +20,8 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { isAdmin, type AccountsEnv } from "./accounts.js";
 import { backupD1, backupsOn, keepDays, listBackups, type BackupEnv, type BackupResult } from "./backup.js";
+import { deployLang, langOf, tr } from "./lang.js";
+import type { Lang } from "../shared/i18n/index.js";
 
 export interface OpsEnv extends AuthEnv, AccountsEnv, BackupEnv {
   /** Where alerts go (a secret). Slack, Discord, Feishu/Lark, WeCom, DingTalk, Telegram, ntfy, or any URL that takes JSON. */
@@ -30,6 +32,8 @@ export interface OpsEnv extends AuthEnv, AccountsEnv, BackupEnv {
   ALERT_AI_PER_DAY?: string;
   /** Shown in alerts, so a deployer with several instances can tell them apart. */
   SITE_NAME?: string;
+  /** Language of alerts: "zh" (default) or "en". */
+  VEIL_LANG?: string;
   AI?: unknown;
   WORKERS_AI?: string;
 }
@@ -95,7 +99,7 @@ export interface Status {
   warnings: Warning[];
 }
 
-export async function status(env: OpsEnv, now = Date.now()): Promise<Status> {
+export async function status(env: OpsEnv, now = Date.now(), lang: Lang = deployLang(env)): Promise<Status> {
   const cur = now - (now % WIN);
   const [e30, e24, ai24, last, since] = await Promise.all([
     sumSince(env.DB, "err", cur - WIN),
@@ -108,11 +112,11 @@ export async function status(env: OpsEnv, now = Date.now()): Promise<Status> {
   const aiMax = threshold(env.ALERT_AI_PER_DAY, 500);
   const enabled = backupsOn(env);
   const warnings: Warning[] = [];
-  if (errMax && e30 >= errMax) warnings.push({ kind: "errors", text: `最近 30 分钟有 ${e30} 个请求出错（5xx），阈值 ${errMax}。` });
-  if (aiMax && ai24 >= aiMax) warnings.push({ kind: "ai", text: `最近 24 小时本站 Workers AI 被调用了 ${ai24} 次，阈值 ${aiMax}。费用记在部署者账户上。` });
+  if (errMax && e30 >= errMax) warnings.push({ kind: "errors", text: tr(lang, "最近 30 分钟有 {n} 个请求出错（5xx），阈值 {max}。", { n: e30, max: errMax }) });
+  if (aiMax && ai24 >= aiMax) warnings.push({ kind: "ai", text: tr(lang, "最近 24 小时本站 Workers AI 被调用了 {n} 次，阈值 {max}。费用记在部署者账户上。", { n: ai24, max: aiMax }) });
   if (enabled) {
-    if (last && !last.ok) warnings.push({ kind: "backup", text: `最近一次数据库备份失败：${last.error ?? "未知错误"}` });
-    else if (now - (last?.at ?? since ?? now) > BACKUP_LATE_MS) warnings.push({ kind: "backup", text: last ? `数据库已经 ${Math.floor((now - last.at) / HOUR)} 小时没有备份成功。` : "部署以来还没有成功备份过数据库。" });
+    if (last && !last.ok) warnings.push({ kind: "backup", text: tr(lang, "最近一次数据库备份失败：{error}", { error: last.error ?? tr(lang, "未知错误") }) });
+    else if (now - (last?.at ?? since ?? now) > BACKUP_LATE_MS) warnings.push({ kind: "backup", text: last ? tr(lang, "数据库已经 {hours} 小时没有备份成功。", { hours: Math.floor((now - last.at) / HOUR) }) : tr(lang, "部署以来还没有成功备份过数据库。") });
   }
   return {
     checkedAt: now,
@@ -140,14 +144,14 @@ export function webhookRequest(url: string, text: string, extra: Record<string, 
   return json({ text, ...extra }); // Slack and generic
 }
 
-export async function sendAlert(env: OpsEnv, text: string, extra: Record<string, unknown> = {}): Promise<{ sent: boolean; error?: string }> {
+export async function sendAlert(env: OpsEnv, text: string, extra: Record<string, unknown> = {}, lang: Lang = deployLang(env)): Promise<{ sent: boolean; error?: string }> {
   const url = env.ALERT_WEBHOOK?.trim();
-  if (!url) return { sent: false, error: "没有配置报警地址（ALERT_WEBHOOK）" };
+  if (!url) return { sent: false, error: tr(lang, "没有配置报警地址（ALERT_WEBHOOK）") };
   const site = env.SITE_NAME?.trim() || "Veil";
   try {
     const req = webhookRequest(url, `[${site}] ${text}`, { site, ...extra });
     const res = await fetch(req.url, { ...req.init, signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) return { sent: false, error: `报警地址返回 ${res.status}` };
+    if (!res.ok) return { sent: false, error: tr(lang, "报警地址返回 {status}", { status: res.status }) };
     return { sent: true };
   } catch (e) {
     return { sent: false, error: String((e as Error)?.message ?? e).slice(0, 200) };
@@ -205,25 +209,25 @@ health.get("/health", async (c) => {
 
 export const ops = new Hono<{ Bindings: OpsEnv; Variables: Vars }>();
 ops.use("*", sameOrigin, requireUser, async (c, next) => {
-  if (!(await isAdmin(c.env, c.var.user, c))) return c.json({ error: "只有管理员能做这件事" }, 403);
+  if (!(await isAdmin(c.env, c.var.user, c))) return c.json({ error: tr(c, "只有管理员能做这件事") }, 403);
   await next();
 });
 
 ops.get("/status", async (c) => {
-  const st = await status(c.env);
+  const st = await status(c.env, Date.now(), langOf(c.req.raw));
   const backups = st.backup.enabled ? await listBackups(c.env).catch(() => []) : [];
   return c.json({ ...st, backups: backups.slice(0, 5), backupCount: backups.length });
 });
 
 ops.post("/backup", async (c) => {
-  if (!backupsOn(c.env)) return c.json({ error: "这个部署关掉了备份（BACKUP=off）" }, 400);
+  if (!backupsOn(c.env)) return c.json({ error: tr(c, "这个部署关掉了备份（BACKUP=off）") }, 400);
   const r = await runBackup(c.env);
-  if (!r.ok) return c.json({ error: `备份失败：${r.error}` }, 500);
+  if (!r.ok) return c.json({ error: tr(c, "备份失败：{error}", { error: r.error ?? "" }) }, 500);
   return c.json(r);
 });
 
 ops.post("/alert-test", async (c) => {
-  const r = await sendAlert(c.env, "这是一条测试报警。收到它说明报警地址配置正确。", { kind: "test" });
+  const r = await sendAlert(c.env, tr(deployLang(c.env), "这是一条测试报警。收到它说明报警地址配置正确。"), { kind: "test" }, langOf(c.req.raw));
   if (!r.sent) return c.json({ error: r.error }, 400);
   return c.json({ ok: true });
 });

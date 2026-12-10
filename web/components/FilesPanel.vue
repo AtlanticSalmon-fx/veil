@@ -11,6 +11,7 @@ import { formatSize, safeMime } from "../../src/client/files.js";
 import { ChevronLeft, ChevronRight, Download, EyeOff, FileText, FolderOpen, Link2, MessageSquareText, X } from "@lucide/vue";
 import { cachedFile } from "../fileCache.js";
 import SharedThumb from "./SharedThumb.vue";
+import { $t, locale } from "../i18n/index.js";
 
 const props = defineProps<{ room: string }>();
 const emit = defineEmits<{ close: [] }>();
@@ -19,21 +20,21 @@ const c = computed(() => (void ui.tick, room(props.room)?.client));
 const shared = computed(() => (void ui.tick, collectShared(c.value?.messages ?? [])));
 type Tab = "images" | "files" | "links";
 const tab = ref<Tab>("images");
-const TABS: { id: Tab; label: string }[] = [
-  { id: "images", label: "图片" },
-  { id: "files", label: "文件" },
-  { id: "links", label: "链接" },
+const TABS: { id: Tab; label: () => string }[] = [
+  { id: "images", label: () => $t("图片") },
+  { id: "files", label: () => $t("文件") },
+  { id: "links", label: () => $t("链接") },
 ];
 // Open on the first tab that has something.
 onMounted(() => (tab.value = TABS.find((t) => shared.value[t.id].length)?.id ?? "images"));
 
-const who = (u: string) => (u === ui.me?.name ? "你" : c.value ? nameOf(c.value, u) : u);
+const who = (u: string) => (u === ui.me?.name ? $t("你") : c.value ? nameOf(c.value, u) : u);
 function when(ts: number) {
   const d = new Date(ts);
   const now = new Date();
-  if (now.toDateString() === d.toDateString()) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (now.getFullYear() === d.getFullYear()) return d.toLocaleDateString([], { month: "numeric", day: "numeric" });
-  return d.toLocaleDateString();
+  if (now.toDateString() === d.toDateString()) return d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  if (now.getFullYear() === d.getFullYear()) return d.toLocaleDateString(locale(), { month: "numeric", day: "numeric" });
+  return d.toLocaleDateString(locale());
 }
 /** Pictures by month, newest first. */
 const months = computed(() => {
@@ -41,7 +42,7 @@ const months = computed(() => {
   const now = new Date();
   for (const f of shared.value.images) {
     const d = new Date(f.ts);
-    const label = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? "本月" : d.toLocaleDateString([], { year: "numeric", month: "long" });
+    const label = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? $t("本月") : d.toLocaleDateString(locale(), { year: "numeric", month: "long" });
     if (out[out.length - 1]?.label === label) out[out.length - 1].items.push(f);
     else out.push({ label, items: [f] });
   }
@@ -63,7 +64,7 @@ async function save(f: SharedFile) {
     a.download = f.file.name;
     a.click();
   } catch (e) {
-    error.value = `${f.file.name}：${e instanceof Error ? e.message : String(e)}`;
+    error.value = $t("{who}：{text}", { who: f.file.name, text: e instanceof Error ? e.message : String(e) });
   } finally {
     busy.value = "";
   }
@@ -90,7 +91,7 @@ async function view(i: number) {
     const url = await load(f);
     if (shared.value.images[viewing.value]?.id === f.id) viewUrl.value = url;
   } catch (e) {
-    error.value = `${f.file.name}：${e instanceof Error ? e.message : String(e)}`;
+    error.value = $t("{who}：{text}", { who: f.file.name, text: e instanceof Error ? e.message : String(e) });
     viewing.value = -1;
   }
 }
@@ -110,15 +111,15 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
   <div class="overlay" @click.self="emit('close')">
     <section id="filesPanel" class="dialog">
       <header class="row">
-        <h3 class="grow row"><FolderOpen :size="18" />图片、文件和链接</h3>
-        <button class="icon-btn" title="关闭" @click="emit('close')"><X /><span class="sr-only">关闭</span></button>
+        <h3 class="grow row"><FolderOpen :size="18" />{{ $t('图片、文件和链接') }}</h3>
+        <button class="icon-btn" :title="$t('关闭')" @click="emit('close')"><X /><span class="sr-only">{{ $t('关闭') }}</span></button>
       </header>
       <div class="tabs" role="tablist">
         <button v-for="t in TABS" :key="t.id" type="button" role="tab" :data-tab="t.id" :aria-selected="tab === t.id" :class="{ on: tab === t.id }" @click="tab = t.id">
-          {{ t.label }}<span class="n">{{ shared[t.id].length }}</span>
+          {{ t.label() }}<span class="n">{{ shared[t.id].length }}</span>
         </button>
       </div>
-      <p class="muted small row note"><EyeOff :size="14" />这里列的是这台设备上已解密的聊天记录里的内容，不向服务器查询；打开或保存时才在本机解密。已消失的消息、加入之前的消息不在这里。</p>
+      <p class="muted small row note"><EyeOff :size="14" />{{ $t('这里列的是这台设备上已解密的聊天记录里的内容，不向服务器查询；打开或保存时才在本机解密。已消失的消息、加入之前的消息不在这里。') }}</p>
       <p v-if="error" id="filesError" class="small err">{{ error }}</p>
 
       <div class="body">
@@ -131,20 +132,20 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
               </button>
             </div>
           </template>
-          <p v-if="!shared.images.length" class="muted small empty">还没有图片。</p>
+          <p v-if="!shared.images.length" class="muted small empty">{{ $t('还没有图片。') }}</p>
         </template>
 
         <ul v-else-if="tab === 'files'" id="sharedFiles" class="list">
           <li v-for="f in shared.files" :key="f.id" :data-id="f.id">
             <span class="ficon"><FileText /></span>
-            <button type="button" class="info" :disabled="busy === f.id" title="保存到这台设备" @click="save(f)">
+            <button type="button" class="info" :disabled="busy === f.id" :title="$t('保存到这台设备')" @click="save(f)">
               <span class="fname">{{ f.file.name }}</span>
-              <span class="muted small">{{ formatSize(f.file.size) }} · {{ who(f.sender) }} · {{ when(f.ts) }}{{ busy === f.id ? " · 解密中…" : "" }}</span>
+              <span class="muted small">{{ formatSize(f.file.size) }} · {{ who(f.sender) }} · {{ when(f.ts) }}{{ busy === f.id ? $t(' · 解密中…') : "" }}</span>
             </button>
-            <button type="button" class="icon-btn" title="保存到这台设备" :disabled="busy === f.id" @click="save(f)"><Download /><span class="sr-only">保存</span></button>
-            <button type="button" class="icon-btn goto" title="跳到这条消息" @click="goto(f.id)"><MessageSquareText /><span class="sr-only">跳到消息</span></button>
+            <button type="button" class="icon-btn" :title="$t('保存到这台设备')" :disabled="busy === f.id" @click="save(f)"><Download /><span class="sr-only">{{ $t('保存') }}</span></button>
+            <button type="button" class="icon-btn goto" :title="$t('跳到这条消息')" @click="goto(f.id)"><MessageSquareText /><span class="sr-only">{{ $t('跳到消息') }}</span></button>
           </li>
-          <p v-if="!shared.files.length" class="muted small empty">还没有文件。</p>
+          <p v-if="!shared.files.length" class="muted small empty">{{ $t('还没有文件。') }}</p>
         </ul>
 
         <ul v-else id="sharedLinks" class="list">
@@ -155,9 +156,9 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
               <span class="url small">{{ l.url }}</span>
               <span class="muted small">{{ who(l.sender) }} · {{ when(l.ts) }}</span>
             </a>
-            <button type="button" class="icon-btn goto" title="跳到这条消息" @click="goto(l.id)"><MessageSquareText /><span class="sr-only">跳到消息</span></button>
+            <button type="button" class="icon-btn goto" :title="$t('跳到这条消息')" @click="goto(l.id)"><MessageSquareText /><span class="sr-only">{{ $t('跳到消息') }}</span></button>
           </li>
-          <p v-if="!shared.links.length" class="muted small empty">还没有链接。</p>
+          <p v-if="!shared.links.length" class="muted small empty">{{ $t('还没有链接。') }}</p>
         </ul>
       </div>
     </section>
@@ -168,14 +169,14 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
           <b>{{ current.file.name }}</b>
           <span class="small">{{ who(current.sender) }} · {{ when(current.ts) }} · {{ formatSize(current.file.size) }}</span>
         </div>
-        <button type="button" class="icon-btn" title="保存到这台设备" @click="save(current)"><Download /><span class="sr-only">保存</span></button>
-        <button type="button" class="icon-btn goto" title="跳到这条消息" @click="goto(current.id)"><MessageSquareText /><span class="sr-only">跳到消息</span></button>
-        <button type="button" class="icon-btn" title="关闭" @click="viewing = -1"><X /><span class="sr-only">关闭图片</span></button>
+        <button type="button" class="icon-btn" :title="$t('保存到这台设备')" @click="save(current)"><Download /><span class="sr-only">{{ $t('保存') }}</span></button>
+        <button type="button" class="icon-btn goto" :title="$t('跳到这条消息')" @click="goto(current.id)"><MessageSquareText /><span class="sr-only">{{ $t('跳到消息') }}</span></button>
+        <button type="button" class="icon-btn" :title="$t('关闭')" @click="viewing = -1"><X /><span class="sr-only">{{ $t('关闭图片') }}</span></button>
       </div>
-      <button v-if="viewing > 0" type="button" class="nav prev" title="较新的一张" @click="view(viewing - 1)"><ChevronLeft /></button>
+      <button v-if="viewing > 0" type="button" class="nav prev" :title="$t('较新的一张')" @click="view(viewing - 1)"><ChevronLeft /></button>
       <img v-if="viewUrl" :src="viewUrl" :alt="current.file.name" @click.stop />
-      <span v-else class="loading">解密中…</span>
-      <button v-if="viewing < shared.images.length - 1" type="button" class="nav next" title="较早的一张" @click="view(viewing + 1)"><ChevronRight /></button>
+      <span v-else class="loading">{{ $t('解密中…') }}</span>
+      <button v-if="viewing < shared.images.length - 1" type="button" class="nav next" :title="$t('较早的一张')" @click="view(viewing + 1)"><ChevronRight /></button>
     </div>
   </div>
 </template>

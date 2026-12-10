@@ -1,3 +1,4 @@
+import { $t } from "./i18n/index.js";
 // Veil IDs.
 //
 // Every account has one ID, fixed at registration. It is what the server,
@@ -25,8 +26,8 @@ const RANDOM_SHAPE = /^(?:[a-z0-9]{4}-){4}[a-z0-9]{4}$/;
 export const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
 
 export function checkUsername(name: string): string | null {
-  if (!USERNAME_RE.test(name)) return "用户名只能用小写字母、数字、- 和 _，3 到 32 位";
-  if (RANDOM_SHAPE.test(name)) return "这个格式留给系统生成的随机 ID，请换一个用户名";
+  if (!USERNAME_RE.test(name)) return $t("用户名只能用小写字母、数字、- 和 _，3 到 32 位");
+  if (RANDOM_SHAPE.test(name)) return $t("这个格式留给系统生成的随机 ID，请换一个用户名");
   return null;
 }
 

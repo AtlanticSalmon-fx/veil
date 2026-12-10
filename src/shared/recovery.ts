@@ -13,6 +13,7 @@ import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { toB64 } from "./b64.js";
+import { $t } from "./i18n/index.js";
 
 const te = new TextEncoder();
 
@@ -57,7 +58,7 @@ const PKCS8_ED25519_PREFIX = new Uint8Array([
  */
 export async function identityFromPhrase(phrase: string): Promise<{ keyPair: CryptoKeyPair; publicKey: string }> {
   const p = normalizePhrase(phrase);
-  if (!isValidPhrase(p)) throw new Error("恢复密钥无效：需要 24 个词，且校验位正确");
+  if (!isValidPhrase(p)) throw new Error($t("恢复密钥无效：需要 24 个词，且校验位正确"));
   const entropy = mnemonicToEntropy(p, wordlist);
   const seed = hkdf(sha256, entropy, te.encode("veil"), te.encode("veil-identity-ed25519-v1"), 32);
   const pkcs8 = new Uint8Array(PKCS8_ED25519_PREFIX.length + 32);

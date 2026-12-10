@@ -122,6 +122,7 @@
 | `VEIL_BACKUP_KEEP_DAYS` | 备份保留几天，默认 30 |
 | `VEIL_ALERT_ERRORS` | 30 分钟内出错的请求达到多少个就报警，默认 20，`0` 不报。见 [monitoring.md](monitoring.md) |
 | `VEIL_ALERT_AI_PER_DAY` | 24 小时内本站 Workers AI 调用达到多少次就报警，默认 500，`0` 不报 |
+| `VEIL_LANG` | 报警消息用的语言：`zh`（默认）或 `en`。界面语言不受它影响：每个人的界面跟随自己的浏览器，也可以自己切换 |
 | `VEIL_URL` | 你的 Veil 网址。设了以后「在线检查」工作流每 30 分钟看一次网站是否在线 |
 | `VEIL_AUTO_DEPLOY` | `true`：push 到 main 自动部署 |
 

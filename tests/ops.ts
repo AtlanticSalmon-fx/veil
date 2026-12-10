@@ -124,7 +124,7 @@ async function main() {
   // ---- Chrome: the admin panel ----
   await debug("reset=1&errors=25");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"], headless: true });
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: process.env.VEIL_SHOTS ? 2 : 1, colorScheme: process.env.VEIL_DARK ? "dark" : "light" });
+  const ctx = await browser.newContext({ locale: "zh-CN", viewport: { width: 1280, height: 800 }, deviceScaleFactor: process.env.VEIL_SHOTS ? 2 : 1, colorScheme: process.env.VEIL_DARK ? "dark" : "light" });
   const p = await ctx.newPage();
   const errors: string[] = [];
   p.on("pageerror", (e) => errors.push(e.message));

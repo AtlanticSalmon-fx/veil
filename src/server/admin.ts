@@ -15,12 +15,13 @@
 import { Hono, type MiddlewareHandler } from "hono";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { isAdmin, listedAdmin as listed, type AccountsEnv } from "./accounts.js";
+import { tr } from "./lang.js";
 export { aiAllowed } from "./accounts.js";
 
 export interface AdminEnv extends AuthEnv, AccountsEnv {}
 
 const requireAdmin: MiddlewareHandler<{ Bindings: AdminEnv; Variables: Vars }> = async (c, next) => {
-  if (!(await isAdmin(c.env, c.var.user, c))) return c.json({ error: "只有管理员能做这件事" }, 403);
+  if (!(await isAdmin(c.env, c.var.user, c))) return c.json({ error: tr(c, "只有管理员能做这件事") }, 403);
   await next();
 };
 
@@ -47,6 +48,6 @@ admin.put("/users/:name", async (c) => {
   const body = await c.req.json<{ ai?: unknown }>().catch(() => ({}) as { ai?: unknown });
   if (typeof body.ai !== "boolean") return c.json({ error: "bad request" }, 400);
   const r = await c.env.DB.prepare("UPDATE users SET ai_allowed=? WHERE name=? RETURNING name").bind(body.ai ? 1 : 0, name).first("name");
-  if (!r) return c.json({ error: "没有这个账号" }, 404);
+  if (!r) return c.json({ error: tr(c, "没有这个账号") }, 404);
   return c.json({ ok: true });
 });

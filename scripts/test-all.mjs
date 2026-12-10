@@ -24,6 +24,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // file: tests/<name>.ts. server: needs a local Worker. chrome: drives Chrome (needs dist/).
 const SUITES = [
   { name: "ai", server: false, chrome: false },
+  { name: "i18n", server: false, chrome: false },
   { name: "e2e", server: true, chrome: false },
   { name: "devices", server: true, chrome: false },
   { name: "ids", server: true, chrome: false },
@@ -50,6 +51,7 @@ const SUITES = [
   { name: "edit-ui", server: true, chrome: true },
   { name: "ops", server: true, chrome: true },
   { name: "demo", server: true, chrome: true },
+  { name: "i18n-ui", server: true, chrome: true },
   { name: "tasks-ui", server: true, chrome: true },
   { name: "media", server: true, chrome: true },
   { name: "device-request", server: true, chrome: true },

@@ -177,7 +177,7 @@ async function main() {
 
   // ---- Chrome: Turnstile widget, invitation card, admin panel -----------------
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"], headless: true });
-  const ctx = await browser.newContext({ extraHTTPHeaders: { ...TS, ...ASK } });
+  const ctx = await browser.newContext({ locale: "zh-CN", extraHTTPHeaders: { ...TS, ...ASK } });
   const p: Page = await ctx.newPage();
   const errors: string[] = [];
   p.on("pageerror", (e) => errors.push(e.message));

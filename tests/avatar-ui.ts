@@ -49,7 +49,7 @@ async function main() {
   );
 
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"], headless: true });
-  const scratch = await (await browser.newContext({ viewport: { width: 640, height: 440 } })).newPage();
+  const scratch = await (await browser.newContext({ locale: "zh-CN", viewport: { width: 640, height: 440 } })).newPage();
   const pngs = await pictures(scratch);
   await scratch.context().close();
 

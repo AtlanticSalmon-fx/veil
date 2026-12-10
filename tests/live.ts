@@ -89,7 +89,7 @@ const shot = async (p: Page, name: string) => {
 
 async function newUserContext(browser: Browser, label: string, opts: Parameters<Browser["newContext"]>[0] = {}) {
   const extra = process.env.VEIL_EXTRA_HEADERS ? { extraHTTPHeaders: JSON.parse(process.env.VEIL_EXTRA_HEADERS) } : {};
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 780 }, ...extra, ...opts });
+  const ctx = await browser.newContext({ locale: "zh-CN", viewport: { width: 1200, height: 780 }, ...extra, ...opts });
   const p = await ctx.newPage();
   const cdp = await ctx.newCDPSession(p);
   await cdp.send("WebAuthn.enable");

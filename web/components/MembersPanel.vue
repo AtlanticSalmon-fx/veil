@@ -8,6 +8,8 @@ import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
 import AvatarPicker from "./AvatarPicker.vue";
 import { Bot, Clock, Fingerprint, Megaphone, MessageCircle, ShieldAlert, ShieldCheck, Timer, TriangleAlert, Undo2, X } from "@lucide/vue";
+import { $t, listJoin } from "../i18n/index.js";
+import T from "../i18n/T.vue";
 
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ close: []; notice: [] }>();
@@ -23,13 +25,13 @@ const message = (u: string) =>
   });
 const saveGroupAvatar = async (picture: { bytes: Uint8Array; mime: string } | null) => {
   await setRoomAvatar(props.id, picture);
-  toast(picture ? "群头像已更换" : "已去掉群头像");
+  toast(picture ? $t("群头像已更换") : $t("已去掉群头像"));
 };
 const addName = ref("");
 const newName = ref("");
 const busy = ref(false);
 
-const roleLabel: Record<Role, string> = { owner: "群主", admin: "管理员", member: "" };
+const roleLabel = (r: Role) => (r === "owner" ? $t("群主") : r === "admin" ? $t("管理员") : "");
 const members = computed(() => {
   void ui.tick;
   const cl = c.value;
@@ -75,7 +77,7 @@ const add = () =>
   busyRun(async () => {
     if (!addName.value.trim()) return;
     const u = parseInvite(addName.value);
-    if (!u) throw new Error("这不是一个 Veil ID 或邀请链接");
+    if (!u) throw new Error($t("这不是一个 Veil ID 或邀请链接"));
     const r = await c.value!.invite(u);
     addName.value = "";
     toast(invitedText(u, r));
@@ -98,16 +100,16 @@ const toggleAi = () =>
   busyRun(async () => {
     const on = !aiOn.value;
     await c.value!.setAiEnabled(on);
-    toast(on ? "已开启本群的 @AI" : "已关闭本群的 @AI");
+    toast(on ? $t("已开启本群的 @AI") : $t("已关闭本群的 @AI"));
   });
 
 // How long the server keeps this room's messages (ciphertext) and attachments.
 const retention = computed(() => (void ui.tick, c.value?.retention));
-const daysText = (d: number) => (d === 0 ? "永久" : d % 365 === 0 ? `${d / 365} 年` : `${d} 天`);
+const daysText = (d: number) => (d === 0 ? $t("永久") : d % 365 === 0 ? $t("{n} 年", { n: d / 365 }) : $t("{n} 天", { n: d }));
 const retentionChoices = computed(() => {
   const r = retention.value;
   if (!r) return [];
-  const opts: { value: string; label: string }[] = [{ value: "", label: `服务器默认（${daysText(r.server)}）` }];
+  const opts: { value: string; label: string }[] = [{ value: "", label: $t("服务器默认（{days}）", { days: daysText(r.server) }) }];
   for (const d of [1, 7, 30, 90, 365]) if (r.server === 0 || d < r.server) opts.push({ value: String(d), label: daysText(d) });
   return opts;
 });
@@ -116,13 +118,13 @@ const setRetention = (ev: Event) =>
     const v = (ev.target as HTMLSelectElement).value;
     const days = v ? Number(v) : null;
     await c.value!.setRetention(days);
-    toast(`服务器上的消息改为保留 ${daysText(days ?? retention.value!.server)}`);
+    toast($t("服务器上的消息改为保留 {days}", { days: daysText(days ?? retention.value!.server) }));
   });
 
 // Disappearing messages: owner and admins set it for everyone.
 const timer = computed(() => (void ui.tick, c.value?.timer ?? 0));
 const timerChoices = computed(() => {
-  const opts = TIMER_CHOICES.map((s) => ({ value: s, label: s ? timerText(s) : "关闭" }));
+  const opts = TIMER_CHOICES.map((s) => ({ value: s, label: s ? timerText(s) : $t("关闭@@定时") }));
   if (!TIMER_CHOICES.includes(timer.value)) opts.push({ value: timer.value, label: timerText(timer.value) });
   return opts;
 });
@@ -130,7 +132,7 @@ const setTimer = (ev: Event) =>
   busyRun(async () => {
     const s = Number((ev.target as HTMLSelectElement).value);
     await c.value!.setTimer(s);
-    toast(s ? `新消息将在送达 ${timerText(s)}后消失` : "已关闭消息定时消失");
+    toast(s ? $t("新消息将在送达 {timer}后消失", { timer: timerText(s) }) : $t("已关闭消息定时消失"));
   });
 
 // How long members may edit or recall their own messages: the owner's setting.
@@ -144,7 +146,7 @@ const setEditWindow = (ev: Event) =>
   busyRun(async () => {
     const s = Number((ev.target as HTMLSelectElement).value);
     await c.value!.setEditWindow(s);
-    toast(s ? `消息发出 ${editWindowText(s)}内可以撤回和编辑` : "撤回和编辑不再限时");
+    toast(s ? $t("消息发出 {limit}内可以撤回和编辑", { limit: editWindowText(s) }) : $t("撤回和编辑不再限时"));
   });
 const hasNotice = computed(() => (void ui.tick, !!c.value?.notice?.text));
 
@@ -155,101 +157,100 @@ const rename = () =>
     await c.value!.rename(n);
     newName.value = "";
   });
-const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更新你的密钥")));
+const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已更新你的密钥"))));
 </script>
 
 <template>
   <aside v-if="c" id="membersPanel" class="panel glass">
     <header class="row">
-      <b class="grow heading">{{ dm ? "聊天设置" : "成员" }}<span v-if="!dm" class="muted n">{{ members.length }}</span></b>
-      <button class="icon-btn" title="关闭" @click="$emit('close')"><X /><span class="sr-only">关闭</span></button>
+      <b class="grow heading">{{ dm ? $t('聊天设置') : $t('成员') }}<span v-if="!dm" class="muted n">{{ members.length }}</span></b>
+      <button class="icon-btn" :title="$t('关闭')" @click="$emit('close')"><X /><span class="sr-only">{{ $t('关闭') }}</span></button>
     </header>
 
     <GroupLinks v-if="c.canManage && active && !dm" :id="id" />
-    <div v-if="c.canManage && active && !dm" class="label by-id">或者按 ID 邀请</div>
+    <div v-if="c.canManage && active && !dm" class="label by-id">{{ $t('或者按 ID 邀请') }}</div>
     <form v-if="c.canManage && active && !dm" class="row add" @submit.prevent="add">
-      <input id="addName" v-model="addName" class="grow" placeholder="对方的 ID 或邀请链接" autocomplete="off" />
-      <button id="add" class="primary" :disabled="busy || !addName.trim()">邀请</button>
+      <input id="addName" v-model="addName" class="grow" :placeholder="$t('对方的 ID 或邀请链接')" autocomplete="off" />
+      <button id="add" class="primary" :disabled="busy || !addName.trim()">{{ $t('邀请') }}</button>
     </form>
-    <p v-if="c.canManage && active && !dm" class="muted small hint">对方在「个人资料」里能找到自己的 ID 和邀请链接。TA 需要至少登录过一次 Veil，所有设备会一起加入。新成员看不到入群之前的消息。除非对方设了「允许直接拉我进群」，要等 TA 同意才会加入。</p>
+    <p v-if="c.canManage && active && !dm" class="muted small hint">{{ $t('对方在「个人资料」里能找到自己的 ID 和邀请链接。TA 需要至少登录过一次 Veil，所有设备会一起加入。新成员看不到入群之前的消息。除非对方设了「允许直接拉我进群」，要等 TA 同意才会加入。') }}</p>
     <ul v-if="invited.length" id="invited" class="members">
       <li v-for="i in invited" :key="i.user" :data-user="i.user" class="row">
         <Avatar :id="i.user" :name="i.user" :img="anyAvatarOf(i.user)" :size="34" />
         <span class="grow who muted">{{ i.user }}</span>
-        <span class="muted small">{{ i.status === "accepted" ? "已同意，正在加入" : "等待对方同意" }}</span>
+        <span class="muted small">{{ i.status === "accepted" ? $t('已同意，正在加入') : $t('等待对方同意') }}</span>
       </li>
     </ul>
 
     <div v-if="changed.length" id="keyChangedNotice" class="key-alert small">
       <ShieldAlert :size="16" />
-      <span><b>{{ changed.map((m) => m.name).join("、") }} 的身份密钥出现了另一个版本。</b>账号的身份密钥不会变，这可能是服务器在冒充。点名字旁边的「安全码」了解详情。</span>
+      <span><b>{{ $t('{names} 的身份密钥出现了另一个版本。', { names: listJoin(changed.map((m) => m.name)) }) }}</b>{{ $t('账号的身份密钥不会变，这可能是服务器在冒充。点名字旁边的「安全码」了解详情。') }}</span>
     </div>
 
     <ul id="members" class="members">
       <li v-for="m in members" :key="m.user" :data-user="m.user" class="row">
         <Avatar :id="m.user" :name="m.name" :img="avatarOf(c, m.user)" :size="34" />
         <span class="grow who">
-          <span class="member-name" :class="{ 'is-id': m.name === m.user }">{{ m.name }}</span><span v-if="m.user === ui.me?.name" class="muted">（我）</span>
-          <ShieldCheck v-if="m.trust === 'verified'" class="trust-ico ok" :size="14" aria-label="已核对安全码" />
-          <ShieldAlert v-else-if="m.trust === 'changed'" class="trust-ico bad" :size="14" aria-label="身份密钥异常" />
-          <span v-if="m.devices > 1" class="muted small devices" :title="`${m.devices} 台设备都在群里，各有各的密钥`"> · {{ m.devices }} 台设备</span>
+          <span class="member-name" :class="{ 'is-id': m.name === m.user }">{{ m.name }}</span><span v-if="m.user === ui.me?.name" class="muted">{{ $t('（我）') }}</span>
+          <ShieldCheck v-if="m.trust === 'verified'" class="trust-ico ok" :size="14" :aria-label="$t('已核对安全码')" />
+          <ShieldAlert v-else-if="m.trust === 'changed'" class="trust-ico bad" :size="14" :aria-label="$t('身份密钥异常')" />
+          <span v-if="m.devices > 1" class="muted small devices" :title="$t('{devices} 台设备都在群里，各有各的密钥', { devices: m.devices })"> {{ $t('· {devices} 台设备', { devices: m.devices }) }}</span>
           <div v-if="m.name !== m.user" class="muted small member-id">ID {{ m.user }}</div>
         </span>
-        <span v-if="roleLabel[m.role]" class="badge">{{ roleLabel[m.role] }}</span>
+        <span v-if="roleLabel(m.role)" class="badge">{{ roleLabel(m.role) }}</span>
         <span class="actions">
-          <button v-if="m.user !== ui.me?.name && !dm" class="link small ico-link dm" :disabled="busy" title="和 TA 一对一聊天（同样端到端加密）" @click="message(m.user)"><MessageCircle :size="13" />发消息</button>
+          <button v-if="m.user !== ui.me?.name && !dm" class="link small ico-link dm" :disabled="busy" :title="$t('和 TA 一对一聊天（同样端到端加密）')" @click="message(m.user)"><MessageCircle :size="13" />{{ $t('发消息') }}</button>
           <button
             v-if="m.user !== ui.me?.name"
             class="link small verify"
             :class="{ danger: m.trust === 'changed' }"
             @click="verify(m.user)"
-          >{{ m.trust === "verified" ? "安全码（已验证）" : "安全码" }}</button>
+          >{{ m.trust === "verified" ? $t('安全码（已验证）') : $t('安全码') }}</button>
           <button
             v-if="myRole === 'owner' && m.role !== 'owner' && active && !dm"
             class="link small"
             :disabled="busy"
             @click="setRole(m.user, m.role === 'admin' ? 'member' : 'admin')"
-          >{{ m.role === "admin" ? "取消管理员" : "设为管理员" }}</button>
+          >{{ m.role === "admin" ? $t('取消管理员') : $t('设为管理员') }}</button>
           <button v-if="canRemove(m.user, m.role) && active && !dm" class="link small danger remove" :disabled="busy" @click="remove(m.user)">
-            {{ confirmRemove === m.user ? "确认移出" : "移出" }}
+            {{ confirmRemove === m.user ? $t('确认移出') : $t('移出') }}
           </button>
         </span>
       </li>
     </ul>
 
     <div v-if="c.state && !dm && (c.groupAvatar || (c.canManage && active))" id="groupAvatarSection" class="section">
-      <div class="label">群头像<span class="muted">（加密，只有成员能看到）</span></div>
-      <AvatarPicker :id="id" :name="c.groupName || '群'" :img="c.groupAvatar" square :editable="c.canManage && active" prefix="groupAvatar" :save="saveGroupAvatar">
-        <span v-if="!(c.canManage && active)" class="muted small">群主和管理员可以更换</span>
+      <div class="label">{{ $t('群头像') }}<span class="muted">{{ $t('（加密，只有成员能看到）') }}</span></div>
+      <AvatarPicker :id="id" :name="c.groupName || $t('群')" :img="c.groupAvatar" square :editable="c.canManage && active" prefix="groupAvatar" :save="saveGroupAvatar">
+        <span v-if="!(c.canManage && active)" class="muted small">{{ $t('群主和管理员可以更换') }}</span>
       </AvatarPicker>
     </div>
 
     <div v-if="active && !dm" class="section">
-      <div class="label">群名<span class="muted">（加密，只有成员能看到）</span></div>
+      <div class="label">{{ $t('群名') }}<span class="muted">{{ $t('（加密，只有成员能看到）') }}</span></div>
       <form class="row" @submit.prevent="rename">
-        <input id="renameInput" v-model="newName" class="grow" :placeholder="c.groupName || '未命名'" maxlength="100" />
-        <button :disabled="busy || !newName.trim()">改名</button>
+        <input id="renameInput" v-model="newName" class="grow" :placeholder="c.groupName || $t('未命名')" maxlength="100" />
+        <button :disabled="busy || !newName.trim()">{{ $t('改名') }}</button>
       </form>
     </div>
 
     <div v-if="c.state && !dm && (hasNotice || (c.canManage && active))" id="noticeSection" class="section small">
       <div class="row">
         <Megaphone :size="16" class="sec-ico" />
-        <b class="grow">群公告</b>
-        <button id="openNotice" class="small" @click="emit('notice')">{{ hasNotice ? "查看" : "发布" }}</button>
+        <b class="grow">{{ $t('群公告') }}</b>
+        <button id="openNotice" class="small" @click="emit('notice')">{{ hasNotice ? $t('查看') : $t('发布') }}</button>
       </div>
-      <p class="muted">显示在聊天顶部，和消息一样加密，新成员进群后也能看到。群主和管理员可以发布。</p>
+      <p class="muted">{{ $t('显示在聊天顶部，和消息一样加密，新成员进群后也能看到。群主和管理员可以发布。') }}</p>
     </div>
 
     <div v-if="c.state" id="editWindowSection" class="section small">
       <div class="row">
         <Undo2 :size="16" class="sec-ico" />
-        <b class="grow">撤回和编辑</b>
-        <span id="editWindowStatus" class="badge">{{ editWindow ? `${editWindowText(editWindow)}内` : "不限时" }}</span>
+        <b class="grow">{{ $t('撤回和编辑') }}</b>
+        <span id="editWindowStatus" class="badge">{{ editWindow ? $t('{limit}内', { limit: editWindowText(editWindow) }) : $t('不限时') }}</span>
       </div>
       <p class="muted">
-        消息发出后这段时间内，发的人可以撤回或编辑（编辑过的会标「已编辑」）。<template v-if="!dm">群主和管理员可以随时撤回成员的消息；时限由群主设置。</template>
-        撤回只是让各台设备删掉原文：对方可能已经看过，改过的客户端也可以不删。
+        <T msg="消息发出后这段时间内，发的人可以撤回或编辑（编辑过的会标「已编辑」）。{s1}撤回只是让各台设备删掉原文：对方可能已经看过，改过的客户端也可以不删。"><template #s1><template v-if="!dm">{{ $t('群主和管理员可以随时撤回成员的消息；时限由群主设置。') }}</template></template></T>
       </p>
       <select v-if="myRole === 'owner' && active" id="editWindowSelect" :disabled="busy" :value="String(editWindow)" @change="setEditWindow">
         <option v-for="o in editWindowChoices" :key="o.value" :value="String(o.value)">{{ o.label }}</option>
@@ -260,30 +261,29 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
       <div class="row">
         <Bot :size="16" class="sec-ico" />
         <b class="grow">@AI</b>
-        <span id="aiStatus" class="badge">{{ aiOn ? "已开启" : "已关闭" }}</span>
+        <span id="aiStatus" class="badge">{{ aiOn ? $t('已开启') : $t('已关闭') }}</span>
       </div>
       <p class="muted">
-        开启后，成员可以 @AI 提问：提问和他们勾选的消息会离开加密范围，交给 AI 处理（每次发出前都要提问者确认）。只有群主能开关。
+        {{ $t('开启后，成员可以 @AI 提问：提问和他们勾选的消息会离开加密范围，交给 AI 处理（每次发出前都要提问者确认）。只有群主能开关。') }}
       </p>
-      <button v-if="myRole === 'owner' && active" id="toggleAi" :disabled="busy" @click="toggleAi">{{ aiOn ? "关闭 @AI" : "开启 @AI" }}</button>
+      <button v-if="myRole === 'owner' && active" id="toggleAi" :disabled="busy" @click="toggleAi">{{ aiOn ? $t('关闭 @AI') : $t('开启 @AI') }}</button>
       <template v-if="aiOn">
         <p id="teamKeyStatus" class="muted">
-          <template v-if="team">共享 Key：已由群主设置（{{ team.model }}），大家直接 @AI 就行。</template>
-          <template v-else-if="ui.workersAi.available">共享 Key：没有。默认用本站自带的 Workers AI（提问会经过本站服务器），成员也可以填自己的 Key。</template>
-          <template v-else>共享 Key：没有。每个人要在左下角的 AI 设置（机器人图标）里填自己的 Key。</template>
+          <template v-if="team">{{ $t('共享 Key：已由群主设置（{model}），大家直接 @AI 就行。', { model: team.model }) }}</template>
+          <template v-else-if="ui.workersAi.available">{{ $t('共享 Key：没有。默认用本站自带的 Workers AI（提问会经过本站服务器），成员也可以填自己的 Key。') }}</template>
+          <template v-else>{{ $t('共享 Key：没有。每个人要在左下角的 AI 设置（机器人图标）里填自己的 Key。') }}</template>
         </p>
-        <button v-if="myRole === 'owner' && active" id="editTeamKey" @click="editTeam = true">{{ team ? "更换 / 移除共享 Key" : "设置共享 Key" }}</button>
+        <button v-if="myRole === 'owner' && active" id="editTeamKey" @click="editTeam = true">{{ team ? $t('更换 / 移除共享 Key') : $t('设置共享 Key') }}</button>
       </template>
     </div>
     <div v-if="c.state" id="timerSection" class="section small">
       <div class="row">
         <Timer :size="16" class="sec-ico" />
-        <b class="grow">消息定时消失</b>
+        <b class="grow">{{ $t('消息定时消失') }}</b>
         <span id="timerStatus" class="badge">{{ timerText(timer) }}</span>
       </div>
       <p class="muted">
-        开启后，新消息（包括附件和 AI 的回答）送达后到了时间，会从所有成员的所有设备上删除，服务器上的密文和附件也同时删除；
-        已经消失的消息不会再同步到新设备。之前的消息不受影响。群主和管理员可以设置。
+        {{ $t('开启后，新消息（包括附件和 AI 的回答）送达后到了时间，会从所有成员的所有设备上删除，服务器上的密文和附件也同时删除；已经消失的消息不会再同步到新设备。之前的消息不受影响。群主和管理员可以设置。') }}
       </p>
       <select v-if="c.canManage && active" id="timerSelect" :disabled="busy" :value="String(timer)" @change="setTimer">
         <option v-for="o in timerChoices" :key="o.value" :value="String(o.value)">{{ o.label }}</option>
@@ -291,8 +291,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
       <p class="muted row privacy">
         <TriangleAlert :size="14" />
         <span>
-          <b>防不住的：</b>对方可以截图、拍照、复制文字或另存附件，改过的客户端也可以不删。这个功能是让记录不再默认留在各台设备上，
-          不能保证对方没有留下。另外，服务器会知道这个群开了定时消失和时长（用来按时删除密文），但看不到内容。
+          <b>{{ $t('防不住的：') }}</b>{{ $t('对方可以截图、拍照、复制文字或另存附件，改过的客户端也可以不删。这个功能是让记录不再默认留在各台设备上，不能保证对方没有留下。另外，服务器会知道这个群开了定时消失和时长（用来按时删除密文），但看不到内容。') }}
         </span>
       </p>
     </div>
@@ -300,34 +299,33 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 
       <div class="row">
         <Clock :size="16" class="sec-ico" />
-        <b class="grow">服务器保留消息</b>
+        <b class="grow">{{ $t('服务器保留消息') }}</b>
         <span id="retentionDays" class="badge">{{ daysText(retention.days) }}</span>
       </div>
       <p class="muted">
-        服务器上只有密文，过了这个时间连同附件一起删除。已经收到的设备上的记录不受影响；离线超过这个时间的设备会缺这段消息。
+        {{ $t('服务器上只有密文，过了这个时间连同附件一起删除。已经收到的设备上的记录不受影响；离线超过这个时间的设备会缺这段消息。') }}
       </p>
       <select v-if="myRole === 'owner' && active" id="retentionSelect" :disabled="busy" :value="retention.room === null ? '' : String(retention.room)" @change="setRetention">
         <option v-for="o in retentionChoices" :key="o.value" :value="o.value">{{ o.label }}</option>
       </select>
-      <p class="muted row privacy"><ShieldCheck :size="14" /> 消息匿名送达：服务器只知道发到了这个群，不记录是谁发的；长度按档位补齐。</p>
+      <p class="muted row privacy"><ShieldCheck :size="14" /> {{ $t('消息匿名送达：服务器只知道发到了这个群，不记录是谁发的；长度按档位补齐。') }}</p>
     </div>
     <AiSettings v-if="editTeam" :team-room="id" @close="editTeam = false" />
     <div id="safetySection" class="section small">
       <div class="row">
         <ShieldCheck :size="16" class="sec-ico" />
-        <b class="grow">安全码</b>
-        <span v-if="members.length > 1" class="badge">{{ unverified ? `${unverified} 人未验证` : "全部已验证" }}</span>
+        <b class="grow">{{ $t('安全码') }}</b>
+        <span v-if="members.length > 1" class="badge">{{ unverified ? $t('{unverified} 人未验证', { unverified }) : $t('全部已验证') }}</span>
       </div>
       <p class="muted">
-        第一次和某人通信时，对方的身份密钥只能由服务器告诉你。和对方核对安全码（点成员旁边的「安全码」），可以确认这把密钥真的是 TA 的，
-        而不是服务器替换的。核对过的人名字旁边有盾牌标记；如果之后对方的密钥出现另一个版本，这里会提醒你。
+        {{ $t('第一次和某人通信时，对方的身份密钥只能由服务器告诉你。和对方核对安全码（点成员旁边的「安全码」），可以确认这把密钥真的是 TA 的，而不是服务器替换的。核对过的人名字旁边有盾牌标记；如果之后对方的密钥出现另一个版本，这里会提醒你。') }}
       </p>
     </div>
     <div v-if="c.state" class="section small">
-      <div class="row"><Fingerprint :size="16" class="sec-ico" /><b class="grow">群指纹</b><span class="muted">epoch {{ c.epoch }}</span></div>
-      <p class="muted">所有成员应看到相同的值。</p>
+      <div class="row"><Fingerprint :size="16" class="sec-ico" /><b class="grow">{{ $t('群指纹') }}</b><span class="muted">epoch {{ c.epoch }}</span></div>
+      <p class="muted">{{ $t('所有成员应看到相同的值。') }}</p>
       <code id="fingerprint">{{ c.fingerprint }}</code>
-      <button v-if="active" id="rotate" class="small" :disabled="busy" @click="rotate">更新我的密钥</button>
+      <button v-if="active" id="rotate" class="small" :disabled="busy" @click="rotate">{{ $t('更新我的密钥') }}</button>
     </div>
   </aside>
 </template>

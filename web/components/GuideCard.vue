@@ -6,6 +6,7 @@ import { guard, toast } from "../session.js";
 import { enableNotifications, install, notifyUi } from "../notify.js";
 import { finishGuide } from "../onboarding.js";
 import { Bell, Check, Download, KeyRound, UserPlus, X } from "@lucide/vue";
+import { $t } from "../i18n/index.js";
 
 const emit = defineEmits<{ open: [panel: "notify" | "profile"] }>();
 
@@ -21,29 +22,29 @@ const doInstall = guard(async () => {
 const doNotify = guard(async () => {
   if (!canTurnOn.value) return emit("open", "notify");
   const how = await enableNotifications();
-  toast(how === "push" ? "通知已打开：关掉页面也能收到" : "通知已打开：页面开着时才会提醒");
+  toast(how === "push" ? $t("通知已打开：关掉页面也能收到") : $t("通知已打开：页面开着时才会提醒"));
 });
 
 const steps = computed(() => [
   {
-    id: "install", icon: Download, title: "装到桌面",
-    text: "像普通应用一样从桌面或主屏幕打开，手机上收通知也更可靠。",
-    done: notifyUi.installed, doneText: "已经装好了", action: notifyUi.canInstall ? "安装 Veil" : "看看怎么装", run: doInstall,
+    id: "install", icon: Download, title: $t("装到桌面"),
+    text: $t("像普通应用一样从桌面或主屏幕打开，手机上收通知也更可靠。"),
+    done: notifyUi.installed, doneText: $t("已经装好了"), action: notifyUi.canInstall ? $t("安装 Veil") : $t("看看怎么装"), run: doInstall,
   },
   {
-    id: "notify", icon: Bell, title: "打开通知",
-    text: "有新消息时提醒你。通知里默认不显示消息内容，推送服务也看不到。",
-    done: notifyOn.value, doneText: "通知已打开", action: "打开通知", run: doNotify,
+    id: "notify", icon: Bell, title: $t("打开通知"),
+    text: $t("有新消息时提醒你。通知里默认不显示消息内容，推送服务也看不到。"),
+    done: notifyOn.value, doneText: $t("通知已打开"), action: $t("打开通知"), run: doNotify,
   },
   {
-    id: "backup", icon: KeyRound, title: "收好恢复密钥",
-    text: "那张抄着 24 个词的纸是找回账号的唯一办法。不要拍照、不要存在手机里，也不要发给任何人或贴进聊天。",
+    id: "backup", icon: KeyRound, title: $t("收好恢复密钥"),
+    text: $t("那张抄着 24 个词的纸是找回账号的唯一办法。不要拍照、不要存在手机里，也不要发给任何人或贴进聊天。"),
     done: false, doneText: "", action: "", run: async () => {},
   },
   {
-    id: "invite", icon: UserPlus, title: "邀请朋友",
-    text: "把你的邀请链接或二维码发给朋友；或者点右上角的加号新建一个群，再把人拉进来。",
-    done: false, doneText: "", action: "我的邀请链接", run: async () => emit("open", "profile"),
+    id: "invite", icon: UserPlus, title: $t("邀请朋友"),
+    text: $t("把你的邀请链接或二维码发给朋友；或者点右上角的加号新建一个群，再把人拉进来。"),
+    done: false, doneText: "", action: $t("我的邀请链接"), run: async () => emit("open", "profile"),
   },
 ]);
 const step = computed(() => steps.value[i.value]);
@@ -54,9 +55,9 @@ const next = () => (last.value ? finishGuide() : i.value++);
 <template>
   <section id="guide" class="guide" :data-step="step.id">
     <header class="row">
-      <b class="grow">开始使用 Veil</b>
+      <b class="grow">{{ $t('开始使用 Veil') }}</b>
       <span id="guideCount" class="muted small">{{ i + 1 }} / {{ steps.length }}</span>
-      <button id="guideSkip" class="link small" title="跳过引导，以后不再显示" @click="finishGuide">跳过</button>
+      <button id="guideSkip" class="link small" :title="$t('跳过引导，以后不再显示')" @click="finishGuide">{{ $t('跳过') }}</button>
     </header>
     <div class="body">
       <span class="mark"><component :is="step.icon" :size="18" /></span>
@@ -69,8 +70,8 @@ const next = () => (last.value ? finishGuide() : i.value++);
     </div>
     <footer class="row">
       <span class="dots grow"><i v-for="(s, n) in steps" :key="s.id" :class="{ on: n === i }"></i></span>
-      <button v-if="i > 0" id="guidePrev" class="link small" @click="i--">上一步</button>
-      <button id="guideNext" class="primary small" @click="next">{{ last ? "完成" : "下一步" }}</button>
+      <button v-if="i > 0" id="guidePrev" class="link small" @click="i--">{{ $t('上一步') }}</button>
+      <button id="guideNext" class="primary small" @click="next">{{ last ? $t('完成') : $t('下一步') }}</button>
     </footer>
   </section>
 </template>

@@ -1,3 +1,4 @@
+import { $t } from "../shared/i18n/index.js";
 // @AI in group chats.
 //
 // The model is called straight from the asking member's browser, with that
@@ -29,14 +30,16 @@ export interface AiConfig {
 
 export const AI_DEFAULTS: Record<AiProvider, { baseUrl: string; model: string; models: string[]; label: string; host: string }> = {
   anthropic: {
-    label: "Claude（Anthropic）",
+    label: "Claude (Anthropic)",
     baseUrl: "https://api.anthropic.com",
     host: "api.anthropic.com",
     model: "claude-opus-5-5",
     models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
   },
   openai: {
-    label: "OpenAI 兼容接口",
+    get label() {
+      return $t("OpenAI 兼容接口");
+    },
     baseUrl: "https://api.openai.com/v1",
     host: "api.openai.com",
     model: "gpt-6.2-sol",
@@ -58,18 +61,18 @@ export function aiHost(cfg: AiConfig): string {
 /** Throws a user-facing message if the config cannot be used. */
 export function checkConfig(cfg: AiConfig | undefined): asserts cfg is AiConfig {
   if (cfg?.provider === "workers") return;
-  if (!cfg || !cfg.apiKey.trim()) throw new Error("还没有设置 AI 的 API Key");
-  if (!cfg.model.trim()) throw new Error("还没有选模型");
+  if (!cfg || !cfg.apiKey.trim()) throw new Error($t("还没有设置 AI 的 API Key"));
+  if (!cfg.model.trim()) throw new Error($t("还没有选模型"));
   if (cfg.provider === "openai") {
     let u: URL;
     try {
       u = new URL(cfg.baseUrl);
     } catch {
-      throw new Error("接口地址不是有效的 URL");
+      throw new Error($t("接口地址不是有效的 URL"));
     }
     // The key travels in a header: never over plain http (except to this machine).
     const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
-    if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new Error("接口地址必须是 https://");
+    if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new Error($t("接口地址必须是 https://"));
   }
 }
 
@@ -179,12 +182,12 @@ async function askWorkers(cfg: AiConfig, prompt: AiPrompt, onText?: (s: string) 
       signal,
     });
   } catch (e) {
-    if ((e as Error)?.name === "AbortError") throw new Error("已取消");
-    throw new Error("连不上服务器");
+    if ((e as Error)?.name === "AbortError") throw new Error($t("已取消"));
+    throw new Error($t("连不上服务器"));
   }
   if (!res.ok || !res.body) {
     const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
-    throw new Error(res.status === 429 ? "提问太频繁了，稍后再试（每人每小时有上限）" : err ?? `Workers AI 出错（${res.status}）`);
+    throw new Error(res.status === 429 ? $t("提问太频繁了，稍后再试（每人每小时有上限）") : err ?? $t("Workers AI 出错（{status}）", { status: res.status }));
   }
   const model = res.headers.get("x-veil-model") ?? cfg.model;
   let text = "";
@@ -202,10 +205,10 @@ async function askWorkers(cfg: AiConfig, prompt: AiPrompt, onText?: (s: string) 
       }
     }
   } catch (e) {
-    if ((e as Error)?.name === "AbortError") throw new Error("已取消");
+    if ((e as Error)?.name === "AbortError") throw new Error($t("已取消"));
     throw e;
   }
-  if (signal?.aborted) throw new Error("已取消");
+  if (signal?.aborted) throw new Error($t("已取消"));
   return { text: text.trim(), model };
 }
 
@@ -246,7 +249,7 @@ async function askClaude(cfg: AiConfig, prompt: AiPrompt, onText?: (s: string) =
       onText?.(text);
     });
     const msg = await stream.finalMessage();
-    if (msg.stop_reason === "refusal") throw new Error("Claude 拒绝回答这个问题");
+    if (msg.stop_reason === "refusal") throw new Error($t("Claude 拒绝回答这个问题"));
     const final = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
     return { text: (final || text).trim(), model: msg.model };
   } catch (e) {
@@ -255,14 +258,14 @@ async function askClaude(cfg: AiConfig, prompt: AiPrompt, onText?: (s: string) =
 }
 
 function claudeError(Anthropic: AnthropicCtor, e: unknown): Error {
-  if (e instanceof Anthropic.APIUserAbortError) return new Error("已取消");
-  if (e instanceof Anthropic.AuthenticationError) return new Error("API Key 无效（Anthropic 返回 401）");
-  if (e instanceof Anthropic.PermissionDeniedError) return new Error("这个 API Key 没有权限调用该模型（403）");
-  if (e instanceof Anthropic.NotFoundError) return new Error("模型不存在，检查一下模型名（404）");
-  if (e instanceof Anthropic.RateLimitError) return new Error("请求太频繁或额度用完了（429），稍后再试");
-  if (e instanceof Anthropic.BadRequestError) return new Error(`请求被拒绝（400）：${e.message}`);
-  if (e instanceof Anthropic.APIConnectionError) return new Error("连不上 Anthropic（网络问题，或被浏览器拦截）");
-  if (e instanceof Anthropic.APIError) return new Error(`Anthropic 出错（${e.status ?? "?"}）：${e.message}`);
+  if (e instanceof Anthropic.APIUserAbortError) return new Error($t("已取消"));
+  if (e instanceof Anthropic.AuthenticationError) return new Error($t("API Key 无效（Anthropic 返回 401）"));
+  if (e instanceof Anthropic.PermissionDeniedError) return new Error($t("这个 API Key 没有权限调用该模型（403）"));
+  if (e instanceof Anthropic.NotFoundError) return new Error($t("模型不存在，检查一下模型名（404）"));
+  if (e instanceof Anthropic.RateLimitError) return new Error($t("请求太频繁或额度用完了（429），稍后再试"));
+  if (e instanceof Anthropic.BadRequestError) return new Error($t("请求被拒绝（400）：{message}", { message: e.message }));
+  if (e instanceof Anthropic.APIConnectionError) return new Error($t("连不上 Anthropic（网络问题，或被浏览器拦截）"));
+  if (e instanceof Anthropic.APIError) return new Error($t("Anthropic 出错（{status}）：{message}", { status: e.status ?? "?", message: e.message }));
   return e instanceof Error ? e : new Error(String(e));
 }
 
@@ -288,14 +291,14 @@ async function askOpenAI(cfg: AiConfig, prompt: AiPrompt, onText?: (s: string) =
       referrerPolicy: "no-referrer",
     });
   } catch (e) {
-    if ((e as Error)?.name === "AbortError") throw new Error("已取消");
-    throw new Error(`连不上 ${aiHost(cfg)}（网络问题，或该接口不允许浏览器直接访问）`);
+    if ((e as Error)?.name === "AbortError") throw new Error($t("已取消"));
+    throw new Error($t("连不上 {host}（网络问题，或该接口不允许浏览器直接访问）", { host: aiHost(cfg) }));
   }
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } | string };
     const detail = typeof body.error === "string" ? body.error : body.error?.message;
-    const hint = res.status === 401 ? "API Key 无效" : res.status === 404 ? "接口地址或模型名不对" : res.status === 429 ? "请求太频繁或额度用完了" : "请求失败";
-    throw new Error(`${hint}（${res.status}）${detail ? "：" + detail.slice(0, 200) : ""}`);
+    const hint = res.status === 401 ? $t("API Key 无效") : res.status === 404 ? $t("接口地址或模型名不对") : res.status === 429 ? $t("请求太频繁或额度用完了") : $t("请求失败");
+    throw new Error(detail ? $t("{hint}（{status}）：{detail}", { hint, status: res.status, detail: detail.slice(0, 200) }) : $t("{hint}（{status}）", { hint, status: res.status }));
   }
   let text = "";
   let model = cfg.model.trim();
@@ -314,7 +317,7 @@ async function askOpenAI(cfg: AiConfig, prompt: AiPrompt, onText?: (s: string) =
       } catch {
         continue;
       }
-      if (j.error) throw new Error(`AI 出错：${j.error.message ?? "未知错误"}`);
+      if (j.error) throw new Error($t("AI 出错：{message}", { message: j.error.message ?? $t("未知错误") }));
       if (j.model) model = j.model;
       const d = j.choices?.[0]?.delta?.content;
       if (d) {
@@ -323,10 +326,10 @@ async function askOpenAI(cfg: AiConfig, prompt: AiPrompt, onText?: (s: string) =
       }
     }
   } catch (e) {
-    if ((e as Error)?.name === "AbortError") throw new Error("已取消");
+    if ((e as Error)?.name === "AbortError") throw new Error($t("已取消"));
     throw e;
   }
-  if (signal?.aborted) throw new Error("已取消");
+  if (signal?.aborted) throw new Error($t("已取消"));
   return { text: text.trim(), model };
 }
 

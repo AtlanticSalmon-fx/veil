@@ -25,6 +25,7 @@ src/server/accounts.ts     管理员、本站 AI 权限、谁能把我拉进群
 src/server/admin.ts        管理员接口：搜索账号、开关本站 AI
 src/server/consent.ts      进群邀请：发起 / 接受 / 拒绝，拉人前检查本人是否同意
 src/client/search.ts       本地搜索：在本机已解密的记录里搜（多关键词、全角半角、发送者），高亮
+src/shared/i18n/           界面语言（中文 / English）：$t()、英文对照表 en.ts；web/i18n/ 是界面的英文和语言选择，src/server/lang.ts 决定服务器回话用的语言
 web/viewport.ts            手机键盘：可见高度写进 --app-h，键盘弹出时 html.kb
 web/nav.ts                 返回键 / 侧滑：打开的弹窗、面板、聊天各占一条历史记录，后退关最上面一层
 web/notify.ts              通知设置、免打扰、安装到桌面、图标未读数
@@ -47,6 +48,8 @@ tests/browser.ts           Chrome 端测试（Playwright + Chrome 虚拟 passkey
 tests/ai.ts                @AI 单元测试（假的 fetch，不花钱、不联网）：提示词内容、两种接口的请求和流式解析、出错、中途停止
 tests/resume.ts            手机上保持连接和登录：会话续期、心跳、连接悄悄断掉后的重连和补消息
 tests/mobile-ui.ts         手机布局（触屏模拟）：返回键逐层关闭、回车换行、键盘弹出时的高度和贴底
+tests/i18n.ts              界面语言：每句话都有英文、没有漏抽取的中文（不用服务器和浏览器）
+tests/i18n-ui.ts           英文界面（Chrome）：各页面和面板没有残留中文，切换语言马上生效并记住，服务器报错跟着页面语言
 tests/latency.ts           延迟测量，VEIL_URL 指向部署地址
 scripts/deploy.mjs         一键部署脚本：找或建 D1 / R2、生成部署配置、迁移、构建、deploy
 .github/workflows/deploy.yml  GitHub Actions：手动运行（或 push 自动）调用上面的脚本
@@ -140,6 +143,19 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 - 图标统一用 [Lucide](https://lucide.dev) 线条图标（`@lucide/vue`，按需打包），Logo 是 `web/components/VeilLogo.vue` 里的 SVG。**界面和提示文案里不要用 emoji**：不同系统上样式不一致，和界面风格不搭。AI 回复的内容不受这个限制。
 - 应用图标（`web/public/icons/`）由 `node scripts/icons.mjs` 从 Logo 生成；界面截图由 `npx tsx scripts/ui-shots.ts <目录>` 生成（先 `npm run build && npm run dev`，两个脚本都要 `CHROME_PATH`）。
 - 手机端体验调查见 [mobile-audit.md](mobile-audit.md)；`npx tsx scripts/mobile-audit.ts <目录>` 用触屏手机尺寸把每一屏走一遍，截图并量出过小的按钮、键盘弹出后的可视区域和启动时间，改完手机界面后重跑对比。
+
+## 界面语言（中文 / English）
+
+界面有中文和英文，默认跟随浏览器语言（中文浏览器显示中文，其他语言显示英文），在「个人资料」和登录页可以手动切换，选择记在这个浏览器里。
+
+- **代码里照常写中文**，外面包一层 `$t()`：`$t("发送")`、`$t("最多 {n} 台设备", { n })`。中文句子本身就是这句话的编号，没有英文时显示中文。模板里一句话中间夹着标签时用 `<T msg="已把 {s1} 加进群"><template #s1><b>…</b></template></T>`，英文可以把 `{s1}` 挪到合适的位置。
+- **英文**写在两个对照表里：界面的在 `web/i18n/en.ts`，服务器和 `src/client` 的在 `src/shared/i18n/en.ts`。数量有单复数时用 `plural("n", "1 message", "{n} messages")`。同一个中文词在英文里要分开译时，在后面加 `@@提示`（不会显示）：`$t("关闭@@通知")`。
+- **服务器**的出错提示用 `tr(c, "…")`（`src/server/lang.ts`）：语言取自网页写的 `veil_lang` Cookie，没有就看浏览器的 Accept-Language，都没有（脚本、测试）用中文。房间（Durable Object）里的语言在 WebSocket 连上时记下。没有人可问的地方（定时报警）用部署变量 `VEIL_LANG`。
+- 不要把一句话拆成几段拼起来（英文语序不同），也不要把 `$t()` 的结果存在模块顶层的常量里（切换语言后不会变）；日期时间用 `locale()`。
+- 聊天里的系统提示（「某某置顶了一条消息」）在收到时按当时的界面语言写进本机记录，之后切换语言，旧的提示不会跟着变。`@所有人` 在英文界面下输入的是 `@all`，两种写法收到后都算。
+- `npm run test:i18n`（CI 里也跑）检查：用到的每句话都有英文、英文没有多余或漏掉的占位符、没有用不到的条目、没有绕过 `$t` 直接显示的中文。确实不该翻译的那一行加注释 `i18n-ignore`。
+- App 的启动页（`app/www/launcher.js`）不经过构建，自带一份很短的中英文对照，跟随手机语言。
+- 浏览器测试的界面固定为中文（`locale: "zh-CN"`），按中文文字找元素。
 
 ## 账号、登录和恢复密钥
 

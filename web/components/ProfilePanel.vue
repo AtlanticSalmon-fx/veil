@@ -7,6 +7,8 @@ import { Copy, EyeOff, KeyRound, Link2, UserRound, X } from "@lucide/vue";
 import { dismissBackupReminder, onboarding } from "../onboarding.js";
 import RegisterInvites from "./RegisterInvites.vue";
 import AvatarPicker from "./AvatarPicker.vue";
+import LangSwitch from "./LangSwitch.vue";
+import { $t } from "../i18n/index.js";
 
 defineEmits<{ close: [] }>();
 
@@ -21,91 +23,96 @@ const save = guard(async () => {
   try {
     await setDisplayName(name.value);
     name.value = ui.displayName;
-    toast(ui.displayName ? `显示名已改成「${ui.displayName}」，会加密发给你所在的群` : "已去掉显示名，群里会显示你的 ID");
+    toast(ui.displayName ? $t("显示名已改成「{name}」，会加密发给你所在的群", { name: ui.displayName }) : $t("已去掉显示名，群里会显示你的 ID"));
   } finally {
     busy.value = false;
   }
 });
 const saveAvatar = async (picture: { bytes: Uint8Array; mime: string } | null) => {
   await setMyAvatar(picture);
-  toast(picture ? "头像已更换，会加密发给你所在的群" : "已去掉头像，群里会显示自动生成的头像");
+  toast(picture ? $t("头像已更换，会加密发给你所在的群") : $t("已去掉头像，群里会显示自动生成的头像"));
 };
 const policy = computed(() => ui.me?.addPolicy ?? "ask");
 const changePolicy = guard(async (e: Event) => {
   const v = (e.target as HTMLSelectElement).value as "ask" | "anyone";
   await setAddPolicy(v);
-  toast(v === "ask" ? "以后别人拉你进群要先经过你同意" : "群主和管理员可以直接把你拉进群");
+  toast(v === "ask" ? $t("以后别人拉你进群要先经过你同意") : $t("群主和管理员可以直接把你拉进群"));
 });
 const toggleReceipts = guard(async () => setReceipts(!ui.receipts));
-const copy = (text: string, what: string) => navigator.clipboard?.writeText(text).then(() => toast(`${what}已复制`));
+const copy = (text: string, done: string) => navigator.clipboard?.writeText(text).then(() => toast(done));
 </script>
 
 <template>
   <div class="overlay" @click.self="$emit('close')">
     <section id="profilePanel" class="dialog">
       <header class="row">
-        <h3 class="grow row"><UserRound :size="18" />个人资料</h3>
-        <button class="icon-btn" title="关闭" @click="$emit('close')"><X /><span class="sr-only">关闭</span></button>
+        <h3 class="grow row"><UserRound :size="18" />{{ $t('个人资料') }}</h3>
+        <button class="icon-btn" :title="$t('关闭')" @click="$emit('close')"><X /><span class="sr-only">{{ $t('关闭') }}</span></button>
       </header>
 
       <div v-if="onboarding.backup === 'unknown'" id="backupReminder" class="warn small">
-        <div class="row head"><KeyRound :size="15" /><b class="grow">恢复密钥收好了吗</b></div>
-        <p>注册时抄下的 24 个词是找回账号的唯一办法，它没法再显示一次。只放在纸上，不要拍照，不要发给任何人或贴进聊天。找不到了的话，趁这台设备还能用，在「我的设备」里再添加一台设备。</p>
-        <button id="backupDismiss" class="small" @click="dismissBackupReminder">收好了，不再提醒</button>
+        <div class="row head"><KeyRound :size="15" /><b class="grow">{{ $t('恢复密钥收好了吗') }}</b></div>
+        <p>{{ $t('注册时抄下的 24 个词是找回账号的唯一办法，它没法再显示一次。只放在纸上，不要拍照，不要发给任何人或贴进聊天。找不到了的话，趁这台设备还能用，在「我的设备」里再添加一台设备。') }}</p>
+        <button id="backupDismiss" class="small" @click="dismissBackupReminder">{{ $t('收好了，不再提醒') }}</button>
       </div>
 
       <div class="field">
-        <div class="muted small">头像</div>
+        <div class="muted small">{{ $t('头像') }}</div>
         <AvatarPicker :id="ui.me?.name ?? ''" :name="ui.displayName || ui.me?.name || ''" :img="ui.avatar" editable prefix="avatar" :save="saveAvatar" />
-        <p class="muted small row note"><EyeOff :size="14" />和显示名一样，只加密发给群成员。服务器存的是打不开的密文。</p>
+        <p class="muted small row note"><EyeOff :size="14" />{{ $t('和显示名一样，只加密发给群成员。服务器存的是打不开的密文。') }}</p>
       </div>
 
       <div class="field">
-        <div class="muted small">显示名</div>
+        <div class="muted small">{{ $t('显示名') }}</div>
         <form class="row" @submit.prevent="save">
-          <input id="displayNameInput" v-model="name" class="grow" placeholder="不填就显示你的 ID" maxlength="40" autocomplete="off" />
-          <button id="saveDisplayName" class="primary" :disabled="busy || name.trim() === ui.displayName">保存</button>
+          <input id="displayNameInput" v-model="name" class="grow" :placeholder="$t('不填就显示你的 ID')" maxlength="40" autocomplete="off" />
+          <button id="saveDisplayName" class="primary" :disabled="busy || name.trim() === ui.displayName">{{ $t('保存') }}</button>
         </form>
-        <p class="muted small row note"><EyeOff :size="14" />只在群里通过端到端加密发给成员，服务器看不到。改名时群里会有提示。</p>
+        <p class="muted small row note"><EyeOff :size="14" />{{ $t('只在群里通过端到端加密发给成员，服务器看不到。改名时群里会有提示。') }}</p>
       </div>
 
       <div class="field">
-        <div class="muted small">我的 ID{{ random ? "（随机生成）" : "（用户名）" }}</div>
+        <div class="muted small">{{ random ? $t('我的 ID（随机生成）') : $t('我的 ID（用户名）') }}</div>
         <div class="row">
           <code id="myId" class="grow">{{ ui.me?.name }}</code>
-          <button class="small ico" title="复制 ID" @click="copy(ui.me?.name ?? '', 'ID')"><Copy :size="14" /></button>
+          <button class="small ico" :title="$t('复制 ID')" @click="copy(ui.me?.name ?? '', $t('ID 已复制'))"><Copy :size="14" /></button>
         </div>
         <p class="muted small">
-          别人要把你加进群，需要这个 ID 或下面的邀请链接。<template v-if="random">它是随机的，猜不出来，也不包含任何关于你的信息。</template>
-          <template v-else>这是你注册时起的用户名，别人可能猜到。</template>
+          {{ $t('别人要把你加进群，需要这个 ID 或下面的邀请链接。') }}<template v-if="random">{{ $t('它是随机的，猜不出来，也不包含任何关于你的信息。') }}</template>
+          <template v-else>{{ $t('这是你注册时起的用户名，别人可能猜到。') }}</template>
         </p>
       </div>
 
       <div class="field">
-        <div class="muted small row"><Link2 :size="14" />邀请链接</div>
+        <div class="muted small row"><Link2 :size="14" />{{ $t('邀请链接') }}</div>
         <div class="qr" v-html="qr"></div>
         <div class="row">
           <input id="inviteLink" class="grow small" :value="link" readonly @focus="($event.target as HTMLInputElement).select()" />
-          <button class="small ico" title="复制链接" @click="copy(link, '邀请链接')"><Copy :size="14" /></button>
+          <button class="small ico" :title="$t('复制链接')" @click="copy(link, $t('邀请链接已复制'))"><Copy :size="14" /></button>
         </div>
-        <p class="muted small">发给群主或管理员：他们登录后打开这个链接，选一个群就能把你加进去。链接里只有你的 ID，没有显示名。</p>
+        <p class="muted small">{{ $t('发给群主或管理员：他们登录后打开这个链接，选一个群就能把你加进去。链接里只有你的 ID，没有显示名。') }}</p>
       </div>
 
       <div class="field">
-        <div class="muted small">谁能把我拉进群</div>
+        <div class="muted small">{{ $t('谁能把我拉进群') }}</div>
         <select id="addPolicy" :value="policy" @change="changePolicy">
-          <option value="ask">需要我同意（推荐）</option>
-          <option value="anyone">群主和管理员可以直接拉我</option>
+          <option value="ask">{{ $t('需要我同意（推荐）') }}</option>
+          <option value="anyone">{{ $t('群主和管理员可以直接拉我') }}</option>
         </select>
-        <p class="muted small">选「需要我同意」时，别人邀请你会在群列表上方出现一条邀请，你点了加入才会进群，防止被陌生人随便拉进群。</p>
+        <p class="muted small">{{ $t('选「需要我同意」时，别人邀请你会在群列表上方出现一条邀请，你点了加入才会进群，防止被陌生人随便拉进群。') }}</p>
       </div>
 
       <div class="field">
         <label class="row check">
           <input id="receiptsToggle" type="checkbox" :checked="ui.receipts" @change="toggleReceipts" />
-          <span class="grow"><b>已读回执</b></span>
+          <span class="grow"><b>{{ $t('已读回执') }}</b></span>
         </label>
-        <p class="muted small">打开时，你看过的消息会告诉群里的成员，你也能看到自己的消息有几人已读。回执和消息一样端到端加密，服务器不知道谁读了什么。关闭后这台设备不再发送，也不显示别人的已读。</p>
+        <p class="muted small">{{ $t('打开时，你看过的消息会告诉群里的成员，你也能看到自己的消息有几人已读。回执和消息一样端到端加密，服务器不知道谁读了什么。关闭后这台设备不再发送，也不显示别人的已读。') }}</p>
+      </div>
+
+      <div class="field">
+        <div class="muted small">{{ $t('界面语言') }}</div>
+        <LangSwitch />
       </div>
 
       <RegisterInvites />
