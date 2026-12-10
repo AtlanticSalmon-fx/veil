@@ -118,6 +118,13 @@ devices.post("/devices", requireUser, async (c) => {
   const row = await c.env.DB.prepare("SELECT user, revoked_at FROM devices WHERE id=?").bind(id).first<{ user: string; revoked_at: number | null }>();
   if (row && row.user !== user) return c.json({ error: tr(c, "这个设备属于别的账号") }, 409);
   if (row?.revoked_at) return c.json({ error: tr(c, "这台设备已被吊销"), revoked: true }, 410);
+  // An existing device's key and certificate are public (/users/:name/devices),
+  // so showing them proves nothing. A session already bound to one device
+  // may not switch to another existing one: that switch revokes the first
+  // (below), and would let a cookie alone revoke devices without the
+  // passkey confirmation that DELETE /devices/:id asks for.
+  const before = c.var.device;
+  if (row && before && before !== id) return c.json({ error: tr(c, "这个登录已经属于另一台设备，请重新登录") }, 409);
   if (!row) {
     const err = await addDevice(c.env.DB, user, id, body.sigKey, body.cert, cleanLabel(body.label, c), c);
     if (err) return c.json({ error: err }, 409);
@@ -126,7 +133,6 @@ devices.post("/devices", requireUser, async (c) => {
   }
   // This browser used to be another device and now shows a different key:
   // the old keys are gone (site data cleared), so that device is dead.
-  const before = c.var.device;
   await c.env.DB.prepare("UPDATE sessions SET device=? WHERE token_hash=?").bind(id, c.var.sessionHash).run();
   if (before && before !== id) await revoke(c.env, user, before);
   // Rooms hear about a new device once it has key packages (keypackages.ts).

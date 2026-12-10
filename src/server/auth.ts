@@ -221,7 +221,11 @@ auth.use("/register/options", ceremonyLimit);
 auth.use("/login/options", ceremonyLimit);
 auth.use("/recover/options", ceremonyLimit);
 auth.use("/stepup/options", ceremonyLimit);
-/** Guessing someone's recovery key is hopeless (256 bits), but cap tries per account anyway. */
+/**
+ * Guessing someone's recovery key is hopeless (256 bits), but cap tries per
+ * account anyway. Counted per account *and* network: a count per account
+ * alone let anyone keep someone else's recovery answering "too many".
+ */
 const RECOVER_PER_NAME = { max: 5, windowMs: 15 * 60_000 };
 
 // ---- register ---------------------------------------------------------------
@@ -289,7 +293,7 @@ auth.post("/register/verify", async (c) => {
       insertPasskey(c, name, cred),
     ]);
   } catch {
-    await releaseInvite(c.env.DB, inv.hash);
+    await releaseInvite(c.env.DB, inv.hash, inv.link);
     return c.json({ error: tr(c, "用户名已被占用") }, 409);
   }
   await startSession(c, name);
@@ -384,14 +388,14 @@ auth.post("/recover/options", async (c) => {
   let name: string;
   if (typeof body.identityKey === "string" && body.identityKey) {
     const ik = body.identityKey.slice(0, 64);
-    const wait = await hit(c.env.DB, `recover:ik:${ik}`, RECOVER_PER_NAME);
+    const wait = await hit(c.env.DB, `recover:ik:${ik}:ip:${await ipKey(c.req.raw)}`, RECOVER_PER_NAME);
     if (wait !== null) return tooMany(wait, c);
     const rows = await c.env.DB.prepare("SELECT name FROM users WHERE identity_key=? LIMIT 2").bind(ik).all<{ name: string }>();
     if (rows.results.length !== 1) return c.json({ error: tr(c, "没有找到用这个恢复密钥的账号") }, 404);
     name = rows.results[0].name;
   } else {
     name = String(body.name ?? "");
-    const wait = await hit(c.env.DB, `recover:${name.slice(0, 64)}`, RECOVER_PER_NAME);
+    const wait = await hit(c.env.DB, `recover:${name.slice(0, 64)}:ip:${await ipKey(c.req.raw)}`, RECOVER_PER_NAME);
     if (wait !== null) return tooMany(wait, c);
   }
   const u = await c.env.DB.prepare("SELECT user_handle FROM users WHERE name=?").bind(name).first<{ user_handle: string | null }>();

@@ -192,6 +192,7 @@ Cloudflare 控制台 → 这个 Worker →「设置 → 域和路由」→ 添�
 - WebSocket 连接按 Durable Object 时长计费，Veil 用的是可休眠的 WebSocket，没人说话时基本不计时长。
 - Workers AI 的 10,000 Neurons 能支撑多少次 @AI 取决于问题、勾选的上下文、回答长度和模型，小团队日常偶尔问一问一般够用，可以在控制台 Workers AI 页面看实际用量。**这部分费用由部署者承担**，新账号要管理员开通，每人每小时默认最多 30 次（`AI_PER_HOUR`）、每天 100 次（`AI_PER_DAY`）。担心用量可以设 `VEIL_WORKERS_AI=off`，让成员用自己的 Key。
 - 附件每个文件最多 25 MB、每人总共 1 GB（`FILE_MAX_MB`、`FILE_QUOTA_MB`）。
+- 消息密文每个群最多 100 MB（`ROOM_MAX_MB`），同一个群主名下的所有群每天最多收 200 MB（`OWNER_DAY_MB`），这样单个账号塞不满整个部署共用的 Durable Object 存储。免费套餐又开放注册时，很多账号一起仍然可能塞满；担心的话改成邀请注册（`REGISTRATION=invite`）。
 
 想加更多额度：升级到 Workers Paid（每月 5 美元起），所有服务都会变成「超出按量计费」而不是报错。
 
