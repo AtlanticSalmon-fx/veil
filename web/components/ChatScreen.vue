@@ -17,6 +17,7 @@ import IosInstallHint from "./IosInstallHint.vue";
 import GuideCard from "./GuideCard.vue";
 import { onboarding } from "../onboarding.js";
 import { backCloses } from "../nav.js";
+import { isPhone } from "../layout.js";
 import { notifyUi, setBadge } from "../notify.js";
 import InviteDialog from "./InviteDialog.vue";
 import SafetyDialog from "./SafetyDialog.vue";
@@ -37,8 +38,7 @@ const showMenu = ref(false);
 for (const show of [showAi, showDevices, showProfile, showNotify, showSearch, showAdmin, showFavorites, showMenu]) backCloses(show, () => (show.value = false));
 backCloses(() => ui.scanning, () => (ui.scanning = false));
 backCloses(() => ui.verify, () => (ui.verify = null));
-const phone = window.matchMedia("(max-width: 720px), (max-height: 500px) and (pointer: coarse)");
-backCloses(() => !!ui.activeId && phone.matches, () => select(""));
+backCloses(() => !!ui.activeId && isPhone(), () => select(""));
 const notifyOn = computed(() => notifyUi.push || (notifyUi.permission === "granted" && !notifyUi.pushSupported));
 /** "Sender: text" for the room list. */
 function preview(r: RoomEntry) {
@@ -85,8 +85,7 @@ const create = guard(async () => {
 });
 const out = guard(logout);
 // Phones: the avatar opens a list of settings with names (SettingsMenu) in place of the row of icons.
-const narrow = window.matchMedia("(max-width: 720px)");
-const openMe = () => (narrow.matches ? (showMenu.value = true) : (showProfile.value = true));
+const openMe = () => (isPhone() ? (showMenu.value = true) : (showProfile.value = true));
 function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "logout") {
   showMenu.value = false;
   if (key === "logout") return out();
@@ -231,8 +230,9 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "logo
 }
 .toast.err { background: var(--danger); color: #fff; border-radius: 14px; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
-@media (max-width: 720px) {
-  .shell { grid-template-columns: 1fr; padding: 0; gap: 0; }
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
+  /* 横过来的 iPhone：左右让开刘海和圆角 */
+  .shell { grid-template-columns: 1fr; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); gap: 0; }
   .side { border-radius: 0; border: 0; }
   .shell.has-room .side { display: none; }
   .shell:not(.has-room) .placeholder { display: none; }

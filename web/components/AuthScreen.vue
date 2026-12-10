@@ -42,6 +42,20 @@ const run = (fn: () => Promise<unknown>) =>
     }
   })();
 
+// Phones: the keyboard comes up over the lower half of the page. Once it is up,
+// bring "create account" into view too, not just the box being typed in (M14).
+const regBtn = ref<HTMLElement | null>(null);
+function keepButtonInView() {
+  const vv = window.visualViewport;
+  if (!vv || !matchMedia("(pointer: coarse)").matches) return;
+  const show = () => {
+    vv.removeEventListener("resize", show);
+    regBtn.value?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  };
+  vv.addEventListener("resize", show);
+  setTimeout(() => vv.removeEventListener("resize", show), 1500);
+}
+
 const doLogin = () => run(login);
 const doRegister = () =>
   run(async () => {
@@ -73,13 +87,13 @@ const doRecover = () =>
     <!-- iOS keeps a home-screen app's data apart from Safari's: an account made here in
          Safari would have to be set up again (as a new device) after installing. -->
     <div v-if="notifyUi.ios && !notifyUi.installed && !inApp" id="iosInstallFirst" class="card small">
-      <div class="note">
-        <Smartphone :size="16" />
-        <span><b>{{ $t('在 iPhone 或 iPad 上，建议先把 Veil 添加到主屏幕，再从主屏幕打开来登录或创建账号。') }}</b>
-        {{ $t('主屏幕上的 Veil 和浏览器里的不共用登录和聊天记录，只有主屏幕上的能收到通知，数据也不会因为一周没打开被系统清掉。') }}</span>
-      </div>
       <details class="fold">
-        <summary class="muted"><ChevronRight class="chev" :size="14" />{{ $t('怎么添加') }}</summary>
+        <summary class="note">
+          <Smartphone :size="16" />
+          <b class="grow">{{ $t('在 iPhone 或 iPad 上，建议先把 Veil 添加到主屏幕，再从主屏幕打开来登录或创建账号。') }}</b>
+          <ChevronRight class="chev" :size="14" />
+        </summary>
+        <p class="muted">{{ $t('主屏幕上的 Veil 和浏览器里的不共用登录和聊天记录，只有主屏幕上的能收到通知，数据也不会因为一周没打开被系统清掉。') }}</p>
         <IosInstallSteps />
       </details>
     </div>
@@ -94,19 +108,20 @@ const doRecover = () =>
           <input id="joinCode" v-model="joinCode" class="wide" :placeholder="$t('邀请码或邀请链接')" autocomplete="off" />
           <p class="muted small">{{ $t('这个 Veil 只允许受邀请的人注册。请向已经在用的人要一个邀请链接（「个人资料」里可以生成）。') }}</p>
         </div>
-        <input id="regDisplayName" v-model="displayName" class="wide" :placeholder="$t('显示名（可选，只有群成员看得到）')" maxlength="40" autocomplete="off" />
+        <input id="regDisplayName" v-model="displayName" @focus="keepButtonInView" class="wide" :placeholder="$t('显示名（可选，只有群成员看得到）')" maxlength="40" autocomplete="off" />
         <details id="usernameBox" class="small fold">
           <summary class="muted"><ChevronRight class="chev" :size="14" />{{ $t('改用自己起的用户名') }}</summary>
           <input id="regName" v-model="username" class="wide" :placeholder="$t('用户名（小写字母、数字、- _，3 到 32 位）')" autocomplete="username" />
           <p class="muted">{{ $t('用户名好记，但别人也能猜到、试出来；随机 ID 不会暴露你是谁。留空就用随机 ID。') }}</p>
         </details>
         <div v-if="ui.registration.turnstile" id="turnstileBox" ref="tsBox" class="turnstile"></div>
-        <button id="register" class="block" :disabled="busy || (ui.registration.needInvite && !joinCode.trim()) || (!!ui.registration.turnstile && !tsToken)">{{ $t('创建账号') }}</button>
-        <p class="muted small">
-          {{ $t('不需要用户名：系统会给你一个随机 ID，别人用它（或你的邀请链接）把你加进群。显示名只在群里加密传递，服务器看不到。') }}
-        </p>
+        <button id="register" ref="regBtn" class="block" :disabled="busy || (ui.registration.needInvite && !joinCode.trim()) || (!!ui.registration.turnstile && !tsToken)">{{ $t('创建账号') }}</button>
       </form>
-      <p class="muted small">{{ $t('会在你的设备上创建一个 passkey（指纹、面容或 PIN），并生成 24 个词的恢复密钥。') }}</p>
+      <details id="registerMore" class="small fold">
+        <summary class="muted"><ChevronRight class="chev" :size="14" />{{ $t('了解更多') }}</summary>
+        <p class="muted">{{ $t('不需要用户名：系统会给你一个随机 ID，别人用它（或你的邀请链接）把你加进群。显示名只在群里加密传递，服务器看不到。') }}</p>
+        <p class="muted">{{ $t('会在你的设备上创建一个 passkey（指纹、面容或 PIN），并生成 24 个词的恢复密钥。') }}</p>
+      </details>
     </div>
     <p class="small muted note aside">
       <MonitorSmartphone :size="16" />
@@ -136,6 +151,11 @@ form .fold { margin: .6rem 0; }
 .fold .chev { transition: transform .15s; color: var(--muted); }
 .fold[open] .chev { transform: rotate(90deg); }
 .fold[open] > summary { margin-bottom: .6rem; }
+#registerMore { margin-top: .7rem; }
+#registerMore p { margin: 0 0 .5rem; }
+#iosInstallFirst summary { align-items: flex-start; cursor: pointer; }
+#iosInstallFirst summary .chev { margin-top: 3px; }
+#iosInstallFirst p { margin: 0 0 .6rem; }
 .note { display: flex; gap: .55rem; align-items: flex-start; }
 .note svg { flex: none; margin-top: 2px; color: var(--muted); }
 .aside { margin: 1.1rem .3rem; }
