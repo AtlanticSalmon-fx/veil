@@ -10,6 +10,7 @@
 <p align="center">
   <a href="#部署到你的-cloudflare"><img src="https://img.shields.io/badge/部署到你的_Cloudflare-大约_15_分钟-2f6bf6?style=for-the-badge&logo=cloudflare&logoColor=white" alt="部署到你的 Cloudflare，大约 15 分钟"></a>
   <a href="https://veil-demo.akndink.workers.dev"><img src="https://img.shields.io/badge/试用演示站-数据每天清空-5b6472?style=for-the-badge" alt="试用演示站，数据每天清空"></a>
+  <a href="https://github.com/AtlanticSalmon-fx/veil/releases/latest"><img src="https://img.shields.io/badge/安卓_App-下载_APK-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="下载安卓 App（APK）"></a>
 </p>
 
 <p align="center">

@@ -6,6 +6,7 @@ import { mountTurnstile } from "../turnstile.js";
 import { notifyUi } from "../notify.js";
 import IosInstallSteps from "./IosInstallSteps.vue";
 import { inApp, CHANGE_SERVER_URL } from "../app.js";
+import { APP_DOWNLOAD } from "../openInApp.js";
 import { $t } from "../i18n/index.js";
 import T from "../i18n/T.vue";
 
@@ -71,6 +72,8 @@ const doRecover = () =>
     await recover(recPhrase.value);
     recPhrase.value = "";
   });
+// An Android phone's browser: there is an app (GitHub Releases), with notifications and fingerprint unlock.
+const androidBrowser = !inApp && /\bAndroid\b/.test(navigator.userAgent);
 </script>
 
 <template>
@@ -135,6 +138,9 @@ const doRecover = () =>
         <button id="recover" :disabled="busy || !recPhrase.trim()" @click="doRecover">{{ $t('找回并绑定新 passkey') }}</button>
       </div>
     </details>
+    <p v-if="androidBrowser" id="androidApp" class="small muted aside">
+      {{ $t('安卓手机也可以用 App：') }}<a :href="APP_DOWNLOAD" target="_blank" rel="noopener">{{ $t('下载安卓 App') }}</a>
+    </p>
     <p v-if="inApp" id="appServer" class="small muted aside">
       {{ $t('当前服务器：{serverHost}。', { serverHost }) }}<a id="changeServer" :href="CHANGE_SERVER_URL">{{ $t('更换服务器') }}</a>
     </p>

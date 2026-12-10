@@ -229,7 +229,7 @@ keytool -list -v -keystore veil-release.p12 -alias veil | grep SHA256   # 写进
 建议的顺序：
 
 1. ~~安卓调试版 APK 自己装着试~~（PR 上照常编调试版）。
-2. ~~定下安卓正式签名密钥，服务器加 `assetlinks.json`，通过 GitHub Releases 发 APK~~（已做，安卓 passkey 待真机验证）。
+2. ~~定下安卓正式签名密钥，服务器加 `assetlinks.json`，通过 GitHub Releases 发 APK~~（已做，安卓 passkey 和推送已真机验证）。
 3. iOS 系统登录窗口 + 推送中转 + 通知。这之后才值得交 99 美元上 TestFlight。
 4. 商店上架放最后。
 
