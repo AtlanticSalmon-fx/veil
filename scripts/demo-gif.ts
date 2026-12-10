@@ -70,7 +70,7 @@ async function main() {
     await route.fulfill({ status: 200, headers: { ...cors, "content-type": "text/event-stream" }, body: events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join("") });
   };
   for (const name of T.people) {
-    const ctx = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1, locale: "zh-CN" });
+    const ctx = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1, locale: LANG === "zh" ? "zh-CN" : "en-US" });
     await ctx.route("https://api.anthropic.com/**", fakeClaude);
     const p = await ctx.newPage();
     const cdp = await ctx.newCDPSession(p);
@@ -148,7 +148,7 @@ async function main() {
   await a.press("#text", "Enter");
   await a.waitForSelector("#aiWarning");
   await sleep(1800);
-  await a.getByRole("button", { name: "最近 5 条" }).click();
+  await a.getByRole("button", { name: LANG === "zh" ? "最近 5 条" : "Last 5" }).click();
   await sleep(2200);
   await a.click("#aiSend");
   await a.mouse.move(4, 4); // keep the hover toolbar off the messages
