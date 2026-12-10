@@ -106,7 +106,7 @@ A member can see every message in the group; that is what a chat is for. They ca
 
 - **Workers AI (the default @AI)**: the question and the ticked messages pass through your Worker **in plaintext** on the way to the model on Cloudflare.
   The Worker does not store or log the content, but this step is not end-to-end encrypted, and the interface says so every time.
-- **Your own key, or a key shared in the group**: the browser sends the question and the ticked messages straight to the AI provider you chose (Anthropic, an OpenAI-compatible endpoint and so on), under that provider's privacy policy.
+- **Your own key, or a key shared in the group**: the browser sends the question and the ticked messages straight to the AI provider you chose (Anthropic or another Anthropic-compatible endpoint, an OpenAI-compatible endpoint and so on), under that provider's privacy policy.
 - **Push services** (Google FCM, Apple, Mozilla and others): the push payload is an encrypted group number. They learn only that a device received a push at a certain time. See [notifications.md](notifications.md).
 - **Whoever holds the Android app's signing key**: by default the server trusts the official app in `/.well-known/assetlinks.json`,
   so the holder of the official signing key could ship an app that signs in to this site with its passkeys (the app shows the
