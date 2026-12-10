@@ -1,0 +1,61 @@
+name: Bug report / 报告问题
+description: Something in Veil does not work as it should. Veil 里有东西不对劲。
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. English or Chinese are both fine. 谢谢你花时间反馈，中文英文都可以。
+
+        **Security problems do not belong here.** Report them privately under [Security → Report a vulnerability](https://github.com/AtlanticSalmon-fx/veil/security/advisories/new).
+        **安全问题请不要发在这里**，请用上面的链接私下报告。
+
+        Please do not paste recovery phrases, API tokens or the content of private chats. 请不要贴恢复密钥、API 令牌或私密聊天内容。
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / 发生了什么
+      description: What you did, what you expected, and what you saw instead. 你做了什么、本来以为会怎样、实际怎样。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 怎么重现
+      placeholder: |
+        1. Open a group on the phone
+        2. Hold a message
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Veil version / 版本
+      description: Shown at the bottom of the admin panel, or the commit you deployed. 管理面板底部有版本号，或者写你部署的提交。
+      placeholder: v0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where / 在哪里出现
+      multiple: true
+      options:
+        - Desktop browser / 电脑浏览器
+        - Phone browser / 手机浏览器
+        - Installed to the home screen (PWA) / 添加到主屏幕
+        - Phone app / 手机 App
+        - Server or deployment / 服务器或部署
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Browser and system / 浏览器和系统
+      placeholder: Safari 19 on iOS 19, Chrome 142 on Windows 11
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or console errors / 截图或控制台报错
+      description: Optional. Check that nothing private is visible. 可选。请确认里面没有隐私内容。
