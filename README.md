@@ -280,6 +280,12 @@ Built with Cloudflare Workers, Durable Objects (one per group, orders MLS commit
 
 Issues and pull requests are welcome, translations of the interface especially. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to run Veil locally, the tests, and what a pull request needs. If Veil is useful to you, a star helps other teams find it.
 
+### Contributors
+
+Thanks to everyone who has helped build Veil:
+
+- [@JustaSage](https://github.com/JustaSage)
+
 ## License
 
 [AGPL-3.0](LICENSE). If you run a modified Veil for other people, you must offer them the source of your version.

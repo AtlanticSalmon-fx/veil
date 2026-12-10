@@ -677,6 +677,7 @@ const en: Dict = {
 
   // ---- safety numbers ----
   "安全码一致，已把 {name} 标记为已验证": "Safety numbers match. {name} is now marked as verified",
+  "这个安全码来自打开的链接。只有当它是你当面从 {name} 的屏幕上扫到的，才点「标记为已验证」；别人发给你的链接不算。": "This code came from a link you opened. Press \u201cMark as verified\u201d only if you scanned it from {name}'s screen in person; a link someone sent you does not count.",
   "找不到这个人的身份密钥": "Can't find this person's identity key",
   "已把 {name} 标记为已验证": "{name} marked as verified",
   "已取消对 {name} 的验证标记": "{name} is no longer marked as verified",
@@ -699,6 +700,7 @@ const en: Dict = {
   "停止扫码": "Stop scanning",
   "取消已验证": "Unmark as verified",
   "标记为已验证": "Mark as verified",
+  "{who}（未核实）": "{who} (unverified)",
   "「已验证」只记在你自己的设备上（新设备同步聊天记录时会一起带过去），服务器和群成员都不知道。": "“Verified” is recorded only on your own devices (it travels along when a new device syncs your history). Neither the server nor other members know.",
   "计算中…": "Calculating…",
   "这个浏览器不能使用摄像头。可以改为逐个对比数字。": "This browser can't use the camera. Compare the digits one by one instead.",

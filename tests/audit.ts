@@ -1,0 +1,159 @@
+// Findings from the second security review (docs/security-review.md, part 2).
+//   - an admin cannot disconnect the owner's devices by listing them under a
+//     member being removed; a commit may not name the same device twice
+//   - a session bound to one device cannot switch to another existing device
+//     (that would revoke the first without a passkey confirmation)
+//   - storage caps per room; anonymous sends need a real room and a length
+//   - claiming key packages "for" a room needs the claimer to be in it
+//   - oversized key packages and non-JSON bodies are refused (400/413, not 500)
+//   - group links count registrations on invite-only deployments
+// Run: npm run dev  (in another shell), then npm run test:audit
+import { createCommit, encode, mlsMessageEncoder } from "ts-mls";
+import { VeilClient, VeilDevice } from "../src/client/veil.ts";
+import { MemoryStore } from "../src/client/store.ts";
+import { sendToken } from "../src/client/sealed.ts";
+import * as account from "../src/client/account.ts";
+import { toB64 } from "../src/shared/b64.ts";
+import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
+
+const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
+let failures = 0;
+
+function check(name: string, ok: boolean, detail = "") {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
+  if (!ok) failures++;
+}
+
+async function waitFor(cond: () => boolean, ms = 15000) {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) return false;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return true;
+}
+
+async function person(headers: Record<string, string> = {}, invite = "") {
+  const authn = new SoftAuthenticator(BASE);
+  const http = browserLikeFetch(BASE);
+  const f: typeof fetch = (url, init) => http.fetch(url, { ...init, headers: { ...((init?.headers as Record<string, string>) ?? {}), ...headers } });
+  const api = { baseUrl: BASE, fetch: f, authenticator: authn };
+  const acct = await account.register(api, "", invite);
+  return { authn, http, api, ...acct };
+}
+type Person = Awaited<ReturnType<typeof person>>;
+const deviceFor = (p: Person, http = p.http) =>
+  new VeilDevice({ name: p.name, baseUrl: BASE, identityKey: p.keyPair, fetch: http.fetch, wsHeaders: http.wsHeaders, store: new MemoryStore() });
+const texts = (c: VeilClient) => c.messages.filter((m) => m.kind === "text").map((m) => `${m.sender}:${m.text}`);
+const json = async (f: typeof fetch, path: string, method = "GET", body?: unknown) => {
+  const r = await f(`${BASE}${path}`, { method, headers: body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body) });
+  return { status: r.status, body: (await r.json().catch(() => ({}))) as any };
+};
+
+/** Send a real (empty) commit over X's socket with `declared` changes; resolves with the room's answer. */
+async function declare(X: VeilClient, dev: VeilDevice, declared: Record<string, unknown>): Promise<string> {
+  const r = await createCommit({ context: dev.ctx, state: X.state!, extraProposals: [], ratchetTreeExtension: true });
+  const { hash } = await sendToken(X, r.newState);
+  const id = crypto.randomUUID();
+  return new Promise<string>((resolve) => {
+    const ws = (X as any).ws as WebSocket;
+    const on = (ev: MessageEvent) => {
+      const m = JSON.parse(String(ev.data));
+      if ((m.t === "reject" || m.t === "error") && m.id === id) (ws.removeEventListener("message", on), resolve(m.error ?? m.reason));
+      if (m.t === "msg" && m.id === id) (ws.removeEventListener("message", on), resolve("accepted"));
+    };
+    ws.addEventListener("message", on);
+    (X as any).send({ t: "commit", id, epoch: X.epoch, data: toB64(encode(mlsMessageEncoder, r.commit)), token: hash, ...declared });
+  });
+}
+
+async function main() {
+  // ---- a group: alice owns it, bob is an admin, carol a plain member ----------
+  const [a, b, c] = [await person(), await person(), await person()];
+  const [dA, dB, dC] = [deviceFor(a), deviceFor(b), deviceFor(c)];
+  for (const d of [dA, dB, dC]) await d.init();
+  const ROOM = await dA.createRoom();
+  const [A, B, C] = [dA, dB, dC].map((device) => new VeilClient({ device, room: ROOM }));
+  for (const x of [A, B, C]) await x.init();
+  await A.connect();
+  await A.createGroup("审查第二轮");
+  await A.add(b.name);
+  await A.add(c.name);
+  await B.connect();
+  await C.connect();
+  await A.setRole(b.name, "admin");
+  await A.sendText("开始");
+  check("三人群建好，bob 是管理员", await waitFor(() => texts(B).includes(`${a.name}:开始`) && texts(C).includes(`${a.name}:开始`) && B.roles.get(b.name) === "admin"));
+
+  // 1. Bob (admin) removes carol and slips alice's device in under carol's name.
+  const kick = await declare(B, dB, { removes: [c.name], removeDevices: [{ user: c.name, device: dA.id }] });
+  check("管理员移人时把群主的设备写在被移的人名下：服务器拒绝，群主没被断开", kick !== "accepted" && /对不上/.test(kick) && !A.removed, kick);
+
+  // 2. A commit naming the same device twice (each add stores a Welcome).
+  const dup = await declare(B, dB, { adds: [{ user: b.name, device: dB.id }, { user: b.name, device: dB.id }], welcome: "AAAA" });
+  check("同一台设备在一次提交里出现两次：拒绝", dup === "bad device list", dup);
+
+  // 3. Room storage cap: a tiny cap refuses new messages; back to normal after.
+  const limits = (q: string) => json(a.http.fetch, `/api/rooms/${ROOM}/debug/limits?${q}`, "POST");
+  await limits("max=0.0001");
+  const errs = A.errors.length;
+  await A.sendText("满了").catch(() => {});
+  const full = await waitFor(() => A.errors.length > errs, 5000);
+  check("群存储到上限：新消息被拒并说明原因", full && /存储空间/.test(String(A.errors.at(-1))), String(A.errors.at(-1) ?? "").slice(0, 80));
+  await limits("max=0");
+  await A.sendText("恢复了");
+  check("上限恢复后照常收发", await waitFor(() => texts(C).includes(`${a.name}:恢复了`)));
+
+  // 4. Anonymous sends: only to rooms that exist, only with a length.
+  const fake = await fetch(`${BASE}/api/rooms/NoSuchRoomAtAll123/send`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: "x", epoch: 0, data: "AAAA", token: "0".repeat(64) }),
+  });
+  const chunked = await fetch(`${BASE}/api/rooms/${ROOM}/send`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: new ReadableStream({ start: (ctl) => (ctl.enqueue(new TextEncoder().encode("{}")), ctl.close()) }),
+    duplex: "half",
+  } as RequestInit);
+  check("匿名发送：不存在的群 404（不再新建存储），没有长度的请求 413", fake.status === 404 && chunked.status === 413, `${fake.status} ${chunked.status}`);
+
+  // 5. A session bound to one device cannot take over another existing one.
+  const http2 = browserLikeFetch(BASE);
+  await account.login({ baseUrl: BASE, fetch: http2.fetch, authenticator: a.authn });
+  const dA2 = deviceFor(a, http2);
+  await dA2.init();
+  const other = { sigKey: toB64((dA2 as any).deviceKey.publicKey), cert: (dA2 as any).cert };
+  const sw = await json(a.http.fetch, "/api/devices", "POST", other);
+  const mine = await json(a.http.fetch, "/api/devices");
+  const alive = (id: string) => mine.body.devices?.some((d: any) => d.id === id && !d.revokedAt);
+  check("已绑定设备的登录不能切换到另一台已有设备（否则只凭 cookie 就能吊销设备）", sw.status === 409 && alive(dA.id) && alive(dA2.id), `${sw.status} ${JSON.stringify(sw.body)}`);
+
+  // 6. Key packages "for" a room the claimer is not in.
+  const ROOM2 = await dB.createRoom();
+  const claim = await json(c.http.fetch, `/api/keypackages/${encodeURIComponent(b.name)}/claim`, "POST", { room: ROOM2 });
+  check("以自己不在的群为由领取别人的 KeyPackage：拒绝", claim.status === 403, `${claim.status} ${JSON.stringify(claim.body)}`);
+
+  // 7. Oversized key packages, bodies that are not JSON.
+  const big = await json(a.http.fetch, "/api/keypackages", "POST", { keyPackages: ["A".repeat(40_000)] });
+  const notJson = await json(fetch, "/api/auth/recover/options", "POST", "{not json");
+  check("过大的 KeyPackage 413；不是 JSON 的请求 400（不算服务器错误）", big.status === 413 && notJson.status === 400, `${big.status} ${notJson.status}`);
+
+  // 8. Invite-only: a group link lets at most max_uses people register.
+  const link = await json(a.http.fetch, `/api/rooms/${ROOM}/links`, "POST", { days: 1 });
+  const code = String(link.body.code ?? "");
+  const INV = { "x-veil-registration": "invite" };
+  const viaLink = await person(INV, code).then(() => "ok", (e) => String(e?.message ?? e));
+  const list = await json(a.http.fetch, `/api/rooms/${ROOM}/links`);
+  const row = (list.body.links ?? []).find((l: any) => l.id === link.body.id);
+  check("邀请制下用群链接注册：可以注册，并单独计入链接的注册次数（不再是无限次注册码）", link.status === 200 && viaLink === "ok" && row?.registrations === 1 && row?.uses === 0, `${link.status} ${viaLink} ${JSON.stringify(row ?? list.body).slice(0, 160)}`);
+
+  for (const x of [A, B, C]) x.disconnect();
+  console.log(failures ? `\n${failures} FAILED` : "\nall passed");
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

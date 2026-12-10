@@ -84,6 +84,35 @@ All `/api/*` responses now carry `X-Content-Type-Options: nosniff`, `Referrer-Po
 - **Debug endpoints**: enabled only with `VEIL_DEBUG=1` (local `npm run dev`); in production they return 404.
 - **SQL**: parameterized queries throughout.
 
+## Second review (December 2026)
+
+A second pass after many features were added (group invite links, avatars, AI provider settings, the Android push relay, assetlinks, the demo mode, threads, attachments, history sync). Four independent passes, each from one angle (authorization, the web client and app shell, outbound requests and storage, rate limits and resource use), then every finding was checked against the code by hand. Same caveat as above: this is a self-review, not an audit.
+
+No finding let someone read messages or take over an account. The fixes below are covered by `npm run test:audit` (and updated `test:safety`, `test:push-relay`).
+
+| # | Issue | Severity | Status |
+|---|---|---|---|
+| 9 | A signed-in user could fill the Durable Object storage the whole deployment shares (5 GB on the free plan), taking every group down | High | Fixed: per-group cap (`ROOM_MAX_MB`), per-owner daily cap (`OWNER_DAY_MB`), a device may appear once per commit |
+| 10 | An admin removing someone could also disconnect the owner's or another admin's devices | Medium | Fixed: device and user must match for every listed device |
+| 11 | A session bound to one device could re-bind to another existing device, which revoked the first without the passkey confirmation device removal asks for | Medium | Fixed: refused (409) |
+| 12 | Opening a `#verify=` link marked the person verified by itself; a link can come from anyone | Medium | Fixed: links show the result, the person confirms; only the in-dialog camera marks by itself |
+| 13 | The pin bar showed the author the pinner claimed | Medium | Fixed: the local message's sender is used; copies that cannot be checked say "unverified" |
+| 14 | Rate-limit rows were swept after an hour, which reset daily caps (AI per day, invites per day) | Medium | Fixed |
+| 15 | The per-account recovery limit could be spent by anyone, blocking recovery | Medium | Fixed: counted per account and network |
+| 16 | The anonymous send route woke a Durable Object (and created storage) for any made-up group id | Medium | Fixed: only groups that exist; a length is required |
+| 17 | History-sync uploads were not counted against any quota | Medium | Fixed: 300 MB waiting per account; a newer upload replaces the older one between the same two devices |
+| 18 | Key packages had no size or lifetime limit | Medium | Fixed: 16 KB, 130 days |
+| 19 | Push relay: a blocked key was replaced by the server automatically; keys are free, so the per-key limit bounded little | Medium | Fixed: blocked keys get 403 (servers do not re-register on it); per-token and relay-wide limits |
+| 20 | A group invite link worked as an unlimited sign-up code on invite-only deployments | Low | Fixed: sign-ups counted per link, same cap as joins |
+| 21 | Per-IP limits counted single IPv6 addresses | Low | Fixed: IPv6 counted per /64 |
+| 22 | Claiming key packages "for" a group did not check the claimer was in it | Low | Fixed |
+| 23 | Bodies that were not JSON caused 500s, which count toward error alerts | Low | Fixed: 400 |
+| 24 | A failure in the daily attachment expiry skipped the metadata cleanup | Low | Fixed: both always run |
+
+Client-side parsing issues found in the same pass (a malformed message stopping catch-up, bidirectional-override characters in file and group names, `{@id}` markers inside names) are fixed with the message-parsing fuzz tests in a separate change.
+
+Still open and tracked privately; they will be listed here once fixed.
+
 ## Recommended around a public release
 
 1. **Commission a third-party audit** (focus: the use of MLS, identity and device certificates, anonymous sending, history sync), and follow the progress of audits of ts-mls; if necessary, switch to an audited implementation (such as OpenMLS compiled to WASM).
