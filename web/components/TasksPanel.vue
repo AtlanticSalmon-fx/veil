@@ -161,5 +161,11 @@ const day = (ts: number) => new Date(ts).toLocaleDateString(locale(), { month: "
 .task:hover .del, .del:focus-visible { opacity: 1; }
 @media (hover: none) { .del { opacity: .7; } }
 .empty { padding: .8rem .3rem; }
+@media (pointer: coarse) {
+  .tick { width: 26px; height: 26px; margin-top: 0; }
+  .del { width: 36px; height: 36px; margin: -5px -4px 0 0; }
+  .del svg { width: 17px; height: 17px; }
+  .task { padding: .6rem .3rem; }
+}
 .done-toggle { align-self: flex-start; }
 </style>
