@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, watchEffect } from "vue";
-import { createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
+import { roomAvatar, createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
 import { fileLabel } from "../../src/client/veil.js";
 import ScanDialog from "./ScanDialog.vue";
 import RoomView from "./RoomView.vue";
@@ -15,6 +15,7 @@ import RoomInvites from "./RoomInvites.vue";
 import IosInstallHint from "./IosInstallHint.vue";
 import GuideCard from "./GuideCard.vue";
 import { onboarding } from "../onboarding.js";
+import { backCloses } from "../nav.js";
 import { notifyUi, setBadge } from "../notify.js";
 import InviteDialog from "./InviteDialog.vue";
 import SafetyDialog from "./SafetyDialog.vue";
@@ -29,6 +30,12 @@ const showNotify = ref(false);
 const showSearch = ref(false);
 const showAdmin = ref(false);
 const showFavorites = ref(false);
+// The back button (or back swipe) closes what is on top: a sheet, then on a phone the chat itself.
+for (const show of [showAi, showDevices, showProfile, showNotify, showSearch, showAdmin, showFavorites]) backCloses(show, () => (show.value = false));
+backCloses(() => ui.scanning, () => (ui.scanning = false));
+backCloses(() => ui.verify, () => (ui.verify = null));
+const phone = window.matchMedia("(max-width: 720px), (max-height: 500px) and (pointer: coarse)");
+backCloses(() => !!ui.activeId && phone.matches, () => select(""));
 const notifyOn = computed(() => notifyUi.push || (notifyUi.permission === "granted" && !notifyUi.pushSupported));
 /** "Sender: text" for the room list. */
 function preview(r: RoomEntry) {
@@ -103,8 +110,8 @@ const out = guard(logout);
           :class="{ active: r.id === ui.activeId, gone: r.client.removed || !r.info }"
           @click="select(r.id)"
         >
-          <Avatar v-if="dmPeer(r)" :id="dmPeer(r)" :name="roomTitle(r)" :size="42" />
-          <Avatar v-else :id="r.id" :name="roomTitle(r)" :size="42" square />
+          <Avatar v-if="dmPeer(r)" :id="dmPeer(r)" :name="roomTitle(r)" :img="roomAvatar(r)" :size="42" />
+          <Avatar v-else :id="r.id" :name="roomTitle(r)" :img="roomAvatar(r)" :size="42" square />
           <div class="grow">
             <div class="row line">
               <b class="grow title">{{ roomTitle(r) }}</b>
@@ -130,7 +137,7 @@ const out = guard(logout);
       </ul>
       <footer class="me row">
         <button id="profileBtn" class="grow who-btn row" title="个人资料：显示名、我的 ID、邀请链接" @click="showProfile = true">
-          <Avatar :id="ui.me?.name ?? ''" :name="ui.displayName || ui.me?.name || ''" :size="34" />
+          <Avatar :id="ui.me?.name ?? ''" :name="ui.displayName || ui.me?.name || ''" :img="ui.avatar" :size="34" />
           <span class="grow">
             <span id="who"><b>{{ ui.displayName || ui.me?.name }}</b></span>
             <span id="whoId" :class="{ id: !!ui.displayName }">{{ ui.displayName ? ui.me?.name : "端到端加密" }}</span>

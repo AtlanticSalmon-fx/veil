@@ -2,8 +2,8 @@
 
 写给自己部署了 Veil 的人。日常升级是两步、几分钟：**同步代码，再跑一次部署**。数据（账号、群、密文、附件）都保留。
 
-- 每个版本改了什么：[CHANGELOG.md](../CHANGELOG.md) 或仓库的 [Releases](https://github.com/JohnSmith-dink/veil/releases)。
-- 想在出新版本时收到邮件：打开[上游仓库](https://github.com/JohnSmith-dink/veil) →「Watch → Custom → Releases」。
+- 每个版本改了什么：[CHANGELOG.md](../CHANGELOG.md) 或仓库的 [Releases](https://github.com/AtlanticSalmon-fx/veil/releases)。
+- 想在出新版本时收到邮件：打开[上游仓库](https://github.com/AtlanticSalmon-fx/veil) →「Watch → Custom → Releases」。
 - 现在跑的是哪一版：管理员打开左下角盾牌图标（「管理」），面板底部有版本号；每次部署的运行摘要里也有。
 
 ## 版本号怎么读
@@ -28,7 +28,7 @@
 **命令行**：
 
 ```bash
-git remote add upstream https://github.com/JohnSmith-dink/veil.git   # 只需一次
+git remote add upstream https://github.com/AtlanticSalmon-fx/veil.git   # 只需一次
 git fetch upstream
 git checkout main
 git merge upstream/main

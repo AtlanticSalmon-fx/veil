@@ -12,6 +12,8 @@ import { DeviceRevokedError, type DeviceLink, type MyDevice, type RoomInfo } fro
 import { safetyCode } from "../src/shared/identity.js";
 import { parseSafetyLink, safetyLink } from "../src/shared/safety.js";
 import { forgetFile } from "./fileCache.js";
+import { rememberAvatar, setAvatarFetcher } from "./avatars.js";
+import type { AvatarRef } from "../src/shared/avatar.js";
 import { forgetPush, localNotify, startNotifications } from "./notify.js";
 import { searchMessages } from "../src/client/search.js";
 import { FAV_TEXT_MAX, type Saved } from "../src/client/saved.js";
@@ -37,6 +39,8 @@ export const ui = reactive({
   roomInvites: [] as RoomInvite[],
   /** My display name (only group members see it). Empty = they see my ID. */
   displayName: "",
+  /** My avatar (only group members can open it). null = the generated one. */
+  avatar: null as AvatarRef | null,
   /** Someone's personal invite link was opened: their ID, until handled. */
   invite: "",
   /** A group invite link (#g=<code>) was opened or scanned: until joined. `ok` false = no longer valid. */
@@ -48,7 +52,7 @@ export const ui = reactive({
   /** A registration invite (#join=<code>) was opened: the code, until used. */
   joinCode: "",
   /** What registering here needs (registration.ts on the server). */
-  registration: { mode: "open" as "open" | "invite", needInvite: false, turnstile: null as string | null },
+  registration: { mode: "open" as "open" | "invite", needInvite: false, turnstile: null as string | null, demo: false as boolean | undefined },
   /** The ID of an account just registered (shown with the recovery key). */
   newId: "",
   error: "",
@@ -143,7 +147,7 @@ function takeInviteFromHash() {
   const invited = new URLSearchParams(location.hash.slice(1)).get("u") && parseInvite(location.href);
   if (invited) {
     sessionStorage.setItem("veil:invite", invited);
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(history.state, "", location.pathname + location.search);
   }
   ui.invite = sessionStorage.getItem("veil:invite") ?? "";
 }
@@ -155,7 +159,7 @@ function takeJoinFromHash() {
   const code = new URLSearchParams(location.hash.slice(1)).get("join");
   if (code) {
     sessionStorage.setItem("veil:join", code);
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(history.state, "", location.pathname + location.search);
   }
   ui.joinCode = sessionStorage.getItem("veil:join") ?? "";
 }
@@ -171,7 +175,7 @@ function takeGroupFromHash() {
   const code = q.get("g");
   if (code && /^[A-Za-z0-9_-]{22}$/.test(code)) {
     sessionStorage.setItem("veil:group", JSON.stringify({ code, name: (q.get("n") ?? "").slice(0, 100) }));
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(history.state, "", location.pathname + location.search);
   }
   try {
     ui.groupLink = JSON.parse(sessionStorage.getItem("veil:group") ?? "null");
@@ -244,7 +248,9 @@ export function openScanned(text: string): boolean {
   const q = new URLSearchParams(text.slice(i + 1));
   if (!q.get("g") && !q.get("u") && !q.get("verify")) return false;
   // The same path as opening the link: the hash handlers take it from here.
-  location.hash = text.slice(i);
+  // (Without a new history entry: the back button should not have to step over it.)
+  history.replaceState(history.state, "", text.slice(i));
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
   return true;
 }
 
@@ -255,7 +261,7 @@ export function openScanned(text: string): boolean {
 function takeVerifyFromHash() {
   const v = parseSafetyLink(location.hash);
   if (!v || !device || !ui.me) return; // not logged in yet: openChat() looks again
-  history.replaceState(null, "", location.pathname + location.search);
+  history.replaceState(history.state, "", location.pathname + location.search);
   const me = ui.me.name;
   if (!v.users.includes(me)) return toast("这个安全码不是给你的：它属于另外两个人");
   ui.verify = { user: v.users[0] === me ? v.users[1] : v.users[0], scanned: v.digits };
@@ -276,7 +282,10 @@ export async function start() {
   takeInviteFromHash();
   takeJoinFromHash();
   takeGroupFromHash();
-  if (!who) {
+  if (who) {
+    // Only for the demo notice (App.vue); nothing waits for it.
+    void account.registrationInfo(api).then((r) => (ui.registration = r), () => {});
+  } else {
     ui.registration = await account.registrationInfo(api).catch(() => ui.registration);
     // Say so before they register for a link that no longer works.
     const g = ui.groupLink;
@@ -287,7 +296,7 @@ export async function start() {
         .catch(() => {});
     }
     if (linkId) {
-      history.replaceState(null, "", location.pathname + location.search);
+      history.replaceState(history.state, "", location.pathname + location.search);
       ui.view = "link";
       setReady("link");
       linkThisBrowser(linkId).catch(showError);
@@ -298,7 +307,7 @@ export async function start() {
     return;
   }
   if (linkId) {
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(history.state, "", location.pathname + location.search);
     toast("这个浏览器已经登录了，不需要再扫码添加");
   }
   const kp = await account.loadIdentity(who.name);
@@ -384,8 +393,10 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   device.onRevoked = () => void revoked();
   device.onProfile = () => {
     ui.displayName = device!.profile.name;
+    ui.avatar = device!.profile.avatar ?? null;
     bump();
   };
+  setAvatarFetcher((ref) => device!.fetchAvatar(ref));
   device.onTrust = bump;
   try {
     await device.init();
@@ -394,6 +405,7 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
     throw e;
   }
   ui.displayName = device.profile.name;
+  ui.avatar = device.profile.avatar ?? null;
   ui.devices.canApprove = device.canApprove;
   // A brand-new device: ask my other devices for the history they have.
   if (device.isNew) await device.requestHistory().catch((e) => console.warn("history request", e));
@@ -421,6 +433,21 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   window.addEventListener("focus", linksNow);
   document.addEventListener("visibilitychange", linksNow);
   linkTimer = setInterval(linksNow, 5_000);
+  // Back from the background (phones freeze the page and its sockets), or back
+  // online: reconnect now instead of waiting for a retry timer.
+  const wake = () => {
+    if (document.visibilityState !== "visible") return;
+    for (const r of rooms.values()) r.client.resume();
+    refreshRooms().catch(() => {});
+  };
+  document.addEventListener("visibilitychange", wake);
+  window.addEventListener("online", wake);
+  window.addEventListener("pageshow", (e) => e.persisted && wake());
+  // Ask the browser not to clear this site's data (the identity key and the
+  // chat history) when it tidies up: iOS Safari drops the data of sites not
+  // opened for a week, and any browser may when the disk is full. Browsers
+  // answer without asking the user; a "no" changes nothing.
+  navigator.storage?.persist?.().catch(() => {});
   await startNotifications({
     describe: describeRoom,
     open: (id) => rooms.has(id) && select(id),
@@ -521,7 +548,7 @@ async function collectHistory() {
       if (p.verified?.length) await device.importVerified(p.verified);
       for (const r of p.rooms) {
         const entry = await ensureRoom(r.id);
-        const n = await entry.client.importHistory(r.messages, r.name, p.from, r.profiles);
+        const n = await entry.client.importHistory(r.messages, r.name, p.from, r.profiles, r.avatar);
         if (n) rooms++, (msgs += n);
         const last = entry.client.messages.at(-1);
         if (last && !ui.lastRead[r.id]) ui.lastRead[r.id] = last.id;
@@ -737,7 +764,7 @@ export async function createRoom(name: string) {
 export function select(id: string) {
   if (id) noteUnread(id);
   ui.activeId = id;
-  history.replaceState(null, "", id ? `#${id}` : location.pathname + location.search);
+  history.replaceState(history.state, "", id ? `#${id}` : location.pathname + location.search);
   markRead(id);
 }
 
@@ -904,6 +931,54 @@ export async function setDisplayName(name: string) {
   ui.displayName = device!.profile.name;
   await Promise.all([...rooms.values()].map((r) => r.client.syncProfile().catch((e) => console.warn("profile", r.id, e))));
   bump();
+}
+
+/**
+ * Set my avatar (null: back to the generated one) and tell every group I am
+ * in. The picture is encrypted here; groups get its key inside MLS.
+ */
+export async function setMyAvatar(picture: { bytes: Uint8Array; mime: string } | null) {
+  await device!.setAvatar(picture?.bytes ?? null);
+  ui.avatar = device!.profile.avatar ?? null;
+  if (picture && ui.avatar) rememberAvatar(ui.avatar, picture.bytes, picture.mime);
+  await Promise.all([...rooms.values()].map((r) => r.client.syncProfile().catch((e) => console.warn("profile", r.id, e))));
+  bump();
+}
+
+/** Set a group's avatar (owner and admins), or with null take it away. */
+export async function setRoomAvatar(id: string, picture: { bytes: Uint8Array; mime: string } | null) {
+  const c = rooms.get(id)?.client;
+  if (!c) return;
+  await c.setGroupAvatar(picture?.bytes ?? null);
+  if (picture && c.groupAvatar) rememberAvatar(c.groupAvatar, picture.bytes, picture.mime);
+  bump();
+}
+
+/** A member's avatar as this group knows it (mine: the one set on this device). */
+export function avatarOf(c: VeilClient | undefined, user: string): AvatarRef | undefined {
+  void ui.tick;
+  if (user === ui.me?.name) return ui.avatar ?? undefined;
+  return c?.avatarOf(user);
+}
+
+/** Someone's avatar from any group we share (for places outside a group). */
+export function anyAvatarOf(user: string): AvatarRef | undefined {
+  void ui.tick;
+  if (user === ui.me?.name) return ui.avatar ?? undefined;
+  for (const r of rooms.values()) {
+    const a = r.client.avatarOf(user);
+    if (a) return a;
+  }
+  return undefined;
+}
+
+/** What a chat shows in lists: the other person's avatar (one-to-one), or the group's. */
+export function roomAvatar(r: RoomEntry | undefined): AvatarRef | undefined {
+  void ui.tick;
+  if (!r) return undefined;
+  const peer = dmPeer(r);
+  if (peer) return r.client.avatarOf(peer) ?? anyAvatarOf(peer);
+  return r.client.groupAvatar ?? undefined;
 }
 
 export function dismissInvite() {
