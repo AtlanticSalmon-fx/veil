@@ -56,9 +56,11 @@ export function cleanSaved(v: any): SavedDraft | null {
   const out: SavedDraft = { id: v.id, sender: v.sender, kind, text: cut(String(v.text ?? ""), FAV_TEXT_MAX), ts: Number(v.ts) || 0 };
   if (typeof v.room === "string" && ROOM_RE.test(v.room)) {
     out.room = v.room;
-    if (typeof v.roomName === "string" && v.roomName) out.roomName = shorten(v.roomName, 100);
+    const roomName = typeof v.roomName === "string" ? shorten(v.roomName, 100) : "";
+    if (roomName) out.roomName = roomName;
   }
-  if (typeof v.name === "string" && v.name) out.name = shorten(v.name, 60);
+  const name = typeof v.name === "string" ? shorten(v.name, 60) : "";
+  if (name) out.name = name;
   if (kind === "file") {
     const file = parseFileRef(v.file);
     if (!file) return null;
