@@ -4,8 +4,10 @@ Veil 的「轻量」说的是**服务器**：一个 Cloudflare Worker，点一�
 网页版和 PWA 照常能用。这份文档写三件事：App 现在是什么样、为什么这么做、离能上架还差什么（passkey、推送、
 签名和上架的要求与费用）。
 
-状态（2026-12）：**骨架**。工程在 [`app/`](../app/)，能编出安卓调试版 APK 和 iOS 模拟器版；启动页有自动测试。
-**还没有在真机上跑过**，下面凡是标「待真机验证」的都是按官方文档和 Capacitor 源码推出来的。
+状态（2026-12）：**安卓可以装来用**，iOS 还是骨架。工程在 [`app/`](../app/)。每个版本的
+[GitHub Release](https://github.com/AtlanticSalmon-fx/veil/releases) 附一个正式签名的安卓 APK（`veil-<版本>.apk`），
+服务器提供 `assetlinks.json` 让 App 里能用 passkey 登录；iOS 只编模拟器版。启动页和服务器这一侧有自动测试，
+原生部分凡是标「待真机验证」的都是按官方文档和 Capacitor 源码推出来的。
 
 ## 做法：外壳只负责「去哪台服务器」
 
@@ -62,8 +64,15 @@ Veil 所有登录方式都要 passkey（登录、注册、用恢复密钥找回�
 - 外壳已经打开了 WebView 的 passkey 支持（`MainActivity` 里的 `setWebAuthenticationSupport`，androidx.webkit 1.12 起）。
 - 系统只在**网站声明信任这个 App** 时放行：服务器要在 `/.well-known/assetlinks.json` 里列出 App 的包名和签名证书
   指纹。声明在服务器一侧，所以任意自己部署的域名都行，不需要 App 预先知道域名。
-- 还差：Veil 服务器提供这个文件（内置官方 App 的包名和指纹，自己编 App 的团队可用变量覆盖）。要等有了正式签名
-  密钥才有指纹可填。工作量小，改动在 `src/server/`。待真机验证。
+- Veil 服务器提供这个文件（[`src/server/android.ts`](../src/server/android.ts)），默认列出官方 App
+  （`chat.veil.app` 和官方签名证书的 SHA-256）。在 App 里做的 passkey，签名数据里的来源不是 `https://<服务器>`，而是
+  `android:apk-key-hash:<签名证书 SHA-256>`，服务器两种都认（`npm run test:android`）。同一把 passkey 在浏览器和 App 里
+  都能用（认的是服务器域名）。
+- 部署者可以用仓库变量 `VEIL_ANDROID_APPS` 改信任哪些 App：`none` 一个都不信任（App 里就用不了 passkey）；
+  自己编译签名的 App 写 `包名=签名证书SHA256`，多个用逗号分隔，比如 `none,com.example.chat=AB:CD:…`。
+  信任一个 App 等于信任它的签名密钥持有人，见 [威胁模型](threat-model.zh-CN.md)。
+- 需要手机上的 Android System WebView 支持（较新的版本才有）；不支持时外壳不打开这个功能，App 里只能扫码添加设备。
+  待真机验证。
 - 已知限制：WebView 里不支持 passkey 的「自动填充式」登录（conditional UI），Veil 没用到。
 
 **iOS：内嵌窗口里做不到「任意域名」。**
@@ -116,6 +125,40 @@ iOS 只给 Safari 和装到主屏幕的网页推送，安卓 WebView 没有推�
 - 注册页的 Turnstile 人机验证在 App 窗口里一般能过，但 Cloudflare 对内嵌窗口有额外要求，要实测。
 - 安卓返回键、键盘遮挡、安全区：和手机端体验优化一起做。
 
+## 安卓正式签名
+
+官方 APK 由 GitHub Actions 签名（[`app.yml`](../.github/workflows/app.yml) 的「安卓（正式签名 APK）」），密钥放在
+仓库 Secret 里，从不进代码库：
+
+| Secret | 内容 |
+|---|---|
+| `VEIL_ANDROID_KEYSTORE` | PKCS12 密钥库文件的 base64 |
+| `VEIL_ANDROID_KEYSTORE_PASSWORD` | 密钥库密码（也是密钥密码） |
+
+别名默认 `veil`，用别的别名就设仓库变量 `VEIL_ANDROID_KEY_ALIAS`。
+
+- **发版时自动附 APK**：`release.yml` 打完 tag、建好 Release 后启动 App 流程，几分钟后 Release 里出现
+  `veil-<版本>.apk` 和它的 `.sha256`。没设 Secret 就跳过，不影响发布。补发某个版本：Actions →「App」→ Run workflow，
+  `release` 填 tag（如 `v0.3.0`）。
+- **试某个分支**：Run workflow 选分支、`release` 留空，签名 APK 在那次运行的 Artifacts 里。
+- 流程会核对 APK 的签名证书和 `src/server/android.ts` 里的官方指纹，不一致就失败（fork 里只给警告）。
+- App 的版本号就是 Veil 的版本号；`versionCode` = 主×1000000 + 次×1000 + 修订。
+
+生成密钥（只做一次，任何装了 Java 的电脑）：
+
+```sh
+keytool -genkeypair -keystore veil-release.p12 -storetype PKCS12 -alias veil \
+  -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=Veil"
+base64 < veil-release.p12 | tr -d '\n' > keystore-base64.txt   # 填进 VEIL_ANDROID_KEYSTORE
+keytool -list -v -keystore veil-release.p12 -alias veil | grep SHA256   # 写进 src/server/android.ts
+```
+
+**密钥丢了就没法再给已安装的 App 发更新**（安卓拒绝另一把密钥签的更新，只能让大家卸载重装），服务器也是按它认 App 的。
+密钥库和密码要另外备份在安全的地方（密码管理器等），不要只放在 GitHub Secret 里（Secret 写进去就读不出来）。
+
+自己编译签名 App 的团队（fork）：设好上面两个 Secret，在自己服务器的 `VEIL_ANDROID_APPS` 里加上自己的
+`包名=指纹`；改包名见 [app/README.md](../app/README.md)。
+
 ## 签名、上架、费用
 
 | | 苹果 App Store | Google Play | 安卓直接发 APK |
@@ -144,9 +187,8 @@ iOS 只给 Safari 和装到主屏幕的网页推送，安卓 WebView 没有推�
 
 建议的顺序：
 
-1. 现在：安卓调试版 APK 自己装着试（GitHub Actions 每次都会编出来，免费、不用账号）。
-2. 定下安卓正式签名密钥，服务器加 `assetlinks.json`，安卓 passkey 真机跑通。安卓可以先通过 GitHub Releases
-   发 APK，一分钱不花，也符合「自己部署」用户的习惯。
+1. ~~安卓调试版 APK 自己装着试~~（PR 上照常编调试版）。
+2. ~~定下安卓正式签名密钥，服务器加 `assetlinks.json`，通过 GitHub Releases 发 APK~~（已做，安卓 passkey 待真机验证）。
 3. iOS 系统登录窗口 + 推送中转 + 通知。这之后才值得交 99 美元上 TestFlight。
 4. 商店上架放最后。
 
