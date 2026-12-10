@@ -8,8 +8,8 @@
 
 # Q1 Q2(TOFU) | reachable: AcceptLeaf
 identity.pv      true false                  false
-# L1 L2 (before the fix: findings 2, 1) L3 L4 (now) | reachable: Approved LinkedAs ApprovedNow LinkedAsNow
-linking.pv       false false true true       false false false false
+# L1 L2 (before the fix: findings 2, 1) L3 L4 (now) L5 (control) | reachable: Approved LinkedAs ApprovedNow LinkedAsNow
+linking.pv       false false true true false false false false false
 # H1(now) H2(before the fix) H3(now) H4(before the fix) | reachable: AcceptHist AcceptHistDir
 history.pv       true false true false       false false
 # T1 T2 T3(R before removal) | reachable: AcceptedAfterRemoval

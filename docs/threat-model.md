@@ -54,12 +54,17 @@ This is the weakest link of end-to-end encryption on the web, and it deserves to
 - **Withholding or delaying messages**, delivering to only some members, denial of service: the server relays, and it can choose not to.
 - **Forging roles**: who is owner or admin is whatever the server says. A malicious server can make a member appear to others as the owner, and the @AI and disappearing-message settings that member sends will then be accepted.
   (That person is already a member of the group, so they do not get to see any more than before.)
-- **When a new device is linked by QR code**, the new device gets its own account's identity public key from the server. If a malicious server supplies a fake one, other members reject the new device (it cannot be slipped into a group), but that device is unusable.
 
 **Protected**
 - **It cannot read past communication**: it holds ciphertext and no keys (provided it did not tamper with the page the users were running).
 - **It cannot send messages as a member**: MLS messages are signed by their sender, each leaf's identity is backed by a device certificate issued by the user's identity key, and clients check each one against the pinned public key.
 - **It cannot quietly add a device of its own to a group**: a device certificate must be signed by the user's identity key, and that key exists only on the user's devices.
+- **It cannot get its own key approved while you link a new device, nor give the new device a fake identity key**: both screens show an 8-digit safety code that covers the account's identity public key,
+  the new device's key and a random value from each device, exchanged so that the server must commit to its choices before it sees the other side's value (commit-then-reveal, as in ZRTP).
+  You confirm on both screens. A server in the middle gets one guess at the 8 digits per attempt (1 in 100 million), and a wrong guess shows up as different codes.
+  Until December 2026 the code covered only the new device's key, which a server could grind in minutes, and the new device took its identity key from the server unchecked;
+  see [docs/advisories.md](advisories.md#2026-12-device-linking) and the [formal models](../formal/README.md).
+- **It cannot tell a device which "devices" are its own siblings**: a device checks the certificates of its own other devices (for history sync) against the identity key it knows itself, never against a directory answer.
 - **It cannot quietly change a group's membership**: only group members can make MLS commits, and all members see the same member tree (the group fingerprint in the members panel can be compared).
 
 ### 2.3 A malicious group member
