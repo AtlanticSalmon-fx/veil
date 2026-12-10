@@ -32,6 +32,7 @@ import {
   defaultLifetimeConfig,
   defaultKeyPackageEqualityConfig,
   defaultPaddingConfig,
+  ciphersuites,
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
 import { safetyNumber } from "../shared/safety.js";
@@ -39,7 +40,7 @@ import {
   certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, linkCode, linkCommit, linkNonce, sign, verify,
 } from "../shared/identity.js";
 import { MemoryStore, type Store } from "./store.js";
-import { blobSender, checkRequest, makeRequest, openHistory, sealHistory, type HistoryPayload, type HistoryProfile } from "./history.js";
+import { blobSender, blobVersion, checkRequest, makeRequest, openHistory, sealHistory, type HistoryPayload, type HistoryProfile } from "./history.js";
 import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
 import { decryptAvatar, encryptAvatar } from "./avatar.js";
 import type { ChatMessage } from "./veil.js";
@@ -47,7 +48,21 @@ import { cleanDisplayName } from "../shared/ids.js";
 import { $t } from "../shared/i18n/index.js";
 
 // X25519 + AES-128-GCM + Ed25519: needs no extra deps and is fast on phones.
+// The suite of every group made before post-quantum suites, and still the
+// default for new groups until the server turns PQ groups on (docs/pq.md).
 export const CIPHERSUITE = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519" as const;
+/**
+ * Post-quantum key exchange: X-Wing (X25519 + ML-KEM-768, hybrid) with the
+ * same AES-128-GCM, SHA-256 and Ed25519 as CIPHERSUITE, so a device's MLS
+ * signature key and certificate work in both. Matches the first suite of
+ * draft-ietf-mls-pq-ciphersuites (MLKEM768X25519_AES128GCM_SHA256_Ed25519);
+ * ts-mls gives it the private-use id 0xf013 until IANA assigns one.
+ */
+export const PQ_CIPHERSUITE = "MLS_256_XWING_AES128GCM_SHA256_Ed25519" as const;
+export type SuiteName = typeof CIPHERSUITE | typeof PQ_CIPHERSUITE;
+/** Numeric ids, as in KeyPackages, Welcomes and group contexts. */
+export const SUITE_ID: Record<SuiteName, number> = { [CIPHERSUITE]: ciphersuites[CIPHERSUITE], [PQ_CIPHERSUITE]: ciphersuites[PQ_CIPHERSUITE] };
+export const suiteName = (id: number): SuiteName | undefined => (id === SUITE_ID[CIPHERSUITE] ? CIPHERSUITE : id === SUITE_ID[PQ_CIPHERSUITE] ? PQ_CIPHERSUITE : undefined);
 
 /**
  * Extras for a new key package. ts-mls on its own puts random GREASE
@@ -142,6 +157,12 @@ export interface VeilDeviceOptions {
   label?: string;
   /** Where group state, key packages and history live. Default: memory only. */
   store?: Store;
+  /**
+   * Cipher suite for groups this device creates. Default CIPHERSUITE; the
+   * web app passes PQ_CIPHERSUITE once the server says every device can
+   * join such groups.
+   */
+  groupSuite?: SuiteName;
   /** Key packages to keep waiting on the server. */
   keyPackagePool?: number;
   /** Node only: a fetch that carries the session cookie. Browsers use cookies. */
@@ -171,8 +192,14 @@ export class VeilDevice {
   readonly fetch: typeof fetch;
   readonly wsHeaders?: () => Record<string, string>;
   readonly log: (...a: unknown[]) => void;
+  /** The original suite's context and implementation (CIPHERSUITE). Groups use ctxFor(their suite). */
   ctx!: MlsContext;
   impl!: CiphersuiteImpl;
+  private ctxs = new Map<number, MlsContext>();
+  /** Suites this device can use: CIPHERSUITE, and PQ_CIPHERSUITE unless its code failed to load. */
+  suites: SuiteName[] = [CIPHERSUITE];
+  /** Suite of groups this device creates. */
+  groupSuite: SuiteName;
   /** Our key packages, by KeyPackageRef (base64). */
   readonly kps = new Map<string, KP>();
   private kpTimes = new Map<string, number>();
@@ -220,6 +247,7 @@ export class VeilDevice {
     this.identityKey = o.identityKey;
     this.label = o.label ?? "";
     this.poolSize = o.keyPackagePool ?? 5;
+    this.groupSuite = o.groupSuite ?? CIPHERSUITE;
     this.store = o.store ?? new MemoryStore();
     this.fetch = o.fetch ?? ((...a) => fetch(...a));
     this.wsHeaders = o.wsHeaders;
@@ -233,9 +261,8 @@ export class VeilDevice {
   }
 
   private async doInit() {
-    this.impl = await getCiphersuiteImpl(CIPHERSUITE);
-    this.ctx = {
-      cipherSuite: this.impl,
+    const makeCtx = (impl: CiphersuiteImpl): MlsContext => ({
+      cipherSuite: impl,
       authService: this.authService,
       clientConfig: {
         // The server deletes old messages (retention), so a device that was
@@ -246,7 +273,21 @@ export class VeilDevice {
         keyPackageEqualityConfig: defaultKeyPackageEqualityConfig,
         paddingConfig: defaultPaddingConfig,
       },
-    };
+    });
+    this.impl = await getCiphersuiteImpl(CIPHERSUITE);
+    this.ctx = makeCtx(this.impl);
+    this.ctxs.set(SUITE_ID[CIPHERSUITE], this.ctx);
+    // X-Wing is loaded on demand by ts-mls (@hpke/hybridkem-x-wing). If that
+    // fails, this device keeps to the original suite: it cannot join PQ
+    // groups, and others see it has no PQ key packages.
+    try {
+      this.ctxs.set(SUITE_ID[PQ_CIPHERSUITE], makeCtx(await getCiphersuiteImpl(PQ_CIPHERSUITE)));
+      this.suites = [CIPHERSUITE, PQ_CIPHERSUITE];
+    } catch (e) {
+      this.log(`[${this.name}] post-quantum suite unavailable: ${e}`);
+      this.suites = [CIPHERSUITE];
+    }
+    if (!this.suites.includes(this.groupSuite)) this.groupSuite = CIPHERSUITE;
 
     const saved = await this.store.get<SavedDevice>("device");
     this.ikB64 = this.identityKey ? await exportPublic(this.identityKey) : saved?.ik ?? "";
@@ -295,7 +336,7 @@ export class VeilDevice {
 
     // Key packages on the server that this device cannot open (another
     // browser, or cleared data) would produce Welcomes nobody can read.
-    const { refs } = await this.json<{ refs: string[] }>("GET", "/api/keypackages");
+    const { refs, counts } = await this.json<{ refs: string[]; counts?: Record<string, number> }>("GET", "/api/keypackages");
     const foreign = refs.filter((r) => !this.kps.has(r));
     if (foreign.length) await this.http("DELETE", "/api/keypackages", { refs: foreign });
     // Ours that are no longer on the server were claimed (a Welcome may still
@@ -304,8 +345,9 @@ export class VeilDevice {
     for (const [ref, at] of this.kpTimes) {
       if (!onServer.has(ref) && Date.now() - at > 60 * 86400_000) await this.dropKeyPackage(ref);
     }
-    // How many are left is known from the list: no second request.
-    await this.topUpKeyPackages(refs.length - foreign.length);
+    // How many are left is known from the list: no second request. (The
+    // foreign ones were few and are gone now; topping up counts per suite.)
+    await this.topUpKeyPackages(foreign.length ? undefined : counts);
   }
 
   // ---- display name ----------------------------------------------------------------
@@ -572,11 +614,18 @@ export class VeilDevice {
     return toB64(this.deviceKey.publicKey);
   }
 
-  async newKeyPackage(): Promise<KP> {
+  /** MLS context for a suite id (a group's, a Welcome's or a key package's). */
+  ctxFor(suite: number | undefined): MlsContext {
+    const ctx = this.ctxs.get(suite ?? SUITE_ID[CIPHERSUITE]);
+    if (!ctx) throw new Error($t("这台设备不支持这个群的加密方式（{suite}），请刷新页面更新", { suite: String(suite) }));
+    return ctx;
+  }
+
+  async newKeyPackage(suite: SuiteName = CIPHERSUITE): Promise<KP> {
     return generateKeyPackageWithKey({
       credential: await this.credential(),
       signatureKeyPair: this.deviceKey,
-      cipherSuite: this.impl,
+      cipherSuite: this.ctxFor(SUITE_ID[suite]).cipherSuite,
       ...keyPackageExtras(),
     });
   }
@@ -585,11 +634,14 @@ export class VeilDevice {
    * Generate `n` key packages and upload them. Returns the HTTP status (so
    * tests can see refusals) and the refs the server computed.
    */
-  async publishKeyPackages(n: number, make: () => Promise<KP> = () => this.newKeyPackage()): Promise<{ status: number; refs: string[] }> {
+  async publishKeyPackages(
+    n: number,
+    make: () => Promise<KP> = () => this.newKeyPackage(),
+  ): Promise<{ status: number; refs: string[] }> {
     const batch: { ref: string; kp: KP }[] = [];
     for (let i = 0; i < n; i++) {
       const kp = await make();
-      batch.push({ ref: toB64(await makeKeyPackageRef(kp.publicPackage, this.impl.hash)), kp });
+      batch.push({ ref: toB64(await makeKeyPackageRef(kp.publicPackage, this.ctxFor(kp.publicPackage.cipherSuite).cipherSuite.hash)), kp });
     }
     // Private halves are saved before the public ones go up, so a crash in
     // between never leaves a key package on the server that we cannot open.
@@ -617,12 +669,18 @@ export class VeilDevice {
   }
 
   private topping?: Promise<void>;
-  /** Make sure `poolSize` key packages are waiting on the server (`known`: how many are, if just asked). */
-  topUpKeyPackages(known?: number): Promise<void> {
+  /**
+   * Make sure `poolSize` key packages of each suite this device supports are
+   * waiting on the server (`known`: counts per suite id, if just asked).
+   */
+  topUpKeyPackages(known?: Record<string, number>): Promise<void> {
     return (this.topping ??= (async () => {
       try {
-        const count = known ?? (await this.json<{ count: number }>("GET", "/api/keypackages")).count;
-        if (count < this.poolSize) await this.publishKeyPackages(this.poolSize - count);
+        const counts = known ?? (await this.json<{ counts?: Record<string, number>; count: number }>("GET", "/api/keypackages")).counts ?? {};
+        for (const suite of this.suites) {
+          const have = counts[String(SUITE_ID[suite])] ?? 0;
+          if (have < this.poolSize) await this.publishKeyPackages(this.poolSize - have, () => this.newKeyPackage(suite));
+        }
       } finally {
         this.topping = undefined;
       }
@@ -653,8 +711,18 @@ export class VeilDevice {
    * the group they are for (the server hands them out only if the person is
    * in it, accepted an invite to it, or lets anyone add them).
    */
-  async claimKeyPackages(user: string, devices?: string[], room?: string): Promise<{ kps: { device: string; kp: KeyPackage }[]; missing: string[] }> {
-    const res = await this.http("POST", `/api/keypackages/${encodeURIComponent(user)}/claim`, { ...(devices ? { devices } : {}), ...(room ? { room } : {}) });
+  async claimKeyPackages(
+    user: string,
+    devices?: string[],
+    room?: string,
+    suite: number = SUITE_ID[CIPHERSUITE],
+  ): Promise<{ kps: { device: string; kp: KeyPackage }[]; missing: string[] }> {
+    const res = await this.http("POST", `/api/keypackages/${encodeURIComponent(user)}/claim`, {
+      ...(devices ? { devices } : {}),
+      ...(room ? { room } : {}),
+      // Only sent for PQ, so this works against a server from before (which ignores it).
+      ...(suite !== SUITE_ID[CIPHERSUITE] ? { suite } : {}),
+    });
     const body = (await res.json().catch(() => ({}))) as { error?: string; keyPackages?: { device: string; data: string }[]; missing?: string[] };
     if (!res.ok) throw new HttpError(res.status, body.error ?? $t("{user} 没有可用的 KeyPackage", { user }));
     const kps: { device: string; kp: KeyPackage }[] = [];
@@ -663,6 +731,8 @@ export class VeilDevice {
       if (!kp) throw new Error("bad key package");
       // The server says which device it is from; check it against the key.
       if (deviceId(kp.leafNode.signaturePublicKey) !== k.device) throw new Error("key package device does not match");
+      // A key package of another suite would make a commit the group cannot use.
+      if (kp.cipherSuite !== suite) throw new Error("key package is for another cipher suite");
       kps.push({ device: k.device, kp });
     }
     return { kps, missing: body.missing ?? [] };
@@ -779,9 +849,14 @@ export class VeilDevice {
 
   /** New device: ask my other devices for the history they have. */
   async requestHistory(): Promise<void> {
+    // One key per suite: devices that know X-Wing encrypt to the second one,
+    // older ones to the first.
     const r = await makeRequest(this.impl, this.id, this.deviceKey.signKey);
-    await this.store.put("xfer", { pub: r.pub, priv: r.priv });
-    await this.json("POST", "/api/devices/history-request", { pub: r.pub, sig: r.sig });
+    const pq = this.suites.includes(PQ_CIPHERSUITE)
+      ? await makeRequest(this.ctxFor(SUITE_ID[PQ_CIPHERSUITE]).cipherSuite, this.id, this.deviceKey.signKey, 2)
+      : null;
+    await this.store.put("xfer", { pub: r.pub, priv: r.priv, ...(pq ? { priv2: pq.priv } : {}) });
+    await this.json("POST", "/api/devices/history-request", { pub: r.pub, sig: r.sig, ...(pq ? { pub2: pq.pub, sig2: pq.sig } : {}) });
   }
 
   /** Whether this device asked for history and has not received any yet. */
@@ -793,17 +868,20 @@ export class VeilDevice {
    * My other devices asking for history. Only requests whose key is signed by
    * a device with a valid certificate from my identity key are returned.
    */
-  async historyRequests(): Promise<{ device: string; label: string; pub: string; createdAt: number }[]> {
-    const { requests } = await this.json<{ requests: { device: string; label: string; pub: string; sig: string; createdAt: number }[] }>(
-      "GET", "/api/devices/history-requests",
-    );
+  async historyRequests(): Promise<{ device: string; label: string; pub: string; pub2?: string; createdAt: number }[]> {
+    type Req = { device: string; label: string; pub: string; sig: string; pub2?: string | null; sig2?: string | null; createdAt: number };
+    const { requests } = await this.json<{ requests: Req[] }>("GET", "/api/devices/history-requests");
     if (!requests.length) return [];
     const mine = await this.devicesOf(this.name, true);
     const out = [];
+    const pqImpl = this.suites.includes(PQ_CIPHERSUITE) ? this.ctxFor(SUITE_ID[PQ_CIPHERSUITE]).cipherSuite : null;
     for (const r of requests) {
       const key = mine.active.get(r.device);
-      if (key && (await checkRequest(this.impl, r.device, key, r.pub, r.sig))) out.push({ device: r.device, label: r.label, pub: r.pub, createdAt: r.createdAt });
-      else this.log(`[${this.name}] ignoring history request from ${r.device}: bad signature`);
+      if (key && (await checkRequest(this.impl, r.device, key, r.pub, r.sig))) {
+        // The X-Wing key is used only if its own signature checks out too.
+        const pq = !!(pqImpl && r.pub2 && r.sig2 && (await checkRequest(pqImpl, r.device, key, r.pub2, r.sig2, 2)));
+        out.push({ device: r.device, label: r.label, pub: r.pub, ...(pq ? { pub2: r.pub2! } : {}), createdAt: r.createdAt });
+      } else this.log(`[${this.name}] ignoring history request from ${r.device}: bad signature`);
     }
     return out;
   }
@@ -833,9 +911,12 @@ export class VeilDevice {
   }
 
   /** Encrypt this device's history to the asking device and upload it. Returns the byte size. */
-  async sendHistory(req: { device: string; pub: string }): Promise<{ rooms: number; messages: number; bytes: number }> {
+  async sendHistory(req: { device: string; pub: string; pub2?: string }): Promise<{ rooms: number; messages: number; bytes: number }> {
     const payload = await this.exportHistory(this.label);
-    const blob = await sealHistory(this.impl, { to: req.device, toPub: req.pub, from: this.id, signKey: this.deviceKey.signKey }, payload);
+    const o = { to: req.device, from: this.id, signKey: this.deviceKey.signKey };
+    const blob = req.pub2
+      ? await sealHistory(this.ctxFor(SUITE_ID[PQ_CIPHERSUITE]).cipherSuite, { ...o, toPub: req.pub2 }, payload, 2)
+      : await sealHistory(this.impl, { ...o, toPub: req.pub }, payload);
     const res = await this.fetch(`${this.baseUrl}/api/devices/history/${encodeURIComponent(req.device)}`, {
       method: "POST",
       headers: { "content-type": "application/octet-stream" },
@@ -855,7 +936,7 @@ export class VeilDevice {
    * the ciphertext), decrypted and then deleted from the server.
    */
   async receiveHistory(): Promise<HistoryPayload[]> {
-    const xfer = await this.store.get<{ priv: string }>("xfer");
+    const xfer = await this.store.get<{ priv: string; priv2?: string }>("xfer");
     if (!xfer) return [];
     const { items } = await this.json<{ items: { id: string; fromDevice: string }[] }>("GET", "/api/devices/history");
     const out: HistoryPayload[] = [];
@@ -867,7 +948,11 @@ export class VeilDevice {
         const from = blobSender(blob);
         const key = (await this.devicesOf(this.name, true)).active.get(from);
         if (from !== it.fromDevice || !key) throw new Error("history is not from one of my devices");
-        out.push(await openHistory(this.impl, { to: this.id, priv: xfer.priv, senderSigKey: key }, blob));
+        // VH2 blobs are sealed to our X-Wing key, VH1 to the X25519 one.
+        const v2 = blobVersion(blob) === 2;
+        if (v2 && !xfer.priv2) throw new Error("history for a key this device did not make");
+        const impl = v2 ? this.ctxFor(SUITE_ID[PQ_CIPHERSUITE]).cipherSuite : this.impl;
+        out.push(await openHistory(impl, { to: this.id, priv: v2 ? xfer.priv2! : xfer.priv, senderSigKey: key }, blob));
       } catch (e) {
         this.log(`[${this.name}] dropping history ${it.id}: ${e}`);
       }
