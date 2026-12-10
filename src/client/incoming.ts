@@ -252,7 +252,15 @@ export async function handleLogItem(c: VeilClient, item: {
     else if (c.revokedDevices.has(leaf.device)) {
       c.log(`[${c.name}/${c.room}] dropping message #${item.seq} from revoked device ${leaf.device}`);
       c.stats.fromRevoked++;
-    } else applyPayload(c, item.seq, item.epoch, leaf.user, parsePayload(res.message), item.at);
+    } else {
+      // The group state has already moved past this message: whatever is
+      // inside it must not stop us from recording that (and saving).
+      try {
+        applyPayload(c, item.seq, item.epoch, leaf.user, parsePayload(res.message), item.at);
+      } catch (e) {
+        c.log(`[${c.name}/${c.room}] ignoring message #${item.seq}: ${e}`);
+      }
+    }
   } else {
     c.prevLeaves = { epoch: beforeEpoch, leaves: before };
     if (!c.leaves.some((l) => l.device === c.device.id)) c.markRemoved();

@@ -127,9 +127,20 @@ export async function openHistory(
 // ---- don't trust the shape, even from our own device ----------------------------
 
 const str = (x: unknown, max: number) => (typeof x === "string" ? x.slice(0, max) : "");
+const finite = (x: unknown) => (Number.isFinite(Number(x)) && Math.abs(Number(x)) <= 8.64e15 ? Number(x) : 0);
 const KINDS = new Set(["text", "system", "file", "ai"]);
 
 function cleanMessage(m: any): ChatMessage | null {
+  // A value that cannot become a number or string ({"toString":1}) throws:
+  // skip that message, not the whole history.
+  try {
+    return cleanMessageOf(m);
+  } catch {
+    return null;
+  }
+}
+
+function cleanMessageOf(m: any): ChatMessage | null {
   if (!m || typeof m !== "object" || !KINDS.has(m.kind)) return null;
   const seq = Number(m.seq);
   if (!Number.isSafeInteger(seq) || seq < 0) return null;
@@ -139,14 +150,14 @@ function cleanMessage(m: any): ChatMessage | null {
     kind: m.kind,
     sender: str(m.sender, 64),
     text: str(m.text, 100_000),
-    epoch: Number(m.epoch) || 0,
-    ts: Number(m.ts) || 0,
+    epoch: finite(m.epoch),
+    ts: finite(m.ts),
   };
   if (!out.id) return null;
   if (m.all === true) out.all = true;
   if (m.recalled === true) out.recalled = true;
-  if (Number(m.recv) > 0) out.recv = Number(m.recv);
-  if (Number(m.edited) > 0) out.edited = Number(m.edited);
+  if (finite(m.recv) > 0) out.recv = finite(m.recv);
+  if (finite(m.edited) > 0) out.edited = finite(m.edited);
   // Disappearing messages keep their deadline on the new device too.
   const exp = Number(m.expiresAt);
   if (m.expiresAt !== undefined) {

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { renderSVG } from "uqr";
 import {
-  approveDevice, createDeviceLink, declineHistoryTo, denyDevice, guard, loadDevices, refreshLinks, requestHistoryAgain, revokeDevice, sendHistoryTo, toast, ui,
+  approveDevice, createDeviceLink, declineHistoryTo, denyDevice, guard, loadDevices, refreshLinks, requestHistoryAgain, revokeDevice, sendHistoryTo, syncLive, toast, ui,
 } from "../session.js";
 import type { DeviceLink } from "../../src/client/device.js";
 import { History, MonitorSmartphone, Plus, X } from "@lucide/vue";
@@ -43,10 +43,11 @@ function run(fn: () => Promise<unknown>) {
 
 onMounted(() => {
   run(loadDevices);
-  // While this is open, look for new devices often.
+  // The countdown. New devices are announced by the server (session/sync.ts);
+  // only without that connection does this look for them itself.
   timer = setInterval(() => {
     now.value = Date.now();
-    refreshLinks().catch(() => {});
+    if (!syncLive()) refreshLinks().catch(() => {});
   }, 2000);
 });
 onUnmounted(() => timer && clearInterval(timer));

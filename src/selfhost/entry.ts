@@ -12,7 +12,7 @@
 //     (scripts/selfhost-config.py), and workerd gives an unset one as "". The
 //     app means "not set" by undefined (Number("") would be 0), so empty
 //     settings are dropped, for the Worker and for the room Durable Object.
-import worker, { Room as AppRoom } from "../server/worker.js";
+import worker, * as app from "../server/worker.js";
 import type { Env } from "../server/env.js";
 import { migrate } from "./migrate.js";
 import { aiStandIn, type SelfhostAiEnv } from "./ai.js";
@@ -39,11 +39,20 @@ function appEnv(env: SelfhostEnv): Env {
   return out;
 }
 
-export class Room extends AppRoom {
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, withoutEmpty(env));
-  }
+// Every Durable Object class of the app, given the same cleaned settings.
+// scripts/selfhost.mjs checks that each class in wrangler.jsonc is exported here.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type DoClass = new (...args: any[]) => object;
+function cleaned<T extends DoClass>(Base: T): T {
+  return class extends Base {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    constructor(...args: any[]) {
+      super(args[0], withoutEmpty(args[1]));
+    }
+  };
 }
+export const Room = cleaned(app.Room);
+export const Sync = cleaned(app.Sync);
 
 async function drain(body: ReadableStream<Uint8Array>) {
   try {

@@ -105,7 +105,8 @@ async function build() {
     .sort()
     .map((name) => ({ name, sql: readFileSync(join(root, "migrations", name), "utf8") }));
   const esbuild = await import("esbuild");
-  await esbuild.build({
+  const built = await esbuild.build({
+    metafile: true,
     entryPoints: [join(root, "src/selfhost/entry.ts")],
     outfile: join(app, "worker.js"),
     bundle: true,
@@ -128,6 +129,10 @@ async function build() {
   });
 
   const cf = readJsonc(join(root, "wrangler.jsonc"));
+  // A Durable Object class the entry does not export fails only at its first use.
+  const exported = Object.values(built.metafile.outputs)[0].exports;
+  const missing = cf.durable_objects.bindings.map((b) => b.class_name).filter((c) => !exported.includes(c));
+  if (missing.length) fail(`src/selfhost/entry.ts does not export the Durable Object class ${missing.join(", ")} (add it next to Room)`);
   const cfg = {
     name: "veil",
     main: "worker.js",
