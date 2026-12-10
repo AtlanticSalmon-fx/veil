@@ -1,91 +1,93 @@
-# 升级 Veil
+# Upgrading Veil
 
-写给自己部署了 Veil 的人。日常升级是两步、几分钟：**同步代码，再跑一次部署**。数据（账号、群、密文、附件）都保留。
+English · [简体中文](upgrade.zh-CN.md)
 
-- 每个版本改了什么：[CHANGELOG.md](../CHANGELOG.md) 或仓库的 [Releases](https://github.com/AtlanticSalmon-fx/veil/releases)。
-- 想在出新版本时收到邮件：打开[上游仓库](https://github.com/AtlanticSalmon-fx/veil) →「Watch → Custom → Releases」。
-- 现在跑的是哪一版：管理员打开左下角盾牌图标（「管理」），面板底部有版本号；每次部署的运行摘要里也有。
+For people who run their own Veil. A routine upgrade is two steps and a few minutes: **sync the code, then run the deployment again**. Your data (accounts, groups, ciphertext, attachments) is kept.
 
-## 版本号怎么读
+- What changed in each version: [CHANGELOG.md](../CHANGELOG.md) (in Chinese) or the repository's [Releases](https://github.com/AtlanticSalmon-fx/veil/releases).
+- To get an email when a new version is out: open the [upstream repository](https://github.com/AtlanticSalmon-fx/veil) → **Watch → Custom → Releases**.
+- Which version you are running: as an admin, open the shield icon in the bottom-left corner (**Admin**); the version is at the bottom of the panel. It is also in the summary of every deployment run.
 
-`主.次.修订`，例如 `0.2.1`。在 1.0 之前：
+## Reading version numbers
 
-| 变化 | 含义 | 你要做什么 |
+`major.minor.patch`, for example `0.2.1`. Before 1.0:
+
+| Change | Meaning | What you do |
 |---|---|---|
-| 修订号（0.2.0 → 0.2.1） | 只有修复 | 直接升级 |
-| 次版本号（0.2.x → 0.3.0） | 新功能，可能改了默认行为或需要新设置 | 先看这一版的「**升级须知**」，再升级 |
+| Patch (0.2.0 → 0.2.1) | Fixes only | Just upgrade |
+| Minor (0.2.x → 0.3.0) | New features; defaults may change or new settings may be needed | Read that version's **upgrade notes** first, then upgrade |
 
-「升级须知」写在 CHANGELOG 每个版本的最前面，只列需要你留意或动手的事。跨了好几个版本也不用一个个翻：部署时会查出你线上是哪一版，把中间每一版的升级须知都列在运行摘要和日志开头。
+Upgrade notes are a section of each version's CHANGELOG entry, headed **升级须知**, and list only what needs your attention or action. You do not have to dig through several versions yourself: the deployment looks up which version is live and prints the upgrade notes of every version in between, at the top of the run summary and of the log. The notes are in Chinese for now; a browser's page translation handles them well.
 
-可以跳着升级（比如 0.1.0 直接到 0.4.0），不用逐版经过。
+You can skip versions (0.1.0 straight to 0.4.0, say). There is no need to pass through each one.
 
-## 升级步骤
+## How to upgrade
 
-### 1. 同步上游代码
+### 1. Sync with upstream
 
-**网页上（最简单）**：打开你 Fork 的仓库首页，点「**Sync fork → Update branch**」。
+**On the web (easiest)**: open your fork's home page and click **Sync fork → Update branch**.
 
-**命令行**：
+**On the command line**:
 
 ```bash
-git remote add upstream https://github.com/AtlanticSalmon-fx/veil.git   # 只需一次
+git remote add upstream https://github.com/AtlanticSalmon-fx/veil.git   # once
 git fetch upstream
 git checkout main
 git merge upstream/main
 git push origin main
 ```
 
-`main` 上的每个提交都通过了全部自动测试；正式版本是其中打了 `v…` 标签的那些。想只用正式版本，见下面「部署指定版本」。
+Every commit on `main` has passed the full automated test suite. Releases are the commits tagged `v…`. To run releases only, see [Deploying a specific version](#deploying-a-specific-version-and-rolling-back).
 
-建议先在「管理」面板点一下「立即备份」。
+It is a good idea to press **Back up now** in the admin panel first.
 
-### 2. 重新部署
+### 2. Deploy again
 
-「Actions → 部署到 Cloudflare → Run workflow」，和第一次部署一样，输入框留空。它会：
+**Actions → 部署到 Cloudflare (Deploy to Cloudflare) → Run workflow**, exactly as for the first deployment, with the inputs left empty. The workflow:
 
-1. 查出线上现在的版本，显示这次升级跨过的升级须知；
-2. 复用已有的 D1 数据库和 R2 桶；
-3. **自动执行还没跑过的数据库迁移**（跑过的不会再跑）；
-4. 构建并部署新的 Worker。
+1. finds the version that is live and shows the upgrade notes this upgrade crosses;
+2. reuses the existing D1 database and R2 bucket;
+3. **runs the database migrations that have not run yet** (ones that have run are not repeated);
+4. builds and deploys the new Worker.
 
-设了仓库变量 `VEIL_AUTO_DEPLOY=true` 的话，第 1 步同步完就会自动部署。这样省事，但你来不及先看升级须知；想先看再升，就别开它。
+If the repository variable `VEIL_AUTO_DEPLOY=true` is set, the deployment starts as soon as step 1's sync lands. That is convenient, but leaves you no time to read the upgrade notes first. If you want to read before upgrading, leave it off.
 
-### 3. 升级之后
+### 3. After upgrading
 
-- 成员**刷新页面**（或关掉再打开已安装的应用）就是新版，不用重新登录，本地聊天记录还在。
-- 升级过程中 Worker 是无缝切换的，一般没有停机；正连着的人会自动重连。
-- 打开「管理」面板确认底部的版本号。
+- Members get the new version when they **refresh the page** (or close and reopen the installed app). They stay signed in and keep their local chat history.
+- The Worker switches over seamlessly, normally with no downtime. Anyone connected reconnects automatically.
+- Open the admin panel and confirm the version number at the bottom.
 
-## 数据库迁移
+## Database migrations
 
-- 迁移文件在 `migrations/`，按编号顺序执行，每个只执行一次，部署脚本自动处理，**不需要手动跑任何 SQL**。
-- 已发布的迁移不会再改动，只会新增（上游的 CI 会拦住改旧迁移的改动）。
-- 迁移**只前进不回退**。想在升级前留一个退路：在「管理」面板点「立即备份」，出问题时用「Actions → 恢复数据库」回到升级前（[backup.md](backup.md)）。另外 D1 自带 [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)，可以把数据库恢复到 30 天内（免费计划 7 天）的任意时间点。注意 D1 里只有账号、公钥和群成员名单；消息密文在 Durable Object 里，不随 D1 回退。
+- Migration files are in `migrations/`. They run in numeric order, once each, and the deploy script takes care of it. **You never run SQL by hand.**
+- Published migrations are never changed, only added to. Upstream's CI rejects changes to old migrations.
+- Migrations **only go forward**. For a way back, press **Back up now** in the admin panel before upgrading; if something goes wrong, use **Actions → 恢复数据库** (Restore database) to return to the moment before the upgrade ([backup.md](backup.md)). D1 also has [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/), which restores the database to any point in the last 30 days (7 on the free plan). Note that D1 holds only accounts, public keys and group member lists. Message ciphertext lives in Durable Objects and does not roll back with D1.
 
-## 部署指定版本、退回旧版本
+## Deploying a specific version, and rolling back
 
-「Run workflow」的输入框里有一项「**要部署的版本**」，填 `v0.1.0` 这样的标签，就会部署那个正式版本的代码（你的 Fork 里没有这个标签时会自动到上游取）。留空则部署当前分支最新的代码。
+One of the **Run workflow** inputs is **要部署的版本** (version to deploy). Enter a tag such as `v0.1.0` to deploy that release's code. If your fork does not have the tag, it is fetched from upstream. Leave it empty to deploy the latest code on the current branch.
 
-退回旧版本前要知道：
+Before rolling back, know that:
 
-- **迁移不会回退**。旧代码会跑在新表结构上。新版本如果做了旧代码不认识的改动，会在那一版的升级须知里写明「不能退回到 x.y.z 之前」。部署旧版本时，摘要里会把这些提示列出来。
-- 成员用新版本发出的新类型消息，旧版本的页面会直接略过不显示。
-- 所以退回只适合「刚升级就发现问题」时临时用；遇到问题请到上游开 issue（安全问题走 [SECURITY.md](../SECURITY.md) 里的私下报告）。
+- **Migrations are not reverted.** The old code runs against the new schema. If a version makes a change that older code cannot work with, its upgrade notes say "cannot go back to before x.y.z". When you deploy an older version, the summary lists those warnings.
+- New kinds of messages sent by members on the newer version are simply skipped by pages running the older one.
+- So rolling back is a stopgap for a problem found right after upgrading. Please open an issue upstream when you hit one (for security problems, report privately as described in [SECURITY.md](../SECURITY.md)).
 
-## 自己改过代码的 Fork
+## Forks with your own changes
 
-- 能用仓库变量（`VEIL_*`，见 [deploy.md](deploy.md#改名字和可选设置)）解决的就别改代码：变量不会和上游冲突。不要去改 `wrangler.jsonc` 里的名字和 `database_id`，部署脚本会按你的账号另外生成配置。
-- 改了代码的：「Sync fork」遇到冲突时会让你开 PR 解决，或者用上面的命令行 `git merge upstream/main` 在本地解决。
-- 自己加迁移文件时**不要接着上游的编号往下排**（上游下一版很可能用同一个编号）。自己的迁移用大编号，比如 `9001_xxx.sql`。
-- Veil 用 AGPL-3.0：你把改过的版本给别人用，就要向他们提供你这一版的源码。
-- 同步后你的 Fork 也会带上上游的 CI（`.github/workflows/ci.yml`），每次推送都会跑测试，不需要任何密钥；不想要可以在「Actions」里把它停用。
+- If a repository variable (`VEIL_*`, see [deploy.md](deploy.md#names-and-optional-settings)) can do it, do not change code: variables never conflict with upstream. Do not edit the names or `database_id` in `wrangler.jsonc`; the deploy script generates its own config for your account.
+- If you did change code: when **Sync fork** finds a conflict it offers to open a pull request to resolve it, or you can resolve it locally with `git merge upstream/main` as above.
+- When adding your own migration files, **do not continue upstream's numbering** (upstream's next version will very likely use the same number). Give yours a high number, such as `9001_xxx.sql`.
+- Veil is licensed under AGPL-3.0: if you let other people use your modified version, you must offer them its source code.
+- After syncing, your fork also carries upstream's CI (`.github/workflows/ci.yml`), which runs the tests on every push and needs no secrets. Disable it under **Actions** if you do not want it.
 
-## 升级出了问题
+## When an upgrade goes wrong
 
-| 现象 | 怎么办 |
+| Symptom | What to do |
 |---|---|
-| 部署在「D1 迁移」失败 | 把日志里的报错贴到上游 issue。迁移失败时 Worker 还没更新，线上仍是旧版本在跑 |
-| 升级后页面还是旧的 | 刷新一次；已安装的应用完全关掉再开 |
-| 「Sync fork」提示有冲突 | 你改过的文件和上游冲突了，见上面「自己改过代码的 Fork」 |
-| 升级后某个功能不对 | 先用「要部署的版本」退回上一个版本，再到上游开 issue |
-| 其他部署报错 | 见 [deploy.md 的「出问题时」](deploy.md#出问题时) |
+| The deployment fails at the D1 migration step | Paste the error from the log into an upstream issue. When a migration fails the Worker has not been updated yet, so the old version is still serving |
+| The page is still the old one after upgrading | Refresh once; fully close and reopen an installed app |
+| **Sync fork** reports conflicts | A file you changed conflicts with upstream. See [Forks with your own changes](#forks-with-your-own-changes) |
+| Something misbehaves after upgrading | Go back to the previous version with the **要部署的版本** input, then open an issue upstream |
+| Any other deployment error | See [Troubleshooting in deploy.md](deploy.md#troubleshooting) |

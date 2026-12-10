@@ -28,7 +28,7 @@
 > [!WARNING]
 > Veil 还很年轻，**没有经过第三方安全审计**，它用的 MLS 库 [ts-mls](https://github.com/LukaJCB/ts-mls) 也没有。
 > 适合想自己掌握聊天工具的小团队；一旦泄露就会危及人身安全的场合请不要用。
-> 防得住什么、防不住什么，写在[威胁模型](docs/threat-model.md)里。
+> 防得住什么、防不住什么，写在[威胁模型](docs/threat-model.zh-CN.md)里。
 
 ## 适合谁
 
@@ -108,7 +108,7 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 **这些情况请选 Signal 或 Session**：需要经过审计的加密、要防强大的对手、要通话、要原生应用，或者（Session）要隐藏谁在和谁说话。
 **这些情况可以选 Veil**：团队想要一个完全由自己掌控、跑在自己基础设施上、不用手机号、按自己的规则内置 AI 助手的聊天工具，并且接受上面这些局限。
 
-所有网页端加密聊天（包括 Veil）都有一个共同的局限：页面代码由同一台服务器下发，掌握部署的人可以换成被改过的页面。自己部署时，这个人就是你。详见[威胁模型](docs/threat-model.md)。
+所有网页端加密聊天（包括 Veil）都有一个共同的局限：页面代码由同一台服务器下发，掌握部署的人可以换成被改过的页面。自己部署时，这个人就是你。详见[威胁模型](docs/threat-model.zh-CN.md)。
 
 ## 部署到你的 Cloudflare
 
@@ -144,7 +144,7 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 | 帐户 | Turnstile（应用安全性） | 编辑 | 自动创建注册用的人机验证（可选） |
 | 用户 | 用户详细信息（帐户和账单） | 读取 | 部署工具用它检查令牌 |
 
-想手动建：[API 令牌](https://dash.cloudflare.com/profile/api-tokens) →「创建令牌」→ 自定义令牌。在帐户策略的「**搜索权限组……**」里逐个输入上面的名字，点它右边的「读取」或「编辑」；再点「**添加新策略 → 用户**」加「用户详细信息 读取」。Turnstile 可以不加：部署照样成功，只是注册时没有人机验证（见 [docs/deploy.md](docs/deploy.md#人机验证turnstile)）。
+想手动建：[API 令牌](https://dash.cloudflare.com/profile/api-tokens) →「创建令牌」→ 自定义令牌。在帐户策略的「**搜索权限组……**」里逐个输入上面的名字，点它右边的「读取」或「编辑」；再点「**添加新策略 → 用户**」加「用户详细信息 读取」。Turnstile 可以不加：部署照样成功，只是注册时没有人机验证（见 [docs/deploy.md](docs/deploy.zh-CN.md#人机验证turnstile)）。
 
 ### 第 3 步：复制仓库，加两个 secret
 
@@ -195,15 +195,15 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 | `VEIL_WORKER_NAME`、`VEIL_D1_NAME`、`VEIL_R2_BUCKET` | `veil-poc`、`veil`、`veil-files` | 资源名字。要在第一次部署前定；之后改名等于换成空的新库 |
 | `VEIL_AUTO_DEPLOY` | `false` | `true`：每次 push 到 `main` 自动部署 |
 
-**公开演示站**：运行部署时勾选「部署成公开演示站」，会另外部署一个 `veil-demo` 实例：页面有提示，所有数据每天清空，正式实例不受影响（[docs/demo.md](docs/demo.md)）。
+**公开演示站**：运行部署时勾选「部署成公开演示站」，会另外部署一个 `veil-demo` 实例：页面有提示，所有数据每天清空，正式实例不受影响（[docs/demo.md](docs/demo.zh-CN.md)）。
 
-**升级**：在你 Fork 的仓库首页点「**Sync fork → Update branch**」，再跑一次部署。数据都保留，只跑新的迁移。每个版本改了什么见 [CHANGELOG.md](CHANGELOG.md)，升级和退回旧版本的细节见 [docs/upgrade.md](docs/upgrade.md)。想在出新版本时收到通知，在本仓库点「Watch → Custom → Releases」。
+**升级**：在你 Fork 的仓库首页点「**Sync fork → Update branch**」，再跑一次部署。数据都保留，只跑新的迁移。每个版本改了什么见 [CHANGELOG.md](CHANGELOG.md)，升级和退回旧版本的细节见 [docs/upgrade.md](docs/upgrade.zh-CN.md)。想在出新版本时收到通知，在本仓库点「Watch → Custom → Releases」。
 
 ### 备份和报警
 
 不用配置就有：
 
-- **数据库每天自动备份**到你的 R2 桶，保留 30 天；Cloudflare D1 自带的 Time Travel 还能回到 7 天（付费计划 30 天）内的任意一分钟。恢复是点一下的事：「Actions → **恢复数据库**」。消息本身不在数据库里（密文在服务器上只是中转，各人设备上有自己的一份）。详见 **[docs/backup.md](docs/backup.md)**。
+- **数据库每天自动备份**到你的 R2 桶，保留 30 天；Cloudflare D1 自带的 Time Travel 还能回到 7 天（付费计划 30 天）内的任意一分钟。恢复是点一下的事：「Actions → **恢复数据库**」。消息本身不在数据库里（密文在服务器上只是中转，各人设备上有自己的一份）。详见 **[docs/backup.md](docs/backup.zh-CN.md)**。
 - **管理面板**（盾牌图标）顶部显示上次备份、最近出错的请求数和本站 AI 调用次数，有问题会有黄色提示。升级前可以在这里点「立即备份」。
 
 建议花 5 分钟打开的：
@@ -212,13 +212,13 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 - **在线检查**：在 **Variables** 里加 `VEIL_URL`。网站整个打不开时 GitHub 会给你发邮件。
 - **账单提醒**：在 Cloudflare [账单页面](https://dash.cloudflare.com/?to=/:account/billing) →「Billable Usage → Create budget alert」设一个金额（只有按量付费的账号有）。
 
-每一步在哪点、收到报警怎么办，见 **[docs/monitoring.md](docs/monitoring.md)**。
+每一步在哪点、收到报警怎么办，见 **[docs/monitoring.md](docs/monitoring.zh-CN.md)**。
 
-完整部署文档（费用、绑定域名、手动配置 Turnstile、部署者能看到什么、常见问题）见 **[docs/deploy.md](docs/deploy.md)**。
+完整部署文档（费用、绑定域名、手动配置 Turnstile、部署者能看到什么、常见问题）见 **[docs/deploy.md](docs/deploy.zh-CN.md)**。
 
 ### 费用
 
-小团队一般在 Cloudflare 免费额度内（Workers、Durable Objects、D1、R2，Workers AI 每天 10,000 Neurons）。@AI 用 Workers AI 的费用由部署者承担；担心的话设 `VEIL_WORKERS_AI=off`，让成员用自己的 Key。费用表见 [docs/deploy.md](docs/deploy.md#费用)。
+小团队一般在 Cloudflare 免费额度内（Workers、Durable Objects、D1、R2，Workers AI 每天 10,000 Neurons）。@AI 用 Workers AI 的费用由部署者承担；担心的话设 `VEIL_WORKERS_AI=off`，让成员用自己的 Key。费用表见 [docs/deploy.md](docs/deploy.zh-CN.md#费用)。
 
 ## 上手使用
 
@@ -248,13 +248,13 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 9. **阅后即焚。** 成员面板里「消息定时消失」选一个时长（5 分钟到 4 周，群主和管理员可设）。之后的新消息到时间会从所有设备和服务器上删除。防不住对方截图或抄下来。
 10. **搜索。** 群列表上方的放大镜搜所有群，群标题栏的放大镜只搜当前群。搜索只在你这台设备上已解密的记录里进行，不经过服务器。
 
-更多细节：[通知与安装](docs/notifications.md)、[消息定时消失](docs/vanish.md)、[多设备等设计说明](docs/development.md)。
+更多细节：[通知与安装](docs/notifications.zh-CN.md)、[消息定时消失](docs/vanish.zh-CN.md)、[多设备等设计说明](docs/development.md)。
 
 ## 安全
 
-- [威胁模型](docs/threat-model.md)：保护什么、不保护什么、防谁。
-- [元数据](docs/metadata.md)：服务器能知道和不能知道的。
-- [内部安全审查](docs/security-review.md)（2026 年 12 月，不是第三方审计）。
+- [威胁模型](docs/threat-model.zh-CN.md)：保护什么、不保护什么、防谁。
+- [元数据](docs/metadata.zh-CN.md)：服务器能知道和不能知道的。
+- [内部安全审查](docs/security-review.zh-CN.md)（2026 年 12 月，不是第三方审计）。
 - **私下报告漏洞**：本仓库 **Security → Report a vulnerability**，见 [SECURITY.md](SECURITY.md)。请不要在公开 Issue 里报安全问题。
 
 ## 开发

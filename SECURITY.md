@@ -1,3 +1,24 @@
+# Security
+
+English · [简体中文](#安全)
+
+## Reporting a vulnerability
+
+Please do **not** report security problems in public issues.
+
+Use GitHub's private reporting instead: on the repository page, **Security** → **Report a vulnerability**.
+We will reply as soon as we can. Please do not disclose details before a fix is released.
+
+Where possible, include: the affected version or commit, steps to reproduce, and what you believe the impact is.
+
+## Current status
+
+- Veil **has not had a third-party security audit**, and neither has ts-mls, the MLS library it uses.
+- What it protects against and what it does not is written down in [docs/threat-model.md](docs/threat-model.md).
+- The results of an internal code review are in [docs/security-review.md](docs/security-review.md).
+
+---
+
 # 安全
 
 ## 报告漏洞
@@ -12,5 +33,5 @@
 ## 现状
 
 - Veil **没有经过第三方安全审计**，它使用的 MLS 库 ts-mls 也没有。
-- 防得住和防不住的事情写在 [docs/threat-model.md](docs/threat-model.md)。
-- 内部代码审查的结果在 [docs/security-review.md](docs/security-review.md)。
+- 防得住和防不住的事情写在 [docs/threat-model.zh-CN.md](docs/threat-model.zh-CN.md)。
+- 内部代码审查的结果在 [docs/security-review.zh-CN.md](docs/security-review.zh-CN.md)。

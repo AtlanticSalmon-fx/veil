@@ -82,7 +82,7 @@ Veil 所有登录方式都要 passkey（登录、注册、用恢复密钥找回�
 
 ## 推送通知
 
-现在的网页推送（Web Push，见 [notifications.md](notifications.md)）在 App 的内嵌窗口里**两个平台都收不到**：
+现在的网页推送（Web Push，见 [notifications.md](notifications.zh-CN.md)）在 App 的内嵌窗口里**两个平台都收不到**：
 iOS 只给 Safari 和装到主屏幕的网页推送，安卓 WebView 没有推送接口。App 要走系统通道：iOS 是 APNs，安卓是 FCM。
 
 难点不在加密，在**谁有资格发**：往某个 App 发推送要用这个 App 发布者的凭证（APNs 密钥 / FCM 服务账号），

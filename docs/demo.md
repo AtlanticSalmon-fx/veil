@@ -1,44 +1,46 @@
-# 公开演示站（演示模式）
+# Public demo (demo mode)
 
-想放一个谁都能点进来试用的 Veil，用演示模式：部署时勾选「部署成公开演示站」，得到一个单独的 `veil-demo` 实例。**演示模式每天会把所有数据清空**，所以它只能开在单独的实例上，不能开在团队正在用的实例上。
+English · [简体中文](demo.zh-CN.md)
 
-## 打开之后有什么不同
+If you want a Veil that anyone can click into and try, use demo mode: tick **部署成公开演示站** (deploy as a public demo) when deploying, and you get a separate `veil-demo` instance. **Demo mode wipes all data every day**, so it can only run on an instance of its own, never on the one your team uses.
 
-| | 普通部署 | 演示模式 |
+## What is different
+
+| | Normal deployment | Demo mode |
 |---|---|---|
-| 页面顶部 | 无 | 一条提示：「演示站：所有数据每天清空，请不要存放真实内容」 |
-| 数据 | 消息密文按保留期删除，账号一直在 | **每天清空一次**（UTC 03:17 之后的第一次定时任务）：账号、passkey、设备、群、消息、附件全部删除 |
-| 管理员 | 第一个注册的账号 | 没有（否则清空后第一个进来的陌生人就成了管理员）。`VEIL_ADMINS` 里列出的 ID 仍然算，但清空后 ID 也没了 |
-| 每日备份 | 开 | 关 |
-| 附件 | 单个 25 MB，每人共 1 GB | 单个 5 MB，每人共 20 MB |
+| Top of the page | Nothing | A banner: "Demo: everything is wiped daily. Don't put anything real here" |
+| Data | Message ciphertext is deleted after the retention period; accounts stay | **Wiped once a day** (by the first scheduled run after 03:17 UTC): accounts, passkeys, devices, groups, messages and attachments are all deleted |
+| Admin | The first registered account | None (otherwise the first stranger to arrive after a wipe would become admin). IDs listed in `VEIL_ADMINS` still count, but those IDs are gone after a wipe too |
+| Daily backup | On | Off |
+| Attachments | 25 MB per file, 1 GB per person | 5 MB per file, 20 MB per person |
 
-清空之后，之前注册过的访客要重新创建账号；他们设备上留下的旧 passkey 已经没用，可以在系统的密码管理里删掉。
+After a wipe, earlier visitors have to create a new account. The old passkey left on their device is useless and can be deleted in the system's password manager.
 
-## 演示站做不了的事
+## What a demo cannot do
 
-- **没有共用的演示账号**：登录用 passkey，绑在访客自己的设备上。注册不需要邮箱和手机号，十几秒就能进来。
-- **没有公共大厅**：端到端加密下，新成员要由在线的群主或管理员设备拉进群。访客需要自己建群，再开第二个浏览器窗口（或请朋友）一起试；@AI 一个人在自己的群里就能试。
-- **你看不到内容**：谁都能注册、传文件，而你看不到里面是什么。靠每天清空、小的附件限额和注册限制来控制滥用。
+- **No shared demo account.** Sign-in uses a passkey bound to the visitor's own device. Registering needs no email or phone number and takes a few seconds.
+- **No public lobby.** With end-to-end encryption, a new member has to be added by an online device of the group's owner or an admin. Visitors create their own group and open a second browser window (or ask a friend) to try it together. @AI can be tried alone in one's own group.
+- **You cannot see the content.** Anyone can register and upload files, and you cannot see what they are. Abuse is kept in check by the daily wipe, small attachment limits and sign-up limits.
 
-## 怎么部署
+## How to deploy it
 
-演示站用单独的一份资源（Worker、数据库、桶），和你自己的实例完全隔离。
+The demo uses its own set of resources (Worker, database, bucket), fully separate from your real instance.
 
-**用 GitHub Actions（推荐）**：Actions →「部署到 Cloudflare」→ Run workflow，勾选 **「部署成公开演示站」**，其他留空，运行。它会部署到 `veil-demo`（数据库 `veil-demo`，桶 `veil-demo-files`），网址是 `https://veil-demo.<你的子域>.workers.dev`，在运行摘要里也能看到。你的正式实例不受影响；仓库变量里给正式实例的设置（管理员、注册方式、AI 限额等）也不会用到演示站上，演示站用下面这组默认值。以后升级演示站，再这样运行一次。
+**With GitHub Actions (recommended)**: Actions → **部署到 Cloudflare** (Deploy to Cloudflare) → Run workflow, tick **部署成公开演示站**, leave everything else empty, and run. It deploys to `veil-demo` (database `veil-demo`, bucket `veil-demo-files`) at `https://veil-demo.<your-subdomain>.workers.dev`; the URL is also in the run summary. Your real instance is not touched, and the repository variables you set for it (admins, sign-up mode, AI limits and so on) are not applied to the demo, which uses the defaults below. To upgrade the demo later, run the workflow the same way again.
 
-| 设置 | 演示站的默认值 | 说明 |
+| Setting | Demo default | Notes |
 |---|---|---|
-| 每个 IP 每小时可注册 | 5 个账号 | 人机验证（Turnstile）照常自动开启 |
-| 新账号能否用站点 AI | 能 | 演示站没有管理员逐个开通 |
-| 每人每天用站点 AI | 10 次 | |
-| 站点 AI 用量报警线 | 24 小时 200 次 | 配了 `VEIL_ALERT_WEBHOOK` 才会发 |
+| Sign-ups per IP per hour | 5 accounts | The Turnstile bot check is set up automatically as usual |
+| Can new accounts use the built-in AI | Yes | A demo has no admin to enable them one by one |
+| Built-in AI uses per person per day | 10 | |
+| Alert threshold for built-in AI use | 200 calls in 24 hours | Sent only if `VEIL_ALERT_WEBHOOK` is configured |
 
-**在自己电脑上**：`VEIL_DEMO=on VEIL_WORKER_NAME=veil-demo VEIL_D1_NAME=veil-demo VEIL_R2_BUCKET=veil-demo-files npm run deploy:auto`（还需要 `CLOUDFLARE_ACCOUNT_ID`）。这种方式下其他 `VEIL_*` 环境变量照常生效，没设的用上表的默认值。
+**From your own computer**: `VEIL_DEMO=on VEIL_WORKER_NAME=veil-demo VEIL_D1_NAME=veil-demo VEIL_R2_BUCKET=veil-demo-files npm run deploy:auto` (plus `CLOUDFLARE_ACCOUNT_ID`). Deployed this way, other `VEIL_*` environment variables apply as usual, and anything unset takes the defaults in the table above.
 
-**防误开**：`VEIL_DEMO=on` 时，Worker、D1、R2 三个名字都必须带 `demo`，否则部署直接报错退出，免得把正式实例清空。所以不要把 `VEIL_DEMO` 设成仓库变量，除非这个仓库只用来部署演示站。
+**Guard against accidents**: with `VEIL_DEMO=on`, the Worker, D1 and R2 names must all contain `demo`, or the deployment exits with an error rather than wipe a real instance. For the same reason, do not set `VEIL_DEMO` as a repository variable unless the repository is used only to deploy a demo.
 
-关于费用：Workers AI 免费额度是每天 1 万 neurons，用完当天 @AI 会报错，不会产生账单；账号升级到 Workers Paid 之后超出部分会计费，介意的话在演示站上关掉站点 AI（电脑上部署时加 `VEIL_WORKERS_AI=off`），让访客用自己的 Key。
+On cost: the free Workers AI allowance is 10,000 neurons a day. Once it is used up, @AI fails for the rest of the day and nothing is billed. On an account upgraded to Workers Paid, usage beyond the allowance is billed; if that matters to you, turn off the built-in AI on the demo (add `VEIL_WORKERS_AI=off` when deploying from your computer) and let visitors use their own keys.
 
-## 清空是怎么做的
+## How the wipe works
 
-每天的定时任务把「需要清空」记下来，之后每 15 分钟的定时任务做一步，直到清完：先让每个群的 Durable Object 断开连接并删掉自己的存储，再删 R2 桶里的全部对象，最后清空数据库里和账号、群有关的表。推送用的服务器密钥和报警计数保留。实现在 `src/server/demo.ts`，测试是 `npm run test:demo`。
+The daily scheduled run records that a wipe is due. The scheduled run that fires every 15 minutes then does one step at a time until it is finished: first every group's Durable Object closes its connections and deletes its own storage, then every object in the R2 bucket is deleted, and finally the database tables that hold accounts and groups are emptied. The server's push keys and the alert counters are kept. The implementation is in `src/server/demo.ts`; the test is `npm run test:demo`.
