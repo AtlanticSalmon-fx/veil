@@ -30,6 +30,7 @@ const SUITES = [
   { name: "mls-vectors", server: false, chrome: false },
   { name: "e2e", server: true, chrome: false },
   { name: "devices", server: true, chrome: false },
+  { name: "sync", server: true, chrome: false },
   { name: "ids", server: true, chrome: false },
   { name: "metadata", server: true, chrome: false },
   { name: "vanish", server: true, chrome: false },
@@ -65,6 +66,7 @@ const SUITES = [
   { name: "android", server: true, chrome: false },
   { name: "mobile-ui", server: true, chrome: true },
   { name: "startup", server: true, chrome: true },
+  { name: "sync-ui", server: true, chrome: true },
 ];
 // Not for CI: these measure or check a real deployment.
 const MANUAL = ["latency", "live"];

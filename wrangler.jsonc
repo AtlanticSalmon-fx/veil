@@ -5,14 +5,21 @@
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./dist" },
   "durable_objects": {
-    "bindings": [{ "name": "ROOM", "class_name": "Room" }]
+    "bindings": [
+      { "name": "ROOM", "class_name": "Room" },
+      { "name": "SYNC", "class_name": "Sync" }
+    ]
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "veil", "database_id": "a21ded98-faae-4885-82c3-0a6f4e7c1a1c", "migrations_dir": "migrations" }
   ],
   "ai": { "binding": "AI" },
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "veil-files" }],
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Durable Object classes: add a new tag for each new class, never edit old ones.
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Sync"] }
+  ],
   // Every 15 minutes: alert checks (errors, Workers AI use, late backups).
   // The first run after 03:17 UTC also does the daily work: cleanup of expired
   // attachments, uncollected history packages and expired bookkeeping rows
