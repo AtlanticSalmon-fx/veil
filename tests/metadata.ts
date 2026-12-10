@@ -116,7 +116,7 @@ async function main() {
   const old = { state: C.state!, epoch: C.epoch, tok: await sendToken(C) };
   await A.remove(c.name);
   await waitFor(() => C.removed);
-  const ghost = await createApplicationMessage({ context: dC.ctx, state: old.state, message: pad(te.encode(JSON.stringify({ type: "text", text: "我还在", ts: 1 }))) });
+  const ghost = await createApplicationMessage({ context: dC.ctxFor(old.state.groupContext.cipherSuite), state: old.state, message: pad(te.encode(JSON.stringify({ type: "text", text: "我还在", ts: 1 }))) });
   const late = await sealed(ROOM, { id: "x4", epoch: old.epoch, data: toB64(encode(mlsMessageEncoder, ghost.message)), token: old.tok.token });
   check("被移出的成员拿旧令牌发不进来（移除时上一个 epoch 立即关闭）", late.status === 200 && late.body.reason === "stale-epoch", JSON.stringify(late));
 

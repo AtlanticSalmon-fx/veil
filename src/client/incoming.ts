@@ -9,6 +9,7 @@ import type { VeilClient } from "./veil.js";
 import { type Leaf, type Role, parsePayload, timerText } from "./messages.js";
 import { type CommitChanges, checkCommit } from "./commit.js";
 import { applyPayload, noteMembership } from "./apply.js";
+import { finishUpgrade, joinNewGroup, scheduleTakeover, suspended } from "./upgrade.js";
 
 export async function handle(c: VeilClient, msg: any) {
   switch (msg.t) {
@@ -99,21 +100,43 @@ export async function handle(c: VeilClient, msg: any) {
 }
 
 export async function handleWelcome(c: VeilClient, seq: number, data: string) {
-  if (c.state) {
-    // Joined already (the room keeps Welcomes until told): let it forget.
-    if (!c.removed) ackWelcome(c, seq);
-    return;
-  }
+  if (c.removed) return;
   const m = decode(mlsMessageDecoder, fromB64(data));
-  if (!m || m.wireformat !== wireformats.mls_welcome) throw new Error("bad welcome");
+  const welcome = m?.wireformat === wireformats.mls_welcome ? m.welcome : undefined;
+  if (c.state) {
+    // A Welcome to the group that follows ours after a ReInit (upgrade.ts)
+    // is joined from the suspended group: now, or once we get to the ReInit.
+    const next = suspended(c)
+      ? (c.state.groupActiveState as { reinit: { cipherSuite: number } }).reinit.cipherSuite
+      : seq > c.since ? -1 : undefined;
+    const forNext = welcome && next !== undefined && welcome.cipherSuite !== c.suite && (next === -1 || welcome.cipherSuite === next);
+    if (!forNext) {
+      // Joined already (the room keeps Welcomes until told): let it forget.
+      ackWelcome(c, seq);
+      return;
+    }
+    if (!suspended(c)) {
+      c.stashedWelcome = { seq, data };
+      return;
+    }
+  }
+  if (!m || !welcome) throw new Error("bad welcome");
   // The Welcome names which of our key packages it was built for.
-  const found = c.device.keyPackageFor(m.welcome.secrets.map((x) => toB64(x.newMember)));
+  const found = c.device.keyPackageFor(welcome.secrets.map((x) => toB64(x.newMember)));
   if (!found) throw new Error("welcome is not for any key package this device holds");
   const [ref, kp] = found;
-  if (m.welcome.cipherSuite !== kp.publicPackage.cipherSuite) throw new Error("welcome and key package use different cipher suites");
+  if (welcome.cipherSuite !== kp.publicPackage.cipherSuite) throw new Error("welcome and key package use different cipher suites");
+  if (c.state) {
+    await joinNewGroup(c, seq, welcome, kp as never);
+    await c.saving;
+    await c.device.dropKeyPackage(ref);
+    ackWelcome(c, seq);
+    c.device.topUpKeyPackages().catch((e) => c.fail(e));
+    return;
+  }
   c.state = await joinGroup({
-    context: c.device.ctxFor(m.welcome.cipherSuite),
-    welcome: m.welcome,
+    context: c.device.ctxFor(welcome.cipherSuite),
+    welcome: welcome,
     keyPackage: kp.publicPackage,
     privateKeys: kp.privatePackage,
   });
@@ -169,6 +192,22 @@ export async function handleLogItem(c: VeilClient, item: {
 }) {
   if (item.seq <= c.since) return;
   if (!c.state || c.removed) return; // not a member (yet / anymore)
+  const ours = item.kind === "commit" && item.id ? c.pending.get(item.id) : undefined;
+  if (ours?.newGroup) {
+    // We started the group a ReInit announced (upgrade.ts).
+    c.pending.delete(item.id!);
+    c.state = ours.newState;
+    finishUpgrade(c, item.seq);
+    ours.resolve({ ok: true });
+    return;
+  }
+  if (suspended(c)) {
+    // The old group is over and we are not in the new one yet: nothing
+    // here is for us. Our Welcome comes with (or after) its first commit.
+    c.since = item.seq;
+    c.save();
+    return;
+  }
 
   // Commits are sent over our logged-in socket, so the server says which
   // device sent them. Chat messages are sealed (no sender on the server):
@@ -194,6 +233,7 @@ export async function handleLogItem(c: VeilClient, item: {
       c.save();
       p.resolve({ ok: true });
       c.onChange?.();
+      if (suspended(c)) await afterReinit(c);
       return;
     }
   }
@@ -294,6 +334,15 @@ export async function handleLogItem(c: VeilClient, item: {
     c.onChange?.();
   }
   c.save();
+  if (suspended(c)) await afterReinit(c);
+}
+
+/** We just processed a ReInit (upgrade.ts): join the new group if its Welcome is here, or wait. */
+export async function afterReinit(c: VeilClient) {
+  const w = c.stashedWelcome;
+  c.stashedWelcome = undefined;
+  if (w && w.seq > c.since) return handleWelcome(c, w.seq, w.data);
+  scheduleTakeover(c);
 }
 
 /** Who held a leaf in a given epoch (the current one, or the one before). */

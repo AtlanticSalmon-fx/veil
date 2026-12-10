@@ -56,6 +56,8 @@ const device = (p: Person, http: Browser = p.http, o: { pq?: boolean; label?: st
     store: new MemoryStore(),
     label: o.label,
     groupSuite: o.pq ? PQ_CIPHERSUITE : undefined,
+    // Groups are upgraded in tests/pq-upgrade.ts; here the classic one stays classic.
+    upgradeGroups: false,
   });
 
 async function loggedIn(p: Person): Promise<Browser> {
