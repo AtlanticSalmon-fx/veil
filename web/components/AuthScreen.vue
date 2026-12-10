@@ -3,6 +3,9 @@ import { onBeforeUnmount, ref, watch } from "vue";
 import { guard, login, recover, register, ui } from "../session.js";
 import { ChevronRight, KeyRound, MonitorSmartphone, UserPlus, UsersRound } from "@lucide/vue";
 import { mountTurnstile } from "../turnstile.js";
+import { inApp, CHANGE_SERVER_URL } from "../app.js";
+
+const serverHost = location.host;
 
 const displayName = ref("");
 const username = ref("");
@@ -100,6 +103,9 @@ const doRecover = () =>
         <button id="recover" :disabled="busy || !recPhrase.trim()" @click="doRecover">找回并绑定新 passkey</button>
       </div>
     </details>
+    <p v-if="inApp" id="appServer" class="small muted aside">
+      当前服务器：{{ serverHost }}。<a id="changeServer" :href="CHANGE_SERVER_URL">更换服务器</a>
+    </p>
   </section>
 </template>
 

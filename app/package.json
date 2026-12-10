@@ -1,0 +1,24 @@
+{
+  "name": "veil-app",
+  "version": "0.1.0",
+  "description": "Veil 的 iOS / 安卓 App 外壳（Capacitor）：填写团队的服务器地址，然后打开那台服务器上的 Veil",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "sync": "cap sync",
+    "android": "cap sync android && cap open android",
+    "ios": "cap sync ios && cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/ios": "^9.1.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.1"
+  }
+}
