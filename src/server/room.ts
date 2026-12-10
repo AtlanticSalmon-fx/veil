@@ -8,6 +8,7 @@ import { fromB64 } from "../shared/b64.js";
 import { isDeviceId } from "./devices.js";
 import { sendPush, subscriptionsFor, dropSubscription } from "./push.js";
 import { mayAdd } from "./consent.js";
+import { poke } from "./sync.js";
 import { langOf, tr } from "./lang.js";
 import { DAY, serverRetentionDays, maxAgeMs, effectiveRetention } from "./retention.js";
 import type { Env } from "./env.js";
@@ -383,16 +384,24 @@ export class Room extends DurableObject<Env> {
     await this.mirror();
   }
 
-  /** Copy the member list to D1 so users can list their rooms. */
+  /**
+   * Copy the member list to D1 so users can list their rooms, and tell
+   * whoever was added, removed or got a new role that their list changed (sync.ts).
+   */
   private async mirror() {
     const id = this.sql.exec<{ v: string }>("SELECT v FROM info WHERE k='id'").toArray()[0]?.v;
     if (!id) return;
     const rows = this.sql.exec<{ user: string; role: string; added_at: number }>("SELECT user, role, added_at FROM members").toArray();
     const db = this.env.DB;
-    await db.batch([
+    const [before] = await db.batch<{ user: string; role: string }>([
+      db.prepare("SELECT user, role FROM room_members WHERE room=?").bind(id),
       db.prepare("DELETE FROM room_members WHERE room=?").bind(id),
       ...rows.map((r) => db.prepare("INSERT INTO room_members (room, user, role, added_at) VALUES (?, ?, ?, ?)").bind(id, r.user, r.role, r.added_at)),
     ]);
+    const was = new Map(before.results.map((r) => [r.user, r.role]));
+    const changed = rows.filter((r) => was.get(r.user) !== r.role).map((r) => r.user);
+    for (const u of was.keys()) if (!rows.some((r) => r.user === u)) changed.push(u);
+    if (changed.length) await poke(this.env, changed, "rooms");
   }
 
   /** Demo mode's daily wipe (demo.ts): forget everything and drop every connection. */
