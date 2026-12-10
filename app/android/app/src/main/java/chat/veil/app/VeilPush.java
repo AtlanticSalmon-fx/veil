@@ -107,6 +107,12 @@ public final class VeilPush {
             afterPermission = null;
             if (r != null) r.run();
         });
+        current = this;
+    }
+
+    void detach() {
+        if (current == this) current = null;
+        page = null;
     }
 
     // ---- the page's channel ------------------------------------------------------------
