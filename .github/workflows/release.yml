@@ -12,7 +12,7 @@ on:
 
 permissions:
   contents: write
-  actions: write # start app.yml for the signed Android APK
+  actions: write # start app.yml (signed Android APK) and image.yml (Docker image)
 
 concurrency:
   group: release
@@ -22,7 +22,7 @@ jobs:
   release:
     if: ${{ !github.event.repository.fork && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       WRANGLER_SEND_METRICS: "false"
@@ -66,6 +66,17 @@ jobs:
         run: node scripts/test-all.mjs
         env:
           CHROME_PATH: /usr/bin/google-chrome
+      - uses: actions/setup-python@v5
+        if: steps.v.outputs.new == 'true'
+        with:
+          python-version: "3.13"
+      - name: 自托管版（workerd）也把全部测试跑一遍
+        if: steps.v.outputs.new == 'true'
+        run: |
+          pip install pycapnp==2.2.4
+          node scripts/test-all.mjs --runtime workerd --no-build
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
       - name: 打 tag 并创建 GitHub Release
         if: steps.v.outputs.new == 'true'
         run: |
@@ -75,6 +86,11 @@ jobs:
             --title "Veil ${{ steps.v.outputs.version }}" \
             --notes-file release.md
           echo "已发布 https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${{ steps.v.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: 构建并推送自托管 Docker 镜像（GHCR）
+        if: steps.v.outputs.new == 'true'
+        run: |
+          gh workflow run image.yml --repo "$GITHUB_REPOSITORY" --ref "v${{ steps.v.outputs.version }}" -f tag="v${{ steps.v.outputs.version }}"
+          echo "Docker 镜像在「Docker image」流程里构建，推到 ghcr.io/${GITHUB_REPOSITORY,,}。" >> "$GITHUB_STEP_SUMMARY"
       - name: 编安卓 APK 并附到这个 Release
         if: steps.v.outputs.new == 'true'
         env:

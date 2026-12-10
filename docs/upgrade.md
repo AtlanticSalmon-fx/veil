@@ -2,6 +2,8 @@
 
 English · [简体中文](upgrade.zh-CN.md)
 
+> Running Veil on your own server with Docker? See [self-host.md](self-host.md#upgrade).
+
 For people who run their own Veil. A routine upgrade is two steps and a few minutes: **sync the code, then run the deployment again**. Your data (accounts, groups, ciphertext, attachments) is kept.
 
 - What changed in each version: [CHANGELOG.md](../CHANGELOG.md) (in Chinese) or the repository's [Releases](https://github.com/AtlanticSalmon-fx/veil/releases).

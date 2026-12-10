@@ -220,6 +220,17 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 
 小团队一般在 Cloudflare 免费额度内（Workers、Durable Objects、D1、R2，Workers AI 每天 10,000 Neurons）。@AI 用 Workers AI 的费用由部署者承担；担心的话设 `VEIL_WORKERS_AI=off`，让成员用自己的 Key。费用表见 [docs/deploy.md](docs/deploy.zh-CN.md#费用)。
 
+## 也可以部署在自己的服务器上
+
+想把一切都放在自己的机器上，比如公司内网，或者 Cloudflare 访问慢的地方的服务器？同一个 Veil 可以在 Docker 里运行，用 workerd（Cloudflare Workers 背后的开源运行时）跑，Caddy 负责 HTTPS：
+
+```bash
+# selfhost/ 里的 docker-compose.yml、Caddyfile 和 .env
+docker compose up -d
+```
+
+一台小服务器就够。安装、没有公网域名的内网部署、备份和升级见 [docs/self-host.zh-CN.md](docs/self-host.zh-CN.md)。
+
 ## 上手使用
 
 部署好、注册完之后，日常这样用。界面左下角是你的名字和一排图标（设备、通知、AI 设置、退出；管理员多一个盾牌），下面提到的入口大多在这里。

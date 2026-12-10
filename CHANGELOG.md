@@ -22,11 +22,13 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 - **安卓 App 可以用 passkey 登录了**，并开始随版本发布：每个版本的 GitHub Release 里附一个正式签名的 APK（`veil-<版本>.apk`），装上后填自己的服务器地址即可。服务器新增 `/.well-known/assetlinks.json`，默认信任官方 App 用本站的 passkey；不想信任的部署者把仓库变量 `VEIL_ANDROID_APPS` 设成 `none`，自己编译签名 App 的团队在里面加上 `包名=签名证书SHA256`。见 [docs/app.md](docs/app.md)。iOS App 还没做。
 - **安卓 App 有推送通知了**：在 App 里打开通知后，关掉 App 也能收到「你有新消息」，点开进入那个群。服务器照旧只把加密的群编号发出去，经官方 App 的推送中转交给 Google FCM；中转和 Google 都看不到群和内容。部署者不用做任何事；不想让 App 收推送就把仓库变量 `VEIL_PUSH_RELAY` 设成 `off`，自己发布 App 的团队可以部署自己的中转（新工作流「Deploy push relay」）。没有 Google 服务的手机（国内大多数安卓手机）收不到，只有打开 App 时才有消息。见 [docs/push-relay.md](docs/push-relay.zh-CN.md)。
 - **公开演示站**：运行「Deploy to Cloudflare」时勾选「Deploy a public demo」，会另外部署一个 `veil-demo` 实例：页面顶部有提示，所有数据每天清空，没有管理员和备份，附件限额更小。不影响正式实例。见 [docs/demo.md](docs/demo.zh-CN.md)。
+- **可以部署在自己的服务器上了**（Cloudflare 一键部署照旧是首选）。同一份服务端代码由 Cloudflare 开源的 workerd 在 Docker 里运行，`selfhost/` 里的 docker compose 配置带 Caddy 自动 HTTPS，也支持没有公网域名的内网（Caddy 自签证书）。设置和 Cloudflare 的仓库变量同名，写在 `.env` 里；数据全在一个卷里，`backup.sh` / `restore.sh` 备份恢复；数据库迁移在启动时自动执行。服务器端 @AI 改为接任意 OpenAI 兼容接口（`VEIL_AI_BASE_URL`、`VEIL_AI_MODEL`、`VEIL_AI_API_KEY`，内网的 Ollama 也行）。每个版本发布时推送镜像 `ghcr.io/atlanticsalmon-fx/veil`（amd64、arm64）。见 [docs/self-host.md](docs/self-host.zh-CN.md)。
 
 ### 改进
 - **服务器少存两项元数据**（[docs/metadata.md](docs/metadata.zh-CN.md) §4.5 的 A、B）：设备入群后，服务器马上删掉给它的 Welcome（以前一直留到被移出）；提交的提交人（账号、设备）过了群的保留期就清空（消息永久保留的服务器按 30 天），之后客户端从 MLS 签名读出是谁提交的。一个提交加几台设备时 Welcome 只存一份。
 - 群提交（加人、换密钥）的大小上限从 256 KB 提到 1 MB，给 X-Wing 和大群留出余量；聊天消息上限不变。
 
+- 开发：`npm run test:all -- --runtime workerd` 用自托管的方式起服务再跑全部测试；CI 新增自托管检查（workerd 上的 Node 端测试、构建镜像、经 Caddy 跑 e2e、备份恢复），发版前对 workerd 跑全部测试。
 - **无障碍（WCAG 2.2 AA）**：所有弹窗能用键盘操作（焦点进出、Tab 不跑到后面、Esc 关闭），群列表、搜索结果、收藏、置顶能用键盘打开，读屏软件会朗读别人发来的新消息和提示，下拉框和输入框有名字；深色模式主色按钮和占位文字的对比度提高到 4.5:1 以上（颜色几乎看不出变化）。新增测试 `npm run test:a11y`，用 axe-core 扫描主要页面的 8 种组合（电脑/手机、深浅色、中英文）。见 [docs/accessibility.md](docs/accessibility.md)。部署和行为不变。
 - **MLS 互通测试**：新增 ts-mls 与 OpenMLS 的互通（差分）测试，两边成员在同一个群里互相加人、移人、更新密钥、收发消息，每一步比对密钥和成员列表，结果一致。顺带修正：新生成的 KeyPackage 不再在扩展里放 RFC 9420 不允许的随机 GREASE 值（以前约八成会被 OpenMLS 等严格实现拒收）。已有群和已上传的 KeyPackage 不受影响。见 [docs/development.md](docs/development.md)「MLS 互通测试」。
 - 测试：每次 CI 都用 IETF 官方的 MLS 测试向量（[mls-implementations](https://github.com/mlswg/mls-implementations)，固定到某个提交并校验 SHA-256）检查 Veil 实际安装的 ts-mls，覆盖 Veil 用的密码套件（套件 1）和与套件无关的部分，共 395 个；另外按 Veil 的方式在每条消息后保存、重新载入 MLS 状态，确认结果不变。升级 ts-mls 时这些测试会一起跑。`npm run test:mls-vectors`，说明见 [tests/mls-vectors/README.md](tests/mls-vectors/README.md)。部署和行为不变。

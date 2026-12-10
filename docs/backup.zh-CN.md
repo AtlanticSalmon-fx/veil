@@ -2,6 +2,8 @@
 
 [English](backup.md) · 简体中文
 
+> 用 Docker 部署在自己服务器上的，备份方式不同，见 [self-host.zh-CN.md](self-host.zh-CN.md#备份)。
+
 Veil 的数据在三个地方，丢了的后果不一样：
 
 | 数据 | 在哪 | 怎么保护 | 丢了会怎样 |

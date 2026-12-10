@@ -2,6 +2,8 @@
 
 [English](upgrade.md) · 简体中文
 
+> 用 Docker 部署在自己服务器上的，升级见 [self-host.zh-CN.md](self-host.zh-CN.md#升级)。
+
 写给自己部署了 Veil 的人。日常升级是两步、几分钟：**同步代码，再跑一次部署**。数据（账号、群、密文、附件）都保留。
 
 - 每个版本改了什么：[CHANGELOG.md](../CHANGELOG.md) 或仓库的 [Releases](https://github.com/AtlanticSalmon-fx/veil/releases)。

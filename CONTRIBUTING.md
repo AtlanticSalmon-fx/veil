@@ -47,6 +47,7 @@ npm run typecheck
 npm run test:all                 # everything, the way CI runs it; takes several minutes
 npm run test:all -- node         # only the suites that do not need Chrome
 npm run test:all -- e2e links    # only the suites you name
+npm run test:all -- --runtime workerd   # the same against the self-hosted server (needs Python 3 and `pip install pycapnp`)
 ```
 
 Stop `npm run dev` first: `test:all` starts a fresh local server for every suite, on the same port. If Chrome is not at `/usr/bin/google-chrome`, set `CHROME_PATH`.
