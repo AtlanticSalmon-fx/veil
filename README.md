@@ -9,6 +9,7 @@ Runs entirely on your own Cloudflare account. No servers to manage, no phone num
 
 <p align="center">
   <a href="#deploy-to-your-cloudflare-account"><img src="https://img.shields.io/badge/Deploy_to_your_Cloudflare-about_15_minutes-2f6bf6?style=for-the-badge&logo=cloudflare&logoColor=white" alt="Deploy to your Cloudflare account, about 15 minutes"></a>
+  <a href="https://veil-demo.akndink.workers.dev"><img src="https://img.shields.io/badge/Try_the_demo-data_wiped_daily-5b6472?style=for-the-badge" alt="Try the demo, data wiped daily"></a>
 </p>
 
 <p align="center">
@@ -21,6 +22,8 @@ Runs entirely on your own Cloudflare account. No servers to manage, no phone num
 <p align="center"><img src="docs/screenshots/demo.gif" width="880" alt="A group chat in Veil: a message arrives, someone asks @AI, confirms which messages leave the encryption, and the answer is posted to the group"></p>
 
 <p align="center"><sub>Recorded from the real app with <a href="scripts/demo-gif.ts">scripts/demo-gif.ts</a> (the AI answer is canned). Messages are MLS-encrypted in the browser; the server stores only ciphertext.<br>Asking <code>@AI</code> shows exactly what will leave the encryption, and nothing is sent until you confirm.</sub></p>
+
+<p align="center"><sub><b>Demo:</b> <a href="https://veil-demo.akndink.workers.dev">veil-demo.akndink.workers.dev</a>. Sign-up takes no email or phone number. Everything on it is deleted every day, so do not put anything real there. Create a group, then register a second account in a private window or another browser (or invite a friend) to chat; <code>@AI</code> works on your own in a group you created. The interface is in Chinese for now.</sub></p>
 
 > [!WARNING]
 > Veil is young software and **has not had a third-party security audit**, and neither has the MLS library it uses ([ts-mls](https://github.com/LukaJCB/ts-mls)).
