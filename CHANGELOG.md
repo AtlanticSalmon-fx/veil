@@ -18,10 +18,11 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 - **安卓 App 可以用 passkey 登录了**，并开始随版本发布：每个版本的 GitHub Release 里附一个正式签名的 APK（`veil-<版本>.apk`），装上后填自己的服务器地址即可。服务器新增 `/.well-known/assetlinks.json`，默认信任官方 App 用本站的 passkey；不想信任的部署者把仓库变量 `VEIL_ANDROID_APPS` 设成 `none`，自己编译签名 App 的团队在里面加上 `包名=签名证书SHA256`。见 [docs/app.md](docs/app.md)。iOS App 还没做。
 - **安卓 App 有推送通知了**：在 App 里打开通知后，关掉 App 也能收到「你有新消息」，点开进入那个群。服务器照旧只把加密的群编号发出去，经官方 App 的推送中转交给 Google FCM；中转和 Google 都看不到群和内容。部署者不用做任何事；不想让 App 收推送就把仓库变量 `VEIL_PUSH_RELAY` 设成 `off`，自己发布 App 的团队可以部署自己的中转（新工作流「Deploy push relay」）。没有 Google 服务的手机（国内大多数安卓手机）收不到，只有打开 App 时才有消息。见 [docs/push-relay.md](docs/push-relay.zh-CN.md)。
 - **公开演示站**：运行「Deploy to Cloudflare」时勾选「Deploy a public demo」，会另外部署一个 `veil-demo` 实例：页面顶部有提示，所有数据每天清空，没有管理员和备份，附件限额更小。不影响正式实例。见 [docs/demo.md](docs/demo.zh-CN.md)。
+- **可以部署在自己的服务器上了**（Cloudflare 一键部署照旧是首选）。同一份服务端代码由 Cloudflare 开源的 workerd 在 Docker 里运行，`selfhost/` 里的 docker compose 配置带 Caddy 自动 HTTPS，也支持没有公网域名的内网（Caddy 自签证书）。设置和 Cloudflare 的仓库变量同名，写在 `.env` 里；数据全在一个卷里，`backup.sh` / `restore.sh` 备份恢复；数据库迁移在启动时自动执行。服务器端 @AI 改为接任意 OpenAI 兼容接口（`VEIL_AI_BASE_URL`、`VEIL_AI_MODEL`、`VEIL_AI_API_KEY`，内网的 Ollama 也行）。每个版本发布时推送镜像 `ghcr.io/atlanticsalmon-fx/veil`（amd64、arm64）。见 [docs/self-host.md](docs/self-host.zh-CN.md)。
 
 ### 改进
 
-- 维护：为「部署在自己的服务器上」做准备（还没正式发布：镜像还没推送，文档在后续版本）。新增自托管入口 `src/selfhost/`：用 Cloudflare 开源的 workerd 运行同一份服务端代码，启动时自动执行数据库迁移，客户端 IP 取自反向代理（`VEIL_TRUST_PROXY=1`），服务端 @AI 可以接任意 OpenAI 兼容接口（`VEIL_AI_BASE_URL`、`VEIL_AI_MODEL`、`VEIL_AI_API_KEY`）。`npm run test:all -- --runtime workerd` 把全部测试对 workerd 再跑一遍。仓库根目录新增 `Dockerfile`，`selfhost/` 里是 docker compose 配置（Veil + Caddy 自动 HTTPS）和设置样例 `.env.example`。Cloudflare 部署不受影响。
+- 开发：`npm run test:all -- --runtime workerd` 用自托管的方式起服务再跑全部测试；CI 新增自托管检查（workerd 上的 Node 端测试、构建镜像、经 Caddy 跑 e2e、备份恢复），发版前对 workerd 跑全部测试。
 - **@AI 设置里的「Claude」改为「Anthropic 兼容接口」**，可以填接口地址：留空仍是 Anthropic 官方；也可以填 DeepSeek、Kimi、智谱、OpenRouter 等提供 Anthropic 格式（Messages API）的接口，和「OpenAI 兼容接口」对称。群主共享的 Key 同样可以带地址。已保存的设置不受影响（照旧用官方接口）。第三方接口要允许浏览器直接访问（CORS），有些服务商不支持，设置里有说明。
 - 维护：服务端入口 `src/server/worker.ts` 拆成几个按职责分开的文件（`room.ts` 是每个群的 Durable Object），新增架构说明 [docs/architecture.md](docs/architecture.zh-CN.md)，依赖每周由 Dependabot 自动提更新。部署和行为不变。
 - 维护：客户端 `VeilClient`、网页状态 `web/session.ts` 和聊天界面 `RoomView.vue` 按职责拆成几个文件（见 [docs/architecture.md](docs/architecture.zh-CN.md)），方便多人同时改。部署和行为不变。

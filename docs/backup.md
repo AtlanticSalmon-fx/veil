@@ -2,6 +2,8 @@
 
 English · [简体中文](backup.zh-CN.md)
 
+> Running Veil on your own server with Docker? Backups work differently there: see [self-host.md](self-host.md#backups).
+
 Veil's data lives in three places, and losing each has a different cost:
 
 | Data | Where | How it is protected | If it is lost |
