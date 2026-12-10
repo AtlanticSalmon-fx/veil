@@ -46,6 +46,8 @@ import { consent, mayAdd } from "./consent.js";
 import { links } from "./links.js";
 import { demoEnv, wipeDue, wipeIfDue } from "./demo.js";
 import { ops, health, countErrors, scheduled as opsScheduled, status as opsStatus, bump, type OpsEnv } from "./ops.js";
+import { langOf, tr } from "./lang.js";
+import type { Lang } from "../shared/i18n/index.js";
 
 /**
  * How many epochs back an application message may be encrypted for.
@@ -206,7 +208,7 @@ app.get("/api/users/:name", requireUser, async (c) => {
 // sent inside the encrypted group. The creator becomes the owner.
 app.post("/api/rooms", sameOrigin, requireUser, async (c) => {
   const wait = await hit(c.env.DB, `rooms:${c.var.user}`, ROOMS_PER_HOUR);
-  if (wait !== null) return tooMany(wait);
+  if (wait !== null) return tooMany(wait, c);
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   const id = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   await room(c.env, id).init(id, c.var.user);
@@ -300,7 +302,7 @@ app.post("/api/rooms/:room/send", async (c) => {
     return c.json({ error: "bad request" }, 400);
   }
   if (b.data.length > MAX_FRAME || b.token.length > 64) return c.json({ error: "frame too large" }, 413);
-  const r = (await room(c.env, id).sealed({ id: b.id.slice(0, 64), epoch: b.epoch as number, data: b.data, token: b.token, quiet: b.quiet === true })) as unknown as SealedResult;
+  const r = (await room(c.env, id).sealed({ id: b.id.slice(0, 64), epoch: b.epoch as number, data: b.data, token: b.token, quiet: b.quiet === true, lang: langOf(c.req.raw) })) as unknown as SealedResult;
   return c.json(r.body, r.status as 200);
 });
 
@@ -311,7 +313,7 @@ app.get("/api/rooms/:room/ws", sameOrigin, requireUser, async (c) => {
   if (c.req.header("upgrade")?.toLowerCase() !== "websocket") return c.text("expected websocket", 426);
   if (!ROOM_RE.test(c.req.param("room"))) return c.json({ error: "bad room name" }, 400);
   // Each device is its own MLS member, so the room needs to know which one.
-  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 409);
+  if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 409);
   const req = new Request(c.req.raw);
   req.headers.set("x-veil-user", c.var.user);
   req.headers.set("x-veil-device", c.var.device);
@@ -407,7 +409,7 @@ type ClientMsg =
 
 type SealedResult = { status: number; body: { ok?: boolean; seq?: number; error?: string; reason?: string; epoch?: number } };
 
-type Attachment = { user: string; device: string; ready: boolean; away?: boolean };
+type Attachment = { user: string; device: string; ready: boolean; away?: boolean; lang?: Lang };
 
 export class Room extends DurableObject<Env> {
   sql: SqlStorage;
@@ -587,11 +589,12 @@ export class Room extends DurableObject<Env> {
    * Losing a race with a commit is normal, so that answers 200 with ok:false
    * and a reason (the client re-encrypts), not an HTTP error.
    */
-  async sealed(m: { id: string; epoch: number; data: string; token: string; quiet?: boolean }): Promise<SealedResult> {
+  async sealed(m: { id: string; epoch: number; data: string; token: string; quiet?: boolean; lang?: Lang }): Promise<SealedResult> {
+    const lang = m.lang ?? "zh";
     if (!this.infoGet("id")) return { status: 404, body: { error: "no such room" } };
     const now = Date.now();
     if (now - this.sealedWindow.start > 60_000) this.sealedWindow = { start: now, n: 0 };
-    if (++this.sealedWindow.n > SEALED_PER_MINUTE) return { status: 429, body: { error: "发得太快了" } };
+    if (++this.sealedWindow.n > SEALED_PER_MINUTE) return { status: 429, body: { error: tr(lang, "发得太快了") } };
     const h = frameHeader(m.data);
     if (!h || h.kind !== "app" || h.epoch !== m.epoch) return { status: 400, body: { error: "frame header does not match" } };
     let hash: string;
@@ -723,15 +726,20 @@ export class Room extends DurableObject<Env> {
     // Only reachable through the worker, which sets this from the session.
     const user = req.headers.get("x-veil-user");
     const device = req.headers.get("x-veil-device");
+    const lang = langOf(req);
     if (!user || !device) return new Response("no user", { status: 401 });
     if (!this.member(user)) {
-      return new Response(JSON.stringify({ error: "你不是这个群的成员" }), { status: 403, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ error: tr(lang, "你不是这个群的成员") }), { status: 403, headers: { "content-type": "application/json" } });
     }
     const pair = new WebSocketPair();
     // Hibernation API: the DO can sleep while sockets stay open.
     this.ctx.acceptWebSocket(pair[1]);
-    pair[1].serializeAttachment({ user, device, ready: false } satisfies Attachment);
+    pair[1].serializeAttachment({ user, device, ready: false, lang } satisfies Attachment);
     return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  private langOf(ws: WebSocket): Lang {
+    return (ws.deserializeAttachment() as Attachment | null)?.lang ?? "zh";
   }
 
   private send(ws: WebSocket, msg: unknown) {
@@ -825,6 +833,7 @@ export class Room extends DurableObject<Env> {
     const att = ws.deserializeAttachment() as Attachment;
     const user = att.user;
     const device = att.device;
+    const lang = att.lang ?? "zh";
     const me = this.member(user);
     if (!me) {
       // Removed while connected (or a socket that slipped through).
@@ -833,7 +842,7 @@ export class Room extends DurableObject<Env> {
     }
 
     if (msg.t === "hello") {
-      ws.serializeAttachment({ user, device, ready: true } satisfies Attachment);
+      ws.serializeAttachment({ ...att, ready: true } satisfies Attachment);
       // Back online: the next message may notify again.
       this.sql.exec("DELETE FROM push_sent WHERE device=?", device);
       this.send(ws, { t: "members", members: this.memberList() });
@@ -911,11 +920,11 @@ export class Room extends DurableObject<Env> {
       // New members must have agreed to join (consent.ts).
       const roomId = this.infoGet("id") ?? "";
       for (const u of new Set(adds.map((a) => a.user).filter((u) => !this.member(u)))) {
-        if (!(await mayAdd(this.env.DB, roomId, u))) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: `${u} 还没有同意加入这个群` });
+        if (!(await mayAdd(this.env.DB, roomId, u))) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: tr(lang, "{user} 还没有同意加入这个群", { user: u }) });
       }
       const meNow = this.member(user);
       if (!meNow) return ws.close(4003, "not a member");
-      const forbidden = this.checkMembershipChange(user, meNow.role, adds, removes, removeDevices, owners);
+      const forbidden = this.checkMembershipChange(user, meNow.role, adds, removes, removeDevices, owners, lang);
       if (forbidden) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: forbidden });
 
       // The heart of the ordering check. From here on there are no awaits
@@ -1019,43 +1028,45 @@ export class Room extends DurableObject<Env> {
     removes: string[],
     removeDevices: DeviceRef[],
     owners: Map<string, { user: string; revoked: boolean }>,
+    lang: Lang,
   ): string | null {
     if (!adds.length && !removes.length && !removeDevices.length) return null;
-    if (adds.length + removes.length + removeDevices.length > MAX_CHANGES) return "一次改动的太多";
+    if (adds.length + removes.length + removeDevices.length > MAX_CHANGES) return tr(lang, "一次改动的太多");
     const newUsers = new Set(adds.map((a) => a.user).filter((u) => !this.member(u)));
-    if ((newUsers.size || removes.length) && role === "member") return "只有群主和管理员能加人或移人";
+    if ((newUsers.size || removes.length) && role === "member") return tr(lang, "只有群主和管理员能加人或移人");
     for (const a of adds) {
       const d = owners.get(a.device);
-      if (!d || d.user !== a.user) return `这台设备不属于 ${a.user}`;
-      if (d.revoked) return "这台设备已被吊销";
+      if (!d || d.user !== a.user) return tr(lang, "这台设备不属于 {user}", { user: a.user });
+      if (d.revoked) return tr(lang, "这台设备已被吊销");
       if (removes.includes(a.user)) return "bad change";
     }
     for (const r of removeDevices) {
       if (removes.includes(r.user)) continue;
       const d = owners.get(r.device);
-      if (d && d.user !== r.user) return "设备和用户对不上";
+      if (d && d.user !== r.user) return tr(lang, "设备和用户对不上");
       // Revoked, or never registered (a leaf left over from before devices
       // were tracked): anyone may clean it up.
       if (!d || d.revoked || r.user === user) continue;
       const m = this.member(r.user);
-      if (m && (role === "member" || m.role === "owner" || (m.role === "admin" && role !== "owner"))) return "不能移除别人正在使用的设备";
+      if (m && (role === "member" || m.role === "owner" || (m.role === "admin" && role !== "owner"))) return tr(lang, "不能移除别人正在使用的设备");
     }
     for (const r of removes) {
       const m = this.member(r);
-      if (!m) return `${r} 不在群里`;
-      if (m.role === "owner") return "不能移除群主";
-      if (r === user) return "不能移除自己";
-      if (m.role === "admin" && role !== "owner") return "只有群主能移除管理员";
+      if (!m) return tr(lang, "{user} 不在群里", { user: r });
+      if (m.role === "owner") return tr(lang, "不能移除群主");
+      if (r === user) return tr(lang, "不能移除自己");
+      if (m.role === "admin" && role !== "owner") return tr(lang, "只有群主能移除管理员");
     }
     return null;
   }
 
   private async setRole(ws: WebSocket, user: string, myRole: Role, msg: { id: string; user: string; role: string }) {
+    const lang = this.langOf(ws);
     const target = this.member(msg.user);
     const err =
-      myRole !== "owner" ? "只有群主能设置管理员"
-      : !target ? `${msg.user} 不在群里`
-      : target.role === "owner" ? "不能更改群主"
+      myRole !== "owner" ? tr(lang, "只有群主能设置管理员")
+      : !target ? tr(lang, "{user} 不在群里", { user: msg.user })
+      : target.role === "owner" ? tr(lang, "不能更改群主")
       : msg.role !== "admin" && msg.role !== "member" ? "bad role"
       : null;
     if (err) return this.send(ws, { t: "error", id: msg.id, error: err });
@@ -1067,12 +1078,13 @@ export class Room extends DurableObject<Env> {
 
   /** Owner only: how long this room's messages stay on the server. */
   private async setRetention(ws: WebSocket, myRole: Role, msg: { id: string; days: unknown }) {
+    const lang = this.langOf(ws);
     const server = serverRetentionDays(this.env);
     const d = msg.days;
     const err =
-      myRole !== "owner" ? "只有群主能设置消息保留时间"
+      myRole !== "owner" ? tr(lang, "只有群主能设置消息保留时间")
       : d !== null && (!Number.isSafeInteger(d) || (d as number) < 1 || (d as number) > 3650) ? "bad days"
-      : d !== null && server > 0 && (d as number) > server ? `这台服务器最多保留 ${server} 天`
+      : d !== null && server > 0 && (d as number) > server ? tr(lang, "这台服务器最多保留 {days} 天", { days: server })
       : null;
     if (err) return this.send(ws, { t: "error", id: msg.id, error: err });
     if (d === null) this.sql.exec("DELETE FROM info WHERE k='retention'");
@@ -1092,9 +1104,10 @@ export class Room extends DurableObject<Env> {
    * makes the server forget sooner. (So the server learns the timer.)
    */
   private async setVanish(ws: WebSocket, myRole: Role, msg: { id: string; seconds: unknown }) {
+    const lang = this.langOf(ws);
     const s = msg.seconds;
     const err =
-      myRole === "member" ? "只有群主和管理员能设置定时消失"
+      myRole === "member" ? tr(lang, "只有群主和管理员能设置定时消失")
       : !Number.isSafeInteger(s) || (s as number) < 0 || (s as number) > VANISH_MAX || ((s as number) > 0 && (s as number) < 30) ? "bad seconds"
       : null;
     if (err) return this.send(ws, { t: "error", id: msg.id, error: err });

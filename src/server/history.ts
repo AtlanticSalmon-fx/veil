@@ -19,6 +19,7 @@ import { Hono } from "hono";
 import { requireUser, sameOrigin, randomB64url, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { DEVICE_ID_RE } from "../shared/identity.js";
+import { tr } from "./lang.js";
 
 const isDeviceId = (s: string) => DEVICE_ID_RE.test(s);
 
@@ -41,7 +42,7 @@ const active = (db: D1Database, user: string, device: string) =>
   db.prepare("SELECT 1 AS x FROM devices WHERE id=? AND user=? AND revoked_at IS NULL").bind(device, user).first("x");
 
 history.post("/devices/history-request", requireUser, async (c) => {
-  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   const { pub, sig } = await c.req.json<{ pub: string; sig: string }>().catch(() => ({ pub: "", sig: "" }));
   if (typeof pub !== "string" || typeof sig !== "string" || pub.length > 100 || sig.length > 200 || !pub || !sig) {
     return c.json({ error: "bad request" }, 400);
@@ -77,12 +78,12 @@ history.post("/devices/history-requests/:device/decline", requireUser, async (c)
 history.post("/devices/history/:to", requireUser, async (c) => {
   const to = c.req.param("to");
   const from = c.var.device;
-  if (!from) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
-  if (!isDeviceId(to) || to === from || !(await active(c.env.DB, c.var.user, to))) return c.json({ error: "只能发给自己的其他设备" }, 403);
+  if (!from) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
+  if (!isDeviceId(to) || to === from || !(await active(c.env.DB, c.var.user, to))) return c.json({ error: tr(c, "只能发给自己的其他设备") }, 403);
   const len = Number(c.req.header("content-length"));
-  if (!len || len > HISTORY_MAX) return c.json({ error: `聊天记录太大（最多 ${HISTORY_MAX / MB} MB）` }, 413);
+  if (!len || len > HISTORY_MAX) return c.json({ error: tr(c, "聊天记录太大（最多 {mb} MB）", { mb: HISTORY_MAX / MB }) }, 413);
   const wait = await hit(c.env.DB, `history:${c.var.user}`, UPLOADS_PER_HOUR);
-  if (wait !== null) return tooMany(wait);
+  if (wait !== null) return tooMany(wait, c);
   const id = randomB64url(16);
   if (!c.req.raw.body) return c.json({ error: "empty body" }, 400);
   // Stream straight to R2 (no 100 MB buffer in the Worker); the length is
@@ -92,7 +93,7 @@ history.post("/devices/history/:to", requireUser, async (c) => {
   try {
     await Promise.all([c.env.FILES.put(`history/${to}/${id}`, readable, { httpMetadata: { contentType: "application/octet-stream" } }), piping]);
   } catch {
-    return c.json({ error: "上传失败" }, 400);
+    return c.json({ error: tr(c, "上传失败") }, 400);
   }
   await c.env.DB.batch([
     c.env.DB.prepare("INSERT INTO history_blobs (id, user, to_device, from_device, size, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(

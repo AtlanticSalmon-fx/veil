@@ -22,9 +22,11 @@ import VoiceRecorder from "./VoiceRecorder.vue";
 import { isVoice } from "../../src/client/files.js";
 import { canRecord, voiceFileName, type Recording } from "../voice.js";
 import { notifyUi, setMuted } from "../notify.js";
-import { ALL_TAG, fileLabel, timerText } from "../../src/client/veil.js";
+import { ALL_TAGS, allTag, hasAllTag, fileLabel, timerText } from "../../src/client/veil.js";
 import { backCloses } from "../nav.js";
 import { enterSends } from "../viewport.js";
+import { $t, listJoin, locale } from "../i18n/index.js";
+import T from "../i18n/T.vue";
 
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
@@ -58,12 +60,12 @@ const toggleFav = guard(async (m: Msg) => {
   tapped.value = "";
   const on = !isFavorite(props.id, m.id);
   await setFavorite(props.id, m.id, on);
-  toast(on ? "已收藏：只有你自己的设备看得到" : "已取消收藏");
+  toast(on ? $t("已收藏：只有你自己的设备看得到") : $t("已取消收藏"));
 });
 /** Scroll to a message; one inside a thread opens the thread. */
 function goTo(id: string) {
   const m = byId.value.get(id);
-  if (!m) return toast("原消息不在这台设备上：它可能已经消失，或者早于你加入");
+  if (!m) return toast($t("原消息不在这台设备上：它可能已经消失，或者早于你加入"));
   if (m.th && !messages.value.includes(m)) return openThread(m.th.id);
   showShared([id]);
 }
@@ -94,7 +96,7 @@ const messages = computed(() => {
   return all.filter((m) => {
     if (m.th) return !ids.has(m.th.id) && threads.value.get(m.th.id)?.[0] === m;
     // A one-to-one chat has no "X invited Y to the group" to tell.
-    return !(dm && m.kind === "system" && /邀请 .+ 加入了群聊$/.test(m.text));
+    return !(dm && m.kind === "system" && /邀请 .+ 加入了群聊$| invited .+ to the group$/.test(m.text));
   });
 });
 /** Members whose identity key showed up in another version (see SafetyDialog). */
@@ -149,7 +151,7 @@ const reactionsOf = (m: Msg) =>
     emoji,
     n: users.length,
     mine: users.includes(ui.me?.name ?? ""),
-    who: users.map((u) => (u === ui.me?.name ? "你" : nameOf(c.value!, u))).join("、"),
+    who: listJoin(users.map((u) => (u === ui.me?.name ? $t("你") : nameOf(c.value!, u)))),
   }));
 const react = guard(async (m: Msg, emoji: string) => {
   picking.value = "";
@@ -172,8 +174,8 @@ const timer = computed(() => (void ui.tick, c.value?.timer ?? 0));
 const until = (ts: number) => {
   const d = new Date(ts);
   return new Date().toDateString() === d.toDateString()
-    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    ? d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 };
 
 const time = (ts: number) => {
@@ -181,8 +183,8 @@ const time = (ts: number) => {
   const d = new Date(ts);
   const today = new Date().toDateString() === d.toDateString();
   return today
-    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    ? d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 };
 
 // Consecutive messages from one sender (within a few minutes) form a group:
@@ -206,12 +208,12 @@ function dayLabel(i: number) {
   const d = new Date(m.ts);
   if (prev?.ts && new Date(prev.ts).toDateString() === d.toDateString()) return "";
   const now = new Date();
-  if (now.toDateString() === d.toDateString()) return "今天";
-  if (new Date(now.getTime() - 86400_000).toDateString() === d.toDateString()) return "昨天";
-  return d.toLocaleDateString([], now.getFullYear() === d.getFullYear() ? { month: "long", day: "numeric", weekday: "short" } : { year: "numeric", month: "long", day: "numeric" });
+  if (now.toDateString() === d.toDateString()) return $t("今天");
+  if (new Date(now.getTime() - 86400_000).toDateString() === d.toDateString()) return $t("昨天");
+  return d.toLocaleDateString(locale(), now.getFullYear() === d.getFullYear() ? { month: "long", day: "numeric", weekday: "short" } : { year: "numeric", month: "long", day: "numeric" });
 }
 /** Inside a bubble only the clock time: the date is on the day line. */
-const clock = (ts: number) => (ts ? new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
+const clock = (ts: number) => (ts ? new Date(ts).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
 
 function atBottom() {
   const el = scroller.value;
@@ -260,7 +262,7 @@ async function jump() {
 const send = guard(async () => {
   const v = text.value.trim();
   if (!v || !c.value) return;
-  if (containsRecoveryPhrase(v)) throw new Error("这条消息里有一整串恢复密钥，已经拦下，没有发出。恢复密钥只抄在纸上，不要发给任何人。");
+  if (containsRecoveryPhrase(v)) throw new Error($t("这条消息里有一整串恢复密钥，已经拦下，没有发出。恢复密钥只抄在纸上，不要发给任何人。"));
   if (editing.value) {
     const m = byId.value.get(editing.value);
     const at = [...mentioned].filter(([, n]) => v.includes("@" + n)).map(([u]) => u);
@@ -270,7 +272,7 @@ const send = guard(async () => {
     return;
   }
   if (isAiMention(v)) {
-    if (!aiOn.value) throw new Error(c.value.role === "owner" ? "本群还没开启 @AI：在「成员」里打开" : "群主没有开启本群的 @AI");
+    if (!aiOn.value) throw new Error(c.value.role === "owner" ? $t("本群还没开启 @AI：在「成员」里打开") : $t("群主没有开启本群的 @AI"));
     asking.value = v; // confirm first: this leaves the encryption
     return;
   }
@@ -282,7 +284,7 @@ const send = guard(async () => {
   mentioned.clear();
   scrollDown(true);
   // "@所有人" from the owner or an admin reaches everyone (others' is plain text).
-  const all = c.value.canManage && !peer.value && v.includes(ALL_TAG);
+  const all = c.value.canManage && !peer.value && hasAllTag(v);
   await c.value.sendText(v, { re: re || undefined, at, all });
 });
 
@@ -323,13 +325,18 @@ const replyTo = ref("");
 /** The message whose actions show (touch screens have no hover): tapped last. */
 const tapped = ref("");
 const byId = computed(() => new Map(allMessages.value.map((m) => [m.id, m])));
-const whoOf = (sender: string, ai?: boolean) => (ai ? "AI" : sender === ui.me?.name ? "你" : nameOf(c.value!, sender));
+// System lines are written for groups; a private chat is not one.
+const sysText = (text: string) => {
+  const s = systemText(c.value!, text);
+  return peer.value ? s.replace(/群聊/g, "聊天").replace(/\bthe group\b/g, "the chat") : s; // i18n-ignore
+};
+const whoOf = (sender: string, ai?: boolean) => (ai ? "AI" : sender === ui.me?.name ? $t("你") : nameOf(c.value!, sender));
 /** What a quote shows: the original if this device has it, else what the replier attached. */
 function quoteOf(q: Quote) {
   const o = byId.value.get(q.id);
-  if (o?.recalled) return { who: whoOf(o.sender), text: "消息已撤回", here: true };
+  if (o?.recalled) return { who: whoOf(o.sender), text: $t("消息已撤回"), here: true };
   if (o && o.kind !== "system") return { who: whoOf(o.sender, o.kind === "ai"), text: shorten(o.kind === "file" ? fileLabel(o) : o.text, 140), here: true };
-  return { who: whoOf(q.sender, q.ai), text: q.text ?? "原消息不在这台设备上", here: false };
+  return { who: whoOf(q.sender, q.ai), text: q.text ?? $t("原消息不在这台设备上"), here: false };
 }
 const replying = computed(() => {
   const m = replyTo.value && byId.value.get(replyTo.value);
@@ -361,7 +368,8 @@ const cands = computed<Cand[]>(() => {
   // @AI only works at the start of a message.
   if (aiOn.value && p.start === 0 && "ai".startsWith(q)) out.push({ user: "", name: "AI", ai: true });
   // Everyone: the owner's and admins' to use.
-  if (c.value.canManage && !peer.value && !editing.value && ("所有人".includes(q) || "all".startsWith(q))) out.push({ user: "", name: "所有人", all: true });
+  if (c.value.canManage && !peer.value && !editing.value && ("所有人".includes(q) || "all".startsWith(q) || "everyone".startsWith(q))) // i18n-ignore
+    out.push({ user: "", name: allTag().slice(1), all: true });
   for (const u of c.value.members) {
     if (u === ui.me?.name) continue;
     const name = c.value.displayName(u);
@@ -392,7 +400,7 @@ const EVERYONE = "*";
 function parts(m: Msg) {
   if ((!m.at?.length && !m.all) || !c.value) return [{ text: m.text }];
   const who = (m.at ?? []).map((u) => ({ user: u, names: [c.value!.displayName(u), u] }));
-  if (m.all) who.push({ user: EVERYONE, names: [ALL_TAG.slice(1)] });
+  if (m.all) who.push({ user: EVERYONE, names: ALL_TAGS.map((tag) => tag.slice(1)) });
   return mentionParts(m.text, who);
 }
 
@@ -419,7 +427,7 @@ const receiptAt = computed(() => {
 });
 function receiptText(m: Msg) {
   const n = readers(m).length;
-  return others.value <= 1 ? "已读" : n >= others.value ? "全部已读" : `${n} 人已读`;
+  return others.value <= 1 ? $t("已读") : n >= others.value ? $t("全部已读") : $t("{n} 人已读", { n });
 }
 const receiptOpen = ref("");
 
@@ -454,7 +462,7 @@ function showShared(ids: string[]) {
 const sendFiles = guard(async (list: File[]) => {
   if (!c.value) return;
   const tooBig = list.filter((f) => f.size > MAX_MB * 1024 * 1024);
-  if (tooBig.length) throw new Error(`${tooBig.map((f) => f.name).join("、")} 超过 ${MAX_MB} MB，没有发送`);
+  if (tooBig.length) throw new Error($t("{names} 超过 {max} MB，没有发送", { names: listJoin(tooBig.map((f) => f.name)), max: MAX_MB }));
   scrollDown(true);
   for (const f of list) await c.value.sendFile(new Uint8Array(await f.arrayBuffer()), f.name || "image.png", f.type);
 });
@@ -476,7 +484,7 @@ for (const [isOpen, close] of [
 ] as const) backCloses(isOpen, close);
 const recording = ref(false);
 function startRecording() {
-  if (!canRecord()) return toast("这个浏览器不支持录音");
+  if (!canRecord()) return toast($t("这个浏览器不支持录音"));
   recording.value = true;
 }
 function stopRecording(error?: string) {
@@ -551,66 +559,66 @@ function onKey(e: KeyboardEvent) {
     <div
       class="main glass"
       :class="{ dragging }"
+      :data-drop="$t('松开，加密后发送')"
       @dragover.prevent="dragging = canSend"
       @dragleave.self="dragging = false"
       @drop.prevent="onDrop"
     >
       <header class="head row">
-        <button class="icon-btn back" title="返回" @click="select('')"><ChevronLeft /></button>
+        <button class="icon-btn back" :title="$t('返回')" @click="select('')"><ChevronLeft /></button>
         <Avatar v-if="entry && peer" :id="peer" :name="roomTitle(entry)" :img="roomAvatar(entry)" :size="38" />
         <Avatar v-else-if="entry" :id="id" :name="roomTitle(entry)" :img="roomAvatar(entry)" :size="38" square />
         <div class="grow">
           <div class="name" id="roomTitle">{{ entry ? roomTitle(entry) : "" }}</div>
           <div class="muted meta">
-            <template v-if="peer">私聊</template><template v-else>{{ memberCount }} 人</template>
-            <span v-if="!c.connected && !gone"> · 连接中…</span>
-            <span v-if="peer && c.state && !c.members.includes(peer)"> · 等对方上线</span>
+            <template v-if="peer">{{ $t('私聊') }}</template><template v-else>{{ $t('{memberCount} 人', { memberCount }) }}</template>
+            <span v-if="!c.connected && !gone"> {{ $t('· 连接中…') }}</span>
+            <span v-if="peer && c.state && !c.members.includes(peer)"> {{ $t('· 等对方上线') }}</span>
             <span v-else-if="peer"></span>
-            <span v-else-if="c.role === 'owner'"> · 你是群主</span>
-            <span v-else-if="c.role === 'admin'"> · 你是管理员</span>
-            <span v-if="timer" id="timerBadge" class="timer-badge" :title="`新消息送达 ${timerText(timer)}后从所有设备上删除`"> · <Timer :size="12" />{{ timerText(timer) }}后消失</span>
+            <span v-else-if="c.role === 'owner'"> {{ $t('· 你是群主') }}</span>
+            <span v-else-if="c.role === 'admin'"> {{ $t('· 你是管理员') }}</span>
+            <span v-if="timer" id="timerBadge" class="timer-badge" :title="$t('新消息送达 {timer}后从所有设备上删除', { timer: timerText(timer) })"> · <Timer :size="12" />{{ $t('{timer}后消失', { timer: timerText(timer) }) }}</span>
           </div>
         </div>
-        <button id="openTasks" class="icon-btn tasks-btn" :title="openTasks.length ? `待办：${openTasks.length} 条没完成${myTasks ? `，其中 ${myTasks} 条交给你` : ''}` : '待办'" @click="showTasks = true">
-          <ListTodo /><span class="sr-only">待办</span><span v-if="openTasks.length" class="dot" :class="{ mine: myTasks }">{{ myTasks || openTasks.length }}</span>
+        <button id="openTasks" class="icon-btn tasks-btn" :title="openTasks.length ? (myTasks ? $t('待办：{n} 条没完成，其中 {mine} 条交给你', { n: openTasks.length, mine: myTasks }) : $t('待办：{n} 条没完成', { n: openTasks.length })) : $t('待办')" @click="showTasks = true">
+          <ListTodo /><span class="sr-only">{{ $t('待办') }}</span><span v-if="openTasks.length" class="dot" :class="{ mine: myTasks }">{{ myTasks || openTasks.length }}</span>
         </button>
         <!-- Phones: the less-used buttons fold into a strip under this one. -->
-        <button id="moreBtn" type="button" class="icon-btn more-btn" :class="{ on: showMore }" title="更多" @click.stop="showMore = !showMore"><Ellipsis /><span class="sr-only">更多</span></button>
+        <button id="moreBtn" type="button" class="icon-btn more-btn" :class="{ on: showMore }" :title="$t('更多')" @click.stop="showMore = !showMore"><Ellipsis /><span class="sr-only">{{ $t('更多') }}</span></button>
         <div class="more" :class="{ open: showMore }" @click="showMore = false">
-          <button v-if="aiOn" id="summarize" class="icon-btn" title="AI 摘要：让 AI 总结没读的消息（会先让你确认）" @click="showSummary = true"><Sparkles /><span class="sr-only">AI 摘要</span></button>
-          <button id="searchRoom" class="icon-btn" title="在这个群里搜索聊天记录（只在本机搜索）" @click="showSearch = true"><Search /></button>
-          <button id="openFiles" class="icon-btn" title="图片、文件和链接（只看本机已解密的记录）" @click="showFiles = true"><FolderOpen /><span class="sr-only">图片、文件和链接</span></button>
-          <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? '已免打扰：这个群的新消息不通知。点一下恢复' : '免打扰：这个群的新消息不通知'" @click="toggleMute">
+          <button v-if="aiOn" id="summarize" class="icon-btn" :title="$t('AI 摘要：让 AI 总结没读的消息（会先让你确认）')" @click="showSummary = true"><Sparkles /><span class="sr-only">{{ $t('AI 摘要') }}</span></button>
+          <button id="searchRoom" class="icon-btn" :title="$t('在这个群里搜索聊天记录（只在本机搜索）')" @click="showSearch = true"><Search /></button>
+          <button id="openFiles" class="icon-btn" :title="$t('图片、文件和链接（只看本机已解密的记录）')" @click="showFiles = true"><FolderOpen /><span class="sr-only">{{ $t('图片、文件和链接') }}</span></button>
+          <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? $t('已免打扰：这个群的新消息不通知。点一下恢复') : $t('免打扰：这个群的新消息不通知')" @click="toggleMute">
             <BellOff v-if="muted" /><Bell v-else />
           </button>
         </div>
-        <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" :title="peer ? '聊天设置' : '成员和群设置'" @click="(showMembers = !showMembers), (thread = '')"><Users /><span class="sr-only">成员</span></button>
+        <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" :title="peer ? $t('聊天设置') : $t('成员和群设置')" @click="(showMembers = !showMembers), (thread = '')"><Users /><span class="sr-only">{{ $t('成员') }}</span></button>
       </header>
       <PinBar :id="id" :can-unpin="canSend" @open="goTo" />
 
-      <button v-if="notice" type="button" id="noticeBar" class="notice-bar" title="查看群公告" @click="showNotice = true">
-        <Megaphone :size="15" /><b>群公告</b><span>{{ notice.text }}</span>
+      <button v-if="notice" type="button" id="noticeBar" class="notice-bar" :title="$t('查看群公告')" @click="showNotice = true">
+        <Megaphone :size="15" /><b>{{ $t('群公告') }}</b><span>{{ notice.text }}</span>
       </button>
       <div class="pill-wrap">
         <div v-if="aiOn && unreadCount >= 5 && !showSummary" id="unreadPill" class="pill">
-          <button type="button" class="go" @click="showSummary = true"><Sparkles :size="14" />{{ unreadCount }} 条未读 · AI 摘要</button>
-          <button type="button" class="x" title="不用了" @click="dismissUnread(id)"><X :size="14" /><span class="sr-only">不用了</span></button>
+          <button type="button" class="go" @click="showSummary = true"><Sparkles :size="14" />{{ $t('{unreadCount} 条未读 · AI 摘要', { unreadCount }) }}</button>
+          <button type="button" class="x" :title="$t('不用了')" @click="dismissUnread(id)"><X :size="14" /><span class="sr-only">{{ $t('不用了') }}</span></button>
         </div>
       </div>
       <div ref="scroller" class="scroll">
         <div class="notice" id="preJoinNotice">
-          <LockKeyhole class="lead" :size="14" /><span>消息在成员的设备上加密，服务器只转发密文。<b>新成员和新设备看不到加入之前的消息</b>，那些消息不是加密给它们的。</span>
+          <LockKeyhole class="lead" :size="14" /><span><T msg="消息在成员的设备上加密，服务器只转发密文。{s1}，那些消息不是加密给它们的。"><template #s1><b>{{ $t('新成员和新设备看不到加入之前的消息') }}</b></template></T></span>
         </div>
         <div v-if="keyChanged.length" id="keyChangedBanner" class="notice danger">
-          <ShieldAlert class="lead" :size="14" /><span><b>{{ keyChanged.map((u) => nameOf(c!, u)).join("、") }} 的身份密钥出现了另一个版本</b>，可能有人在冒充。
-          <a href="#" @click.prevent="ui.verify = { user: keyChanged[0] }">查看并核对安全码</a></span>
+          <ShieldAlert class="lead" :size="14" /><span><b>{{ $t('{names} 的身份密钥出现了另一个版本', { names: listJoin(keyChanged.map((u) => nameOf(c!, u))) }) }}</b>{{ $t('，可能有人在冒充。') }}
+          <a href="#" @click.prevent="ui.verify = { user: keyChanged[0] }">{{ $t('查看并核对安全码') }}</a></span>
         </div>
         <div v-if="timer" id="timerNotice" class="notice">
-          <Timer class="lead" :size="14" /><span>本群开启了消息定时消失：新消息送达 {{ timerText(timer) }}后，从所有成员的设备上删除。
-          对方仍然可以截图或用改过的客户端保存，这一点防不住。</span>
+          <Timer class="lead" :size="14" /><span>{{ $t('本群开启了消息定时消失：新消息送达 {timer}后，从所有成员的设备上删除。对方仍然可以截图或用改过的客户端保存，这一点防不住。', { timer: timerText(timer) }) }}</span>
         </div>
         <div v-if="!c.state && !gone" class="notice">
-          <span>正在等待把这台设备加进群：群里任何一台设备（包括你自己的其他设备）在线时会自动完成。加入之前的消息在这台设备上看不到。</span>
+          <span>{{ $t('正在等待把这台设备加进群：群里任何一台设备（包括你自己的其他设备）在线时会自动完成。加入之前的消息在这台设备上看不到。') }}</span>
         </div>
         <ul id="log" class="log">
           <li
@@ -620,62 +628,61 @@ function onKey(e: KeyboardEvent) {
             :class="[m.kind, { mine: isMine(m), flash: highlight.includes(m.id), first: groupFirst(i), last: groupLast(i), tapped: tapped === m.id, 'at-me': mentionsMe(m) }]"
           >
             <div v-if="dayLabel(i)" class="day">{{ dayLabel(i) }}</div>
-            <template v-if="m.kind === 'system'"><span class="sys">{{ peer ? systemText(c, m.text).replace(/群聊/g, "聊天") : systemText(c, m.text) }}</span></template>
+            <template v-if="m.kind === 'system'"><span class="sys">{{ sysText(m.text) }}</span></template>
             <template v-else>
               <template v-if="m.kind === 'ai' && m.ai">
                 <span class="who ai-avatar"><Bot /></span>
-                <div class="sender ai-label"><b>AI</b><span class="model">{{ m.ai.model }}</span> · {{ m.sender === ui.me?.name ? "你" : nameOf(c, m.sender) }} 问的</div>
+                <div class="sender ai-label"><b>AI</b><span class="model">{{ m.ai.model }}</span> {{ $t('· {who} 问的', { who: m.sender === ui.me?.name ? $t('你') : nameOf(c, m.sender) }) }}</div>
                 <div class="bubble ai-bubble" :title="time(m.ts)">
                   <div v-if="m.ai.question" class="quote small">{{ m.ai.question }}</div>
                   <span class="text">{{ m.text }}</span>
                   <div class="ai-foot">
-                    <span>{{ m.sender === ui.me?.name ? "你" : nameOf(c, m.sender) }} 把提问<template v-if="m.ai.shared.length">和 </template></span>
-                    <a v-if="m.ai.shared.length" href="#" class="shared-link" @click.prevent="showShared(m.ai.shared)">{{ m.ai.shared.length }} 条消息</a>
-                    <span>发给了 AI（离开了加密范围）</span>
-                    <button v-if="can('recall', m)" type="button" class="link recall-btn" @click="recall(m)">撤回</button>
-                    <span class="ts"><Timer v-if="m.expiresAt" class="vanish" :size="11" :title="`${until(m.expiresAt)} 消失`" />{{ clock(m.ts) }}</span>
+                    <span v-if="m.ai.shared.length"><T msg="{who} 把提问和 {s1} 发给了 AI（离开了加密范围）" :p="{ who: m.sender === ui.me?.name ? $t('你') : nameOf(c, m.sender) }"><template #s1><a href="#" class="shared-link" @click.prevent="showShared(m.ai.shared)">{{ $t('{n} 条消息', { n: m.ai.shared.length }) }}</a></template></T></span>
+                    <span v-else>{{ $t('{who} 把提问发给了 AI（离开了加密范围）', { who: m.sender === ui.me?.name ? $t('你') : nameOf(c, m.sender) }) }}</span>
+                    <button v-if="can('recall', m)" type="button" class="link recall-btn" @click="recall(m)">{{ $t('撤回') }}</button>
+                    <span class="ts"><Timer v-if="m.expiresAt" class="vanish" :size="11" :title="$t('{until} 消失', { until: until(m.expiresAt) })" />{{ clock(m.ts) }}</span>
                   </div>
-                  <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
+                  <button v-if="canSend && !m.reactions" type="button" class="add-react corner" :title="$t('回应一个表情')" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">{{ $t('加表情') }}</span></button>
                 </div>
               </template>
               <template v-else>
                 <Avatar v-if="!isMine(m) && groupLast(i)" class="who" :id="m.sender" :name="nameOf(c, m.sender)" :img="avatarOf(c, m.sender)" :size="30" />
-                <div v-if="showSender(i)" class="sender" :title="`ID：${m.sender}`">{{ nameOf(c, m.sender) }}</div>
+                <div v-if="showSender(i)" class="sender" :title="$t('ID：{id}', { id: m.sender })">{{ nameOf(c, m.sender) }}</div>
                 <div class="brow">
                   <div class="bubble" :title="time(m.ts)" @click="tapped = tapped === m.id ? '' : m.id">
-                    <a v-if="m.th" href="#" class="re th" title="打开话题" @click.prevent.stop="openThread(m.th.id)">
-                      <b>话题 · {{ whoOf(m.th.sender, m.th.ai) }}</b><span>{{ byId.get(m.th.id)?.recalled ? "消息已撤回" : m.th.text ?? "原消息不在这台设备上" }}</span>
+                    <a v-if="m.th" href="#" class="re th" :title="$t('打开话题')" @click.prevent.stop="openThread(m.th.id)">
+                      <b>{{ $t('话题 · {who}', { who: whoOf(m.th.sender, m.th.ai) }) }}</b><span>{{ byId.get(m.th.id)?.recalled ? $t('消息已撤回') : m.th.text ?? $t('原消息不在这台设备上') }}</span>
                     </a>
-                    <a v-if="m.re" href="#" class="re" :class="{ missing: !quoteOf(m.re).here }" title="跳到原消息" @click.prevent.stop="openQuote(m.re)">
+                    <a v-if="m.re" href="#" class="re" :class="{ missing: !quoteOf(m.re).here }" :title="$t('跳到原消息')" @click.prevent.stop="openQuote(m.re)">
                       <b>{{ quoteOf(m.re).who }}</b><span>{{ quoteOf(m.re).text }}</span>
                     </a>
                     <VoiceBubble v-if="m.kind === 'file' && m.file && isVoice(m.file)" :client="c" :file="m.file" />
                     <FileBubble v-else-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
-                    <span v-else class="text"><template v-for="(p, k) in parts(m)" :key="k"><span v-if="p.user" class="at" :class="{ me: p.user === ui.me?.name || (p.user === EVERYONE && !isMine(m)) }" :title="p.user === EVERYONE ? '群里每个人' : `ID：${p.user}`">{{ p.text }}</span><template v-else>{{ p.text }}</template></template></span>
-                    <span class="ts" :title="m.expiresAt ? `${until(m.expiresAt)} 消失` : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" /><span v-if="m.edited" class="edited" :title="`${time(m.edited)} 编辑过`">已编辑 · </span>{{ clock(m.ts) }}</span>
-                    <button v-if="canSend && !m.reactions" type="button" class="add-react corner" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
+                    <span v-else class="text"><template v-for="(p, k) in parts(m)" :key="k"><span v-if="p.user" class="at" :class="{ me: p.user === ui.me?.name || (p.user === EVERYONE && !isMine(m)) }" :title="p.user === EVERYONE ? $t('群里每个人') : $t('ID：{id}', { id: p.user })">{{ p.text }}</span><template v-else>{{ p.text }}</template></template></span>
+                    <span class="ts" :title="m.expiresAt ? $t('{until} 消失', { until: until(m.expiresAt) }) : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" /><span v-if="m.edited" class="edited" :title="$t('{time} 编辑过', { time: time(m.edited) })">{{ $t('已编辑 ·') }} </span>{{ clock(m.ts) }}</span>
+                    <button v-if="canSend && !m.reactions" type="button" class="add-react corner" :title="$t('回应一个表情')" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">{{ $t('加表情') }}</span></button>
                   </div>
                   <span class="acts">
-                    <button v-if="canSend" type="button" class="icon-btn act reply-btn" title="回复" @click="reply(m)"><Reply /><span class="sr-only">回复</span></button>
-                    <button v-if="canSend || threadInfo(m)" type="button" class="icon-btn act thread-btn" title="话题：在旁边展开讨论，不刷屏" @click="openThread(threadId(m))"><MessagesSquare /><span class="sr-only">话题</span></button>
-                    <button v-if="canSend" type="button" class="icon-btn act pin-btn" :class="{ on: pinned.has(m.id) }" :title="pinned.has(m.id) ? '取消置顶' : '置顶：群里所有人都能在顶部看到'" @click="togglePin(m)"><PinOff v-if="pinned.has(m.id)" /><Pin v-else /><span class="sr-only">{{ pinned.has(m.id) ? "取消置顶" : "置顶" }}</span></button>
-                    <button type="button" class="icon-btn act fav-btn" :class="{ on: isFavorite(id, m.id) }" :title="isFavorite(id, m.id) ? '取消收藏' : '收藏：只有你自己看得到'" @click="toggleFav(m)"><Star /><span class="sr-only">{{ isFavorite(id, m.id) ? "取消收藏" : "收藏" }}</span></button>
-                    <button v-if="canSend" type="button" class="icon-btn act task-btn" title="转为待办" @click="toTask(m)"><ListPlus /><span class="sr-only">转为待办</span></button>
-                    <button v-if="can('edit', m)" type="button" class="icon-btn act edit-btn" title="编辑" @click="startEdit(m)"><Pencil /><span class="sr-only">编辑</span></button>
-                    <button v-if="can('recall', m)" type="button" class="icon-btn act recall-btn" :title="isMine(m) ? '撤回' : '撤回这条消息（群主和管理员可以）'" @click="recall(m)"><MessageSquareX /><span class="sr-only">撤回</span></button>
+                    <button v-if="canSend" type="button" class="icon-btn act reply-btn" :title="$t('回复')" @click="reply(m)"><Reply /><span class="sr-only">{{ $t('回复') }}</span></button>
+                    <button v-if="canSend || threadInfo(m)" type="button" class="icon-btn act thread-btn" :title="$t('话题：在旁边展开讨论，不刷屏')" @click="openThread(threadId(m))"><MessagesSquare /><span class="sr-only">{{ $t('话题') }}</span></button>
+                    <button v-if="canSend" type="button" class="icon-btn act pin-btn" :class="{ on: pinned.has(m.id) }" :title="pinned.has(m.id) ? $t('取消置顶') : $t('置顶：群里所有人都能在顶部看到')" @click="togglePin(m)"><PinOff v-if="pinned.has(m.id)" /><Pin v-else /><span class="sr-only">{{ pinned.has(m.id) ? $t('取消置顶') : $t('置顶') }}</span></button>
+                    <button type="button" class="icon-btn act fav-btn" :class="{ on: isFavorite(id, m.id) }" :title="isFavorite(id, m.id) ? $t('取消收藏') : $t('收藏：只有你自己看得到')" @click="toggleFav(m)"><Star /><span class="sr-only">{{ isFavorite(id, m.id) ? $t('取消收藏') : $t('收藏') }}</span></button>
+                    <button v-if="canSend" type="button" class="icon-btn act task-btn" :title="$t('转为待办')" @click="toTask(m)"><ListPlus /><span class="sr-only">{{ $t('转为待办') }}</span></button>
+                    <button v-if="can('edit', m)" type="button" class="icon-btn act edit-btn" :title="$t('编辑')" @click="startEdit(m)"><Pencil /><span class="sr-only">{{ $t('编辑') }}</span></button>
+                    <button v-if="can('recall', m)" type="button" class="icon-btn act recall-btn" :title="isMine(m) ? $t('撤回') : $t('撤回这条消息（群主和管理员可以）')" @click="recall(m)"><MessageSquareX /><span class="sr-only">{{ $t('撤回') }}</span></button>
                   </span>
                 </div>
                 <button v-if="threadInfo(m)" type="button" class="thread-chip" :class="{ fresh: threadInfo(m)!.fresh }" :data-thread="threadId(m)" @click="openThread(threadId(m))">
-                  <MessagesSquare :size="13" /><b>{{ threadInfo(m)!.n }} 条回复</b><span class="muted">{{ whoOf(threadInfo(m)!.last.sender) }} · {{ time(threadInfo(m)!.last.ts) }}</span>
+                  <MessagesSquare :size="13" /><b>{{ $t('{n} 条回复', { n: threadInfo(m)!.n }) }}</b><span class="muted">{{ whoOf(threadInfo(m)!.last.sender) }} · {{ time(threadInfo(m)!.last.ts) }}</span>
                 </button>
                 <button
                   v-if="receiptAt.has(m.id)"
                   type="button"
                   class="receipt"
-                  :title="readers(m).map((u) => nameOf(c!, u)).join('、')"
+                  :title="listJoin(readers(m).map((u) => nameOf(c!, u)))"
                   @click="receiptOpen = receiptOpen === m.id ? '' : m.id"
-                ><CheckCheck :size="12" />{{ receiptText(m) }}<template v-if="receiptOpen === m.id && others > 1">：{{ readers(m).map((u) => nameOf(c!, u)).join("、") }}</template></button>
-                <div v-if="sharedWithAi.has(m.id)" class="shared-tag"><Bot :size="11" />已发给 AI</div>
+                ><CheckCheck :size="12" />{{ receiptText(m) }}<template v-if="receiptOpen === m.id && others > 1">{{ $t('：{names}', { names: listJoin(readers(m).map((u) => nameOf(c!, u))) }) }}</template></button>
+                <div v-if="sharedWithAi.has(m.id)" class="shared-tag"><Bot :size="11" />{{ $t('已发给 AI') }}</div>
               </template>
               <div v-if="m.reactions" class="reacts">
                 <button
@@ -685,11 +692,11 @@ function onKey(e: KeyboardEvent) {
                   class="chip"
                   :class="{ on: r.mine }"
                   :data-emoji="r.emoji"
-                  :title="`${r.who}${r.mine ? '（点一下取消）' : ''}`"
+                  :title="`${r.who}${r.mine ? $t('（点一下取消）') : ''}`"
                   :disabled="!canSend"
                   @click="react(m, r.emoji)"
                 ><span class="emoji">{{ r.emoji }}</span><span class="n">{{ r.n }}</span></button>
-                <button v-if="canSend" type="button" class="add-react chip" title="回应一个表情" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">加表情</span></button>
+                <button v-if="canSend" type="button" class="add-react chip" :title="$t('回应一个表情')" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">{{ $t('加表情') }}</span></button>
               </div>
               <div v-if="picking === m.id" class="picker" role="menu">
                 <button v-for="e in REACTIONS" :key="e" type="button" class="pick" :class="{ on: m.reactions?.[e]?.includes(ui.me?.name ?? '') }" :data-emoji="e" @click="react(m, e)">{{ e }}</button>
@@ -699,19 +706,19 @@ function onKey(e: KeyboardEvent) {
           <li v-for="(t, i) in outbox" :key="'out' + i" class="mine sending first last" :class="t.kind">
             <div class="bubble">
               <span class="text"><Paperclip v-if="t.kind === 'file'" class="lead" /><Bot v-else-if="t.kind === 'ai'" class="lead" />{{ t.text }}</span>
-              <span class="ts">{{ t.uploading ? "加密上传中" : "发送中" }}</span>
+              <span class="ts">{{ t.uploading ? $t('加密上传中') : $t('发送中') }}</span>
             </div>
           </li>
           <li v-if="aiRun" id="aiRun" class="ai first last">
             <span class="who ai-avatar"><Bot /></span>
-            <div class="sender ai-label"><b>AI</b><span class="model">{{ aiRun.model }}</span> · 只有你看得到，完成后加密发到群里</div>
+            <div class="sender ai-label"><b>AI</b><span class="model">{{ aiRun.model }}</span> {{ $t('· 只有你看得到，完成后加密发到群里') }}</div>
             <div class="bubble ai-bubble">
               <div v-if="aiRun.question" class="quote small">{{ aiRun.question }}</div>
               <span v-if="aiRun.error" class="err">{{ aiRun.error }}</span>
-              <span v-else class="text">{{ aiRun.text || "思考中…" }}</span>
+              <span v-else class="text">{{ aiRun.text || $t('思考中…') }}</span>
               <div class="ai-foot">
-                <button v-if="!aiRun.error" type="button" id="aiStop" class="link" @click="cancelAi(id)">停止</button>
-                <button v-else type="button" class="link" @click="dismissAiRun(id)">关闭</button>
+                <button v-if="!aiRun.error" type="button" id="aiStop" class="link" @click="cancelAi(id)">{{ $t('停止') }}</button>
+                <button v-else type="button" class="link" @click="dismissAiRun(id)">{{ $t('关闭') }}</button>
               </div>
             </div>
           </li>
@@ -719,27 +726,27 @@ function onKey(e: KeyboardEvent) {
       </div>
 
       <footer class="composer">
-        <div v-if="gone" class="muted small gone-note">你已经不在这个群里了，只能查看以前的记录。</div>
+        <div v-if="gone" class="muted small gone-note">{{ $t('你已经不在这个群里了，只能查看以前的记录。') }}</div>
         <ul v-if="!gone && pick && cands.length" id="mentionList" class="mentions">
           <li v-for="(m, k) in cands" :key="m.user || (m.ai ? 'ai' : 'all')" :class="{ on: k === pick.index }" @mousedown.prevent="choose(m)" @mousemove="pick.index = k">
             <span v-if="m.ai" class="ai-dot"><Bot /></span>
             <span v-else-if="m.all" class="ai-dot"><Users /></span>
             <Avatar v-else :id="m.user" :name="m.name" :img="avatarOf(c, m.user)" :size="24" />
             <b>{{ m.name }}</b>
-            <span v-if="m.ai" class="muted small">向 AI 提问</span>
-            <span v-else-if="m.all" class="muted small">提醒群里每个人，免打扰的也会收到</span>
+            <span v-if="m.ai" class="muted small">{{ $t('向 AI 提问') }}</span>
+            <span v-else-if="m.all" class="muted small">{{ $t('提醒群里每个人，免打扰的也会收到') }}</span>
             <span v-else-if="m.name !== m.user" class="muted small id">{{ m.user }}</span>
           </li>
         </ul>
         <div v-if="!gone && replying" id="replyBar" class="reply-bar">
           <Reply :size="15" />
-          <span class="grow"><b>回复 {{ replying.who }}</b><span class="muted">{{ replying.text }}</span></span>
-          <button type="button" class="icon-btn" title="取消回复" @click="replyTo = ''"><X /><span class="sr-only">取消回复</span></button>
+          <span class="grow"><b>{{ $t('回复 {who}', { who: replying.who }) }}</b><span class="muted">{{ replying.text }}</span></span>
+          <button type="button" class="icon-btn" :title="$t('取消回复')" @click="replyTo = ''"><X /><span class="sr-only">{{ $t('取消回复') }}</span></button>
         </div>
         <div v-if="!gone && editing" id="editBar" class="reply-bar">
           <Pencil :size="15" />
-          <span class="grow"><b>编辑消息</b><span class="muted">{{ byId.get(editing)?.text }}</span></span>
-          <button type="button" class="icon-btn" title="取消编辑（Esc）" @click="cancelEdit"><X /><span class="sr-only">取消编辑</span></button>
+          <span class="grow"><b>{{ $t('编辑消息') }}</b><span class="muted">{{ byId.get(editing)?.text }}</span></span>
+          <button type="button" class="icon-btn" :title="$t('取消编辑（Esc）')" @click="cancelEdit"><X /><span class="sr-only">{{ $t('取消编辑') }}</span></button>
         </div>
         <VoiceRecorder v-if="!gone && recording" @send="sendVoice" @cancel="stopRecording" />
         <form v-if="!gone" v-show="!recording" id="form" class="box" @submit.prevent="send">
@@ -748,19 +755,19 @@ function onKey(e: KeyboardEvent) {
             type="button"
             id="mentionAi"
             class="icon-btn"
-            :title="aiOn ? '问 AI（会先让你确认要发出去的内容）' : '群主没有开启本群的 @AI'"
+            :title="aiOn ? $t('问 AI（会先让你确认要发出去的内容）') : $t('群主没有开启本群的 @AI')"
             :disabled="!canSend || !aiOn"
             @click="mentionAi"
           ><Bot /></button>
-          <button type="button" id="attach" class="icon-btn" title="发送文件或图片（加密后上传）" :disabled="!canSend" @click="picker?.click()"><Paperclip /></button>
+          <button type="button" id="attach" class="icon-btn" :title="$t('发送文件或图片（加密后上传）')" :disabled="!canSend" @click="picker?.click()"><Paperclip /></button>
           <textarea
             id="text"
             ref="input"
             v-model="text"
             class="grow"
             rows="1"
-            :placeholder="canSend ? (aiOn ? '发消息，@ 成员或 @AI' : '发消息，@ 提到成员') : '连接中…'"
-            :title="`Enter 发送，Shift+Enter 换行，@ 提到成员${aiOn ? '，@AI 提问' : ''}`"
+            :placeholder="canSend ? (aiOn ? $t('发消息，@ 成员或 @AI') : $t('发消息，@ 提到成员')) : $t('连接中…')"
+            :title="aiOn ? $t('Enter 发送，Shift+Enter 换行，@ 提到成员，@AI 提问') : $t('Enter 发送，Shift+Enter 换行，@ 提到成员')"
             enterkeyhint="enter"
             :disabled="!c.state"
             @keydown="onKey"
@@ -770,8 +777,8 @@ function onKey(e: KeyboardEvent) {
             @blur="pick = null"
             @paste="onPaste"
           ></textarea>
-          <button v-if="!text.trim()" type="button" id="record" class="icon-btn" title="录一条语音消息（加密后发送）" :disabled="!canSend" @click="startRecording"><Mic /><span class="sr-only">语音消息</span></button>
-          <button id="send" class="primary send" title="发送（Enter）" :disabled="!canSend || !text.trim()"><ArrowUp /><span class="sr-only">发送</span></button>
+          <button v-if="!text.trim()" type="button" id="record" class="icon-btn" :title="$t('录一条语音消息（加密后发送）')" :disabled="!canSend" @click="startRecording"><Mic /><span class="sr-only">{{ $t('语音消息') }}</span></button>
+          <button id="send" class="primary send" :title="$t('发送（Enter）')" :disabled="!canSend || !text.trim()"><ArrowUp /><span class="sr-only">{{ $t('发送') }}</span></button>
         </form>
       </footer>
     </div>
@@ -920,7 +927,7 @@ function onKey(e: KeyboardEvent) {
 .ai-foot { display: flex; flex-wrap: wrap; gap: .25rem; align-items: baseline; margin-top: .5rem; padding-top: .4rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .ai-foot .ts { margin-left: auto; margin-top: 0; float: none; }
 
-.main.dragging::after { content: "松开，加密后发送"; position: absolute; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: var(--sheet); color: var(--accent); z-index: 2; font-weight: 600; pointer-events: none; }
+.main.dragging::after { content: attr(data-drop); position: absolute; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: var(--sheet); color: var(--accent); z-index: 2; font-weight: 600; pointer-events: none; }
 
 .composer { padding: .2rem 1.25rem 1rem; padding-bottom: calc(1rem + env(safe-area-inset-bottom)); position: relative; }
 .reply-bar { display: flex; align-items: center; gap: .5rem; max-width: 880px; margin: 0 auto 6px; padding: .3rem .4rem .3rem .8rem; background: var(--panel); border: 1px solid var(--glass-line); border-radius: 16px; font-size: 13px; color: var(--accent); }

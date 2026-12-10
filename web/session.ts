@@ -20,6 +20,7 @@ import { FAV_TEXT_MAX, type Saved } from "../src/client/saved.js";
 
 import { AI_DEFAULTS, SUMMARY_MAX, askAI, buildPrompt, buildSummaryPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
 import { loadOnboarding, markBackedUp } from "./onboarding.js";
+import { $t } from "./i18n/index.js";
 
 export type View = "loading" | "auth" | "phrase" | "unlock" | "link" | "revoked" | "chat";
 
@@ -216,23 +217,23 @@ async function joinGroupLink() {
     dismissGroupLink();
     if (!res.ok || !body.room) throw new Error(body.error ?? `HTTP ${res.status}`);
     const id = body.room;
-    const what = l.name ? `「${l.name}」` : "这个群";
+    const what = l.name ? $t("「{name}」", { name: l.name }) : $t("这个群");
     if (body.member) {
       await refreshRooms();
       if (rooms.has(id)) select(id);
-      return toast(`你已经在${what}里了`);
+      return toast($t("你已经在{what}里了", { what }));
     }
-    toast(`正在加入${what}…`);
+    toast($t("正在加入{what}…", { what }));
     // Wait a little for someone to add us, and open the group when they do.
     for (let i = 0; i < 12; i++) {
       await sleep(i < 4 ? 700 : 1500);
       await refreshRooms();
       if (rooms.get(id)?.info) {
         select(id);
-        return toast(`已加入${what}`);
+        return toast($t("已加入{what}", { what }));
       }
     }
-    toast(`已申请加入${what}：群主或管理员上线后，你会自动进群`);
+    toast($t("已申请加入{what}：群主或管理员上线后，你会自动进群", { what }));
   } finally {
     joiningLink = false;
   }
@@ -263,7 +264,7 @@ function takeVerifyFromHash() {
   if (!v || !device || !ui.me) return; // not logged in yet: openChat() looks again
   history.replaceState(history.state, "", location.pathname + location.search);
   const me = ui.me.name;
-  if (!v.users.includes(me)) return toast("这个安全码不是给你的：它属于另外两个人");
+  if (!v.users.includes(me)) return toast($t("这个安全码不是给你的：它属于另外两个人"));
   ui.verify = { user: v.users[0] === me ? v.users[1] : v.users[0], scanned: v.digits };
 }
 window.addEventListener("hashchange", () => takeVerifyFromHash());
@@ -308,7 +309,7 @@ export async function start() {
   }
   if (linkId) {
     history.replaceState(history.state, "", location.pathname + location.search);
-    toast("这个浏览器已经登录了，不需要再扫码添加");
+    toast($t("这个浏览器已经登录了，不需要再扫码添加"));
   }
   const kp = await account.loadIdentity(who.name);
   if (kp) return openChat(who.name, kp);
@@ -329,8 +330,8 @@ let pendingDisplayName = "";
 export async function register(username: string, displayName = "", invite = "", turnstile = "") {
   // Where registering needs an invite, a group invite link is one too.
   const code = parseJoinCode(invite || ui.joinCode) || (ui.groupLink?.code ?? "");
-  if (ui.registration.needInvite && !code) throw new Error("这个部署只接受邀请注册：请向已有账号的人要一个邀请链接");
-  if (ui.registration.turnstile && !turnstile) throw new Error("请先完成人机验证");
+  if (ui.registration.needInvite && !code) throw new Error($t("这个部署只接受邀请注册：请向已有账号的人要一个邀请链接"));
+  if (ui.registration.turnstile && !turnstile) throw new Error($t("请先完成人机验证"));
   const acct = await account.register(api, username, ui.registration.needInvite ? code : "", turnstile);
   sessionStorage.removeItem("veil:join");
   ui.joinCode = "";
@@ -469,7 +470,7 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
 /** "Chrome · macOS", for the user's own device list. */
 export function deviceLabel(): string {
   const ua = navigator.userAgent;
-  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "浏览器";
+  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : $t("浏览器");
   const os = /iPhone|iPad/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : /Mac OS X/.test(ua) ? "macOS" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "";
   return os ? `${browser} · ${os}` : browser;
 }
@@ -489,7 +490,7 @@ export async function refreshLinks() {
   ui.pendingLinks = links.map((l) => ({ ...l, code: l.sigKey ? safetyCode(l.sigKey) : "" }));
   const fresh = ui.pendingLinks.filter((l) => l.status === "claimed" && !before.has(l.id));
   // Where it can be approved, the devices panel opens by itself (ChatScreen).
-  if (fresh.length && !device.canApprove) toast(`有新设备请求加入：「${fresh[0].label}」。请在输入过恢复密钥的设备上确认。`);
+  if (fresh.length && !device.canApprove) toast($t("有新设备请求加入：「{label}」。请在输入过恢复密钥的设备上确认。", { label: fresh[0].label }));
   await refreshHistoryRequests();
 }
 
@@ -513,14 +514,14 @@ async function refreshHistoryRequests() {
   const before = new Set(ui.historyRequests.map((r) => r.device));
   ui.historyRequests = reqs.filter((r) => !auto.includes(r.device));
   const fresh = ui.historyRequests.filter((r) => !before.has(r.device));
-  if (fresh.length) toast(`你的新设备「${fresh[0].label}」想要这台设备上的聊天记录。在「设备」里确认。`);
+  if (fresh.length) toast($t("你的新设备「{label}」想要这台设备上的聊天记录。在「设备」里确认。", { label: fresh[0].label }));
 }
 
 export async function sendHistoryTo(r: { device: string; label: string; pub: string }) {
   const res = await device!.sendHistory(r);
   await device!.store.put("ui:autoHistory", (await autoHistory()).filter((d) => d !== r.device));
   ui.historyRequests = ui.historyRequests.filter((x) => x.device !== r.device);
-  toast(`已把 ${res.rooms} 个群的 ${res.messages} 条聊天记录加密发给「${r.label}」`);
+  toast($t("已把 {rooms} 个群的 {messages} 条聊天记录加密发给「{label}」", { rooms: res.rooms, messages: res.messages, label: r.label }));
 }
 
 export async function declineHistoryTo(r: { device: string }) {
@@ -532,7 +533,7 @@ export async function declineHistoryTo(r: { device: string }) {
 export async function requestHistoryAgain() {
   await device!.requestHistory();
   ui.historyWaiting = true;
-  toast("已请求你的其他设备发送聊天记录，它们打开 Veil 时会看到");
+  toast($t("已请求你的其他设备发送聊天记录，它们打开 Veil 时会看到"));
 }
 
 let collecting = false;
@@ -557,7 +558,7 @@ async function collectHistory() {
     if (payloads.length) {
       ui.historyWaiting = await device.wantsHistory();
       device.store.put("ui:lastRead", { ...ui.lastRead }).catch(() => {});
-      toast(`已从你的另一台设备同步 ${rooms} 个群的 ${msgs} 条聊天记录`);
+      toast($t("已从你的另一台设备同步 {rooms} 个群的 {msgs} 条聊天记录", { rooms, msgs }));
       bump();
     }
   } finally {
@@ -572,7 +573,7 @@ export async function revokeDevice(id: string) {
     proof = await account.stepUp(api);
   } catch (e) {
     if (e instanceof account.ApiError) throw e;
-    throw new Error("没有完成 passkey 确认，设备没有移除。如果这台设备还没有 passkey，请在有 passkey 的设备上操作。");
+    throw new Error($t("没有完成 passkey 确认，设备没有移除。如果这台设备还没有 passkey，请在有 passkey 的设备上操作。"));
   }
   await device!.revokeDevice(id, proof);
   await loadDevices();
@@ -586,7 +587,7 @@ export async function createDeviceLink(): Promise<{ id: string; url: string; exp
 }
 
 export async function approveDevice(link: DeviceLink, sendHistory = true) {
-  if (!link.sigKey) throw new Error("新设备还没有扫码");
+  if (!link.sigKey) throw new Error($t("新设备还没有扫码"));
   const id = await device!.approveLink({ id: link.id, sigKey: link.sigKey });
   // Send it our history as soon as it asks, without another question.
   if (sendHistory) await device!.store.put("ui:autoHistory", [...(await autoHistory()), id]);
@@ -632,7 +633,7 @@ let linkCancelled = false;
 async function waitForApproval(linkId: string, secret?: string): Promise<account.LinkResult> {
   linkCancelled = false;
   for (;;) {
-    if (linkCancelled) throw new Error("已取消");
+    if (linkCancelled) throw new Error($t("已取消"));
     const r = await account.pollLink(api, linkId, secret);
     if (r.status !== "claimed") return r;
     await sleep(2000);
@@ -869,7 +870,7 @@ async function openFavorites(fresh = false): Promise<VeilClient> {
   const c = r.client;
   if (!c.connected) await c.connect();
   if (!c.state && created) await c.createGroup("");
-  if (!c.state || c.removed) throw new Error("这台设备还没同步到你的收藏：你的另一台设备上线后会自动同步过来");
+  if (!c.state || c.removed) throw new Error($t("这台设备还没同步到你的收藏：你的另一台设备上线后会自动同步过来"));
   return c;
 }
 
@@ -999,9 +1000,9 @@ export async function acceptInvite(roomId: string) {
 
 /** Toast text after inviting someone to a group (VeilClient.invite). */
 export function invitedText(who: string, r: Awaited<ReturnType<VeilClient["invite"]>>): string {
-  if (!r.added) return r.accepted ? `${who} 已经同意过，正在把对方加进群` : `已向 ${who} 发出邀请，对方同意后会自动加入`;
-  if (!r.devices) return `${who} 已经在群里了`;
-  return r.missing ? `已把 ${who} 加进群，还有 ${r.missing} 台设备等它上线后自动加入` : `已把 ${who} 加进群`;
+  if (!r.added) return r.accepted ? $t("{who} 已经同意过，正在把对方加进群", { who }) : $t("已向 {who} 发出邀请，对方同意后会自动加入", { who });
+  if (!r.devices) return $t("{who} 已经在群里了", { who });
+  return r.missing ? $t("已把 {who} 加进群，还有 {missing} 台设备等它上线后自动加入", { who, missing: r.missing }) : $t("已把 {who} 加进群", { who });
 }
 
 // ---- invitations to groups, waiting for me (src/server/consent.ts) ----------------
@@ -1096,7 +1097,7 @@ export async function startDm(user: string) {
     await addDmPeer(r, false);
   } catch (e) {
     // No key package waiting: they have not opened Veil for a while.
-    toast(`${anyNameOf(user)} 上线后才能收到：你现在发的消息对方看不到，等 TA 打开 Veil 后再发`);
+    toast($t("{who} 上线后才能收到：你现在发的消息对方看不到，等 TA 打开 Veil 后再发", { who: anyNameOf(user) }));
     console.warn("dm add", e);
   }
   return id;
@@ -1105,7 +1106,7 @@ export async function startDm(user: string) {
 export async function answerRoomInvite(room: string, accept: boolean) {
   await consentApi("POST", `/room-invites/${encodeURIComponent(room)}/${accept ? "accept" : "decline"}`);
   ui.roomInvites = ui.roomInvites.filter((i) => i.room !== room);
-  toast(accept ? "已同意。群主或管理员在线时会把你加进去，群会出现在列表里" : "已拒绝邀请");
+  toast(accept ? $t("已同意。群主或管理员在线时会把你加进去，群会出现在列表里") : $t("已拒绝邀请"));
 }
 
 /** People invited to a group, waiting to accept (or accepted, not added yet). */
@@ -1127,13 +1128,13 @@ export function nameOf(c: VeilClient, user: string): string {
   if (n === user) return user;
   const others = new Set([...c.members, ...c.roles.keys()]);
   others.delete(user);
-  for (const o of others) if (c.displayName(o) === n) return `${n}（${user.slice(0, 4)}）`;
+  for (const o of others) if (c.displayName(o) === n) return $t("{name}（{id}）", { name: n, id: user.slice(0, 4) });
   return n;
 }
 
 /** System notes name members by token; show their current names. */
 export const systemText = (c: VeilClient, text: string) =>
-  text.replace(USER_TOKEN_RE, (_, u: string) => (u === c.name ? "你" : nameOf(c, u)));
+  text.replace(USER_TOKEN_RE, (_, u: string) => (u === c.name ? $t("你") : nameOf(c, u)));
 
 // ---- derived, for the views ----------------------------------------------------
 
@@ -1142,8 +1143,8 @@ export function roomTitle(r: RoomEntry): string {
   const peer = dmPeer(r);
   if (peer) return nameOf(c, peer) !== peer ? c.displayName(peer) : anyNameOf(peer);
   if (c.groupName) return c.groupName;
-  if (!c.state) return "新的群邀请";
-  return "未命名的群";
+  if (!c.state) return $t("新的群邀请");
+  return $t("未命名的群");
 }
 
 /**
@@ -1157,15 +1158,15 @@ export function describeRoom(id: string, preview: boolean): { title: string; bod
   const n = unread(r);
   const title = roomTitle(r);
   const at = unreadMention(r);
-  if (unseenNotice(r) && !at) return { title, body: preview ? `群公告：${shorten(r.client.notice!.text, 120)}` : "有新的群公告" };
-  const atText = at === "all" ? "有人@所有人" : "有人提到了你";
-  if (!preview) return { title, body: at ? (n > 1 ? `${atText}（${n} 条新消息）` : atText) : n > 1 ? `${n} 条新消息` : "有新消息" };
+  if (unseenNotice(r) && !at) return { title, body: preview ? $t("群公告：{text}", { text: shorten(r.client.notice!.text, 120) }) : $t("有新的群公告") };
+  const atText = at === "all" ? $t("有人@所有人") : $t("有人提到了你");
+  if (!preview) return { title, body: at ? (n > 1 ? $t("{atText}（{n} 条新消息）", { atText, n }) : atText) : n > 1 ? $t("{n} 条新消息", { n }) : $t("有新消息") };
   const m = [...r.client.messages].reverse().find((x) => x.kind !== "system" && x.sender !== r.client.name);
-  if (!m) return { title, body: "有新消息" };
+  if (!m) return { title, body: $t("有新消息") };
   const who = nameOf(r.client, m.sender);
   const what = m.kind === "file" ? fileLabel(m) : m.kind === "ai" ? `[AI] ${m.text}` : m.text;
-  const more = n > 1 ? `（共 ${n} 条）` : "";
-  return { title, body: `${who}：${what.length > 120 ? what.slice(0, 120) + "…" : what}${more}` };
+  const more = n > 1 ? $t("（共 {n} 条）", { n }) : "";
+  return { title, body: $t("{who}：{text}", { who, text: what.length > 120 ? what.slice(0, 120) + "…" : what }) + more };
 }
 
 export function lastText(r: RoomEntry): ChatMessage | undefined {
@@ -1187,7 +1188,7 @@ export function unread(r: RoomEntry): number {
 export function search(query: string, roomId?: string) {
   const list = roomId ? [rooms.get(roomId)].filter((r): r is RoomEntry => !!r) : [...rooms.values()];
   return searchMessages(
-    list.map((r) => ({ room: r.id, title: roomTitle(r), messages: r.client.messages, nameOf: (u: string) => (u === r.client.name ? "我" : nameOf(r.client, u)) })),
+    list.map((r) => ({ room: r.id, title: roomTitle(r), messages: r.client.messages, nameOf: (u: string) => (u === r.client.name ? $t("我") : nameOf(r.client, u)) })),
     query,
   );
 }
@@ -1288,12 +1289,12 @@ const AI_ANSWER_MAX = 60_000;
  */
 export async function askAiInRoom(roomId: string, typed: string, sharedIds: string[]) {
   const r = rooms.get(roomId);
-  if (!r) throw new Error("没有这个群");
+  if (!r) throw new Error($t("没有这个群"));
   const c = r.client;
-  if (!c.aiEnabled) throw new Error("群主没有开启本群的 @AI");
+  if (!c.aiEnabled) throw new Error($t("群主没有开启本群的 @AI"));
   const { cfg } = aiSourceFor(roomId);
   checkConfig(cfg);
-  if (aiAborts.has(roomId)) throw new Error("AI 还在回答上一个问题");
+  if (aiAborts.has(roomId)) throw new Error($t("AI 还在回答上一个问题"));
   const byId = new Map(c.messages.map((m) => [m.id, m]));
   const shared = sharedIds.map((id) => byId.get(id)).filter((m) => !!m && (m.kind === "text" || m.kind === "ai"));
   const context: ContextLine[] = shared.map((m) => ({ sender: nameOf(c, m!.sender), text: m!.text, ts: m!.ts, ai: m!.kind === "ai" }));
@@ -1306,14 +1307,14 @@ export async function askAiInRoom(roomId: string, typed: string, sharedIds: stri
   ui.aiRuns[roomId] = { question, text: "", error: "", model: cfg.model };
   try {
     const res = await askAI(cfg, prompt, (t) => ui.aiRuns[roomId] && (ui.aiRuns[roomId].text = t), ctl.signal);
-    if (!res.text) throw new Error("AI 没有返回内容");
-    const text = res.text.length > AI_ANSWER_MAX ? res.text.slice(0, AI_ANSWER_MAX) + "\n…（太长，已截断）" : res.text;
+    if (!res.text) throw new Error($t("AI 没有返回内容"));
+    const text = res.text.length > AI_ANSWER_MAX ? res.text.slice(0, AI_ANSWER_MAX) + $t("\n…（太长，已截断）") : res.text;
     await c.sendAiAnswer(text, { model: res.model, question, shared: shared.map((m) => m!.id) });
     delete ui.aiRuns[roomId];
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (ui.aiRuns[roomId]) ui.aiRuns[roomId].error = msg;
-    throw new Error(`AI 没有回答：${msg}（没有发到群里）`);
+    throw new Error($t("AI 没有回答：{msg}（没有发到群里）", { msg }));
   } finally {
     aiAborts.delete(roomId);
   }
@@ -1356,24 +1357,24 @@ export function dismissUnread(roomId: string) {
 /** Summarize these messages of a room with the room's AI. Nothing is posted. */
 export async function summarize(roomId: string, ids: string[], onText: (soFar: string) => void, signal?: AbortSignal): Promise<{ text: string; model: string; ids: string[] }> {
   const c = rooms.get(roomId)?.client;
-  if (!c) throw new Error("没有这个群");
-  if (!c.aiEnabled) throw new Error("群主没有开启本群的 @AI");
+  if (!c) throw new Error($t("没有这个群"));
+  if (!c.aiEnabled) throw new Error($t("群主没有开启本群的 @AI"));
   const { cfg } = aiSourceFor(roomId);
   checkConfig(cfg);
   const want = new Set(ids);
   const picked = c.messages.filter((m) => want.has(m.id) && summarizable(m)).slice(-SUMMARY_MAX);
-  if (!picked.length) throw new Error("没有可以总结的消息");
+  if (!picked.length) throw new Error($t("没有可以总结的消息"));
   const lines: ContextLine[] = picked.map((m) => ({ sender: nameOf(c, m.sender), text: m.text, ts: m.ts, ai: m.kind === "ai" }));
   const res = await askAI(cfg, buildSummaryPrompt({ reader: nameOf(c, c.name), lines, groupName: c.groupName }), onText, signal);
-  if (!res.text) throw new Error("AI 没有返回内容");
-  return { text: res.text.length > AI_ANSWER_MAX ? res.text.slice(0, AI_ANSWER_MAX) + "\n…（太长，已截断）" : res.text, model: res.model, ids: picked.map((m) => m.id) };
+  if (!res.text) throw new Error($t("AI 没有返回内容"));
+  return { text: res.text.length > AI_ANSWER_MAX ? res.text.slice(0, AI_ANSWER_MAX) + $t("\n…（太长，已截断）") : res.text, model: res.model, ids: picked.map((m) => m.id) };
 }
 
 /** Post a summary to the group: encrypted, marked as AI, with the messages it was made from. */
 export async function postSummary(roomId: string, s: { text: string; model: string; ids: string[] }) {
   const c = rooms.get(roomId)?.client;
-  if (!c) throw new Error("没有这个群");
-  await c.sendAiAnswer(s.text, { model: s.model, question: `总结 ${s.ids.length} 条消息`, shared: s.ids });
+  if (!c) throw new Error($t("没有这个群"));
+  await c.sendAiAnswer(s.text, { model: s.model, question: $t("总结 {n} 条消息", { n: s.ids.length }), shared: s.ids });
 }
 
 export function cancelAi(roomId: string) {

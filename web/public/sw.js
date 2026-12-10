@@ -8,6 +8,8 @@
 // Nothing about messages is ever cached here: /api is never touched.
 
 const CACHE = "veil-shell-v2";
+// The page writes the interface language here (web/i18n/index.ts).
+const PREFS = "veil-prefs";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/badge-96.png", "/icons/favicon.svg"];
 
 self.addEventListener("install", (ev) => {
@@ -18,7 +20,7 @@ self.addEventListener("activate", (ev) => {
   ev.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== PREFS).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -89,6 +91,16 @@ function ask(client, room) {
   });
 }
 
+/** The interface language the person uses in the page; the browser's when the page never said. */
+async function lang() {
+  try {
+    const saved = await (await caches.open(PREFS)).match("/lang");
+    const v = saved && (await saved.text());
+    if (v === "zh" || v === "en") return v;
+  } catch {}
+  return /^zh\b/i.test(self.navigator.language || "") ? "zh" : "en";
+}
+
 async function notify(room) {
   let note = null;
   const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -96,7 +108,7 @@ async function notify(room) {
     note = await ask(w, room);
     if (note) break;
   }
-  note = note || { title: "Veil", body: "你有新消息" };
+  note = note || { title: "Veil", body: (await lang()) === "zh" ? "你有新消息" : "You have a new message" };
   if (self.navigator.setAppBadge && typeof note.badge === "number") self.navigator.setAppBadge(note.badge).catch(() => {});
   await self.registration.showNotification(note.title, {
     body: note.body,

@@ -183,6 +183,7 @@ const deployCfg = {
     ...(setting("VEIL_BACKUP_KEEP_DAYS") ? { BACKUP_KEEP_DAYS: setting("VEIL_BACKUP_KEEP_DAYS") } : {}),
     ...(setting("VEIL_ALERT_ERRORS") ? { ALERT_ERRORS: setting("VEIL_ALERT_ERRORS") } : {}),
     ...(setting("VEIL_ALERT_AI_PER_DAY") ? { ALERT_AI_PER_DAY: setting("VEIL_ALERT_AI_PER_DAY") } : {}),
+    ...(setting("VEIL_LANG") ? { VEIL_LANG: setting("VEIL_LANG") } : {}),
     SITE_NAME: workerName,
   },
 };

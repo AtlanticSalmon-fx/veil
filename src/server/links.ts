@@ -29,6 +29,7 @@ import { randomB64url, requireUser, sameOrigin, type AuthEnv, type Vars } from "
 import { hit, tooMany } from "./ratelimit.js";
 import { goodLink, hashInvite } from "./registration.js";
 import type { Room } from "./worker.js";
+import { tr } from "./lang.js";
 
 export interface LinkEnv extends AuthEnv {
   ROOM: DurableObjectNamespace<Room>;
@@ -59,14 +60,14 @@ links.use("*", sameOrigin);
 links.post("/rooms/:room/links", requireUser, async (c) => {
   const room = c.req.param("room");
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);
-  if (!manages(await role(c.env.DB, room, c.var.user))) return c.json({ error: "只有群主和管理员能生成邀请链接" }, 403);
-  if (await dmPair(c.env.DB, room)) return c.json({ error: "私聊不能加人" }, 409);
+  if (!manages(await role(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "只有群主和管理员能生成邀请链接") }, 403);
+  if (await dmPair(c.env.DB, room)) return c.json({ error: tr(c, "私聊不能加人") }, 409);
   const body = await c.req.json<{ days?: unknown }>().catch(() => ({}) as { days?: unknown });
   const days = LINK_DAYS.includes(body.days as number) ? (body.days as number) : 7;
   const now = Date.now();
   await c.env.DB.prepare("DELETE FROM room_links WHERE room=? AND expires_at<=?").bind(room, now).run();
   const open = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM room_links WHERE room=? AND uses < max_uses").bind(room).first<number>("n");
-  if ((open ?? 0) >= LINKS_PER_ROOM) return c.json({ error: `一个群最多同时有 ${LINKS_PER_ROOM} 个邀请链接，请先撤销一些` }, 409);
+  if ((open ?? 0) >= LINKS_PER_ROOM) return c.json({ error: tr(c, "一个群最多同时有 {max} 个邀请链接，请先撤销一些", { max: LINKS_PER_ROOM }) }, 409);
   const id = randomB64url(9);
   const code = randomB64url(16);
   await c.env.DB.prepare("INSERT INTO room_links (id, room, code_hash, created_by, created_at, expires_at, max_uses) VALUES (?, ?, ?, ?, ?, ?, ?)")
@@ -77,7 +78,7 @@ links.post("/rooms/:room/links", requireUser, async (c) => {
 
 links.get("/rooms/:room/links", requireUser, async (c) => {
   const room = c.req.param("room");
-  if (!manages(await role(c.env.DB, room, c.var.user))) return c.json({ error: "只有群主和管理员能看邀请链接" }, 403);
+  if (!manages(await role(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "只有群主和管理员能看邀请链接") }, 403);
   const rows = await c.env.DB.prepare(
     `SELECT id, created_by AS createdBy, created_at AS createdAt, expires_at AS expiresAt, max_uses AS maxUses, uses
      FROM room_links WHERE room=? AND expires_at>? AND uses < max_uses ORDER BY created_at DESC`,
@@ -89,7 +90,7 @@ links.get("/rooms/:room/links", requireUser, async (c) => {
 
 links.delete("/rooms/:room/links/:id", requireUser, async (c) => {
   const room = c.req.param("room");
-  if (!manages(await role(c.env.DB, room, c.var.user))) return c.json({ error: "只有群主和管理员能撤销邀请链接" }, 403);
+  if (!manages(await role(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "只有群主和管理员能撤销邀请链接") }, 403);
   await c.env.DB.prepare("DELETE FROM room_links WHERE room=? AND id=?").bind(room, c.req.param("id")).run();
   return c.json({ ok: true });
 });
@@ -106,9 +107,9 @@ links.get("/room-links/:code", async (c) => {
 links.post("/room-links/join", requireUser, async (c) => {
   const { code } = await c.req.json<{ code?: unknown }>().catch(() => ({ code: undefined }));
   const wait = await hit(c.env.DB, `link-join:${c.var.user}`, JOINS_PER_HOUR);
-  if (wait !== null) return tooMany(wait);
+  if (wait !== null) return tooMany(wait, c);
   const l = await goodLink(c.env.DB, code);
-  if (!l) return c.json({ error: "这个邀请链接已经失效（过期、用完或被撤销）" }, 404);
+  if (!l) return c.json({ error: tr(c, "这个邀请链接已经失效（过期、用完或被撤销）") }, 404);
   if (await role(c.env.DB, l.room, c.var.user)) return c.json({ room: l.room, member: true });
   // Recorded as an accepted invitation from the link's maker. Opening the
   // same link twice counts once.
@@ -138,7 +139,7 @@ links.post("/dm", requireUser, async (c) => {
   let have = await c.env.DB.prepare("SELECT room FROM dms WHERE a=? AND b=?").bind(a, b).first<string>("room");
   // fresh: none of my devices can read the old one any more (all lost). Start over.
   if (have && self && fresh === true) {
-    if (!(await c.env.ROOM.get(c.env.ROOM.idFromName(have)).abandon(me))) return c.json({ error: "这个房间不能重置" }, 409);
+    if (!(await c.env.ROOM.get(c.env.ROOM.idFromName(have)).abandon(me))) return c.json({ error: tr(c, "这个房间不能重置") }, 409);
     await c.env.DB.prepare("DELETE FROM dms WHERE room=?").bind(have).run();
     have = null;
   }
@@ -154,10 +155,10 @@ links.post("/dm", requireUser, async (c) => {
       )
         .bind(me, user)
         .first<{ policy: string; shared: number }>();
-  if (!ok) return c.json({ error: `没有 ${user} 这个账号` }, 404);
-  if (!ok.shared && ok.policy !== "anyone") return c.json({ error: "只能和同在一个群里的人直接私聊" }, 403);
+  if (!ok) return c.json({ error: tr(c, "没有 {user} 这个账号", { user }) }, 404);
+  if (!ok.shared && ok.policy !== "anyone") return c.json({ error: tr(c, "只能和同在一个群里的人直接私聊") }, 403);
   const wait = await hit(c.env.DB, `dm:${me}`, DMS_PER_HOUR);
-  if (wait !== null) return tooMany(wait);
+  if (wait !== null) return tooMany(wait, c);
   const id = randomB64url(16);
   // The pair's row first: if two requests race, one room wins.
   const won = await c.env.DB.prepare("INSERT INTO dms (a, b, room, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(a, b) DO NOTHING RETURNING room")

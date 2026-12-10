@@ -1,8 +1,8 @@
 {
   "name": "Veil",
   "short_name": "Veil",
-  "description": "端到端加密的团队聊天",
-  "lang": "zh",
+  "description": "End-to-end encrypted team chat",
+  "lang": "en",
   "id": "/",
   "start_url": "/",
   "scope": "/",

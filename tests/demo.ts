@@ -76,11 +76,11 @@ async function main() {
   // The notice on the page.
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"], headless: true });
   try {
-    const plain = await browser.newPage();
+    const plain = await browser.newPage({ locale: "zh-CN" });
     await plain.goto(`${BASE}/`);
     await plain.waitForFunction(() => (window as any).veilReady === "auth");
     check("页面：默认没有演示提示", (await plain.locator("#demoBanner").count()) === 0);
-    const ctx = await browser.newContext({ extraHTTPHeaders: DEMO });
+    const ctx = await browser.newContext({ locale: "zh-CN", extraHTTPHeaders: DEMO });
     const page = await ctx.newPage();
     await page.goto(`${BASE}/`);
     await page.waitForFunction(() => (window as any).veilReady === "auth");

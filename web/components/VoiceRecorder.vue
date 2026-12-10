@@ -5,6 +5,7 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { Recorder, micError, type Recording } from "../voice.js";
 import { formatDuration, VOICE_MAX_MS } from "../../src/client/files.js";
 import { ArrowUp, Trash2 } from "@lucide/vue";
+import { $t } from "../i18n/index.js";
 
 const emit = defineEmits<{ send: [rec: Recording]; cancel: [error?: string] }>();
 const BARS = 48;
@@ -41,7 +42,7 @@ async function send() {
   const r = rec;
   rec = undefined;
   const out = await r.finish();
-  if (out.dur < 500 || !out.data.byteLength) return emit("cancel", "录音太短，没有发送");
+  if (out.dur < 500 || !out.data.byteLength) return emit("cancel", $t("录音太短，没有发送"));
   emit("send", out);
 }
 function cancel() {
@@ -59,14 +60,14 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 
 <template>
   <div id="recorder" class="box rec">
-    <button type="button" id="recCancel" class="icon-btn" title="取消，不发送（Esc）" @click="cancel"><Trash2 /><span class="sr-only">取消录音</span></button>
+    <button type="button" id="recCancel" class="icon-btn" :title="$t('取消，不发送（Esc）')" @click="cancel"><Trash2 /><span class="sr-only">{{ $t('取消录音') }}</span></button>
     <span class="dot" :class="{ live: ready && !limit }"></span>
     <span id="recTime" class="time">{{ formatDuration(ms) }}</span>
     <span class="meter grow" aria-hidden="true">
       <i v-for="(v, i) in levels" :key="i" :style="{ height: Math.max(8, v * 100) + '%' }"></i>
     </span>
-    <span class="muted small hint">{{ !ready ? "等待麦克风…" : limit ? `已到 ${VOICE_MAX_MS / 60000} 分钟上限` : "录音中" }}</span>
-    <button type="button" id="recSend" class="primary send" title="发送语音（Enter）" :disabled="!ready" @click="send"><ArrowUp /><span class="sr-only">发送语音</span></button>
+    <span class="muted small hint">{{ !ready ? $t('等待麦克风…') : limit ? $t('已到 {n} 分钟上限', { n: VOICE_MAX_MS / 60000 }) : $t('录音中') }}</span>
+    <button type="button" id="recSend" class="primary send" :title="$t('发送语音（Enter）')" :disabled="!ready" @click="send"><ArrowUp /><span class="sr-only">{{ $t('发送语音') }}</span></button>
   </div>
 </template>
 

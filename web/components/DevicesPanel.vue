@@ -6,6 +6,7 @@ import {
 } from "../session.js";
 import type { DeviceLink } from "../../src/client/device.js";
 import { History, MonitorSmartphone, Plus, X } from "@lucide/vue";
+import { $t, locale } from "../i18n/index.js";
 
 defineEmits<{ close: [] }>();
 
@@ -50,7 +51,7 @@ onMounted(() => {
 });
 onUnmounted(() => timer && clearInterval(timer));
 
-const fmt = (t: number | null) => (t ? new Date(t).toLocaleString() : "—");
+const fmt = (t: number | null) => (t ? new Date(t).toLocaleString(locale()) : "—");
 
 const revoke = (id: string) => {
   if (confirmRevoke.value !== id) {
@@ -60,16 +61,16 @@ const revoke = (id: string) => {
   confirmRevoke.value = "";
   run(async () => {
     await revokeDevice(id);
-    toast("已移除这台设备");
+    toast($t("已移除这台设备"));
   });
 };
 const addDevice = () => run(async () => (link.value = await createDeviceLink()));
-const copy = () => link.value && navigator.clipboard?.writeText(link.value.url).then(() => toast("链接已复制"));
+const copy = () => link.value && navigator.clipboard?.writeText(link.value.url).then(() => toast($t("链接已复制")));
 const approve = (l: DeviceLink) =>
   run(async () => {
     await approveDevice(l, withHistory.value);
     if (link.value?.id === l.id) link.value = null;
-    toast(`已添加「${l.label}」。它会自动加入你所在的群，但看不到之前的消息。`);
+    toast($t("已添加「{label}」。它会自动加入你所在的群，但看不到之前的消息。", { label: l.label }));
   });
 const sendHistory = (r: { device: string; label: string; pub: string }) => run(() => sendHistoryTo(r));
 const declineHistory = (r: { device: string }) => run(() => declineHistoryTo(r));
@@ -85,82 +86,81 @@ const deny = (l: DeviceLink) =>
   <div class="overlay" @click.self="$emit('close')">
     <section id="devicesPanel" class="dialog">
       <header class="row">
-        <h3 class="grow">我的设备</h3>
-        <button class="icon-btn" title="关闭" @click="$emit('close')"><X /><span class="sr-only">关闭</span></button>
+        <h3 class="grow">{{ $t('我的设备') }}</h3>
+        <button class="icon-btn" :title="$t('关闭')" @click="$emit('close')"><X /><span class="sr-only">{{ $t('关闭') }}</span></button>
       </header>
       <p class="muted small">
-        每台设备（每个浏览器）都有自己的密钥，单独加入你所在的群。新设备只能看到加入之后的消息：之前的消息只加密给了当时在群里的设备，换设备也解不开。
+        {{ $t('每台设备（每个浏览器）都有自己的密钥，单独加入你所在的群。新设备只能看到加入之后的消息：之前的消息只加密给了当时在群里的设备，换设备也解不开。') }}
       </p>
 
       <div v-for="l in waiting" :key="l.id" class="pending" :data-link="l.id">
-        <b>新设备请求加入：{{ l.label }}</b>
-        <div class="small">安全码</div>
+        <b>{{ $t('新设备请求加入：{label}', { label: l.label }) }}</b>
+        <div class="small">{{ $t('安全码') }}</div>
         <div class="code" :data-code="l.code">{{ l.code }}</div>
-        <p class="small">请确认新设备上显示的安全码和这里一样。不一样就拒绝：可能有别人拿到了你的链接。</p>
+        <p class="small">{{ $t('请确认新设备上显示的安全码和这里一样。不一样就拒绝：可能有别人拿到了你的链接。') }}</p>
         <p v-if="!ui.devices.canApprove" class="small err">
-          这台设备是由别的设备添加的，没有恢复密钥，不能批准新设备。请在输入过恢复密钥的设备上确认。
+          {{ $t('这台设备是由别的设备添加的，没有恢复密钥，不能批准新设备。请在输入过恢复密钥的设备上确认。') }}
         </p>
         <label class="small opt">
           <input v-model="withHistory" type="checkbox" class="with-history" />
-          同时把这台设备上的聊天记录发给它（在你的设备之间加密传输，服务器看不到内容）
+          {{ $t('同时把这台设备上的聊天记录发给它（在你的设备之间加密传输，服务器看不到内容）') }}
         </label>
         <div class="row">
-          <button class="primary approve" :disabled="busy || !ui.devices.canApprove" @click="approve(l)">安全码一致，添加</button>
-          <button class="danger deny" :disabled="busy" @click="deny(l)">拒绝</button>
+          <button class="primary approve" :disabled="busy || !ui.devices.canApprove" @click="approve(l)">{{ $t('安全码一致，添加') }}</button>
+          <button class="danger deny" :disabled="busy" @click="deny(l)">{{ $t('拒绝') }}</button>
         </div>
       </div>
 
       <div v-for="r in ui.historyRequests" :key="r.device" class="pending history-request" :data-device="r.device">
-        <b class="row"><History :size="16" />你的新设备「{{ r.label }}」想要聊天记录</b>
+        <b class="row"><History :size="16" />{{ $t('你的新设备「{label}」想要聊天记录', { label: r.label }) }}</b>
         <p class="small">
-          新设备看不到它加入之前的消息。可以把这台设备上的聊天记录（文字、附件的密钥、AI 回答）发给它：
-          在这里用它的公钥加密，只有它能解开，服务器看不到内容。
+          {{ $t('新设备看不到它加入之前的消息。可以把这台设备上的聊天记录（文字、附件的密钥、AI 回答）发给它：在这里用它的公钥加密，只有它能解开，服务器看不到内容。') }}
         </p>
         <div class="row">
-          <button class="primary send-history" :disabled="busy" @click="sendHistory(r)">发送聊天记录</button>
-          <button class="decline-history" :disabled="busy" @click="declineHistory(r)">不发</button>
+          <button class="primary send-history" :disabled="busy" @click="sendHistory(r)">{{ $t('发送聊天记录') }}</button>
+          <button class="decline-history" :disabled="busy" @click="declineHistory(r)">{{ $t('不发') }}</button>
         </div>
       </div>
-      <p v-if="ui.historyWaiting" id="historyWaiting" class="small muted row"><History :size="14" />正在等你的其他设备发送之前的聊天记录（它们打开 Veil 时会看到请求）。</p>
-      <button v-else-if="active.length > 1" id="askHistory" class="link small" :disabled="busy" @click="askAgain">从我的其他设备获取之前的聊天记录</button>
+      <p v-if="ui.historyWaiting" id="historyWaiting" class="small muted row"><History :size="14" />{{ $t('正在等你的其他设备发送之前的聊天记录（它们打开 Veil 时会看到请求）。') }}</p>
+      <button v-else-if="active.length > 1" id="askHistory" class="link small" :disabled="busy" @click="askAgain">{{ $t('从我的其他设备获取之前的聊天记录') }}</button>
 
       <ul id="deviceList" class="list">
         <li v-for="d in active" :key="d.id" class="row" :data-device="d.id">
           <span class="icon"><MonitorSmartphone /></span>
           <span class="grow">
             <b>{{ d.label }}</b>
-            <span v-if="d.id === ui.devices.current" class="badge">这台设备</span>
-            <div class="muted small">添加于 {{ fmt(d.createdAt) }} · 最近打开 {{ fmt(d.lastSeen) }}</div>
+            <span v-if="d.id === ui.devices.current" class="badge">{{ $t('这台设备') }}</span>
+            <div class="muted small">{{ $t('添加于 {added} · 最近打开 {seen}', { added: fmt(d.createdAt), seen: fmt(d.lastSeen) }) }}</div>
           </span>
           <button v-if="d.id !== ui.devices.current" class="link small danger revoke" :disabled="busy" @click="revoke(d.id)">
-            {{ confirmRevoke === d.id ? "确认移除" : "移除" }}
+            {{ confirmRevoke === d.id ? $t('确认移除') : $t('移除') }}
           </button>
         </li>
       </ul>
       <p v-if="confirmRevoke" class="small warn">
-        需要用 passkey（指纹、面容或 PIN）确认。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。
+        {{ $t('需要用 passkey（指纹、面容或 PIN）确认。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。') }}
       </p>
 
       <div class="section">
-        <button v-if="!link" id="addDevice" class="ico-btn" :disabled="busy" @click="addDevice"><Plus />添加新设备</button>
+        <button v-if="!link" id="addDevice" class="ico-btn" :disabled="busy" @click="addDevice"><Plus />{{ $t('添加新设备') }}</button>
         <div v-else id="linkBox">
           <template v-if="!linkUsed">
-            <p class="small">用新设备扫这个二维码，或在新设备的浏览器里打开下面的链接（{{ left }} 内有效，只能用一次）：</p>
+            <p class="small">{{ $t('用新设备扫这个二维码，或在新设备的浏览器里打开下面的链接（{left} 内有效，只能用一次）：', { left }) }}</p>
             <div class="qr" v-html="qr"></div>
-            <div class="row"><input id="linkUrl" class="grow small" :value="link.url" readonly @focus="($event.target as HTMLInputElement).select()" /><button class="small" @click="copy">复制</button></div>
+            <div class="row"><input id="linkUrl" class="grow small" :value="link.url" readonly @focus="($event.target as HTMLInputElement).select()" /><button class="small" @click="copy">{{ $t('复制') }}</button></div>
           </template>
-          <p v-else class="small muted">新设备已打开链接，请在上面核对安全码。</p>
-          <button class="link small" @click="link = null">取消</button>
+          <p v-else class="small muted">{{ $t('新设备已打开链接，请在上面核对安全码。') }}</p>
+          <button class="link small" @click="link = null">{{ $t('取消') }}</button>
         </div>
         <p class="muted small hint">
-          新设备也可以直接用 passkey 登录（如果你的 passkey 在设备间同步），然后选「用已有设备确认」；或者在新设备上输入 24 个词的恢复密钥。
+          {{ $t('新设备也可以直接用 passkey 登录（如果你的 passkey 在设备间同步），然后选「用已有设备确认」；或者在新设备上输入 24 个词的恢复密钥。') }}
         </p>
       </div>
 
       <details v-if="revoked.length" class="small">
-        <summary class="muted">已移除的设备（{{ revoked.length }}）</summary>
+        <summary class="muted">{{ $t('已移除的设备（{n}）', { n: revoked.length }) }}</summary>
         <ul class="list">
-          <li v-for="d in revoked" :key="d.id" class="muted">{{ d.label }} · 移除于 {{ fmt(d.revokedAt) }}</li>
+          <li v-for="d in revoked" :key="d.id" class="muted">{{ $t('{label} · 移除于 {when}', { label: d.label, when: fmt(d.revokedAt) }) }}</li>
         </ul>
       </details>
     </section>

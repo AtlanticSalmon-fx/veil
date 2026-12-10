@@ -11,6 +11,50 @@
   const cap = window.Capacitor;
   const native = !!(cap && typeof cap.isNativePlatform === "function" && cap.isNativePlatform());
   const KEY = "veil:server";
+
+  // 启动页的文字：跟随手机的语言，中文显示中文，其他语言显示英文。进入服务器上的
+  // 网页版之后，语言由网页版自己决定（那里可以手动切换）。
+  const TEXT = {
+    zh: {
+      label: "你们团队的 Veil 地址",
+      connect: "连接",
+      connecting: "正在连接…",
+      hint: "就是你们平时在浏览器里打开 Veil 的那个网址，由部署 Veil 的人提供。App 只连接你填的这台服务器。",
+      retry: "重试",
+      change: "更换服务器",
+      empty: "先填上地址",
+      httpsOnly: "只支持 https 地址",
+      notUrl: "这不像一个网址，检查一下有没有打错",
+      unreachable: "连不上这个地址。检查一下网络，还有地址有没有打错",
+      broken: "这台 Veil 服务器现在出了问题，过一会儿再试，或者告诉部署它的人",
+      notVeil: "这个地址上没有找到 Veil。确认一下是不是你们团队的 Veil 地址",
+      opening: (host) => `正在连接 ${host}…`,
+      failed: (host, why) => `${host}：${why}`,
+    },
+    en: {
+      label: "Your team's Veil address",
+      connect: "Connect",
+      connecting: "Connecting…",
+      hint: "The address you open Veil at in a browser. Whoever runs your Veil can tell you. The app connects only to the server you enter.",
+      retry: "Retry",
+      change: "Change server",
+      empty: "Enter the address first",
+      httpsOnly: "Only https addresses are supported",
+      notUrl: "That doesn't look like a web address. Check for typos",
+      unreachable: "Can't reach that address. Check your connection and the address",
+      broken: "This Veil server is having trouble. Try again in a bit, or tell whoever runs it",
+      notVeil: "No Veil found at that address. Check that it's your team's Veil address",
+      opening: (host) => `Connecting to ${host}…`,
+      failed: (host, why) => `${host}: ${why}`,
+    },
+  };
+  const prefers = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""])
+    .map((l) => String(l).toLowerCase())
+    .find((l) => l.startsWith("zh") || l.startsWith("en"));
+  const LANG = prefers && prefers.startsWith("zh") ? "zh" : "en";
+  const T = TEXT[LANG];
+  document.documentElement.lang = LANG === "zh" ? "zh-CN" : "en";
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = T[el.dataset.i18n];
   const TIMEOUT_MS = 10000;
 
   const shell = native
@@ -28,18 +72,18 @@
   /** 用户填的东西 -> "https://主机[:端口]"；填得不对就抛出给人看的话。 */
   function normalize(input) {
     let s = String(input || "").trim();
-    if (!s) throw new Error("先填上地址");
-    if (/^http:\/\//i.test(s)) throw new Error("只支持 https 地址");
+    if (!s) throw new Error(T.empty);
+    if (/^http:\/\//i.test(s)) throw new Error(T.httpsOnly);
     if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = "https://" + s;
     let u;
     try {
       u = new URL(s);
     } catch {
-      throw new Error("这不像一个网址，检查一下有没有打错");
+      throw new Error(T.notUrl);
     }
     // 浏览器会把空格之类的字符转码后照收，这里只认正常的主机名（中文域名已被转成 xn-- 形式）。
     const hostOk = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(u.hostname) || /^\[[0-9a-f:.]+\]$/i.test(u.hostname);
-    if (u.protocol !== "https:" || !hostOk || u.username || u.password) throw new Error("这不像一个网址，检查一下有没有打错");
+    if (u.protocol !== "https:" || !hostOk || u.username || u.password) throw new Error(T.notUrl);
     return u.origin;
   }
 
@@ -64,7 +108,7 @@
         data = await r.text();
       }
     } catch {
-      throw new Error("连不上这个地址。检查一下网络，还有地址有没有打错");
+      throw new Error(T.unreachable);
     }
     if (typeof data === "string") {
       try {
@@ -75,9 +119,9 @@
     }
     if (data && typeof data === "object" && typeof data.ok === "boolean") {
       if (data.ok && status === 200) return;
-      throw new Error("这台 Veil 服务器现在出了问题，过一会儿再试，或者告诉部署它的人");
+      throw new Error(T.broken);
     }
-    throw new Error("这个地址上没有找到 Veil。确认一下是不是你们团队的 Veil 地址");
+    throw new Error(T.notVeil);
   }
 
   const setup = $("setup"), opening = $("opening"), input = $("server"), error = $("error");
@@ -98,12 +142,12 @@
     setup.hidden = true;
     opening.hidden = false;
     retry.hidden = true;
-    status.textContent = `正在连接 ${host(origin)}…`;
+    status.textContent = T.opening(host(origin));
     try {
       await probe(origin);
     } catch (e) {
       if (mine !== attempt) return;
-      status.textContent = `${host(origin)}：${e.message}`;
+      status.textContent = T.failed(host(origin), e.message);
       retry.hidden = false;
       retry.onclick = () => open(origin);
       return;
@@ -122,7 +166,7 @@
       return showSetup("", e.message);
     }
     connect.disabled = true;
-    connect.textContent = "正在连接…";
+    connect.textContent = T.connecting;
     try {
       await probe(origin);
       await shell.set(origin);
@@ -131,7 +175,7 @@
       showSetup("", e.message);
     } finally {
       connect.disabled = false;
-      connect.textContent = "连接";
+      connect.textContent = T.connect;
     }
   });
 

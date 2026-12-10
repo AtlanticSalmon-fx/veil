@@ -76,7 +76,7 @@ async function main() {
     args: ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
     headless: true,
   });
-  const scratch = await (await browser.newContext({ viewport: { width: 480, height: 320 } })).newPage();
+  const scratch = await (await browser.newContext({ locale: "zh-CN", viewport: { width: 480, height: 320 } })).newPage();
   const pngs = await pictures(scratch);
   await scratch.context().close();
 

@@ -21,6 +21,7 @@ import { Hono } from "hono";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import type { Room } from "./worker.js";
+import { tr } from "./lang.js";
 
 export interface ConsentEnv extends AuthEnv {
   ROOM: DurableObjectNamespace<Room>;
@@ -65,14 +66,14 @@ consent.post("/rooms/:room/invite", requireUser, async (c) => {
   const { user } = await c.req.json<{ user?: unknown }>().catch(() => ({ user: undefined }));
   if (typeof user !== "string" || !user || user.length > 64) return c.json({ error: "bad user" }, 400);
   const r = await role(c.env.DB, room, c.var.user);
-  if (r !== "owner" && r !== "admin") return c.json({ error: "只有群主和管理员能加人" }, 403);
+  if (r !== "owner" && r !== "admin") return c.json({ error: tr(c, "只有群主和管理员能加人") }, 403);
   const target = await c.env.DB.prepare("SELECT add_policy AS policy FROM users WHERE name=?").bind(user).first<{ policy: string }>();
-  if (!target) return c.json({ error: `没有 ${user} 这个账号` }, 404);
-  if (await role(c.env.DB, room, user)) return c.json({ error: `${user} 已经在群里` }, 409);
-  if (await c.env.DB.prepare("SELECT 1 AS x FROM dms WHERE room=?").bind(room).first("x")) return c.json({ error: "私聊不能加人" }, 409);
+  if (!target) return c.json({ error: tr(c, "没有 {user} 这个账号", { user }) }, 404);
+  if (await role(c.env.DB, room, user)) return c.json({ error: tr(c, "{user} 已经在群里", { user }) }, 409);
+  if (await c.env.DB.prepare("SELECT 1 AS x FROM dms WHERE room=?").bind(room).first("x")) return c.json({ error: tr(c, "私聊不能加人") }, 409);
   if (target.policy === "anyone") return c.json({ direct: true });
   const wait = await hit(c.env.DB, `room-invite:${c.var.user}`, INVITES_PER_HOUR);
-  if (wait !== null) return tooMany(wait);
+  if (wait !== null) return tooMany(wait, c);
   const row = await c.env.DB.prepare(
     `INSERT INTO room_invites (room, user, by, status, created_at) VALUES (?, ?, ?, 'pending', ?)
      ON CONFLICT(room, user) DO UPDATE SET by=excluded.by WHERE status='pending'
@@ -87,7 +88,7 @@ consent.post("/rooms/:room/invite", requireUser, async (c) => {
 
 consent.get("/rooms/:room/invites", requireUser, async (c) => {
   const room = c.req.param("room");
-  if (!(await role(c.env.DB, room, c.var.user))) return c.json({ error: "你不是这个群的成员" }, 403);
+  if (!(await role(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "你不是这个群的成员") }, 403);
   const rows = await c.env.DB.prepare("SELECT user, by, status, created_at AS createdAt FROM room_invites WHERE room=? ORDER BY created_at")
     .bind(room)
     .all();
@@ -115,7 +116,7 @@ consent.post("/room-invites/:room/accept", requireUser, async (c) => {
   const ok = await c.env.DB.prepare("UPDATE room_invites SET status='accepted' WHERE room=? AND user=? AND status='pending' RETURNING by")
     .bind(room, c.var.user)
     .first<string>("by");
-  if (!ok) return c.json({ error: "这个邀请已经不在了" }, 404);
+  if (!ok) return c.json({ error: tr(c, "这个邀请已经不在了") }, 404);
   // Owners and admins who are online add me now; the others when they connect.
   await roomStub(c.env, room).inviteAccepted(c.var.user, ok).catch(() => {});
   return c.json({ ok: true });

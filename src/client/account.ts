@@ -13,6 +13,7 @@ import {
 import { identityFromPhrase, newRecoveryPhrase } from "../shared/recovery.js";
 import { recoverMessage, registerMessage, sign } from "../shared/identity.js";
 import { idbRequest } from "./store.js";
+import { $t } from "../shared/i18n/index.js";
 
 export interface Authenticator {
   create(options: PublicKeyCredentialCreationOptionsJSON): Promise<RegistrationResponseJSON>;
@@ -160,7 +161,7 @@ export async function logout(api: AccountApi) {
 /** Re-derive the identity key from the 24 words, checking it is this user's. */
 export async function unlockWithPhrase(phrase: string, expectedPublicKey: string): Promise<CryptoKeyPair> {
   const id = await identityFromPhrase(phrase);
-  if (id.publicKey !== expectedPublicKey) throw new Error("这不是这个账号的恢复密钥");
+  if (id.publicKey !== expectedPublicKey) throw new Error($t("这不是这个账号的恢复密钥"));
   return id.keyPair;
 }
 

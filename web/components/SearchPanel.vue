@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { jumpTo, room, roomTitle, search, ui } from "../session.js";
 import { highlightParts, terms } from "../../src/client/search.js";
 import { Bot, EyeOff, Paperclip, Search, X } from "@lucide/vue";
+import { $t, locale } from "../i18n/index.js";
 
 const props = defineProps<{ room?: string }>();
 const emit = defineEmits<{ close: [] }>();
@@ -26,9 +27,9 @@ const result = computed(() => {
 function when(ts: number) {
   const d = new Date(ts);
   const now = new Date();
-  if (now.toDateString() === d.toDateString()) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (now.getFullYear() === d.getFullYear()) return d.toLocaleDateString([], { month: "numeric", day: "numeric" });
-  return d.toLocaleDateString();
+  if (now.toDateString() === d.toDateString()) return d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  if (now.getFullYear() === d.getFullYear()) return d.toLocaleDateString(locale(), { month: "numeric", day: "numeric" });
+  return d.toLocaleDateString(locale());
 }
 
 function open(roomId: string, id: string) {
@@ -41,15 +42,15 @@ function open(roomId: string, id: string) {
   <div class="overlay" @click.self="emit('close')" @keydown.esc="emit('close')">
     <section id="searchPanel" class="dialog">
       <header class="row">
-        <h3 class="grow row"><Search :size="18" />搜索聊天记录</h3>
-        <button class="icon-btn" title="关闭" @click="emit('close')"><X /><span class="sr-only">关闭</span></button>
+        <h3 class="grow row"><Search :size="18" />{{ $t('搜索聊天记录') }}</h3>
+        <button class="icon-btn" :title="$t('关闭')" @click="emit('close')"><X /><span class="sr-only">{{ $t('关闭') }}</span></button>
       </header>
-      <input id="searchInput" ref="input" v-model="q" type="search" placeholder="关键词，空格分开表示同时包含；也可以搜发送者" autocomplete="off" />
+      <input id="searchInput" ref="input" v-model="q" type="search" :placeholder="$t('关键词，空格分开表示同时包含；也可以搜发送者')" autocomplete="off" />
       <div v-if="props.room" class="row scope small">
-        <label class="row"><input v-model="scope" type="radio" value="room" name="scope" />只搜「{{ roomName }}」</label>
-        <label class="row"><input v-model="scope" type="radio" value="all" name="scope" />所有群</label>
+        <label class="row"><input v-model="scope" type="radio" value="room" name="scope" />{{ $t('只搜「{roomName}」', { roomName }) }}</label>
+        <label class="row"><input v-model="scope" type="radio" value="all" name="scope" />{{ $t('所有群') }}</label>
       </div>
-      <p class="muted small row note"><EyeOff :size="14" />只在这台设备上搜索已解密的记录，关键词不会发给服务器。已消失的消息搜不到。</p>
+      <p class="muted small row note"><EyeOff :size="14" />{{ $t('只在这台设备上搜索已解密的记录，关键词不会发给服务器。已消失的消息搜不到。') }}</p>
 
       <ul id="searchResults" class="results">
         <li v-for="h in result.hits" :key="h.room + h.id" :data-room="h.room" :data-id="h.id" @click="open(h.room, h.id)">
@@ -65,8 +66,8 @@ function open(roomId: string, id: string) {
           </div>
         </li>
       </ul>
-      <p v-if="words.length && !result.hits.length" id="searchEmpty" class="muted small">没有找到。只能搜到这台设备上有的记录：加入群之前的消息、没有同步到这台设备的历史记录搜不到。</p>
-      <p v-if="result.more" class="muted small">结果太多，只显示最新的 200 条。加个关键词缩小范围。</p>
+      <p v-if="words.length && !result.hits.length" id="searchEmpty" class="muted small">{{ $t('没有找到。只能搜到这台设备上有的记录：加入群之前的消息、没有同步到这台设备的历史记录搜不到。') }}</p>
+      <p v-if="result.more" class="muted small">{{ $t('结果太多，只显示最新的 200 条。加个关键词缩小范围。') }}</p>
     </section>
   </div>
 </template>
