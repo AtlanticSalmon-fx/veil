@@ -28,14 +28,14 @@ const [cmd, what] = args.filter((a) => !a.startsWith("--"));
 const local = flag("--local");
 
 const fail = (msg) => {
-  console.error(`\n失败：${msg}`);
+  console.error(`\nFailed: ${msg}`);
   process.exit(1);
 };
 function wrangler(a, { quiet = false, allowFail = false } = {}) {
   const r = spawnSync("npx", ["--no-install", "wrangler", ...a], { cwd: root, env, encoding: "utf8", maxBuffer: 256 << 20 });
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   if (!quiet || r.status !== 0) process.stdout.write(out);
-  if (r.status !== 0 && !allowFail) fail(`命令失败：wrangler ${a.join(" ")}`);
+  if (r.status !== 0 && !allowFail) fail(`command failed: wrangler ${a.join(" ")}`);
   return { ok: r.status === 0, out, stdout: r.stdout ?? "" };
 }
 
@@ -52,10 +52,10 @@ const stamp = () => new Date().toISOString().slice(0, 16).replace(":", "") + "Z"
 /** A config that points at this account's database (wrangler.jsonc has the original author's id). */
 function config() {
   if (local) return join(root, "wrangler.jsonc");
-  if (!process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) fail("没有设置 CLOUDFLARE_ACCOUNT_ID（要操作的 Cloudflare 账号 ID）。");
+  if (!process.env.CLOUDFLARE_ACCOUNT_ID?.trim()) fail("CLOUDFLARE_ACCOUNT_ID is not set (the ID of the Cloudflare account to work on).");
   const { stdout } = wrangler(["d1", "list", "--json"], { quiet: true });
   const id = JSON.parse(stdout.slice(stdout.search(/^\s*\[/m))).find((d) => d.name === d1Name)?.uuid;
-  if (!id) fail(`这个账号里没有名为「${d1Name}」的 D1 数据库。名字改过的话设置 VEIL_D1_NAME。`);
+  if (!id) fail(`this account has no D1 database named "${d1Name}". If yours has another name, set VEIL_D1_NAME.`);
   const dir = join(root, ".wrangler");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "veil-backup.jsonc");
@@ -73,27 +73,27 @@ function download(which) {
   if (!key || key === "latest") {
     const tmp = fromR2(".backup/d1/latest.json", join(outDir, "latest.json"));
     key = JSON.parse(readFileSync(tmp, "utf8")).key;
-    if (!key) fail("R2 里还没有备份。");
+    if (!key) fail("there is no backup in R2 yet.");
   }
   const file = fromR2(key, join(outDir, basename(key)));
-  console.log(`已下载 ${key} → backups/${basename(key)}`);
+  console.log(`Downloaded ${key} → backups/${basename(key)}`);
   return file;
 }
 
 const needYes = (doing) => {
-  if (!flag("--yes")) fail(`${doing}会覆盖数据库「${d1Name}」现在的内容。确认要做就加上 --yes。`);
+  if (!flag("--yes")) fail(`${doing} overwrites what the database "${d1Name}" holds now. Add --yes to go ahead.`);
 };
 
 if (cmd === "export") {
   mkdirSync(outDir, { recursive: true });
   const out = join(outDir, `${d1Name}-${stamp()}.sql`);
   wrangler(["d1", "export", d1Name, where, ...persist, "--output", out, "-c", config()]);
-  console.log(`\n已导出到 backups/${basename(out)}（含表结构和数据）。里面有账号和公钥，没有聊天内容；请放在 Cloudflare 以外的地方。`);
+  console.log(`\nExported to backups/${basename(out)} (tables and data). It holds accounts and public keys, no chat content. Keep it somewhere other than Cloudflare.`);
 } else if (cmd === "get") {
   download(what);
 } else if (cmd === "restore") {
-  if (!what) fail("要恢复哪个备份？latest、R2 里的 key，或本地的 .sql / .sql.gz 文件。");
-  needYes("恢复");
+  if (!what) fail("which backup? Give latest, a key in R2, or a local .sql / .sql.gz file.");
+  needYes("Restoring");
   const c = config();
   let file = existsSync(what) ? what : download(what);
   if (file.endsWith(".gz")) {
@@ -104,15 +104,15 @@ if (cmd === "export") {
   if (!local) {
     const info = wrangler(["d1", "time-travel", "info", d1Name, "-c", c], { quiet: true, allowFail: true });
     const mark = info.out.match(/[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}/)?.[0];
-    if (mark) console.log(`恢复前的状态（想撤销就运行）：\n  npx wrangler d1 time-travel restore ${d1Name} --bookmark=${mark}\n`);
+    if (mark) console.log(`The state before this restore (to undo it, run):\n  npx wrangler d1 time-travel restore ${d1Name} --bookmark=${mark}\n`);
   }
   wrangler(["d1", "execute", d1Name, where, ...persist, "--file", file, "--yes", "-c", c]);
-  console.log(`\n已把 ${basename(file)} 恢复到「${d1Name}」。备份之后才注册的账号、才建的群不在里面。`);
+  console.log(`\nRestored ${basename(file)} into "${d1Name}". Accounts and groups created after the backup are not in it.`);
 } else if (cmd === "time-travel") {
-  if (!what) fail("要回到什么时候？例如 2026-12-09T03:00:00Z。");
-  needYes("回到过去的时间点");
+  if (!what) fail("back to when? For example 2026-12-09T03:00:00Z.");
+  needYes("Going back to a point in time");
   wrangler(["d1", "time-travel", "restore", d1Name, `--timestamp=${what}`, "-c", config()]);
-  console.log(`\n「${d1Name}」已回到 ${what}。上面输出里的 bookmark 可以用来撤销这次操作。`);
+  console.log(`\n"${d1Name}" is back at ${what}. The bookmark in the output above can undo this.`);
 } else {
   console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 17).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(cmd ? 1 : 0);

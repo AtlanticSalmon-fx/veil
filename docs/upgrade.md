@@ -43,7 +43,7 @@ It is a good idea to press **Back up now** in the admin panel first.
 
 ### 2. Deploy again
 
-**Actions → 部署到 Cloudflare (Deploy to Cloudflare) → Run workflow**, exactly as for the first deployment, with the inputs left empty. The workflow:
+**Actions → Deploy to Cloudflare → Run workflow**, exactly as for the first deployment, with the inputs left empty. The workflow:
 
 1. finds the version that is live and shows the upgrade notes this upgrade crosses;
 2. reuses the existing D1 database and R2 bucket;
@@ -62,11 +62,11 @@ If the repository variable `VEIL_AUTO_DEPLOY=true` is set, the deployment starts
 
 - Migration files are in `migrations/`. They run in numeric order, once each, and the deploy script takes care of it. **You never run SQL by hand.**
 - Published migrations are never changed, only added to. Upstream's CI rejects changes to old migrations.
-- Migrations **only go forward**. For a way back, press **Back up now** in the admin panel before upgrading; if something goes wrong, use **Actions → 恢复数据库** (Restore database) to return to the moment before the upgrade ([backup.md](backup.md)). D1 also has [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/), which restores the database to any point in the last 30 days (7 on the free plan). Note that D1 holds only accounts, public keys and group member lists. Message ciphertext lives in Durable Objects and does not roll back with D1.
+- Migrations **only go forward**. For a way back, press **Back up now** in the admin panel before upgrading; if something goes wrong, use **Actions → Restore database** to return to the moment before the upgrade ([backup.md](backup.md)). D1 also has [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/), which restores the database to any point in the last 30 days (7 on the free plan). Note that D1 holds only accounts, public keys and group member lists. Message ciphertext lives in Durable Objects and does not roll back with D1.
 
 ## Deploying a specific version, and rolling back
 
-One of the **Run workflow** inputs is **要部署的版本** (version to deploy). Enter a tag such as `v0.1.0` to deploy that release's code. If your fork does not have the tag, it is fetched from upstream. Leave it empty to deploy the latest code on the current branch.
+One of the **Run workflow** inputs is **Version to deploy**. Enter a tag such as `v0.1.0` to deploy that release's code. If your fork does not have the tag, it is fetched from upstream. Leave it empty to deploy the latest code on the current branch.
 
 Before rolling back, know that:
 
@@ -89,5 +89,5 @@ Before rolling back, know that:
 | The deployment fails at the D1 migration step | Paste the error from the log into an upstream issue. When a migration fails the Worker has not been updated yet, so the old version is still serving |
 | The page is still the old one after upgrading | Refresh once; fully close and reopen an installed app |
 | **Sync fork** reports conflicts | A file you changed conflicts with upstream. See [Forks with your own changes](#forks-with-your-own-changes) |
-| Something misbehaves after upgrading | Go back to the previous version with the **要部署的版本** input, then open an issue upstream |
+| Something misbehaves after upgrading | Go back to the previous version with the **Version to deploy** input, then open an issue upstream |
 | Any other deployment error | See [Troubleshooting in deploy.md](deploy.md#troubleshooting) |

@@ -66,7 +66,7 @@ To build it by hand: avatar in the top right → **My Profile → API Tokens →
 
 ## Step 3: Run the deployment
 
-**Actions** → **部署到 Cloudflare** (Deploy to Cloudflare) on the left → **Run workflow** on the right → click the green button. Every input can stay empty.
+**Actions** → **Deploy to Cloudflare** on the left → **Run workflow** on the right → click the green button. Every input can stay empty.
 
 The workflow then:
 
@@ -94,9 +94,9 @@ The database is backed up to R2 every day from the moment you deploy, and the ad
 
 ## Upgrading
 
-Before upgrading, press **Back up now** in the admin panel. If the data looks wrong afterwards, use **Actions → 恢复数据库** (Restore database) to go back to the moment before the upgrade ([backup.md](backup.md)).
+Before upgrading, press **Back up now** in the admin panel. If the data looks wrong afterwards, use **Actions → Restore database** to go back to the moment before the upgrade ([backup.md](backup.md)).
 
-When upstream has a new version: on your fork's home page click **Sync fork → Update branch**, then run **部署到 Cloudflare** again. The existing database, bucket and data are kept, and only new migrations run. The run summary states which version you upgraded from and to, and lists any upgrade notes for the versions in between.
+When upstream has a new version: on your fork's home page click **Sync fork → Update branch**, then run **Deploy to Cloudflare** again. The existing database, bucket and data are kept, and only new migrations run. The run summary states which version you upgraded from and to, and lists any upgrade notes for the versions in between.
 
 How to read version numbers, deploy a specific version, roll back, or sync a fork with your own changes: **[upgrade.md](upgrade.md)**. What changed in each version: [CHANGELOG.md](../CHANGELOG.md) (in Chinese).
 
@@ -154,7 +154,7 @@ Normally there is **nothing to do**. The deploy script uses the API token to cre
 
 1. In the Cloudflare dashboard, avatar in the top right → **My Profile → API Tokens**, find the token you gave GitHub, and click **Edit**.
 2. Click the pencil on the **Account** policy, type Turnstile into **Search permission groups**, click **Edit** beside it, and save. The token's value does not change, so the repository secret stays as it is.
-3. Run **部署到 Cloudflare** again. In the table at the end of the deployment log, the row **注册人机验证（Turnstile）** (sign-up bot check) should read **开** (on).
+3. Run **Deploy to Cloudflare** again. In the table in the run summary, the row **Sign-up bot check (Turnstile)** should read **on**.
 
 If you would rather not give the token this permission, create the widget by hand:
 

@@ -38,7 +38,7 @@ Restoring **overwrites what is in the database now**. Accounts registered after 
 
 Built into D1: go back to any minute within the last 7 days on the Workers free plan, or 30 days on the paid plan. This is the one for "the data looks wrong right after an upgrade" or "something was deleted by mistake".
 
-1. Open your repository → **Actions → 恢复数据库 (Restore database) → Run workflow**.
+1. Open your repository → **Actions → Restore database → Run workflow**.
 2. For `how` choose `time-travel`. For `what` enter a time before the problem, in UTC, for example `2026-12-09T03:00:00Z`. For `confirm` enter the database name (`veil` by default).
 3. Click the green **Run workflow** button. It finishes in a minute or two. The end of the log gives a bookmark; use it if you want to undo the restore.
 
@@ -52,8 +52,8 @@ CLOUDFLARE_ACCOUNT_ID=<account id> npm run backup -- time-travel 2026-12-09T03:0
 
 Use this beyond the Time Travel window, or when the database itself has been deleted.
 
-1. If the database is gone entirely, first run **部署到 Cloudflare** (Deploy to Cloudflare) once. It recreates the database and its tables.
-2. **Actions → 恢复数据库 → Run workflow**. For `how` choose `backup`. For `what` enter `latest` (the newest backup) or the name of a specific one. If the admin panel does not list them all, the [R2 dashboard](https://dash.cloudflare.com/?to=/:account/r2/overview) → your bucket → `.backup/` → `d1/` shows every file. For `confirm` enter the database name.
+1. If the database is gone entirely, first run **Deploy to Cloudflare** once. It recreates the database and its tables.
+2. **Actions → Restore database → Run workflow**. For `how` choose `backup`. For `what` enter `latest` (the newest backup) or the name of a specific one. If the admin panel does not list them all, the [R2 dashboard](https://dash.cloudflare.com/?to=/:account/r2/overview) → your bucket → `.backup/` → `d1/` shows every file. For `confirm` enter the database name.
 
 On the command line:
 

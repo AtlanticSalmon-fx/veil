@@ -38,7 +38,7 @@ Worker 每天 03:17（UTC）之后把 D1 的内容导出成 SQL、压缩，存�
 
 D1 自带，随时可以回到过去任意一分钟：Workers 免费计划 7 天内，付费计划 30 天内。适合「刚升级完发现数据不对」「误删了东西」。
 
-1. 打开你的仓库 →「**Actions → 恢复数据库 → Run workflow**」。
+1. 打开你的仓库 →「**Actions → Restore database → Run workflow**」。
 2. `how` 选 `time-travel`；`what` 填出问题之前的时间，UTC，例如 `2026-12-09T03:00:00Z`（北京时间减 8 小时）；`confirm` 填数据库名（默认 `veil`）。
 3. 点绿色的「Run workflow」。一两分钟后完成，日志最后有一个 bookmark，想撤销就用它。
 
@@ -52,8 +52,8 @@ CLOUDFLARE_ACCOUNT_ID=<账号 ID> npm run backup -- time-travel 2026-12-09T03:00
 
 超过 Time Travel 的期限，或者数据库被删了，用这个。
 
-1. 数据库整个没了的话：先跑一次「**部署到 Cloudflare**」，它会重新建库、建表。
-2. 「**Actions → 恢复数据库 → Run workflow**」，`how` 选 `backup`；`what` 填 `latest`（最新一份），或者具体的备份名（「管理」面板里看不到全部的话，在 [R2 控制台](https://dash.cloudflare.com/?to=/:account/r2/overview) → 你的桶 → `.backup/` → `d1/` 里能看到所有文件）；`confirm` 填数据库名。
+1. 数据库整个没了的话：先跑一次「**Deploy to Cloudflare**」，它会重新建库、建表。
+2. 「**Actions → Restore database → Run workflow**」，`how` 选 `backup`；`what` 填 `latest`（最新一份），或者具体的备份名（「管理」面板里看不到全部的话，在 [R2 控制台](https://dash.cloudflare.com/?to=/:account/r2/overview) → 你的桶 → `.backup/` → `d1/` 里能看到所有文件）；`confirm` 填数据库名。
 
 本地命令行：
 
