@@ -106,7 +106,7 @@
 
 - **Workers AI（默认的 @AI）**：被 @ 的问题和勾选的消息会以**明文**经过你的 Worker，交给 Cloudflare 上的模型。
   Worker 不保存、不记录内容，但这一步不是端到端加密的，界面上每次都会提示。
-- **自带 Key / 群共享 Key**：浏览器直接把问题和勾选的消息发给你选的 AI 服务商（Anthropic、OpenAI 兼容接口等），由他们的隐私政策约束。
+- **自带 Key / 群共享 Key**：浏览器直接把问题和勾选的消息发给你选的 AI 服务商（Anthropic 或其他 Anthropic 兼容接口、OpenAI 兼容接口等），由他们的隐私政策约束。
 - **推送服务**（Google FCM、Apple、Mozilla 等）：推送内容是加密的群编号，他们只知道某台设备在某个时间收到了推送。见 [notifications.md](notifications.zh-CN.md)。
 - **安卓 App 的推送中转**（官方 App 由发布者运营，可以换成自己的）：看到哪台 Veil 服务器什么时候给哪个 FCM 令牌发了推送，内容同样是加密的群编号，不保存任何东西。见 [push-relay.md](push-relay.zh-CN.md)。
 - **安卓 App 的签名密钥持有人**：服务器默认在 `/.well-known/assetlinks.json` 里信任官方 App，于是拿着官方签名密钥的人
