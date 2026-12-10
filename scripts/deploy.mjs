@@ -218,7 +218,12 @@ if (process.env.GITHUB_STEP_SUMMARY) {
       upgrade.line,
       "",
       ...(upgrade.notes ? ["### 升级须知", "", "这次升级跨过的版本里，有需要你留意或动手的地方：", "", upgrade.notes, ""] : []),
-      url
+      ...(demo ? ["**演示模式**：这是公开演示站，页面顶部有提示，**所有数据每天清空**，没有管理员（docs/demo.md）。", ""] : []),
+      demo
+        ? url
+          ? `演示站地址：**${url}**`
+          : "在 Cloudflare 控制台 → Workers 和 Pages 里找到这个 Worker 的地址。"
+        : url
         ? `打开 **${url}** ，马上注册第一个账号（passkey + 24 词恢复密钥）：第一个账号不需要邀请，之后的人要用已有账号生成的邀请链接注册。`
         : "在 Cloudflare 控制台 → Workers 和 Pages 里找到这个 Worker 的地址。",
       "",
@@ -231,7 +236,8 @@ if (process.env.GITHUB_STEP_SUMMARY) {
       `| @AI 内置 Workers AI | ${deployCfg.vars?.WORKERS_AI === "off" ? "关" : "开"} |`,
       `| 注册 | ${deployCfg.vars?.REGISTRATION?.toLowerCase() === "invite" ? "只限邀请" : "任何人都能注册"} |`,
       `| 注册人机验证（Turnstile） | ${turnstileState.on ? "开" : "关"} |`,
-      `| 数据库每日备份到 R2 | ${deployCfg.vars?.BACKUP?.toLowerCase() === "off" ? "关" : `开，保留 ${deployCfg.vars?.BACKUP_KEEP_DAYS ?? 30} 天`} |`,
+      ...(demo ? [`| 演示模式 | 开：每天清空，附件单个 5 MB、每人 20 MB，每人每天用站点 AI ${deployCfg.vars?.AI_PER_DAY ?? 100} 次 |`] : []),
+      `| 数据库每日备份到 R2 | ${demo ? "关（演示模式不备份）" : deployCfg.vars?.BACKUP?.toLowerCase() === "off" ? "关" : `开，保留 ${deployCfg.vars?.BACKUP_KEEP_DAYS ?? 30} 天`} |`,
       `| 故障报警 | ${alertState.on ? "开（Webhook）" : "只在管理面板里显示"} |`,
       ...(turnstileState.on ? [] : ["", `> ${turnstileState.note}`]),
       ...(alertState.on ? [] : ["", `> ${alertState.note}`]),
