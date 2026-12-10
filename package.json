@@ -46,6 +46,7 @@
     "test:mobile-ui": "tsx tests/mobile-ui.ts",
     "test:startup": "tsx tests/startup.ts",
     "test:app": "tsx tests/app.ts",
+    "test:android": "tsx tests/android.ts",
     "test:demo": "tsx tests/demo.ts",
     "test:i18n": "tsx tests/i18n.ts",
     "test:i18n-ui": "tsx tests/i18n-ui.ts",

@@ -119,6 +119,7 @@
 | `VEIL_AI_NEW_USERS` | 设成 `on` 让新账号默认就能用本站 Workers AI。默认关，由管理员逐个开通 |
 | `VEIL_AI_PER_DAY` | 每人每天最多用几次本站 Workers AI，默认 100，`0` 不限 |
 | `VEIL_ADD_POLICY` | 设成 `anyone` 让新账号默认允许被直接拉进群。默认 `ask`（要本人同意） |
+| `VEIL_ANDROID_APPS` | 哪些安卓 App 可以用本站的 passkey 登录。默认只有官方 App；`none` 一个都不信任；自己编译签名的 App 写 `包名=签名证书SHA256`，多个用逗号分隔（见 [app.md](app.md)） |
 | `VEIL_ADMINS` | 额外的管理员 ID，逗号分隔（第一个注册的账号本来就是管理员） |
 | `VEIL_BACKUP` | 设成 `off` 关掉 D1 每日备份。默认开，见 [backup.md](backup.zh-CN.md) |
 | `VEIL_BACKUP_KEEP_DAYS` | 备份保留几天，默认 30 |

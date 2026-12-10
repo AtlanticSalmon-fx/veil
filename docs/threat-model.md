@@ -108,6 +108,10 @@ A member can see every message in the group; that is what a chat is for. They ca
   The Worker does not store or log the content, but this step is not end-to-end encrypted, and the interface says so every time.
 - **Your own key, or a key shared in the group**: the browser sends the question and the ticked messages straight to the AI provider you chose (Anthropic, an OpenAI-compatible endpoint and so on), under that provider's privacy policy.
 - **Push services** (Google FCM, Apple, Mozilla and others): the push payload is an encrypted group number. They learn only that a device received a push at a certain time. See [notifications.md](notifications.md).
+- **Whoever holds the Android app's signing key**: by default the server trusts the official app in `/.well-known/assetlinks.json`,
+  so the holder of the official signing key could ship an app that signs in to this site with its passkeys (the app shows the
+  server's own page, like the browser, but the shell around it is whatever that key signs). Deployers who don't want that set
+  `VEIL_ANDROID_APPS` to `none`, or list only an app they signed themselves. See [app.md](app.md).
 - **Cloudflare itself**: it hosts everything, sees IPs and request times, and could in principle change the code (as in §2.2).
 
 ## 3. Cryptography at a glance

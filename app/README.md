@@ -3,7 +3,8 @@
 一个很薄的原生外壳（[Capacitor](https://capacitorjs.com) 9）：第一次打开时填上团队的 Veil 地址，之后整个窗口就是
 那台服务器上的网页版 Veil。App 里不带聊天界面，所以不用跟着每台服务器的版本走，服务器升级后 App 里立刻就是新版。
 
-**现在是骨架**：能装、能填地址、能打开 Veil。登录（passkey）、推送通知、上架还没做完，现状和方案见
+**安卓**：每个版本的 [GitHub Release](https://github.com/AtlanticSalmon-fx/veil/releases) 里有正式签名的
+`veil-<版本>.apk`，能填地址、能用 passkey 登录。推送通知、iOS 登录、上架还没做，现状和方案见
 [docs/app.md](../docs/app.md)。网页版和 PWA 不受影响，App 只是多一种打开方式。
 
 ```
@@ -18,9 +19,11 @@ icons.mjs            从 Logo 生成两边的图标和启动图
 
 ## 试用
 
-- **安卓**：每次改到 `app/` 的 PR 和推送，GitHub Actions 的「App」流程都会编出一个调试版 APK（那次运行页面底部的
+- **安卓正式版**：从 Release 下载 `veil-<版本>.apk` 装上（要允许「安装未知来源应用」），以后的新版本直接覆盖安装。
+  签名证书 SHA-256 是 `63:E2:0E:03:51:68:58:C2:FF:7C:55:BA:AC:17:8E:96:9E:4B:64:EB:7C:F1:1A:3C:A1:0D:DD:F9:32:E0:28:57`。
+- **安卓调试版**：每次改到 `app/` 的 PR 和推送，GitHub Actions 的「App」流程都会编出一个调试版 APK（那次运行页面底部的
   Artifacts → `veil-android-debug`）。下载解压后装到手机上即可（要允许「安装未知来源应用」）。调试版每次构建的签名
-  不同，装新的之前要先卸载旧的。
+  不同，装新的之前要先卸载旧的；调试版不能用 passkey 登录（服务器只信任正式签名）。
 - **iOS**：需要一台 Mac 和 Xcode。`npm ci && npx cap sync ios && npx cap open ios`，在 Xcode 里选自己的 Apple ID
   作为 Team，连上手机运行（免费账号签的 App 7 天后过期；正式分发要 Apple 开发者账号）。
 

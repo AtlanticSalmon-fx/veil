@@ -118,3 +118,4 @@ jobs:
           VEIL_ALERT_ERRORS: ${{ vars.VEIL_ALERT_ERRORS }}
           VEIL_ALERT_AI_PER_DAY: ${{ vars.VEIL_ALERT_AI_PER_DAY }}
           VEIL_LANG: ${{ vars.VEIL_LANG }}
+          VEIL_ANDROID_APPS: ${{ vars.VEIL_ANDROID_APPS }}
