@@ -71,3 +71,75 @@ How this interacts with other features:
   Because earlier messages of the same epoch are gone, the client allows skipping up to 5,000 keys (the MLS default is 200), and later messages decrypt normally.
   A single message that really cannot be decrypted is skipped and counted. It does not block the whole group.
 - **Attachments**: when a message is still stored locally but its attachment has expired on the server, downloading it reports "The attachment is gone (it may have expired or been deleted)".
+
+## 4. What the server stores, item by item
+
+In December 2026 every table was reviewed against SimpleX's idea that a server should keep only what delivery needs. For each item the question was: can we not store it? Keep it for less time? Keep only a hash?
+Items marked **changed** were done in that pass; items marked **open** need a protocol or interface change, see §4.5.
+
+### 4.1 D1 (the account database)
+
+| Table | What | Why | Deleted when | Verdict |
+|---|---|---|---|---|
+| `users` | ID, identity public key, sign-up time, admin/AI/add settings | Sign-in, key lookup, admin panel | With the account | Needed |
+| `passkeys` | Passkey public key, counter, creation time | Verifying sign-ins | With the account | **Changed**: "last used" is no longer written (nothing read it); old values are cleared daily |
+| `sessions` | SHA-256 of the session token, account, device, created/expiry | Being signed in | On sign-out or device revocation | **Changed**: expired sessions are deleted daily (they used to stay) |
+| `auth_flows` | Passkey challenges valid for 5 minutes | Sign-in, sign-up | When the next ceremony starts | **Changed**: also swept daily |
+| `key_packages` | Each device's public KeyPackages | Being added to groups | When used or expired | Needed |
+| `devices` | Device ID, signature key, certificate, name (e.g. "Chrome · macOS", shown only to the owner), added, last opened, revoked | Certificate checks; members fetch the revocation list | Revoked devices are kept | Needed; "last opened" could be per day, **open** |
+| `device_links` | Pending new-device pairings (key, name) | Adding a device | Used to be deleted only at the next pairing | **Changed**: swept daily an hour after expiry |
+| `history_requests`, `history_blobs` | A new device's request for history, encrypted history bundles | History sync | 14 days | **Changed**: requests too are deleted after 14 days (handled ones used to stay) |
+| `rooms` | Group ID, owner, created, retention, disappearing timer | Permissions, expiry | When the group is deleted | Needed |
+| `room_members` | Who is in which group, role, joined | Permission checks, listing your groups | On leaving | Needed. This is the largest piece of metadata the server holds (the social graph), but permission checks need it |
+| `room_invites` | Who invited whom to which group, status | "Ask before adding me" | On accept or decline | Invites nobody answers never expire, **open** |
+| `room_links` | Hash of a group link code, creator, uses | Group invite links | Used to be deleted only when someone listed the links | **Changed**: expired ones swept daily |
+| `invites` | Hash of a sign-up code, creator, who used it, when | Invite-only sign-up; admins see who used a code | Forever | **Changed**: unused expired codes swept daily (the panel already hid them); the "who invited whom" record of used ones is **open** |
+| `dms` | The two people in a direct chat | Not creating duplicates | When the group is gone | Needed (the member table holds the same relation) |
+| `files` | Attachment ID, group, uploader, padded size, time | Per-person quota | With the group's retention | Needed |
+| `avatars` | Avatar ID, whose/which group, uploader, time | Replacing, quota | Old ones on replacement | Needed |
+| `push_subs`, `push_mutes` | Push endpoint (with the push service's device token), muted groups per device | Notifications | On turning notifications off, sign-out, revocation | Needed |
+| `rate_limits` | Counters per account or per IP | Abuse limits | Used to be swept on 2% of requests only, so on a quiet server they stayed | **Changed**: IPs stored only as a hash; per-IP counters deleted within the hour, others within a day (every 15 minutes) |
+| `ops_counters` | Error and AI-call counts per 15 minutes (numbers only) | Alerts | 8 days | Needed, nothing personal |
+| `ops_state`, `server_keys` | The server's own state and keys | Backups, push | — | Nothing personal |
+
+The IP hash does not resist brute force (there are only about four billion IPv4 addresses); it only keeps them from being read at a glance. What protects them is that they are gone within an hour.
+
+### 4.2 Each group's Durable Object
+
+| Table | What | Deleted when | Verdict |
+|---|---|---|---|
+| `log` (chat messages) | Ciphertext, epoch, the sender's random ID, arrival time; **no sender** | With retention | Needed. Clients show the arrival time as the message time |
+| `log` (commits) | Commit ciphertext, **the committer's account and device**, who was added or removed, time | Never (offline devices need them to catch up) | Shows a group's membership history, **open** |
+| `welcome` | Welcome ciphertext for a new device, and which account and device it is for | Only on removal or revocation | Not needed once the device has joined, **open** |
+| `members` | Account, role, joined | On leaving | Needed |
+| `send_tokens` | Hashes of send tokens | Old epochs at once | Needed |
+| `push_sent` | When each device was last pushed for this group | When the device comes back | Needed (no duplicate pushes) |
+
+Kept only in memory, never written: which account and device each WebSocket belongs to, whether it is in the background, its language.
+
+### 4.3 R2
+
+Attachment ciphertext (`group/file`), avatar ciphertext, history bundles (`history/device/id`), deleted together with the rows above. D1 backups (`.backup/d1/`) are kept for 30 days
+and contain the D1 data (accounts, members and so on), so a deleted row can survive in a backup for up to 30 days. Transient tables (rate limits, challenges, KeyPackages, pairings, history requests) are not backed up.
+
+### 4.4 Logs and the Cloudflare platform
+
+- The Worker logs only on errors, without accounts or IPs.
+- **Changed**: `wrangler.jsonc` turns Workers Logs off explicitly. When on, Cloudflare keeps each request's path (with the group ID), status and time for days
+  (3 on the free plan, 7 on paid). To debug, `npx wrangler tail` shows requests live without storing them. Deployers who want stored logs can turn them on, knowing what they keep.
+- Cloudflare itself sees each request's IP and time; nothing in Veil can change that.
+- D1 Time Travel keeps data from before deletions (7 days on the free plan, 30 on paid) and cannot be turned off. To whoever holds the Cloudflare account, "deleted" means "gone within 30 days".
+- The push relay (`relay/`) stores nothing; it limits requests with Cloudflare's built-in counters and has logs off.
+
+### 4.5 What could still go (open)
+
+| # | Change | Gain | Cost |
+|---|---|---|---|
+| A | Clear the committer (account, device) of commits after a while | A database leak no longer shows who added whom, when | Protocol change: clients use it to recognise their own commits and check permissions; a device offline longer than that could not check them |
+| B | Delete a device's Welcome once it has joined | One less record of which device joined when | Clients must confirm joining; a device whose join failed could not retry |
+| C | Delete the "used by" record of sign-up codes after 30 days | One less "who invited whom" | Admins no longer see older invites in the panel |
+| D | Let unanswered group invites expire after 30 days | Less social graph kept | After that, the person must be invited again |
+| E | Store a device's "last opened" by day only | Less online-time history | The device list shows dates only |
+
+**Not planned**: the group member table and direct-chat pairs (permission checks need them; SimpleX, with no accounts and one anonymous queue per contact, is a different architecture from Veil's accounts and group permissions);
+the arrival time of chat messages (clients show it, and the operator sees it live anyway).
