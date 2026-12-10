@@ -76,7 +76,7 @@ consent.post("/rooms/:room/invite", requireUser, async (c) => {
   if (wait !== null) return tooMany(wait, c);
   const row = await c.env.DB.prepare(
     `INSERT INTO room_invites (room, user, by, status, created_at) VALUES (?, ?, ?, 'pending', ?)
-     ON CONFLICT(room, user) DO UPDATE SET by=excluded.by WHERE status='pending'
+     ON CONFLICT(room, user) DO UPDATE SET by=excluded.by, created_at=excluded.created_at WHERE status='pending'
      RETURNING status`,
   )
     .bind(room, user, c.var.user, Date.now())

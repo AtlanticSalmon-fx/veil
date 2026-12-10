@@ -92,12 +92,15 @@ async function revoke(env: DevicesEnv, user: string, id: string) {
 }
 
 /** Insert a new device (cert already checked). Returns an error message, or null. */
+/** "Last opened" is kept to the day only (UTC midnight; docs/metadata.md §4). */
+export const today = (now: number) => now - (now % 86400_000);
+
 async function addDevice(db: D1Database, user: string, id: string, sigKeyB64: string, cert: string, label: string, who: Who): Promise<string | null> {
   const n = await db.prepare("SELECT COUNT(*) AS n FROM devices WHERE user=? AND revoked_at IS NULL").bind(user).first<number>("n");
   if ((n ?? 0) >= MAX_DEVICES) return tr(who, "最多 {max} 台设备，请先移除不用的设备", { max: MAX_DEVICES });
   const now = Date.now();
   await db.prepare("INSERT INTO devices (id, user, sig_key, cert, label, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(id, user, sigKeyB64, cert, label, now, now)
+    .bind(id, user, sigKeyB64, cert, label, now, today(now))
     .run();
   return null;
 }
@@ -122,7 +125,8 @@ devices.post("/devices", requireUser, async (c) => {
     const err = await addDevice(c.env.DB, user, id, body.sigKey, body.cert, cleanLabel(body.label, c), c);
     if (err) return c.json({ error: err }, 409);
   } else {
-    await c.env.DB.prepare("UPDATE devices SET last_seen=? WHERE id=?").bind(Date.now(), id).run();
+    const day = today(Date.now());
+    await c.env.DB.prepare("UPDATE devices SET last_seen=? WHERE id=? AND (last_seen IS NULL OR last_seen<?)").bind(day, id, day).run();
   }
   // This browser used to be another device and now shows a different key:
   // the old keys are gone (site data cleared), so that device is dead.

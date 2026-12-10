@@ -75,7 +75,7 @@ How this interacts with other features:
 ## 4. What the server stores, item by item
 
 In December 2026 every table was reviewed against SimpleX's idea that a server should keep only what delivery needs. For each item the question was: can we not store it? Keep it for less time? Keep only a hash?
-Items marked **changed** were done in that pass; items marked **open** need a protocol or interface change, see §4.5.
+Items marked **changed** have been done (including what used to be open items C, D and E); items marked **open** need a protocol or interface change, see §4.5.
 
 ### 4.1 D1 (the account database)
 
@@ -86,14 +86,14 @@ Items marked **changed** were done in that pass; items marked **open** need a pr
 | `sessions` | SHA-256 of the session token, account, device, created/expiry | Being signed in | On sign-out or device revocation | **Changed**: expired sessions are deleted daily (they used to stay) |
 | `auth_flows` | Passkey challenges valid for 5 minutes | Sign-in, sign-up | When the next ceremony starts | **Changed**: also swept daily |
 | `key_packages` | Each device's public KeyPackages | Being added to groups | When used or expired | Needed |
-| `devices` | Device ID, signature key, certificate, name (e.g. "Chrome · macOS", shown only to the owner), added, last opened, revoked | Certificate checks; members fetch the revocation list | Revoked devices are kept | Needed; "last opened" could be per day, **open** |
+| `devices` | Device ID, signature key, certificate, name (e.g. "Chrome · macOS", shown only to the owner), added, last opened, revoked | Certificate checks; members fetch the revocation list | Revoked devices are kept | Needed. **Changed**: "last opened" is kept by day only |
 | `device_links` | Pending new-device pairings (key, name) | Adding a device | Used to be deleted only at the next pairing | **Changed**: swept daily an hour after expiry |
 | `history_requests`, `history_blobs` | A new device's request for history, encrypted history bundles | History sync | 14 days | **Changed**: requests too are deleted after 14 days (handled ones used to stay) |
 | `rooms` | Group ID, owner, created, retention, disappearing timer | Permissions, expiry | When the group is deleted | Needed |
 | `room_members` | Who is in which group, role, joined | Permission checks, listing your groups | On leaving | Needed. This is the largest piece of metadata the server holds (the social graph), but permission checks need it |
-| `room_invites` | Who invited whom to which group, status | "Ask before adding me" | On accept or decline | Invites nobody answers never expire, **open** |
+| `room_invites` | Who invited whom to which group, status | "Ask before adding me" | On accept or decline | **Changed**: unanswered ones expire after 30 days (inviting again restarts the clock) |
 | `room_links` | Hash of a group link code, creator, uses | Group invite links | Used to be deleted only when someone listed the links | **Changed**: expired ones swept daily |
-| `invites` | Hash of a sign-up code, creator, who used it, when | Invite-only sign-up; admins see who used a code | Forever | **Changed**: unused expired codes swept daily (the panel already hid them); the "who invited whom" record of used ones is **open** |
+| `invites` | Hash of a sign-up code, creator, who used it, when | Invite-only sign-up; admins see who used a code | Used ones after 30 days | **Changed**: unused expired codes swept daily (the panel already hid them); used ones keep the "who used it" record for 30 days |
 | `dms` | The two people in a direct chat | Not creating duplicates | When the group is gone | Needed (the member table holds the same relation) |
 | `files` | Attachment ID, group, uploader, padded size, time | Per-person quota | With the group's retention | Needed |
 | `avatars` | Avatar ID, whose/which group, uploader, time | Replacing, quota | Old ones on replacement | Needed |
@@ -137,9 +137,6 @@ and contain the D1 data (accounts, members and so on), so a deleted row can surv
 |---|---|---|---|
 | A | Clear the committer (account, device) of commits after a while | A database leak no longer shows who added whom, when | Protocol change: clients use it to recognise their own commits and check permissions; a device offline longer than that could not check them |
 | B | Delete a device's Welcome once it has joined | One less record of which device joined when | Clients must confirm joining; a device whose join failed could not retry |
-| C | Delete the "used by" record of sign-up codes after 30 days | One less "who invited whom" | Admins no longer see older invites in the panel |
-| D | Let unanswered group invites expire after 30 days | Less social graph kept | After that, the person must be invited again |
-| E | Store a device's "last opened" by day only | Less online-time history | The device list shows dates only |
 
 **Not planned**: the group member table and direct-chat pairs (permission checks need them; SimpleX, with no accounts and one anonymous queue per contact, is a different architecture from Veil's accounts and group permissions);
 the arrival time of chat messages (clients show it, and the operator sees it live anyway).
