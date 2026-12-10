@@ -2,7 +2,7 @@
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import NoticeDialog from "./NoticeDialog.vue";
-import { askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
+import { avatarOf, roomAvatar, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
 import { mentionParts, mentionQuery, shorten, type Quote } from "../../src/shared/chat.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
@@ -557,8 +557,8 @@ function onKey(e: KeyboardEvent) {
     >
       <header class="head row">
         <button class="icon-btn back" title="返回" @click="select('')"><ChevronLeft /></button>
-        <Avatar v-if="entry && peer" :id="peer" :name="roomTitle(entry)" :size="38" />
-        <Avatar v-else-if="entry" :id="id" :name="roomTitle(entry)" :size="38" square />
+        <Avatar v-if="entry && peer" :id="peer" :name="roomTitle(entry)" :img="roomAvatar(entry)" :size="38" />
+        <Avatar v-else-if="entry" :id="id" :name="roomTitle(entry)" :img="roomAvatar(entry)" :size="38" square />
         <div class="grow">
           <div class="name" id="roomTitle">{{ entry ? roomTitle(entry) : "" }}</div>
           <div class="muted meta">
@@ -639,7 +639,7 @@ function onKey(e: KeyboardEvent) {
                 </div>
               </template>
               <template v-else>
-                <Avatar v-if="!isMine(m) && groupLast(i)" class="who" :id="m.sender" :name="nameOf(c, m.sender)" :size="30" />
+                <Avatar v-if="!isMine(m) && groupLast(i)" class="who" :id="m.sender" :name="nameOf(c, m.sender)" :img="avatarOf(c, m.sender)" :size="30" />
                 <div v-if="showSender(i)" class="sender" :title="`ID：${m.sender}`">{{ nameOf(c, m.sender) }}</div>
                 <div class="brow">
                   <div class="bubble" :title="time(m.ts)" @click="tapped = tapped === m.id ? '' : m.id">
@@ -724,7 +724,7 @@ function onKey(e: KeyboardEvent) {
           <li v-for="(m, k) in cands" :key="m.user || (m.ai ? 'ai' : 'all')" :class="{ on: k === pick.index }" @mousedown.prevent="choose(m)" @mousemove="pick.index = k">
             <span v-if="m.ai" class="ai-dot"><Bot /></span>
             <span v-else-if="m.all" class="ai-dot"><Users /></span>
-            <Avatar v-else :id="m.user" :name="m.name" :size="24" />
+            <Avatar v-else :id="m.user" :name="m.name" :img="avatarOf(c, m.user)" :size="24" />
             <b>{{ m.name }}</b>
             <span v-if="m.ai" class="muted small">向 AI 提问</span>
             <span v-else-if="m.all" class="muted small">提醒群里每个人，免打扰的也会收到</span>
