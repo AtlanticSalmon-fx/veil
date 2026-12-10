@@ -219,6 +219,17 @@ async function main() {
     await p.waitForSelector(`#log li[data-id]:has-text("${text.slice(0, 12)}")`, { timeout: 10000 });
   };
   const li = (text: string) => `#log li[data-id]:has(.bubble:has-text("${text}"))`;
+  // A message's actions are in a sheet that a long press brings up (M5). A
+  // long press also raises "contextmenu", which is simpler to send from here.
+  const openActions = async (page: Page, text: string) => {
+    await page.dispatchEvent(`${li(text)} .bubble`, "contextmenu");
+    await page.waitForSelector("#messageActions");
+    await sleep(450);
+  };
+  const act = async (page: Page, text: string, key: string) => {
+    await openActions(page, text);
+    await page.tap(`#messageActions [data-act="${key}"]`);
+  };
   await say(a, "新版首页的稿子放在共享盘了，大家有空看一下");
   await say(b, "看了，两栏布局比现在清楚很多");
   await say(b, "配色我觉得可以再克制一点");
@@ -241,12 +252,13 @@ async function main() {
   await step("bubble actions (others)", async () => {
     const width = () => a.evaluate(() => Math.round([...document.querySelectorAll("#log li[data-id] .bubble")].find((b) => b.textContent?.includes("下周三上线新版首页"))!.getBoundingClientRect().width));
     const before = await width();
-    await a.tap(`${li("下周三上线新版首页")} .bubble`);
+    await openActions(a, "下周三上线新版首页");
     await shot(a, "12-actions-other");
     numbers.bubbleWidthOnTap = { before, after: await width(), touch: await a.evaluate(() => matchMedia("(hover: none)").matches) };
+    await a.tap("#actionsCancel");
   });
   await step("thread", async () => {
-    await a.tap(`${li("下周三上线新版首页")} .thread-btn`);
+    await act(a, "下周三上线新版首页", "thread");
     await a.waitForSelector("#threadPanel");
     await shot(a, "13-thread-empty");
     await a.fill("#threadText", "文案周二能定吗？");
@@ -264,12 +276,9 @@ async function main() {
     await closeSheet(a, "#threadPanel");
   });
   await step("pin", async () => {
-    await a.tap(`${li("下周三上线新版首页")} .bubble`);
-    if (!(await a.isVisible(`${li("下周三上线新版首页")} .pin-btn`))) await a.tap(`${li("下周三上线新版首页")} .bubble`);
-    await a.tap(`${li("下周三上线新版首页")} .pin-btn`);
+    await act(a, "下周三上线新版首页", "pin");
     await a.waitForSelector("#pinBar .bar", { timeout: 10000 });
-    await a.tap(`${li("周五应该可以")} .bubble`);
-    await a.tap(`${li("周五应该可以")} .pin-btn`);
+    await act(a, "周五应该可以", "pin");
     await sleep(600);
     await a.waitForSelector(".toast", { state: "detached", timeout: 10000 }).catch(() => {});
     await shot(a, "14-pin-notice-bars");
@@ -278,21 +287,22 @@ async function main() {
     await a.tap("#pinBar .bar");
   });
   await step("bubble actions (mine)", async () => {
-    await a.tap(`${li("那就这么定")} .bubble`);
+    await openActions(a, "那就这么定");
     await shot(a, "16-actions-mine");
+    await a.tap("#actionsCancel");
   });
   await step("reaction", async () => {
-    await a.tap(`${li("那就这么定")} .add-react`);
+    await openActions(a, "那就这么定");
+    await a.tap("#moreEmojis");
     await shot(a, "17-reaction-picker");
-    await a.tap(`${li("那就这么定")} .pick >> nth=0`);
-    await b.click(`${li("那就这么定")} .add-react`);
-    await b.click(`${li("那就这么定")} .pick >> nth=1`);
+    await a.tap("#messageActions .pick >> nth=0");
+    await openActions(b, "那就这么定");
+    await b.tap("#messageActions .pick >> nth=1");
     await sleep(500);
     await shot(a, "17-reactions");
   });
   await step("reply + keyboard", async () => {
-    await a.tap(`${li("周五应该可以")} .bubble`);
-    await a.tap(`${li("周五应该可以")} .reply-btn`);
+    await act(a, "周五应该可以", "reply");
     await a.waitForSelector("#replyBar");
     await a.tap("#text");
     await a.setViewportSize({ width: 390, height: 844 - KEYBOARD });
@@ -321,9 +331,7 @@ async function main() {
     await a.tap("#moreBtn");
   });
   await step("task", async () => {
-    await a.tap(`${li("下周三上线新版首页")} .bubble`);
-    if (!(await a.isVisible(`${li("下周三上线新版首页")} .task-btn`))) await a.tap(`${li("下周三上线新版首页")} .bubble`);
-    await a.tap(`${li("下周三上线新版首页")} .task-btn`);
+    await act(a, "下周三上线新版首页", "task");
     await a.waitForSelector("#tasksPanel");
     await shot(a, "22-task-new");
     await a.tap("#taskAdd");
@@ -386,9 +394,7 @@ async function main() {
     await shot(a, "28-voice-sent");
   });
   await step("edit", async () => {
-    await a.tap(`${li("那就这么定")} .bubble`);
-    if (!(await a.isVisible(`${li("那就这么定")} .edit-btn`))) await a.tap(`${li("那就这么定")} .bubble`);
-    await a.tap(`${li("那就这么定")} .edit-btn`);
+    await act(a, "那就这么定", "edit");
     await a.waitForSelector("#editBar");
     await shot(a, "29-edit");
     await a.tap("#editBar button");
@@ -453,8 +459,9 @@ async function main() {
   await step("android", async () => {
     await b.waitForSelector(".toast", { state: "detached", timeout: 10000 }).catch(() => {});
     await shot(b, "50-android-chat");
-    await b.tap(`${li("下周三上线新版首页")} .bubble`);
+    await openActions(b, "下周三上线新版首页");
     await shot(b, "50-android-actions");
+    await b.tap("#actionsCancel");
     await b.tap(".back");
     await shot(b, "50-android-list");
   });
