@@ -83,5 +83,5 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 - 管理面板底部显示当前版本号。
 - 部署时显示「从哪一版升级到哪一版」和跨过版本的升级须知；「部署到 Cloudflare」可以填版本号（如 `v0.1.0`）部署指定版本。
 
-[0.2.0]: https://github.com/JohnSmith-dink/veil/releases/tag/v0.2.0
-[0.1.0]: https://github.com/JohnSmith-dink/veil/releases/tag/v0.1.0
+[0.2.0]: https://github.com/AtlanticSalmon-fx/veil/releases/tag/v0.2.0
+[0.1.0]: https://github.com/AtlanticSalmon-fx/veil/releases/tag/v0.1.0

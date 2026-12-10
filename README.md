@@ -12,8 +12,8 @@ Runs entirely on your own Cloudflare account. No servers to manage, no phone num
 </p>
 
 <p align="center">
-  <a href="https://github.com/JohnSmith-dink/veil/releases"><img src="https://img.shields.io/github/v/release/JohnSmith-dink/veil?color=2f6bf6" alt="Latest release"></a>
-  <a href="https://github.com/JohnSmith-dink/veil/actions/workflows/ci.yml"><img src="https://github.com/JohnSmith-dink/veil/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/AtlanticSalmon-fx/veil/releases"><img src="https://img.shields.io/github/v/release/AtlanticSalmon-fx/veil?color=2f6bf6" alt="Latest release"></a>
+  <a href="https://github.com/AtlanticSalmon-fx/veil/actions/workflows/ci.yml"><img src="https://github.com/AtlanticSalmon-fx/veil/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2f6bf6" alt="AGPL-3.0"></a>
   <a href="https://www.rfc-editor.org/rfc/rfc9420"><img src="https://img.shields.io/badge/MLS-RFC%209420-2f6bf6" alt="MLS, RFC 9420"></a>
 </p>
