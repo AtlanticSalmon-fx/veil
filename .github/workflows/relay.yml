@@ -1,0 +1,74 @@
+# Deploy the push relay for the Android app (relay/, docs/push-relay.md).
+# Only whoever publishes an app build needs this; a normal Veil deployment does not.
+# Needs repository secrets CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID (as for "Deploy to Cloudflare")
+# and VEIL_FCM_SERVICE_ACCOUNT (the Firebase service account key, the whole JSON file).
+name: Deploy push relay
+
+on:
+  workflow_dispatch:
+    inputs:
+      blocked:
+        description: "Relay key ids to block, comma separated (the part before the dot). Empty: none"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        env:
+          TOKEN: ${{ github.token }}
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check the service account key
+        env:
+          FCM: ${{ secrets.VEIL_FCM_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FCM" ]; then
+            echo "::error::The repository secret VEIL_FCM_SERVICE_ACCOUNT is not set. Put the whole service account JSON file from Firebase in it (docs/push-relay.md)."
+            exit 1
+          fi
+          printf '%s' "$FCM" | node -e "
+            const j = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+            if (j.type !== 'service_account' || !j.private_key || !j.client_email || !j.project_id) throw new Error('VEIL_FCM_SERVICE_ACCOUNT is not a service account key (it needs type, project_id, client_email, private_key)');
+            console.log('Firebase project: ' + j.project_id);
+          "
+      - name: Deploy
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FCM: ${{ secrets.VEIL_FCM_SERVICE_ACCOUNT }}
+          BLOCKED: ${{ inputs.blocked }}
+        run: |
+          npx wrangler deploy -c relay/wrangler.jsonc --var "BLOCKED:${BLOCKED}" | tee deploy.log
+          printf '%s' "$FCM" | npx wrangler secret put FCM_SERVICE_ACCOUNT -c relay/wrangler.jsonc
+          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Check it answers
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          [ -n "$URL" ] || { echo "::warning::Could not find the relay's address in the deploy output"; exit 0; }
+          sleep 5
+          curl -fsS "$URL/" && echo
+          # A key comes back only if the service account key could be read.
+          curl -fsS -X POST "$URL/v1/register" -H 'content-type: application/json' -d '{}' | grep -q '"key"'
+          {
+            echo "Push relay: $URL"
+            echo
+            echo "Veil servers use it when the repository variable VEIL_PUSH_RELAY is $URL (the official app's relay is the default; see docs/push-relay.md)."
+          } >> "$GITHUB_STEP_SUMMARY"
