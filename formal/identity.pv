@@ -95,10 +95,10 @@ let NewDevice =
   new dskB: skey;
   event DeviceKey(pk(dskB));
   out(c, pk(dskB));                               (* claim: "this is my key" *)
-  out(screen, code(pk(dskB)));                    (* safety code on the new screen *)
-  in(c, (ik2: pkey, cert2: bitstring));           (* poll answer: identityKey, cert *)
-  if checksig(cert2, ik2, certmsg(U, pk(dskB))) = true then   (* acceptCert *)
-  event LinkedAs(U, ik2); 0.
+  (out(screen, code(pk(dskB))) |                  (* safety code on the new screen *)
+   (in(c, (ik2: pkey, cert2: bitstring));         (* poll answer: identityKey, cert *)
+    if checksig(cert2, ik2, certmsg(U, pk(dskB))) = true then   (* acceptCert *)
+    event LinkedAs(U, ik2); 0)).
 
 let Approver =
   in(c, spk: pkey);                               (* pending link's sigKey, from the server *)
