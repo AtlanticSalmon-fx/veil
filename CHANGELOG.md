@@ -21,6 +21,13 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 - **头像**：成员可以上传自己的头像（在浏览器里裁剪、缩小），群主和管理员可以设群头像。和显示名一样加密发给群成员；服务器上只有大小全都一样的密文，下载时也不带登录信息。没设的沿用自动生成的头像。见 [docs/avatar.md](docs/avatar.md)。
 - **安卓 App 可以用 passkey 登录了**，并开始随版本发布：每个版本的 GitHub Release 里附一个正式签名的 APK（`veil-<版本>.apk`），装上后填自己的服务器地址即可。服务器新增 `/.well-known/assetlinks.json`，默认信任官方 App 用本站的 passkey；不想信任的部署者把仓库变量 `VEIL_ANDROID_APPS` 设成 `none`，自己编译签名 App 的团队在里面加上 `包名=签名证书SHA256`。见 [docs/app.md](docs/app.md)。iOS App 还没做。
 - **安卓 App 有推送通知了**：在 App 里打开通知后，关掉 App 也能收到「你有新消息」，点开进入那个群。服务器照旧只把加密的群编号发出去，经官方 App 的推送中转交给 Google FCM；中转和 Google 都看不到群和内容。部署者不用做任何事；不想让 App 收推送就把仓库变量 `VEIL_PUSH_RELAY` 设成 `off`，自己发布 App 的团队可以部署自己的中转（新工作流「Deploy push relay」）。没有 Google 服务的手机（国内大多数安卓手机）收不到，只有打开 App 时才有消息。见 [docs/push-relay.md](docs/push-relay.zh-CN.md)。
+- **安卓 App 新功能**（App 更新后可用，服务器不用改设置）：
+  - 在手机浏览器里打开 Veil 链接（群邀请、个人邀请、扫码加设备等）时，可以点「在 App 里打开」；链接属于另一台服务器时，App 先问是否切换。
+  - 在相册、文件管理里「分享 → Veil」，选一个群把图片、文件、文字加密发过去。
+  - 通知上可以直接「回复」「标为已读」；页面在后台开着时，通知显示群名（打开预览时还有内容），和网页版一样。
+  - 「App 设置」：指纹/面容/锁屏密码解锁 App、在最近任务里隐藏聊天内容、禁止截屏。
+  - 每天检查一次 GitHub 上有没有新版本，有就提示下载（可以关掉）。
+  群密钥始终只在网页里，App 只是把这些事交给页面做。见 [docs/app.md](docs/app.md)「安卓 App 的其他功能」。
 - **公开演示站**：运行「Deploy to Cloudflare」时勾选「Deploy a public demo」，会另外部署一个 `veil-demo` 实例：页面顶部有提示，所有数据每天清空，没有管理员和备份，附件限额更小。不影响正式实例。见 [docs/demo.md](docs/demo.zh-CN.md)。
 - **可以部署在自己的服务器上了**（Cloudflare 一键部署照旧是首选）。同一份服务端代码由 Cloudflare 开源的 workerd 在 Docker 里运行，`selfhost/` 里的 docker compose 配置带 Caddy 自动 HTTPS，也支持没有公网域名的内网（Caddy 自签证书）。设置和 Cloudflare 的仓库变量同名，写在 `.env` 里；数据全在一个卷里，`backup.sh` / `restore.sh` 备份恢复；数据库迁移在启动时自动执行。服务器端 @AI 改为接任意 OpenAI 兼容接口（`VEIL_AI_BASE_URL`、`VEIL_AI_MODEL`、`VEIL_AI_API_KEY`，内网的 Ollama 也行）。每个版本发布时推送镜像 `ghcr.io/atlanticsalmon-fx/veil`（amd64、arm64）。见 [docs/self-host.md](docs/self-host.zh-CN.md)。
 

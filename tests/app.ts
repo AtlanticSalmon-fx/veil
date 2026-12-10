@@ -164,6 +164,67 @@ async function main() {
   check("app: nothing kept in page storage", (await ap.evaluate(`localStorage.getItem("veil:server")`)) === null);
   await app.close();
 
+  // ---- 4. a Veil link opened in the app ("Open in app" in the phone's browser) ---------
+  // The shell hands the launcher the link (getServer's "open", see MainActivity.takeLink).
+  const linked = await browser.newContext({ locale: "zh-CN", ...phone });
+  await internet(linked);
+  await linked.addInitScript(`
+    if (location.protocol === "http:") {
+      window.Capacitor = {
+        isNativePlatform: () => true,
+        nativePromise: async (plugin, method, options) => {
+          if (plugin === "VeilShell" && method === "getServer") {
+            const open = localStorage.getItem("open");
+            localStorage.removeItem("open");
+            return { ...(localStorage.getItem("native") ? { url: localStorage.getItem("native") } : {}), ...(open ? { open } : {}) };
+          }
+          if (plugin === "VeilShell" && method === "setServer") return localStorage.setItem("native", options.url), { url: options.url };
+          if (plugin === "CapacitorHttp") {
+            if (!options.url.startsWith("https://veil.test/")) throw new Error("unreachable");
+            return { status: 200, data: { ok: true } };
+          }
+          throw new Error("unexpected " + plugin + "." + method);
+        },
+      };
+    }
+  `);
+  const lp = await linked.newPage();
+  const GROUP = "#g=" + "A".repeat(22) + "&n=x";
+  await lp.goto(LAUNCHER);
+  await lp.evaluate(`localStorage.setItem("native", "https://veil.test"); localStorage.setItem("open", "https://veil.test/whatever?x=1${GROUP}")`);
+  await lp.goto(LAUNCHER + "?open");
+  await lp.waitForURL("https://veil.test/**");
+  check("link to the saved server: opens it there, path dropped, # kept", lp.url() === "https://veil.test/" + GROUP, lp.url());
+
+  await lp.goto(LAUNCHER + "?change");
+  await lp.waitForSelector("#setup:not([hidden])");
+  await lp.evaluate(`localStorage.setItem("native", "https://down.test"); localStorage.setItem("open", "https://veil.test/${GROUP}")`);
+  await lp.goto(LAUNCHER + "?open");
+  await lp.waitForSelector("#switch:not([hidden])");
+  const ask = (await lp.textContent("#switchText")) ?? "";
+  check("link to another server: asks first, naming both", ask.includes("veil.test") && ask.includes("down.test"), ask);
+  await shot(lp, "launcher-switch");
+  await lp.click("#switchNo");
+  await lp.waitForSelector("#retry:not([hidden])");
+  check("…cancel: back to the saved server, nothing changed", (await lp.evaluate(`localStorage.getItem("native")`)) === "https://down.test");
+
+  await lp.evaluate(`localStorage.setItem("open", "https://veil.test/${GROUP}")`);
+  await lp.goto(LAUNCHER + "?open");
+  await lp.waitForSelector("#switch:not([hidden])");
+  await lp.click("#switchYes");
+  await lp.waitForURL("https://veil.test/**");
+  check("…open: switches to that server and opens the link", lp.url() === "https://veil.test/" + GROUP && (await lp.evaluate(`localStorage.getItem("native")`)) === null, lp.url());
+
+  const lp2 = await linked.newPage();
+  await lp2.goto(LAUNCHER + "?change");
+  await lp2.waitForSelector("#setup:not([hidden])");
+  check("…and the new server is remembered", (await lp2.evaluate(`localStorage.getItem("native")`)) === "https://veil.test");
+  await lp2.evaluate(`localStorage.removeItem("native"); localStorage.setItem("open", "http://veil.test/${GROUP}")`);
+  await lp2.goto(LAUNCHER + "?open");
+  await lp2.waitForSelector("#setup:not([hidden])");
+  check("an http link is ignored: just the address form", !(await lp2.isVisible("#switch")));
+  await linked.close();
+
   await browser.close();
 }
 

@@ -17,7 +17,9 @@ server sends through it. This is the same arrangement as Mattermost's push proxy
    Web Push), pads it to a fixed size, and posts the ciphertext and the token to the relay.
 3. The relay passes them to FCM as a data-only, high-priority message. It keeps nothing: no database, no token logs.
 4. The app decrypts on the phone and shows "You have a new message"; tapping opens that room. A push it cannot
-   decrypt is dropped silently.
+   decrypt is dropped silently. If the Veil page is still open in the background, the app asks it for the group's
+   name (and, with previews on, the sender and text), as the web version does; the notification's "Reply" and
+   "Mark as read" buttons are also done by the page (docs/app.md, in Chinese).
 
 | Who | Sees |
 |---|---|

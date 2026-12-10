@@ -72,7 +72,7 @@ Veil 所有登录方式都要 passkey（登录、注册、用恢复密钥找回�
   自己编译签名的 App 写 `包名=签名证书SHA256`，多个用逗号分隔，比如 `none,com.example.chat=AB:CD:…`。
   信任一个 App 等于信任它的签名密钥持有人，见 [威胁模型](threat-model.zh-CN.md)。
 - 需要手机上的 Android System WebView 支持（较新的版本才有）；不支持时外壳不打开这个功能，App 里只能扫码添加设备。
-  待真机验证。
+  2026-12 已在真机上登录成功。
 - 已知限制：WebView 里不支持 passkey 的「自动填充式」登录（conditional UI），Veil 没用到。
 
 **iOS：内嵌窗口里做不到「任意域名」。**
@@ -94,7 +94,7 @@ Veil 所有登录方式都要 passkey（登录、注册、用恢复密钥找回�
 网页推送（Web Push，见 [notifications.md](notifications.zh-CN.md)）在 App 的内嵌窗口里收不到：安卓 WebView 没有
 推送接口，iOS 只给 Safari 和装到主屏幕的网页推送。所以 App 走系统通道。
 
-**安卓已做（2026-12，待真机验证）**：FCM + 官方推送中转，做法、谁能看到什么、怎么换成自己的中转见
+**安卓已做（2026-12，已真机收到推送）**：FCM + 官方推送中转，做法、谁能看到什么、怎么换成自己的中转见
 [push-relay.md](push-relay.zh-CN.md)。要点：
 
 - 服务器端沿用网页推送的一切（同一张 `push_subs` 表、同样的 RFC 8291 加密、固定长度、免打扰、令牌失效即删），
@@ -102,12 +102,57 @@ Veil 所有登录方式都要 passkey（登录、注册、用恢复密钥找回�
 - 原生侧（`VeilPush.java`）只把消息通道 `window.VeilNative` 给 App 记住的那台服务器的网址
   （`addWebMessageListener` 按来源限制），页面通过它要订阅、退订，App 通过它告诉页面「点了哪个群的通知」。
   换服务器时删掉推送密钥和 FCM 令牌。
-- 收到推送后 `VeilMessagingService` 在本机解密，App 在前台时不弹通知，否则显示「你有新消息」，点开进那个群。
-  通知里不显示群名和内容（App 没打开时拿不到群名）。
+- 收到推送后 `VeilMessagingService` 在本机解密，App 在前台时不弹通知，否则显示通知，点开进那个群。页面还在后台时，
+  通知的标题和文字由页面给（群名；打开预览时还有发送者和内容，和网页版一样）；页面不在时只说「你有新消息」。
+  锁屏上只显示「Veil · 你有新消息」。通知上有「回复」「标为已读」，见下一节。
 - 用户打开通知之前不向 Google 要令牌（关了 FCM 自动初始化）。
 - 没有 Google 服务的手机收不到，打开通知时会说明。以后可以考虑 UnifiedPush。
 
 **iOS 未做**：要 APNs（需要 99 美元/年的开发者账号）和通知服务扩展，中转加一种发送目标即可。
+
+## 安卓 App 的其他功能（2026-12，待真机验证）
+
+原生代码只在 CI 里编过（`app.yml`），网页这一侧用模拟的原生通道测（`npm run test:app-features`，启动页部分在
+`npm run test:app`）。下面五项都要在真机上试一遍。
+
+**群聊的密钥只在网页里。** 下面凡是要加密、解密的事（回复、已读、通知文字、发送分享的文件），App 都通过
+`window.VeilNative` 通道交给 Veil 页面去做（`VeilPush.ask` → `web/appFeatures.ts`），App 自己从不碰群密钥。
+页面在后台开着时都能做；页面已经被系统关掉时，App 会说明并在下次打开时补上。
+
+**1. 链接在 App 里打开。** 每个团队的服务器地址不同，App 没法像普通 App 那样认领自己网站的链接（https 的
+App Links 要把域名编进 App 并通过 `assetlinks.json` 验证，官方 App 不可能预先写上每个团队的域名）。所以：
+- 在安卓手机的浏览器里打开 Veil 链接（群邀请 `#g=`、个人邀请 `#u=`、注册邀请 `#join=`、安全码 `#verify=`、
+  扫码加设备 `#link=`）时，页面底部出现「在 App 里打开」（`web/openInApp.ts`、`OpenInApp.vue`）。它用 Chrome 的
+  `intent:` 网址交给 App：`veilapp://open?url=<原链接>`；没装 App 时跳到 GitHub Releases 下载页。
+- App（`MainActivity.takeLink`）只认 https，只保留 `#` 后面的部分，所以只会打开那台服务器的首页加这个链接。
+  链接是 App 当前那台服务器的，直接打开；是别的服务器的（或者还没填过地址），启动页先问「要换到那台服务器吗」，
+  说明要重新登录、重新打开通知，同意并确认那里是 Veil 之后才换。这样别人发来的链接不会悄悄把 App 换到别的服务器。
+- 自己编译 App 的团队可以在 `AndroidManifest.xml` 里加上自己域名的 https App Links，直接点链接就进 App。
+
+**2. 分享到 Veil。** 在相册、文件管理、浏览器里选「分享 → Veil」（`ACTION_SEND` / `SEND_MULTIPLE`，任何类型）。
+App（`VeilShare.java`）先把文件复制到自己的缓存（别的 App 给的读取权限只在这一刻有效），每个最大 25 MB、一次最多
+10 个，超出的列出来不发。页面弹出「发送到…」选群（`ShareDialog.vue`），可以改附带的文字；选了群就在页面里分块
+取文件、加密、发送，发完 App 删掉缓存。没登录时等登录后再弹。
+
+**3. 检查更新。** 官方 App 不在应用商店，所以自己查（`VeilUpdate.java`）：正式签名版每天最多一次问 GitHub
+`releases/latest`（只有这个请求，不带账号、服务器、聊天的任何信息，GitHub 能看到手机 IP），有更新且带 APK 时
+弹窗「下载 / 以后再说 / 跳过这个版本」，下载交给浏览器，安装交给系统安装器——安卓只接受同一签名密钥的更新，
+所以下错文件也替换不了。查哪个仓库由 `app.yml` 编译时传入（`-PveilUpdateRepo`，就是编译它的仓库）；调试版和
+本地编译的版本不查。「App 设置」里可以关掉或手动检查。
+
+**4. 通知里回复、标为已读。** 消息通知上有「回复」（系统的快捷回复框）和「标为已读」（`NotifyActionReceiver.java`）。
+两者都要求手机先解锁（`setAuthenticationRequired`）。回复由页面加密发出，发出后这个群算读过；页面不在或 8 秒内没
+发出去，通知变成「回复没发出去」，点开进那个群，刚才打的字放在输入框里（不自动重发，免得重复）。「标为已读」由页面
+记下读到哪；打开了已读回执的话，群里会像平时一样看到回执。页面不在时先记着，下次打开 App 时补上。
+
+**5. 应用锁、最近任务、截屏。** 「App 设置」（`AppPanel.vue`，设置存在 App 里，不在服务器也不在网页）：
+- 应用锁：打开 Veil 时要指纹、面容或锁屏密码（`androidx.biometric`，`BIOMETRIC_WEAK | DEVICE_CREDENTIAL`），
+  离开后「每次 / 1 分钟 / 30 分钟」再要。打开时先验证一次；手机没设锁屏时不能打开（之后锁屏被删掉，锁自动关，免得被
+  锁在外面）。它是盖在界面上的一层，挡的是拿到已解锁手机的人，不改变加密——密钥和聊天记录仍在 WebView 的存储里，和
+  网页版一样。已知不便：选「每次」时，从相册选完图片回来也会要求验证。
+- 在最近任务里隐藏聊天内容：安卓 13 起用 `setRecentsScreenshotEnabled(false)`；更早的版本只能用 `FLAG_SECURE`，
+  会同时禁止截屏。应用锁打开时总是隐藏。
+- 禁止截屏和录屏：`FLAG_SECURE`。
 
 ## 内嵌窗口里的其他差异（待真机验证）
 
@@ -189,7 +234,8 @@ keytool -list -v -keystore veil-release.p12 -alias veil | grep SHA256   # 写进
 见 [`app/README.md`](../app/README.md)。GitHub Actions 的「App」流程（`.github/workflows/app.yml`）在 `app/` 有改动时
 编译两个平台，并把安卓调试版 APK 作为 Artifact 留 14 天。它不属于必须通过的 `ci`。
 
-启动页的自动测试是 `npm run test:app`（已登记进 `npm run test:all`）：在 Chrome 里测填地址的各种情况、记住和更换
+App 内功能（分享、通知回复、设置、链接打开 App）的网页侧测试是 `npm run test:app-features`；原生的版本号比较有
+JUnit（`VeilUpdateTest`），CI 编译时跑。启动页的自动测试是 `npm run test:app`（已登记进 `npm run test:all`）：在 Chrome 里测填地址的各种情况、记住和更换
 服务器，用假的原生接口测 App 内的路径，并把本地 Veil 当成团队服务器从启动页一路打开到登录页。
 
 ## 参考

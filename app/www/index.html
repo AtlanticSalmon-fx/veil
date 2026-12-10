@@ -34,6 +34,16 @@
           <button id="change" type="button" data-i18n="change">Change server</button>
         </div>
       </section>
+
+      <!-- 从外面点了另一台服务器的 Veil 链接 -->
+      <section id="switch" class="card" hidden>
+        <p id="switchText" class="status" role="status"></p>
+        <p id="switchError" class="error" role="alert" hidden></p>
+        <div class="row">
+          <button id="switchYes" class="primary" type="button">Open</button>
+          <button id="switchNo" type="button">Cancel</button>
+        </div>
+      </section>
     </main>
     <script src="launcher.js"></script>
   </body>

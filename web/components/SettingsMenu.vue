@@ -2,13 +2,14 @@
 // Phones: the row of icons at the bottom of the room list becomes this list,
 // opened from the avatar, where every entry has its name. Signing out is the
 // last line, away from the rest, so it is not hit by accident.
-import { Bell, BellOff, Bot, LogOut, MonitorSmartphone, ShieldCheck, UserRound } from "@lucide/vue";
+import { Bell, BellOff, Bot, LogOut, MonitorSmartphone, ShieldCheck, Smartphone, UserRound } from "@lucide/vue";
 import { ui } from "../session.js";
+import { inApp } from "../app.js";
 import Avatar from "./Avatar.vue";
 import { $t } from "../i18n/index.js";
 
 defineProps<{ notifyOn: boolean; waitingDevices: number }>();
-const emit = defineEmits<{ pick: [key: "profile" | "devices" | "notify" | "ai" | "admin" | "logout"]; close: [] }>();
+const emit = defineEmits<{ pick: [key: "profile" | "devices" | "notify" | "ai" | "admin" | "app" | "logout"]; close: [] }>();
 </script>
 
 <template>
@@ -23,6 +24,7 @@ const emit = defineEmits<{ pick: [key: "profile" | "devices" | "notify" | "ai" |
         <li><button type="button" id="menuDevices" class="item" @click="emit('pick', 'devices')"><MonitorSmartphone /><span class="grow">{{ $t('我的设备') }}</span><span v-if="waitingDevices" class="count">{{ waitingDevices }}</span></button></li>
         <li><button type="button" id="menuNotify" class="item" @click="emit('pick', 'notify')"><Bell v-if="notifyOn" /><BellOff v-else /><span class="grow">{{ $t('通知') }}</span><span class="state">{{ notifyOn ? $t('已打开') : $t('没打开') }}</span></button></li>
         <li><button type="button" id="menuAi" class="item" @click="emit('pick', 'ai')"><Bot />{{ $t('AI 设置') }}</button></li>
+        <li v-if="inApp"><button type="button" id="menuApp" class="item" @click="emit('pick', 'app')"><Smartphone />{{ $t('App 设置') }}</button></li>
         <li v-if="ui.me?.admin"><button type="button" id="menuAdmin" class="item" @click="emit('pick', 'admin')"><ShieldCheck />{{ $t('管理') }}</button></li>
       </ul>
       <ul class="list">

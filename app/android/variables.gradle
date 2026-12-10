@@ -14,4 +14,5 @@ ext {
     androidxEspressoCoreVersion = '3.7.0'
     cordovaAndroidVersion = '15.1.0'
     firebaseBomVersion = '34.0.0'
+    androidxBiometricVersion = '1.4.0'
 }

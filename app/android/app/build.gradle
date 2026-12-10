@@ -17,6 +17,11 @@ android {
         // Release builds get these from the workflow (app.yml): the Veil version, e.g. 0.3.0 -> 3000.
         versionCode((project.findProperty("veilVersionCode") ?: "1") as Integer)
         versionName(project.findProperty("veilVersionName") ?: "0.1.0")
+        // Where the app looks for new versions (VeilUpdate): "owner/repo" on GitHub. app.yml
+        // passes its own repository for signed builds; empty (the default) never asks.
+        def updateRepo = (project.findProperty("veilUpdateRepo") ?: "").toString()
+        if (!(updateRepo ==~ /^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)?$/)) throw new GradleException("veilUpdateRepo: owner/repo expected")
+        buildConfigField "String", "UPDATE_REPO", "\"${updateRepo}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -41,6 +46,9 @@ android {
             }
         }
     }
+    buildFeatures {
+        buildConfig = true
+    }
     buildTypes {
         release {
             if (keystore) signingConfig signingConfigs.release
@@ -57,6 +65,8 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     // WebSettingsCompat: passkeys in the WebView (MainActivity)
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
+    // App lock with fingerprint, face or the screen lock (VeilLock)
+    implementation "androidx.biometric:biometric:$androidxBiometricVersion"
     implementation project(':capacitor-android')
     // Push notifications (VeilPush). Firebase is only set up when google-services.json is
     // present at build time (app.yml writes it from a secret); without it push is just off.

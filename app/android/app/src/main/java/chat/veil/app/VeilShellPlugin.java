@@ -19,12 +19,20 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  *
  * "veilapp://change-server" (the link on Veil's sign-in page inside the app)
  * brings the launcher back so another address can be entered.
+ *
+ * "veilapp://open?url=https://server/#…" (the "Open in the app" button on Veil
+ * links opened in a phone's browser, see MainActivity) opens such a link here:
+ * on the saved server right away; a link to another server goes through the
+ * launcher, which asks before switching (pendingLink, read by getServer).
  */
 @CapacitorPlugin(name = "VeilShell")
 public class VeilShellPlugin extends Plugin {
 
     static final String PREFS = "veil_shell";
     static final String KEY = "server";
+
+    /** A Veil link from outside, for the launcher to open or ask about. Taken by getServer. */
+    static volatile String pendingLink;
 
     private SharedPreferences prefs() {
         return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -44,6 +52,9 @@ public class VeilShellPlugin extends Plugin {
         JSObject result = new JSObject();
         String server = prefs().getString(KEY, null);
         if (server != null) result.put("url", server);
+        String link = pendingLink;
+        pendingLink = null;
+        if (link != null) result.put("open", link);
         call.resolve(result);
     }
 

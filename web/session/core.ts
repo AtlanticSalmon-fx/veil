@@ -36,6 +36,8 @@ export const ui = reactive({
   avatar: null as AvatarRef | null,
   /** Someone's personal invite link was opened: their ID, until handled. */
   invite: "",
+  /** Text to put in a room's message box when it opens (a reply from a notification that was not sent). */
+  draft: null as { room: string; text: string } | null,
   /** A group invite link (#g=<code>) was opened or scanned: until joined. `ok` false = no longer valid. */
   groupLink: null as { code: string; name: string; ok?: boolean } | null,
   /** Groups I agreed to join (or opened a link to) that nobody has added me to yet. */

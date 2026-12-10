@@ -12,6 +12,10 @@ import SearchPanel from "./SearchPanel.vue";
 import AdminPanel from "./AdminPanel.vue";
 import FavoritesPanel from "./FavoritesPanel.vue";
 import SettingsMenu from "./SettingsMenu.vue";
+import AppPanel from "./AppPanel.vue";
+import ShareDialog from "./ShareDialog.vue";
+import { appUi, finishShare } from "../appFeatures.js";
+import { inApp } from "../app.js";
 import RoomInvites from "./RoomInvites.vue";
 import IosInstallHint from "./IosInstallHint.vue";
 import GuideCard from "./GuideCard.vue";
@@ -23,7 +27,7 @@ import InviteDialog from "./InviteDialog.vue";
 import SafetyDialog from "./SafetyDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
 import Avatar from "./Avatar.vue";
-import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, ScanLine, Search, Settings, ShieldCheck, Star, X } from "@lucide/vue";
+import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, ScanLine, Search, Settings, ShieldCheck, Smartphone, Star, X } from "@lucide/vue";
 import { $t, locale } from "../i18n/index.js";
 
 const showAi = ref(false);
@@ -34,10 +38,12 @@ const showSearch = ref(false);
 const showAdmin = ref(false);
 const showFavorites = ref(false);
 const showMenu = ref(false);
+const showApp = ref(false);
 // The back button (or back swipe) closes what is on top: a sheet, then on a phone the chat itself.
-for (const show of [showAi, showDevices, showProfile, showNotify, showSearch, showAdmin, showFavorites, showMenu]) backCloses(show, () => (show.value = false));
+for (const show of [showAi, showDevices, showProfile, showNotify, showSearch, showAdmin, showFavorites, showMenu, showApp]) backCloses(show, () => (show.value = false));
 backCloses(() => ui.scanning, () => (ui.scanning = false));
 backCloses(() => ui.verify, () => (ui.verify = null));
+backCloses(() => !!appUi.share, () => void finishShare());
 backCloses(() => !!ui.activeId && isPhone(), () => select(""));
 const notifyOn = computed(() => notifyUi.push || (notifyUi.permission === "granted" && !notifyUi.pushSupported));
 /** "Sender: text" for the room list. */
@@ -86,10 +92,10 @@ const create = guard(async () => {
 const out = guard(logout);
 // Phones: the avatar opens a list of settings with names (SettingsMenu) in place of the row of icons.
 const openMe = () => (isPhone() ? (showMenu.value = true) : (showProfile.value = true));
-function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "logout") {
+function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "app" | "logout") {
   showMenu.value = false;
   if (key === "logout") return out();
-  ({ profile: showProfile, devices: showDevices, notify: showNotify, ai: showAi, admin: showAdmin })[key].value = true;
+  ({ profile: showProfile, devices: showDevices, notify: showNotify, ai: showAi, admin: showAdmin, app: showApp })[key].value = true;
 }
 </script>
 
@@ -165,6 +171,7 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "logo
           <Bell v-if="notifyOn" /><BellOff v-else />
         </button>
         <button id="aiSettingsBtn" class="icon-btn" :title="$t('设置 @AI 用的模型和 API Key')" @click="showAi = true"><Bot /></button>
+        <button v-if="inApp" id="appSettingsBtn" class="icon-btn" :title="$t('App 设置：应用锁、截屏、更新')" @click="showApp = true"><Smartphone /></button>
         <button v-if="ui.me?.admin" id="adminBtn" class="icon-btn" :title="$t('管理：给谁开通本站 AI')" @click="showAdmin = true"><ShieldCheck /></button>
         <button id="logout" class="icon-btn" :title="$t('退出登录')" @click="out"><LogOut /><span class="sr-only">{{ $t('退出') }}</span></button>
       </footer>
@@ -182,6 +189,8 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "logo
     <SearchPanel v-if="showSearch" @close="showSearch = false" />
     <AdminPanel v-if="showAdmin" @close="showAdmin = false" />
     <FavoritesPanel v-if="showFavorites" @close="showFavorites = false" />
+    <AppPanel v-if="showApp" @close="showApp = false" />
+    <ShareDialog v-if="appUi.share" />
     <SettingsMenu v-if="showMenu" :notify-on="notifyOn" :waiting-devices="waitingDevices" @pick="menuPick" @close="showMenu = false" />
     <InviteDialog v-if="ui.invite" />
     <ScanDialog v-if="ui.scanning" />

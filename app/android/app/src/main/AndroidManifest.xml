@@ -24,6 +24,27 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- "Open in the Veil app" on a Veil link in the browser: veilapp://open?url=https://server/#…
+                 (the server address is the team's own, so these cannot be verified https App Links). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="veilapp" android:host="open" />
+            </intent-filter>
+
+            <!-- "Share" from other apps: pictures, files, text, links (VeilShare). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+
         </activity>
 
         <!-- Push notifications (VeilPush): encrypted FCM data messages from the push relay. -->
@@ -34,6 +55,10 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+        <!-- "Reply" and "Mark as read" on a message notification. -->
+        <receiver
+            android:name=".NotifyActionReceiver"
+            android:exported="false" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@drawable/ic_stat_veil" />
@@ -55,6 +80,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 指纹/面容解锁 App（VeilLock） -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- 新消息通知（安卓 13 起要用户同意） -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 语音消息 -->

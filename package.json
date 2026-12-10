@@ -52,6 +52,7 @@
     "test:a11y": "tsx tests/a11y.ts",
     "test:app": "tsx tests/app.ts",
     "test:app-push": "tsx tests/app-push.ts",
+    "test:app-features": "tsx tests/app-features.ts",
     "test:android": "tsx tests/android.ts",
     "test:demo": "tsx tests/demo.ts",
     "test:i18n": "tsx tests/i18n.ts",

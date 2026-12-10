@@ -41,6 +41,12 @@ const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
 const c = computed(() => entry.value?.client);
 const text = ref("");
+// A reply typed into a notification that could not be sent there (appFeatures.ts).
+watch(() => ui.draft, (d) => {
+  if (d?.room !== props.id) return;
+  text.value = text.value ? `${text.value}\n${d.text}` : d.text;
+  ui.draft = null;
+}, { immediate: true });
 const showMembers = ref(false);
 /** The open thread: id of the message it hangs off. */
 const thread = ref("");

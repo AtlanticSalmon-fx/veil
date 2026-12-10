@@ -2,4 +2,16 @@
 <resources>
     <string name="push_channel">消息</string>
     <string name="push_new_message">你有新消息</string>
+    <string name="push_reply">回复</string>
+    <string name="push_mark_read">标为已读</string>
+    <string name="push_reply_failed">回复没发出去</string>
+    <string name="push_reply_failed_body">点这里打开聊天，在那里再发一次。</string>
+    <string name="lock_title">解锁 Veil</string>
+    <string name="lock_locked">Veil 已锁定</string>
+    <string name="lock_unlock">解锁</string>
+    <string name="update_title">Veil %1$s 已发布</string>
+    <string name="update_body">你现在用的是 %1$s。下载新的 APK 后打开它即可更新，聊天记录和登录都会保留。</string>
+    <string name="update_download">下载</string>
+    <string name="update_later">以后再说</string>
+    <string name="update_skip">跳过这个版本</string>
 </resources>
