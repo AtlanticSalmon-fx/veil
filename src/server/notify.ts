@@ -1,6 +1,6 @@
 // Tell every room a user is in that their devices changed. Members' clients
 // then add the new device to the MLS group, or remove the revoked one.
-import type { Room } from "./worker.js";
+import type { Room } from "./room.js";
 
 export interface NotifyEnv {
   DB: D1Database;

@@ -38,7 +38,7 @@ npm run dev        # 本地服务 http://localhost:8787
 | `migrations/` | D1 数据库表结构 |
 | `docs/` | 给部署者看的文档，以及设计说明 |
 
-更细的结构和各部分的设计见 [docs/development.md](docs/development.md)。
+各部分怎么配合、一条消息怎么走、数据存在哪见 [docs/architecture.md](docs/architecture.zh-CN.md)；更细的结构和各部分的设计见 [docs/development.md](docs/development.md)。
 
 ## 测试
 

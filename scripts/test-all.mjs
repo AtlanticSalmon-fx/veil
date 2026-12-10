@@ -10,6 +10,8 @@
 //   node scripts/test-all.mjs browser        only the suites that drive Chrome
 //   node scripts/test-all.mjs e2e links      only these suites
 //   --no-build                               skip `vite build` (dist/ is already current)
+//   --shard 1/2                              split what was selected into 2 parts, run the 1st
+//                                            (CI runs the Chrome suites on two machines at once)
 //
 // Environment: CHROME_PATH (default /usr/bin/google-chrome), VEIL_TEST_PORT (default 8787),
 // VEIL_TEST_RETRIES (default 1: a failed suite is run once more on a fresh server).
@@ -76,15 +78,23 @@ if (unlisted.length) {
 
 const args = process.argv.slice(2);
 const noBuild = args.includes("--no-build");
-const picks = args.filter((a) => !a.startsWith("--"));
+const shardAt = args.indexOf("--shard");
+const shard = shardAt < 0 ? null : /^(\d+)\/(\d+)$/.exec(args[shardAt + 1] ?? "");
+if (shardAt >= 0 && (!shard || +shard[1] < 1 || +shard[1] > +shard[2])) {
+  console.error("--shard 要写成 1/2 这样（第几份/共几份）");
+  process.exit(2);
+}
+const picks = args.filter((a, i) => !a.startsWith("--") && (shardAt < 0 || i !== shardAt + 1));
 const unknown = picks.filter((p) => p !== "node" && p !== "browser" && !SUITES.some((s) => s.name === p));
 if (unknown.length) {
   console.error(`没有这个测试：${unknown.join(", ")}\n可选：node, browser, ${SUITES.map((s) => s.name).join(", ")}`);
   process.exit(2);
 }
-const selected = picks.length
+const chosen = picks.length
   ? SUITES.filter((s) => picks.includes(s.name) || (picks.includes("node") && !s.chrome) || (picks.includes("browser") && s.chrome))
   : SUITES;
+// Every n-th suite, so long and short ones spread over the parts.
+const selected = shard ? chosen.filter((_, i) => i % +shard[2] === +shard[1] - 1) : chosen;
 
 const PORT = Number(process.env.VEIL_TEST_PORT ?? 8787);
 const RETRIES = Number(process.env.VEIL_TEST_RETRIES ?? 1);

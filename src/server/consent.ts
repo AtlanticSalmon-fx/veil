@@ -20,7 +20,7 @@
 import { Hono } from "hono";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
-import type { Room } from "./worker.js";
+import type { Room } from "./room.js";
 import { tr } from "./lang.js";
 
 export interface ConsentEnv extends AuthEnv {

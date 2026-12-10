@@ -266,7 +266,7 @@ npm run dev        # 本地服务 http://localhost:8787（要用 localhost，pas
 npm test           # 端到端测试（另开一个终端）
 ```
 
-架构、全部测试命令，以及账号、设备、附件、元数据保护的设计细节见 [docs/development.md](docs/development.md)。
+架构见 [docs/architecture.md](docs/architecture.zh-CN.md)。全部测试命令，以及账号、设备、附件、元数据保护的设计细节见 [docs/development.md](docs/development.md)。
 
 用到了 Cloudflare Workers、Durable Objects（每个群一个，给 MLS 提交排序、存密文）、D1、R2、Workers AI、[ts-mls](https://github.com/LukaJCB/ts-mls)、[Hono](https://hono.dev) 和 Vue 3。
 
