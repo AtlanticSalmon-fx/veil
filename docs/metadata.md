@@ -117,6 +117,8 @@ The IP hash does not resist brute force (there are only about four billion IPv4 
 
 Kept only in memory, never written: which account and device each WebSocket belongs to, whether it is in the background, its language.
 
+**Each user's Sync Durable Object** (`sync.ts`) stores nothing. It holds the user's open sockets, tagged by device, and forwards bare "something changed" events (`rooms`, `links`, `history`) without content. It tells the server which of a user's devices have a page open, which the rooms already knew from their own sockets.
+
 ### 4.3 R2
 
 Attachment ciphertext (`group/file`), avatar ciphertext, history bundles (`history/device/id`), deleted together with the rows above. D1 backups (`.backup/d1/`) are kept for 30 days

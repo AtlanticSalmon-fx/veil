@@ -1,0 +1,104 @@
+// Sync: one Durable Object per user. Each of the user's devices keeps one
+// WebSocket open to it (GET /api/sync/ws), and the server tells it when
+// something it would otherwise have to poll for has changed:
+//
+//   { t: "rooms" }    my group list changed (added, removed, role, an invitation)
+//   { t: "links" }    a new device asks to be approved, or a request was answered
+//   { t: "history" }  chat history was asked for, declined or sent to a device
+//
+// An event says only what kind of thing changed; the device then asks the
+// usual API for the details. Nothing is stored here: a device that was not
+// connected asks for everything when it (re)connects, and the web client
+// falls back to polling every 2 minutes while this socket is down.
+//
+// Design: "Veil 只连活跃群的连接方式" (step 1 of 4). Later steps add per-room
+// pokes so a device can stay connected to its active groups only.
+import { DurableObject } from "cloudflare:workers";
+import { Hono } from "hono";
+import { requireUser, sameOrigin, type Vars } from "./auth.js";
+import { tr } from "./lang.js";
+import type { Env } from "./env.js";
+
+export type SyncEvent = "rooms" | "links" | "history";
+
+/** WebSocket close code: this device was revoked (as rooms use it, see socket.ts). */
+const REVOKED = 4010;
+
+type Attachment = { device: string };
+
+export class Sync extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Heartbeat answered by the runtime: a sleeping Sync is not woken for it.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  async fetch(req: Request): Promise<Response> {
+    // Only reachable through the worker, which sets these from the session.
+    const device = req.headers.get("x-veil-device");
+    if (!device) return new Response("no device", { status: 401 });
+    const pair = new WebSocketPair();
+    this.ctx.acceptWebSocket(pair[1], [device]);
+    pair[1].serializeAttachment({ device } satisfies Attachment);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  /** Tell every connected device of this user (except `skip`, the one that caused it). */
+  async notify(t: SyncEvent, skip?: string | null) {
+    const s = JSON.stringify({ t });
+    for (const ws of this.ctx.getWebSockets()) {
+      if (skip && (ws.deserializeAttachment() as Attachment | null)?.device === skip) continue;
+      try {
+        ws.send(s);
+      } catch {}
+    }
+  }
+
+  /** A device was revoked: drop its connection, and it does not come back (its sessions are gone). */
+  async revoked(device: string) {
+    for (const ws of this.ctx.getWebSockets(device)) {
+      try {
+        ws.close(REVOKED, "revoked");
+      } catch {}
+    }
+  }
+
+  /** Number of open connections (debug and tests). */
+  async count() {
+    return this.ctx.getWebSockets().length;
+  }
+
+  // Devices send nothing but the heartbeat (answered above); ignore anything else.
+  async webSocketMessage() {}
+
+  async webSocketClose(ws: WebSocket, code: number) {
+    try {
+      ws.close(code, "bye");
+    } catch {}
+  }
+}
+
+export interface SyncEnv {
+  SYNC: DurableObjectNamespace<Sync>;
+}
+
+export const syncStub = (env: SyncEnv, user: string) => env.SYNC.get(env.SYNC.idFromName(`sync:${user}`));
+
+/**
+ * Tell these users' devices that something changed. Never throws: an event
+ * that does not arrive only means a device learns it at its next refresh.
+ */
+export async function poke(env: SyncEnv, users: Iterable<string>, t: SyncEvent, skipDevice?: string | null) {
+  await Promise.all([...new Set(users)].map((u) => syncStub(env, u).notify(t, skipDevice ?? null).catch((e) => console.log(`sync ${t}: ${(e as Error)?.message ?? e}`))));
+}
+
+export const sync = new Hono<{ Bindings: Env; Variables: Vars }>();
+
+// Bound to the session's user and device, like a room's socket (worker.ts).
+sync.get("/sync/ws", sameOrigin, requireUser, async (c) => {
+  if (c.req.header("upgrade")?.toLowerCase() !== "websocket") return c.text("expected websocket", 426);
+  if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 409);
+  const req = new Request(c.req.raw);
+  req.headers.set("x-veil-device", c.var.device);
+  return syncStub(c.env, c.var.user).fetch(req);
+});

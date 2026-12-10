@@ -35,8 +35,9 @@ import type { Room } from "./room.js";
 import { notifyRooms } from "./notify.js";
 import { dropHistoryFor } from "./history.js";
 import { tr, type Who } from "./lang.js";
+import { poke, syncStub, type SyncEnv } from "./sync.js";
 
-export interface DevicesEnv extends AuthEnv {
+export interface DevicesEnv extends AuthEnv, SyncEnv {
   ROOM: DurableObjectNamespace<Room>;
   FILES: R2Bucket;
 }
@@ -88,6 +89,7 @@ async function revoke(env: DevicesEnv, user: string, id: string) {
     env.DB.prepare("DELETE FROM push_mutes WHERE device=?").bind(id),
   ]);
   await dropHistoryFor(env, id);
+  await syncStub(env, user).revoked(id).catch(() => {});
   await notifyRooms(env, user, id);
 }
 
@@ -187,6 +189,7 @@ devices.post("/devices/links", requireUser, async (c) => {
       id, c.var.user, now, now + LINK_TTL,
     ),
   ]);
+  await poke(c.env, [c.var.user], "links", c.var.device);
   return c.json({ id, expiresAt: now + LINK_TTL });
 });
 
@@ -203,6 +206,8 @@ devices.post("/devices/links/:id/claim", limitByIp("link", 30), async (c) => {
     .bind(body.sigKey, cleanLabel(body.label, c), await sha256b64(secret), c.req.param("id"), Date.now())
     .first<{ user: string }>();
   if (!row) return c.json({ error: tr(c, "链接无效、已被使用或已过期，请在已有设备上重新生成") }, 404);
+  // The devices that can approve it hear about it now (sync.ts).
+  await poke(c.env, [row.user], "links");
   return c.json({ secret, user: row.user });
 });
 
@@ -220,6 +225,7 @@ devices.post("/devices/requests", requireUser, async (c) => {
   )
     .bind(id, c.var.user, body.sigKey, cleanLabel(body.label, c), c.var.sessionHash, now, now + LINK_TTL)
     .run();
+  await poke(c.env, [c.var.user], "links", c.var.device);
   return c.json({ id, expiresAt: now + LINK_TTL });
 });
 
@@ -261,6 +267,8 @@ devices.post("/devices/links/:id/approve", requireUser, async (c) => {
   if (link.kind === "request" && link.session_hash) {
     await c.env.DB.prepare("UPDATE sessions SET device=? WHERE token_hash=? AND user=?").bind(id, link.session_hash, user).run();
   }
+  // My other devices stop showing it as waiting.
+  await poke(c.env, [user], "links", c.var.device);
   return c.json({ device: id });
 });
 
@@ -268,6 +276,7 @@ devices.post("/devices/links/:id/deny", requireUser, async (c) => {
   await c.env.DB.prepare("UPDATE device_links SET status='denied' WHERE id=? AND user=? AND status IN ('open', 'claimed')")
     .bind(c.req.param("id"), c.var.user)
     .run();
+  await poke(c.env, [c.var.user], "links", c.var.device);
   return c.json({ ok: true });
 });
 

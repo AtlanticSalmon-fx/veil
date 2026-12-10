@@ -13,6 +13,8 @@ import { cleanTaskOp, type TaskOp } from "../shared/tasks.js";
 import { $t } from "../shared/i18n/index.js";
 
 const td = new TextDecoder();
+/** Control and bidi-override characters (shared/ids.ts cleanDisplayName strips the same). */
+const CONTROL_BIDI = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 export const AI_QUESTION_MAX = 300;
 export const AI_SHARED_MAX = 200;
 
@@ -225,6 +227,12 @@ export interface Profile {
  */
 export const userToken = (u: string) => `{@${u}}`;
 export const USER_TOKEN_RE = /\{@([a-z0-9_-]{1,32})\}/g;
+/**
+ * Text someone chose (a group name, a display name, a to-do) going into a
+ * system note: a "{@id}" typed into it must stay text, not become a member
+ * shown under their current name. (An invisible word joiner splits it.)
+ */
+export const plainText = (s: string) => s.replace(/\{@/g, "{\u2060@");
 
 /**
  * The group's shared AI key, set by the owner and sent to members inside MLS
@@ -245,13 +253,29 @@ export interface OutgoingItem {
   uploading?: boolean;
 }
 
+/**
+ * Never throws: any member can encrypt any bytes at all, and an exception
+ * half-way through processing a message would leave this device's group
+ * state ahead of what it saved. Anything that is not a payload object (not
+ * JSON, or a value that cannot be turned into a string or number, such as
+ * {"toString":1}) is skipped like a payload type from a newer version.
+ */
 export function parsePayload(bytes: Uint8Array): Payload {
-  const v = JSON.parse(td.decode(unpad(bytes)));
+  try {
+    const v = JSON.parse(td.decode(unpad(bytes)));
+    return v && typeof v === "object" && !Array.isArray(v) ? parseObject(v) : { type: "unknown" };
+  } catch {
+    return { type: "unknown" };
+  }
+}
+
+function parseObject(v: any): Payload {
   if (v?.type === "meta" && typeof v.name === "string") {
     return {
       type: "meta",
-      name: v.name.slice(0, 100),
-      ts: Number(v.ts) || 0,
+      // Like display names: no control or bidi-override characters.
+      name: v.name.replace(CONTROL_BIDI, "").slice(0, 100),
+      ts: tsOf(v.ts),
       ...(v.avatar === null ? { avatar: null } : cleanAvatar(v.avatar) ? { avatar: cleanAvatar(v.avatar) } : {}),
       ...(v.repeat === true ? { repeat: true } : {}),
     };
@@ -263,55 +287,55 @@ export function parsePayload(bytes: Uint8Array): Payload {
       question: String(a.question ?? "").slice(0, AI_QUESTION_MAX),
       shared: Array.isArray(a.shared) ? a.shared.slice(0, AI_SHARED_MAX).map(String) : [],
     };
-    return { type: "ai", text: v.text, ai, ts: Number(v.ts) || 0, ...expOf(v) };
+    return { type: "ai", text: v.text, ai, ts: tsOf(v.ts), ...expOf(v) };
   }
   if (v?.type === "profile") {
     const avatar = cleanAvatar(v.avatar);
-    return { type: "profile", name: cleanDisplayName(v.name), ts: Number(v.ts) || 0, ...(avatar ? { avatar } : {}) };
+    return { type: "profile", name: cleanDisplayName(v.name), ts: tsOf(v.ts), ...(avatar ? { avatar } : {}) };
   }
-  if (v?.type === "read") return { type: "read", upTo: Math.max(0, Math.floor(Number(v.upTo)) || 0), ts: Number(v.ts) || 0 };
-  if (v?.type === "timer") return { type: "timer", seconds: cleanTimer(v.seconds), ts: Number(v.ts) || 0, repeat: v.repeat === true };
+  if (v?.type === "read") return { type: "read", upTo: Math.max(0, Math.floor(tsOf(v.upTo))), ts: tsOf(v.ts) };
+  if (v?.type === "timer") return { type: "timer", seconds: cleanTimer(v.seconds), ts: tsOf(v.ts), repeat: v.repeat === true };
 
   if (v?.type === "task") {
     const op = cleanTaskOp(v);
-    return op ? { type: "task", ts: Number(v.ts) || 0, ...expOf(v), ...op } : { type: "unknown" };
+    return op ? { type: "task", ts: tsOf(v.ts), ...expOf(v), ...op } : { type: "unknown" };
   }
   if (v?.type === "settings") {
-    return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: Number(v.ts) || 0, ...(v.edit === undefined ? {} : { edit: cleanEditWindow(v.edit) }) };
+    return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: tsOf(v.ts), ...(v.edit === undefined ? {} : { edit: cleanEditWindow(v.edit) }) };
   }
   if (v?.type === "pin") {
     const item = cleanSaved(v.item);
-    return item ? { type: "pin", on: v.on !== false, item, ts: Number(v.ts) || 0 } : { type: "unknown" };
+    return item ? { type: "pin", on: v.on !== false, item, ts: tsOf(v.ts) } : { type: "unknown" };
   }
   if (v?.type === "pins") {
     const list = (Array.isArray(v.list) ? v.list.slice(0, FAVS_MAX) : []).map(cleanSavedEntry).filter((x: Saved | null): x is Saved => !!x);
-    return { type: "pins", list, ts: Number(v.ts) || 0 };
+    return { type: "pins", list, ts: tsOf(v.ts) };
   }
   if (v?.type === "edit" || v?.type === "recall") {
     if (typeof v.target !== "string" || !/^\d{1,16}$/.test(v.target)) return { type: "unknown" };
-    if (v.type === "recall") return { type: "recall", target: v.target, ts: Number(v.ts) || 0 };
+    if (v.type === "recall") return { type: "recall", target: v.target, ts: tsOf(v.ts) };
     if (typeof v.text !== "string") return { type: "unknown" };
     const at = cleanMentions(v.at);
-    return { type: "edit", target: v.target, text: v.text, ts: Number(v.ts) || 0, ...(at.length ? { at } : {}) };
+    return { type: "edit", target: v.target, text: v.text, ts: tsOf(v.ts), ...(at.length ? { at } : {}) };
   }
   if (v?.type === "notice") {
     const text = typeof v.text === "string" ? [...v.text.trim()].slice(0, NOTICE_MAX).join("") : "";
     const by = typeof v.by === "string" && /^[a-z0-9_-]{1,32}$/.test(v.by) ? v.by : undefined;
-    return { type: "notice", text, ts: Number(v.ts) || 0, ...(v.repeat === true ? { repeat: true, by } : {}) };
+    return { type: "notice", text, ts: tsOf(v.ts), ...(v.repeat === true ? { repeat: true, by } : {}) };
   }
   if (v?.type === "react") {
     const emoji = cleanReaction(v.emoji);
     if (!emoji || typeof v.target !== "string" || !/^\d{1,16}$/.test(v.target)) return { type: "unknown" };
-    return { type: "react", target: v.target, emoji, on: v.on !== false, ts: Number(v.ts) || 0 };
+    return { type: "react", target: v.target, emoji, on: v.on !== false, ts: tsOf(v.ts) };
   }
   if (v?.type === "file") {
     const file = parseFileRef(v.file);
-    if (file) return { type: "file", file, ts: Number(v.ts) || 0, ...expOf(v) };
-    return { type: "text", text: $t("[无法识别的附件]"), ts: Number(v.ts) || 0, ...expOf(v) };
+    if (file) return { type: "file", file, ts: tsOf(v.ts), ...expOf(v) };
+    return { type: "text", text: $t("[无法识别的附件]"), ts: tsOf(v.ts), ...expOf(v) };
   }
   // A payload type from a newer version: skip it (not an empty bubble).
   if (typeof v?.type === "string" && v.type !== "text") return { type: "unknown" };
-  const out: Extract<Payload, { type: "text" }> = { type: "text", text: String(v?.text ?? ""), ts: Number(v?.ts) || 0, ...expOf(v) };
+  const out: Extract<Payload, { type: "text" }> = { type: "text", text: String(v?.text ?? ""), ts: tsOf(v?.ts), ...expOf(v) };
   const re = cleanQuote(v?.re);
   if (re) out.re = re;
   const at = cleanMentions(v?.at);
@@ -321,6 +345,14 @@ export function parsePayload(bytes: Uint8Array): Payload {
   if (v?.all === true) out.all = true;
   return out;
 }
+
+/** A sender's clock (ms): a finite number, else 0 ("Infinity" would stay newest for ever). */
+const tsOf = (x: unknown) => {
+  const n = Number(x);
+  return Number.isFinite(n) && Math.abs(n) <= DATE_MAX ? n : 0;
+};
+/** The largest time a Date can hold (ms); beyond it toISOString() throws. */
+const DATE_MAX = 8.64e15;
 
 const expOf = (v: any): { exp?: number } => (cleanTimer(v?.exp) ? { exp: cleanTimer(v.exp) } : {});
 

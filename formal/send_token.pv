@@ -1,0 +1,104 @@
+(* Veil: anonymous ("sealed sender") send tokens.
+ *
+ * Code this models:
+ *   src/client/sealed.ts   sendToken = MLS-Exporter(exporter_secret, "veil send token", "", 32),
+ *                          postSealed (POST /send without the login cookie)
+ *   src/server/room.ts     sealed(): accept iff SHA-256(token) = stored hash for that epoch;
+ *                          onCommit(): the committer stores the next epoch's hash, and a
+ *                          commit that removes someone deletes every older epoch's hash;
+ *                          "token" op: a member registers the hash for the current epoch
+ *
+ * MLS is an ideal black box: each epoch has a fresh exporter secret that
+ * only that epoch's members know (MLS's forward secrecy and
+ * post-compromise security). Members:
+ *   epoch 1: A (honest) and R (malicious: its epoch-1 secret is public)
+ *   epoch 2: A only (A's commit removed R)
+ *
+ * The room (Durable Object) is honest in this file: the question is what
+ * the token stops, not what a malicious server could accept. Its TLS is an
+ * encryption to the server's key; A's logged-in WebSocket is a private
+ * channel. Phase 0 is epoch 1, phase 1 starts after the removal commit.
+ *)
+
+free c: channel.
+free ws: channel [private].
+
+type skey.
+type pkey.
+fun pk(skey): pkey.
+fun aenc(bitstring, pkey, bitstring): bitstring.
+reduc forall m: bitstring, k: skey, r: bitstring; adec(aenc(m, pk(k), r), k) = m.
+
+fun exporter(bitstring, bitstring): bitstring.   (* MLS-Exporter(secret, label) *)
+fun h(bitstring): bitstring.                     (* SHA-256 *)
+const SENDTAG: bitstring.                        (* "veil send token" *)
+const E1: bitstring.
+const E2: bitstring.
+
+free skS: skey [private].
+free es1: bitstring [private].
+free es2: bitstring [private].
+
+table tokens(bitstring, bitstring).
+
+event Posted(bitstring, bitstring).
+event Accepted(bitstring, bitstring).
+event AcceptedAfterRemoval(bitstring, bitstring).
+
+(* T1. The removed member (and the server's other visitors) never learn
+ * epoch 2's token. Expected: true. *)
+query attacker(exporter(es2, SENDTAG)).
+
+(* T2. After the removal, the room accepts a post only if a current member
+ * made it. Expected: true. *)
+query e: bitstring, m: bitstring; event(AcceptedAfterRemoval(e, m)) ==> event(Posted(e, m)).
+
+(* T3. Before the removal R is a member and can post. Not a flaw; it shows
+ * the attacker can use R's secrets. Expected: false. *)
+query m: bitstring; event(Accepted(E1, m)) ==> event(Posted(E1, m)).
+
+(* Sanity: the honest member's post after the removal gets through.
+ * Expected: "not event ... is false". *)
+query m: bitstring; event(AcceptedAfterRemoval(E2, m)).
+
+let MemberPost(e: bitstring, es: bitstring) =
+  new m: bitstring;
+  event Posted(e, m);
+  new r: bitstring;
+  out(c, aenc((e, exporter(es, SENDTAG), m), pk(skS), r)).
+
+(* The room's /send. In phase 1 the removal commit has deleted epoch 1's
+ * hash (DELETE FROM send_tokens WHERE epoch < current+1 when removing). *)
+let Room =
+  in(c, x: bitstring);
+  let (e: bitstring, tok: bitstring, m: bitstring) = adec(x, skS) in
+  get tokens(=e, hh: bitstring) in
+  if h(tok) = hh then
+  event Accepted(e, m); 0.
+
+let RoomAfterRemoval =
+  in(c, x: bitstring);
+  let (e: bitstring, tok: bitstring, m: bitstring) = adec(x, skS) in
+  if e = E2 then
+  get tokens(=e, hh: bitstring) in
+  if h(tok) = hh then
+  event AcceptedAfterRemoval(e, m); 0.
+
+let Register =
+  in(ws, (e: bitstring, hh: bitstring));
+  insert tokens(e, hh); 0.
+
+process
+  out(c, pk(skS)) |
+  out(c, es1) |                                   (* R is malicious *)
+  (insert tokens(E1, h(exporter(es1, SENDTAG))); 0) |  (* epoch 1's hash, registered earlier *)
+  !MemberPost(E1, es1) |
+  !Room |
+  !Register |
+  (* R may also register a hash for epoch 1 ("first one wins"): denial of service only. *)
+  !(in(c, hh: bitstring); insert tokens(E1, hh); 0) |
+  phase 1;
+  (out(ws, (E2, h(exporter(es2, SENDTAG)))) |    (* A's removal commit carries epoch 2's hash *)
+   !Register |
+   !MemberPost(E2, es2) |
+   !RoomAfterRemoval)
