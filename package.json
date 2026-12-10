@@ -52,6 +52,7 @@
     "test:demo": "tsx tests/demo.ts",
     "test:i18n": "tsx tests/i18n.ts",
     "test:i18n-ui": "tsx tests/i18n-ui.ts",
+    "test:mls-vectors": "tsx tests/mls-vectors.ts",
     "backup": "node scripts/backup.mjs"
   },
   "dependencies": {

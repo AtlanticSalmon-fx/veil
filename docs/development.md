@@ -308,11 +308,15 @@ npm run test:all -- browser --shard 1/2   # 把选中的测试分成 2 份，只
      **这是唯一会让明文经过本站服务器的路径**：提问和勾选的消息经 Worker 交给 Cloudflare 上的模型，Worker 不保存、不记录内容。确认框会如实说明。
      本地开发（`npm run dev`，带 `--local`）不连真模型，用 `AI_FAKE=1` 返回固定的模拟回答。
 - **怎么用**：在输入框里以 `@AI` 开头（或点输入框左边的机器人图标）写问题，按发送。
-- **发出前确认**：弹窗明确提示「这条内容会离开加密范围」，写明发给谁（Anthropic / 你填的接口域名）。默认只发提问本身；
+- **发出前确认**：弹窗明确提示「这条内容会离开加密范围」，写明发给谁（Anthropic 或你填的接口域名）。默认只发提问本身；
   要附带上下文，得在弹窗里逐条勾选（或点「最近 5 条」）。附件从不发给 AI。
 - **请求从哪发**（用共享 Key 或自己的 Key 时）：从提问者的浏览器直接发给 AI 服务商。Veil 服务器看不到 Key，也看不到提问、上下文和回答的明文。
-  - Claude：用官方 `@anthropic-ai/sdk`（浏览器模式，按需加载，不影响首屏），默认 `claude-opus-5-5`，可选 `claude-sonnet-5-5`、`claude-haiku-5-5`、`claude-fable-5-2`。
+  - Anthropic 兼容：接口地址留空 = Anthropic 官方，用官方 `@anthropic-ai/sdk`（浏览器模式，按需加载，不影响首屏），默认 `claude-opus-5-5`，可选 `claude-sonnet-5-5`、`claude-haiku-5-5`、`claude-fable-5-2`。
     对当前这几个模型会带上 `effort: medium` 和服务端的拒答回退（`fallbacks: "default"`）。
+    填了别的地址（DeepSeek、Kimi、智谱、OpenRouter、中转等，填 `/v1` 之前的部分，粘贴了 `/v1` 或 `/v1/messages` 会自动去掉）就不用 SDK，
+    用普通 fetch 发 `/v1/messages`，只带 `content-type`、`x-api-key`、`authorization: Bearer`（服务商读哪个的都有，两个都带）和 `anthropic-version` 四个头，
+    不带官方专用参数，这样对方的 CORS 规则更可能放行。SDK 自带的 `x-stainless-*` 和 `anthropic-dangerous-direct-browser-access` 头经常被第三方的预检拒掉。
+    旧设置没有 `anthropicBaseUrl` 字段，按官方处理；群共享 Key 的 `baseUrl` 对 Anthropic 兼容同样是空 = 官方。
   - OpenAI 兼容：任意 Chat Completions 接口（OpenAI、OpenRouter、DeepSeek 等），默认 `https://api.openai.com/v1` + `gpt-6.2-sol`。
     接口必须允许浏览器直接访问（CORS）；地址必须是 https（只有 localhost 允许 http）。
 - **回答怎么回到群里**：流式显示在提问者自己的界面上（只有他看得到），完成后作为一条普通 MLS 加密消息发到群里。
