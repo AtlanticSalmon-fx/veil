@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { watchEffect } from "vue";
+import { defineAsyncComponent, watchEffect } from "vue";
 import { ui } from "./session.js";
 import AuthScreen from "./components/AuthScreen.vue";
 import PhraseScreen from "./components/PhraseScreen.vue";
 import UnlockScreen from "./components/UnlockScreen.vue";
-import ChatScreen from "./components/ChatScreen.vue";
+import ChatSkeleton from "./components/ChatSkeleton.vue";
 import LinkScreen from "./components/LinkScreen.vue";
 import VeilLogo from "./components/VeilLogo.vue";
 import LangSwitch from "./components/LangSwitch.vue";
 import { $t } from "./i18n/index.js";
+
+// The chat screen and everything in it is a separate file, fetched once
+// signed in (or in the background while the sign-in page is up).
+const ChatScreen = defineAsyncComponent({ loader: () => import("./components/ChatScreen.vue"), loadingComponent: ChatSkeleton, delay: 0 });
 
 const reload = () => (location.href = location.pathname);
 // A public demo (DEMO=on on the server): a thin notice above everything.

@@ -10,6 +10,8 @@
 const CACHE = "veil-shell-v2";
 // The page writes the interface language here (web/i18n/index.ts).
 const PREFS = "veil-prefs";
+/** How long a page load waits for the network before using the cached copy. */
+const NAV_WAIT_MS = 3000;
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/badge-96.png", "/icons/favicon.svg"];
 
 self.addEventListener("install", (ev) => {
@@ -36,15 +38,20 @@ self.addEventListener("fetch", (ev) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
-  // Pages: always the newest from the network, the cached copy when offline.
+  // Pages: the newest from the network; the cached copy when offline, or
+  // when the network has not answered in a few seconds (a phone with one bar
+  // can hang for much longer than that before it fails).
   if (req.mode === "navigate") {
+    const net = fetch(req).then((res) => {
+      if (res.ok) keep("/", res);
+      return res;
+    });
     ev.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok) keep("/", res);
-          return res;
-        })
-        .catch(() => caches.match("/").then((r) => r || Response.error())),
+      caches.match("/").then((hit) => {
+        if (!hit) return net.catch(() => Response.error());
+        const late = new Promise((r) => setTimeout(() => r(hit), NAV_WAIT_MS));
+        return Promise.race([net, late]).catch(() => hit);
+      }),
     );
     return;
   }
