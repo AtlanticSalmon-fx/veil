@@ -1,91 +1,93 @@
-# 备份与恢复
+# Backup and restore
 
-Veil 的数据在三个地方，丢了的后果不一样：
+English · [简体中文](backup.zh-CN.md)
 
-| 数据 | 在哪 | 怎么保护 | 丢了会怎样 |
+Veil's data lives in three places, and losing each has a different cost:
+
+| Data | Where | How it is protected | If it is lost |
 |---|---|---|---|
-| 账号、passkey 公钥、公钥目录、群成员名单和设置 | D1 数据库 | **Time Travel**（Cloudflare 自带）+ **每日备份到 R2**（Veil 自带，默认开启） | 没人能登录，最要紧 |
-| 消息密文、群的 MLS 提交记录 | 每个群一个 Durable Object | 不另外备份（原因见下） | 群要重建；聊天记录在每个人的设备上还在 |
-| 附件密文 | R2 桶 | 不另外备份，想留可以自己同步到别处 | 没下载过的附件打不开 |
+| Accounts, passkey public keys, the public key directory, group member lists and settings | D1 database | **Time Travel** (built into Cloudflare) plus a **daily backup to R2** (built into Veil, on by default) | Nobody can sign in. This is the one that matters most |
+| Message ciphertext, each group's MLS commit log | One Durable Object per group | No separate backup (see why below) | Groups have to be recreated; chat history is still on everyone's devices |
+| Attachment ciphertext | R2 bucket | No separate backup; sync it elsewhere yourself if you want one | Attachments nobody has downloaded cannot be opened |
 
-都不用配置：部署完每天自动备份。**建议做的只有一件事**：偶尔把备份下载一份放到 Cloudflare 以外（见「把备份放到别处」），这样整个账号出问题也有底。
+None of this needs configuring: backups run every day once you deploy. **Only one thing is recommended**: now and then, download a backup and keep it outside Cloudflare (see [Keeping a copy elsewhere](#keeping-a-copy-elsewhere)), so you are covered even if the whole account has a problem.
 
-## 每日备份（自动）
+## Daily backup (automatic)
 
-Worker 每天 03:17（UTC）之后把 D1 的内容导出成 SQL、压缩，存进 R2 桶的 `.backup/d1/` 目录，文件名是时间，例如 `.backup/d1/2026-12-09T0317Z.sql.gz`。默认保留 30 天。
+Every day after 03:17 UTC, the Worker exports the D1 database as SQL, compresses it, and stores it in the R2 bucket under `.backup/d1/`, named by time, for example `.backup/d1/2026-12-09T0317Z.sql.gz`. Backups are kept for 30 days by default.
 
-- 在哪看：管理员点左下角盾牌图标（「管理」），顶部有上次备份的时间和大小，可以点「**立即备份**」（升级前建议点一下）。
-- 超过 36 小时没有备份成功会报警（见 [monitoring.md](monitoring.md)）。
-- 备份里有什么：账号 ID、passkey 公钥、身份公钥、设备、群成员名单和设置、推送订阅。和 D1 里的一样，**没有任何聊天内容**，也没有私钥和恢复密钥。不含限流计数、进行到一半的登录、一次性的 KeyPackage（恢复后设备下次打开会自动重新上传）。
-- 备份和附件在同一个 R2 桶里，房间成员的下载接口够不到这个目录。
+- Where to look: as an admin, open the shield icon in the bottom-left corner (**Admin**). The top of the panel shows the time and size of the last backup, and a **Back up now** button (worth pressing before an upgrade).
+- If no backup has succeeded for more than 36 hours, an alert is raised (see [monitoring.md](monitoring.md)).
+- What a backup contains: account IDs, passkey public keys, identity public keys, devices, group member lists and settings, push subscriptions. As in D1 itself, there is **no chat content**, and no private keys or recovery phrases. It leaves out rate-limit counters, half-finished sign-ins and one-time KeyPackages (devices upload fresh ones the next time they open Veil after a restore).
+- Backups share the R2 bucket with attachments, but the download endpoint that room members use cannot reach this directory.
 
-设置（仓库变量，加完重新部署）：
+Settings (repository variables; redeploy after changing them):
 
-| 变量 | 默认 | 作用 |
+| Variable | Default | What it does |
 |---|---|---|
-| `VEIL_BACKUP` | 开 | `off`：关掉每日备份（只靠 Time Travel） |
-| `VEIL_BACKUP_KEEP_DAYS` | `30` | 备份保留几天 |
+| `VEIL_BACKUP` | on | `off` disables the daily backup (leaving Time Travel only) |
+| `VEIL_BACKUP_KEEP_DAYS` | `30` | Days to keep backups |
 
-> 注销的账号、退群的记录会在旧备份里再留最多 `VEIL_BACKUP_KEEP_DAYS` 天。介意就调小。
+> Deleted accounts and records of people leaving groups stay in old backups for up to `VEIL_BACKUP_KEEP_DAYS` more days. Lower it if that matters to you.
 
-## 恢复
+## Restoring
 
-恢复会**覆盖数据库现在的内容**：那个时间点之后注册的账号、建的群、成员和设备的变动都会丢，需要重做。两种办法都可以撤销（用 Time Travel 回到恢复之前）。
+Restoring **overwrites what is in the database now**. Accounts registered after the restore point, groups created after it, and changes to members and devices since then are lost and have to be redone. Either method can be undone, by using Time Travel to return to just before the restore.
 
-### 办法一：Time Travel，回到某个时间点（首选）
+### Method 1: Time Travel to a point in time (preferred)
 
-D1 自带，随时可以回到过去任意一分钟：Workers 免费计划 7 天内，付费计划 30 天内。适合「刚升级完发现数据不对」「误删了东西」。
+Built into D1: go back to any minute within the last 7 days on the Workers free plan, or 30 days on the paid plan. This is the one for "the data looks wrong right after an upgrade" or "something was deleted by mistake".
 
-1. 打开你的仓库 →「**Actions → 恢复数据库 → Run workflow**」。
-2. `how` 选 `time-travel`；`what` 填出问题之前的时间，UTC，例如 `2026-12-09T03:00:00Z`（北京时间减 8 小时）；`confirm` 填数据库名（默认 `veil`）。
-3. 点绿色的「Run workflow」。一两分钟后完成，日志最后有一个 bookmark，想撤销就用它。
+1. Open your repository → **Actions → 恢复数据库 (Restore database) → Run workflow**.
+2. For `how` choose `time-travel`. For `what` enter a time before the problem, in UTC, for example `2026-12-09T03:00:00Z`. For `confirm` enter the database name (`veil` by default).
+3. Click the green **Run workflow** button. It finishes in a minute or two. The end of the log gives a bookmark; use it if you want to undo the restore.
 
-本地命令行（等价）：
-
-```bash
-CLOUDFLARE_ACCOUNT_ID=<账号 ID> npm run backup -- time-travel 2026-12-09T03:00:00Z --yes
-```
-
-### 办法二：用每日备份
-
-超过 Time Travel 的期限，或者数据库被删了，用这个。
-
-1. 数据库整个没了的话：先跑一次「**部署到 Cloudflare**」，它会重新建库、建表。
-2. 「**Actions → 恢复数据库 → Run workflow**」，`how` 选 `backup`；`what` 填 `latest`（最新一份），或者具体的备份名（「管理」面板里看不到全部的话，在 [R2 控制台](https://dash.cloudflare.com/?to=/:account/r2/overview) → 你的桶 → `.backup/` → `d1/` 里能看到所有文件）；`confirm` 填数据库名。
-
-本地命令行：
+The equivalent on the command line:
 
 ```bash
-CLOUDFLARE_ACCOUNT_ID=<账号 ID> npm run backup -- restore latest --yes
-# 或者指定某一份 / 一个下载到本地的文件
-CLOUDFLARE_ACCOUNT_ID=<账号 ID> npm run backup -- restore .backup/d1/2026-12-09T0317Z.sql.gz --yes
-CLOUDFLARE_ACCOUNT_ID=<账号 ID> npm run backup -- restore ./backups/2026-12-09T0317Z.sql.gz --yes
+CLOUDFLARE_ACCOUNT_ID=<account id> npm run backup -- time-travel 2026-12-09T03:00:00Z --yes
 ```
 
-备份文件只有数据、没有表结构，所以可以恢复到比备份时更新的版本上（先部署，再恢复）。
+### Method 2: From a daily backup
 
-### 恢复之后
+Use this beyond the Time Travel window, or when the database itself has been deleted.
 
-- 让大家刷新页面。登录状态和 passkey 都在备份里，一般不用重新登录。
-- 备份时间点之后加入群的人：群主把他们重新加进群。之后注册的账号：重新注册（恢复密钥对应的旧 ID 已经不在了）。
-- 聊天记录不受影响：它们在各自的设备上，不在 D1 里。
+1. If the database is gone entirely, first run **部署到 Cloudflare** (Deploy to Cloudflare) once. It recreates the database and its tables.
+2. **Actions → 恢复数据库 → Run workflow**. For `how` choose `backup`. For `what` enter `latest` (the newest backup) or the name of a specific one. If the admin panel does not list them all, the [R2 dashboard](https://dash.cloudflare.com/?to=/:account/r2/overview) → your bucket → `.backup/` → `d1/` shows every file. For `confirm` enter the database name.
 
-## 把备份放到别处
+On the command line:
 
-备份和数据库在同一个 Cloudflare 账号里，防得住误操作和坏的升级，防不住账号本身出问题。隔一段时间下载一份：
+```bash
+CLOUDFLARE_ACCOUNT_ID=<account id> npm run backup -- restore latest --yes
+# or a specific backup, or a file you downloaded
+CLOUDFLARE_ACCOUNT_ID=<account id> npm run backup -- restore .backup/d1/2026-12-09T0317Z.sql.gz --yes
+CLOUDFLARE_ACCOUNT_ID=<account id> npm run backup -- restore ./backups/2026-12-09T0317Z.sql.gz --yes
+```
 
-- **网页**：[R2 控制台](https://dash.cloudflare.com/?to=/:account/r2/overview) → 点你的桶（默认 `veil-files`）→ 进 `.backup/` → `d1/` → 点最新的文件 →「下载」。
-- **命令行**：`npm run backup -- get latest` 下载 Worker 的最新备份；`npm run backup -- export` 直接从 D1 导出一份完整的 SQL（含表结构）。都放在 `backups/` 目录（已在 `.gitignore` 里，不要提交）。
+A backup file holds data only, not the schema, so it can be restored onto a newer version than the one that made it (deploy first, then restore).
 
-文件里有全部账号的公钥和成员关系，请当作内部资料保管。
+### After a restore
 
-## 消息和附件为什么不备份
+- Ask everyone to refresh the page. Sessions and passkeys are part of the backup, so people normally stay signed in.
+- People who joined a group after the restore point: the group owner adds them again. Accounts registered after it: register again (the old ID that their recovery phrase belonged to no longer exists).
+- Chat history is unaffected: it is on each person's devices, not in D1.
 
-- **消息密文**存在每个群的 Durable Object 里，按保留期（默认 30 天）和「定时消失」删除。把它们再抄一份到别处，等于让「已经删除」的密文多活 30 天，和 Veil 的承诺相反。而且服务器上的密文只是中转：每个成员的设备解密后在本地存了一份，新设备的历史记录也是从旧设备同步的，不靠服务器。
-- 所以 Durable Object 的数据丢了（Worker 被删、改了 Worker 名）：大家本地的聊天记录还在，但群在服务器上的状态没了，需要**新建群、重新拉人**。D1 恢复不了这部分。Cloudflare 给 Durable Object 也有 30 天的时间点恢复，但把一个群单独倒回去会和成员设备上的 MLS 状态对不上，Veil 没有提供这个操作。
-- **附件密文**在 R2 里，同样按保留期删除。R2 本身有多副本，不用担心硬盘坏；想防误删桶，可以用 [rclone](https://developers.cloudflare.com/r2/examples/rclone/) 定期把桶同步到别处（都是密文）。
-- **不要删 Worker、不要改 Worker 名**：这是唯一会让所有群一起失效的操作。
+## Keeping a copy elsewhere
 
-## 备份不了的东西
+Backups sit in the same Cloudflare account as the database. That protects against mistakes and bad upgrades, but not against trouble with the account itself. Download a copy from time to time:
 
-每个人的 **24 词恢复密钥**和设备上的聊天记录只在他们自己手里。服务器备份帮不了丢了恢复密钥又丢了所有设备的人。
+- **On the web**: [R2 dashboard](https://dash.cloudflare.com/?to=/:account/r2/overview) → your bucket (`veil-files` by default) → `.backup/` → `d1/` → the newest file → **Download**.
+- **On the command line**: `npm run backup -- get latest` downloads the Worker's newest backup; `npm run backup -- export` dumps a complete SQL file (schema included) straight from D1. Both land in the `backups/` directory, which is in `.gitignore`. Do not commit it.
+
+The file contains every account's public keys and who is in which group. Treat it as internal material.
+
+## Why messages and attachments are not backed up
+
+- **Message ciphertext** is stored in each group's Durable Object and deleted when the retention period (30 days by default) or a disappearing-messages timer runs out. Copying it somewhere else would let "deleted" ciphertext live another 30 days, the opposite of what Veil promises. The ciphertext on the server is only in transit anyway: every member's device keeps its own decrypted copy locally, and a new device gets its history from an old device, not from the server.
+- So if Durable Object data is lost (the Worker is deleted or renamed), everyone still has their local chat history, but the groups' state on the server is gone, and you have to **create new groups and add people again**. Restoring D1 does not bring this back. Cloudflare offers 30-day point-in-time recovery for Durable Objects too, but rolling a single group back would leave it out of step with the MLS state on members' devices, so Veil does not offer that operation.
+- **Attachment ciphertext** is in R2 and is deleted on the same retention schedule. R2 is replicated, so disk failure is not a concern. To guard against deleting the bucket by mistake, you can sync it elsewhere periodically with [rclone](https://developers.cloudflare.com/r2/examples/rclone/); everything in it is ciphertext.
+- **Do not delete the Worker, and do not rename it.** That is the one action that breaks every group at once.
+
+## What cannot be backed up
+
+Each person's **24-word recovery phrase** and the chat history on their devices are in their hands only. A server backup cannot help someone who has lost both their recovery phrase and all their devices.

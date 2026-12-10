@@ -1,90 +1,92 @@
-# 故障报警
+# Alerts and monitoring
 
-部署完没人盯着也没关系：Veil 自己数着出错的请求和 Workers AI 的调用，超过阈值就提醒你。下面按「要不要动手」排序。
+English · [简体中文](monitoring.zh-CN.md)
 
-| | 发现什么 | 要做什么 |
+Nobody has to watch a Veil deployment. Veil counts failed requests and Workers AI calls itself and tells you when a threshold is crossed. The options below are ordered by how much setup they need.
+
+| | What it catches | What you do |
 |---|---|---|
-| 管理面板 | 报错多、AI 用量大、备份没成功 | 不用配置 |
-| Webhook 报警 | 同上，主动推给你 | 填一个地址（5 分钟） |
-| 在线检查 | 网站整个打不开 | 填一个仓库变量（1 分钟） |
-| Cloudflare 预算提醒 | 账单超过你设的金额 | 在控制台点几下（只有按量付费的账号有） |
+| Admin panel | Many errors, heavy AI use, a backup that did not happen | Nothing |
+| Webhook alerts | The same, pushed to you | Paste in one URL (5 minutes) |
+| Uptime check | The site not answering at all | Add one repository variable (1 minute) |
+| Cloudflare budget alert | A bill above the amount you set | A few clicks in the dashboard (pay-as-you-go accounts only) |
 
-## 1. 管理面板（不用配置）
+## 1. The admin panel (no setup)
 
-管理员点左下角盾牌图标（「管理」）。顶部显示上次备份、最近 24 小时出错的请求数和本站 AI 调用次数；有问题时最上面有黄色提示。
+As an admin, open the shield icon in the bottom-left corner (**Admin**). The top shows the last backup, the number of failed requests in the last 24 hours, and the number of built-in AI calls. When something is wrong, a yellow notice appears above them.
 
-Veil 记的只是数字：每 15 分钟多少个请求出错（HTTP 5xx）、多少次 Workers AI 调用。不记是谁、哪个群、哪个接口。
+Veil records numbers only: how many requests failed (HTTP 5xx) and how many Workers AI calls were made in each 15-minute window. It does not record who, which group, or which endpoint.
 
-## 2. Webhook 报警（推荐）
+## 2. Webhook alerts (recommended)
 
-Worker 每 15 分钟检查一次，出现下面的情况就往你给的地址发一条消息（同一种情况 6 小时内只发一次）：
+The Worker checks every 15 minutes and posts a message to the URL you give it when one of these happens (at most once every 6 hours per kind):
 
-| 情况 | 默认阈值 | 改阈值的仓库变量 |
+| Condition | Default threshold | Repository variable to change it |
 |---|---|---|
-| 30 分钟内出错的请求 | 20 个 | `VEIL_ALERT_ERRORS`（`0` = 不报） |
-| 24 小时内本站 Workers AI 调用 | 500 次 | `VEIL_ALERT_AI_PER_DAY`（`0` = 不报） |
-| 数据库备份失败，或超过 36 小时没备份 | — | — |
+| Failed requests within 30 minutes | 20 | `VEIL_ALERT_ERRORS` (`0` = never) |
+| Built-in Workers AI calls within 24 hours | 500 | `VEIL_ALERT_AI_PER_DAY` (`0` = never) |
+| A database backup failed, or none for more than 36 hours | n/a | n/a |
 
-报警消息默认是中文；仓库变量 `VEIL_LANG` 设成 `en` 改成英文。
+Alert messages are in Chinese by default. Set the repository variable `VEIL_LANG` to `en` for English.
 
-配置：
+Setup:
 
-1. 拿一个 Webhook 地址（见下表）。
-2. 仓库「**Settings → Secrets and variables → Actions → Secrets**」标签页 →「New repository secret」，名字 `VEIL_ALERT_WEBHOOK`，值是那个地址。（地址本身就是凭证，所以放 Secrets，不是 Variables。）
-3. 重新跑一次「部署到 Cloudflare」。
-4. 打开 Veil →「管理」→ 点「**发送测试报警**」，确认收到。
+1. Get a webhook URL (see the table below).
+2. In your repository, on the **Settings → Secrets and variables → Actions → Secrets** tab, click **New repository secret**, name it `VEIL_ALERT_WEBHOOK`, and paste the URL as its value. (The URL is itself a credential, which is why it goes under Secrets, not Variables.)
+3. Run **部署到 Cloudflare** (Deploy to Cloudflare) again.
+4. Open Veil → **Admin** → **Send a test alert**, and check that it arrives.
 
-想去掉：把这个 secret 的值改成 `off` 再部署一次。
+To remove it, change the secret's value to `off` and deploy once more.
 
-支持的地址（按域名自动识别格式，粘贴即可）：
+Supported destinations (the format is detected from the hostname; just paste the URL):
 
-| 发到哪 | 怎么拿地址 |
+| Send to | How to get the URL |
 |---|---|
-| 飞书 / Lark 群 | 群设置 → 群机器人 → 添加机器人 → 自定义机器人，复制 Webhook 地址（安全设置选「自定义关键词」填 `Veil`，不要选签名校验） |
-| 企业微信群 | 群右上角 → 添加群机器人，复制 Webhook 地址 |
-| 钉钉群 | 群设置 → 机器人 → 自定义，安全设置选「自定义关键词」填 `Veil`，复制 Webhook |
-| Slack | [创建 Incoming Webhook](https://api.slack.com/messaging/webhooks) |
-| Discord | 频道设置 → 整合 → Webhook → 新建，复制 URL |
-| Telegram | 找 @BotFather 建机器人，地址写成 `https://api.telegram.org/bot<令牌>/sendMessage?chat_id=<你的 chat id>` |
-| 手机推送（不想用上面这些） | 装 [ntfy](https://ntfy.sh) App，订阅一个别人猜不到的主题名，地址填 `https://ntfy.sh/<主题名>` |
-| 其他 | 任何接受 `POST` JSON 的地址，收到 `{"text": "...", "kind": "errors" \| "ai" \| "backup", "site": "<Worker 名>"}` |
+| Slack | [Create an incoming webhook](https://api.slack.com/messaging/webhooks) |
+| Discord | Channel settings → Integrations → Webhooks → New Webhook, copy the URL |
+| Telegram | Create a bot with @BotFather, then use `https://api.telegram.org/bot<token>/sendMessage?chat_id=<your chat id>` |
+| Phone push without any of the above | Install the [ntfy](https://ntfy.sh) app, subscribe to a topic name nobody could guess, and use `https://ntfy.sh/<topic>` |
+| Feishu / Lark group | Group settings → Bots → Add Bot → Custom Bot, copy the webhook URL (for security choose "custom keywords" and enter `Veil`; do not choose signature verification) |
+| WeCom group | Top right of the group → Add group bot, copy the webhook URL |
+| DingTalk group | Group settings → Bots → Custom; for security choose "custom keywords" and enter `Veil`; copy the webhook |
+| Anything else | Any URL that accepts a JSON `POST`. It receives `{"text": "...", "kind": "errors" \| "ai" \| "backup", "site": "<worker name>"}` |
 
-想要邮件：ntfy、Slack、飞书都能把消息转成邮件；下面的「在线检查」和「预算提醒」本身就是发邮件的。
+Want email? ntfy, Slack and Feishu can all forward messages to email, and the uptime check and budget alert below send email on their own.
 
-消息长这样：`[veil-poc] 最近 30 分钟有 25 个请求出错（5xx），阈值 20。`
+A message looks like this: `[veil-poc] 25 requests failed (5xx) in the last 30 minutes. Threshold: 20.`
 
-### 收到报警怎么办
+### When an alert arrives
 
-- **请求出错**：[Workers 和 Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) → 点你的 Worker →「日志（Logs）」→「开始实时日志流」看正在发生的错误；「指标（Metrics）」里看错误是从什么时候开始的。刚升级完就出错：用「恢复数据库」回到升级前（[backup.md](backup.md)），并把仓库回退到上一个版本重新部署。免费计划当天额度用完也会表现为大量出错，第二天（UTC 0 点）自动恢复。
-- **AI 用量突增**：在「管理」里看是不是开通了不该开通的人，把他的「本站 AI」关掉；或者调小 `VEIL_AI_PER_DAY`（每人每天次数）；最干脆的是 `VEIL_WORKERS_AI=off`。实际用量和费用在控制台左侧「AI → Workers AI」页面。
-- **备份失败**：在「管理」里点「立即备份」看报错。最常见的原因是 R2 没开通或桶被删了。
+- **Failed requests**: [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) → your Worker → **Logs** → start the live log stream to see errors as they happen; **Metrics** shows when they began. If they started right after an upgrade, use **恢复数据库** (Restore database) to go back to before it ([backup.md](backup.md)) and redeploy the previous version ([upgrade.md](upgrade.md#deploying-a-specific-version-and-rolling-back)). Running out of the free plan's daily allowance also shows up as a burst of errors; it clears by itself the next day (00:00 UTC).
+- **A jump in AI use**: in **Admin**, check whether someone has the built-in AI who should not, and turn it off for them. Or lower `VEIL_AI_PER_DAY` (uses per person per day). The bluntest fix is `VEIL_WORKERS_AI=off`. Actual usage and cost are on the **AI → Workers AI** page of the dashboard.
+- **Backup failed**: press **Back up now** in **Admin** and read the error. The usual cause is that R2 is not enabled or the bucket was deleted.
 
-## 3. 在线检查（网站整个打不开）
+## 3. Uptime check (the site is down entirely)
 
-Worker 根本没在跑的时候（部署坏了、账号被停），它自己发不出报警。仓库里带了一个 GitHub Actions 工作流「在线检查」，每 30 分钟从外面请求一次 `/api/health`，连续三次失败就标红，**GitHub 会给你发邮件**。
+When the Worker is not running at all (a broken deployment, a suspended account), it cannot send its own alerts. The repository ships a GitHub Actions workflow, **在线检查** (uptime check), that requests `/api/health` from outside every 30 minutes. After three failures in a row the run goes red and **GitHub emails you**.
 
-开启：仓库「Settings → Secrets and variables → Actions → **Variables**」加 `VEIL_URL`，值是你的 Veil 网址（例如 `https://veil-poc.alice.workers.dev`）。没设这个变量时它什么也不做。
+To turn it on, add the variable `VEIL_URL` under **Settings → Secrets and variables → Actions → Variables** in your repository, with your Veil URL as the value (for example `https://veil-poc.alice.workers.dev`). Without the variable the workflow does nothing.
 
-注意：
+Notes:
 
-- 邮件由 GitHub 发：确认 GitHub 右上角头像 →「Settings → Notifications → Actions」里勾了 Email（默认是开的，「只在失败时通知」）。
-- Fork 的仓库要先在「Actions」页启用工作流；仓库 60 天没有任何提交时 GitHub 会自动停掉定时工作流，到时在 Actions 页点「Enable workflow」。
-- 也可以用任何外部监控服务（UptimeRobot 之类）盯 `https://你的网址/api/health`，正常时返回 `{"ok":true}`。
+- The email comes from GitHub. Check that Email is ticked under your avatar → **Settings → Notifications → Actions** (it is on by default, for failed runs only).
+- In a fork, enable workflows on the **Actions** page first. GitHub also pauses scheduled workflows in a repository with no commits for 60 days; when that happens, click **Enable workflow** on the Actions page.
+- You can equally point any external monitor (UptimeRobot and the like) at `https://your-url/api/health`, which returns `{"ok":true}` when healthy.
 
-## 4. Cloudflare 的预算提醒（防账单）
+## 4. Cloudflare budget alerts (against surprise bills)
 
-Cloudflare 没有「Worker 报错率」这类现成的通知，但有按金额的提醒。只有绑定了付款方式、按量付费的账号有；纯免费计划超额只会报错，不会扣钱，用不着。
+Cloudflare has no ready-made notification for a Worker's error rate, but it does have alerts by amount. They exist only on accounts with a payment method and pay-as-you-go billing. On the plain free plan, going over the allowance only causes errors, never charges, so there is nothing to set up.
 
-1. 打开 [账单页面](https://dash.cloudflare.com/?to=/:account/billing)（选你部署 Veil 的账号）。
-2. 点「**Billable Usage（可计费用量）**」→「**Create budget alert（创建预算提醒）**」。
-3. 填名字、金额（例如 5 美元）、收件邮箱，保存。本月按量费用超过这个数时发一封邮件。
+1. Open the [Billing page](https://dash.cloudflare.com/?to=/:account/billing) and pick the account Veil is deployed to.
+2. Click **Billable Usage → Create budget alert**.
+3. Enter a name, an amount ($5, say) and the email address, and save. You get an email when the month's usage charges pass that amount.
 
-这只是提醒，不会停服务。想要到了金额就停：Workers 付费计划可以设支出上限，见 Cloudflare 文档 [Spend management](https://developers.cloudflare.com/billing/manage/spend-management/)。
+This only notifies you; it does not stop the service. For a hard stop at an amount, the Workers Paid plan supports spending limits: see Cloudflare's [Spend management](https://developers.cloudflare.com/billing/manage/spend-management/).
 
-另外可以在 [通知页面](https://dash.cloudflare.com/?to=/:account/notifications) 加一条「Incident Alerts」：Cloudflare 自己出故障时发邮件给你，免得白查半天。
+You can also add an **Incident Alerts** notification on the [Notifications page](https://dash.cloudflare.com/?to=/:account/notifications), so Cloudflare emails you when it has an outage of its own and you do not waste time debugging.
 
-## 看不到什么
+## What this does not see
 
-- 出错数存在 D1 里。D1 本身不可用时（比如免费计划当天额度用完）数不了也报不了，这时 `/api/health` 会返回 503，靠第 3 节的在线检查发现。
-- Durable Object 里（WebSocket 收发消息）的异常不计入出错数；这类问题通常表现为大家同时说「发不出去」。
-- 报警只有数字。要查具体哪里错了，看 Cloudflare 控制台的实时日志（日志里有请求路径和 IP，属于部署者本来就能看到的元数据，见 [deploy.md](deploy.md#隐私部署者能看到什么)）。
+- The error count is stored in D1. When D1 itself is unavailable (for example when the free plan's daily allowance is used up), nothing can be counted or reported. `/api/health` returns 503 in that case, and the uptime check in section 3 catches it.
+- Errors inside Durable Objects (sending and receiving messages over WebSocket) are not included in the error count. That kind of problem usually shows up as everyone saying "my messages won't send" at the same time.
+- Alerts carry numbers only. To find out what exactly failed, read the live logs in the Cloudflare dashboard. The logs contain request paths and IPs, which is metadata the deployer can see anyway ([deploy.md](deploy.md#privacy-what-the-operator-can-see)).
