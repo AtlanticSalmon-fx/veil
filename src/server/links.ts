@@ -28,7 +28,7 @@ import { Hono } from "hono";
 import { randomB64url, requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { goodLink, hashInvite } from "./registration.js";
-import type { Room } from "./worker.js";
+import type { Room } from "./room.js";
 import { tr } from "./lang.js";
 
 export interface LinkEnv extends AuthEnv {

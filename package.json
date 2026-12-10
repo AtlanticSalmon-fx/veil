@@ -51,23 +51,23 @@
     "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.18.0",
+    "@anthropic-ai/sdk": "^1.19.0",
     "@lucide/vue": "^1.89.0",
     "@noble/hashes": "^2.4.0",
     "@scure/bip39": "^2.4.0",
     "@simplewebauthn/browser": "^14.2.0",
     "@simplewebauthn/server": "^14.2.0",
-    "hono": "^5.0.0",
+    "hono": "^5.0.1",
     "jsqr": "^1.4.0",
     "ts-mls": "^2.0.0",
     "uqr": "^0.1.3",
     "vue": "^3.5.47"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261207.1",
+    "@cloudflare/workers-types": "^5.20261208.1",
     "@vitejs/plugin-vue": "^6.1.1",
     "esbuild": "^0.28.2",
-    "playwright-core": "^1.63.0",
+    "playwright-core": "^1.65.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
