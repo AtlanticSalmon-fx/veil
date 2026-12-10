@@ -437,6 +437,8 @@ async function main() {
   });
   const sheet = async (name: string, open: string, panel: string, extra?: () => Promise<unknown>) =>
     step(name, async () => {
+      // The settings are a list behind the avatar on a phone.
+      if (open.startsWith("#menu")) await a.tap("#profileBtn");
       await a.tap(open);
       await a.waitForSelector(panel);
       if (extra) await extra();
@@ -444,13 +446,13 @@ async function main() {
       await shot(a, `${name}-full`, { full: true, quiet: true });
       await closeSheet(a, panel);
     });
-  await sheet("41-profile", "#profileBtn", "#profilePanel");
-  await sheet("42-devices", "#devicesBtn", "#devicesPanel", async () => {
+  await sheet("41-profile", "#menuProfile", "#profilePanel");
+  await sheet("42-devices", "#menuDevices", "#devicesPanel", async () => {
     await a.tap("#addDevice");
     await a.waitForSelector("#linkUrl");
   });
-  await sheet("43-notify", "#notifyBtn", "#notifyPanel");
-  await sheet("44-ai-settings", "#aiSettingsBtn", "#aiSettings");
+  await sheet("43-notify", "#menuNotify", "#notifyPanel");
+  await sheet("44-ai-settings", "#menuAi", "#aiSettings");
   await sheet("45-favorites", "#favoritesBtn", "#favoritesPanel");
   await sheet("46-search-all", "#searchAll", "#searchPanel", () => a.fill("#searchInput", "首页"));
   await sheet("47-scan", "#scanBtn", "#scanDialog", () => sleep(800));
