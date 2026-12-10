@@ -1,0 +1,62 @@
+# ts-mls <-> OpenMLS interop test (tests/interop.ts): ts-mls and OpenMLS
+# members in the same MLS groups, with Veil's settings, must agree on every
+# epoch. Not part of the required `ci` check (it needs Rust and crates.io);
+# runs when the MLS code or its dependencies change, weekly, and by hand.
+name: MLS interop (OpenMLS)
+
+on:
+  pull_request:
+    paths:
+      - package-lock.json
+      - src/client/**
+      - src/shared/**
+      - tests/interop.ts
+      - tests/interop/**
+      - .github/workflows/interop.yml
+  push:
+    branches: [main]
+    paths:
+      - package-lock.json
+      - src/client/**
+      - src/shared/**
+      - tests/interop.ts
+      - tests/interop/**
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: interop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  interop:
+    name: ts-mls vs OpenMLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # SHA-256 repository: actions/checkout cannot fetch it (see ci.yml).
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tests/interop/openmls/target
+          key: interop-cargo-${{ runner.os }}-${{ hashFiles('tests/interop/openmls/Cargo.lock') }}
+      - run: npm ci
+      - run: npm run test:interop

@@ -1,0 +1,55 @@
+(* Veil: who sent a sealed-sender post, as seen by the server.
+ *
+ * Code this models: src/client/sealed.ts (postSealed with credentials:
+ * "omit", body {id, epoch, data, token, quiet}) and the MLS
+ * PrivateMessage it carries (sender and content encrypted; the signature
+ * is inside the encryption).
+ *
+ * Attacker: the server (it sees every post in full) and the network.
+ * Members A and B share epoch secret es. The property is an observational
+ * equivalence: the server cannot tell whether A or B made a post, because
+ * the token is the same for every member and the MLS ciphertext hides the
+ * sender. ProVerif proves "the process with A as sender" and "with B as
+ * sender" indistinguishable (diff-equivalence over choice[A, B]).
+ *
+ * Not covered (symbolic model): IP addresses, timing, message length
+ * (Veil pads, see src/shared/pad.ts), and the WebSocket echo: the sender's
+ * own copy comes back over its logged-in socket like everyone's.
+ *)
+
+free c: channel.
+
+type skey.
+type pkey.
+fun pk(skey): pkey.
+fun sign(bitstring, skey): bitstring.
+
+fun senc(bitstring, bitstring, bitstring): bitstring.   (* AEAD: plaintext, key, nonce *)
+reduc forall m: bitstring, k: bitstring, r: bitstring; sdec(senc(m, k, r), k) = m.
+
+fun exporter(bitstring, bitstring): bitstring.
+fun appkey(bitstring): bitstring.     (* MLS secret tree -> message key, abstracted *)
+const SENDTAG: bitstring.
+const E: bitstring.
+
+free es: bitstring [private].
+free skA: skey [private].
+free skB: skey [private].
+
+let Post(sk: skey, who: pkey) =
+  in(c, m: bitstring);                (* any content the attacker likes *)
+  new r: bitstring;
+  new id: bitstring;                  (* crypto.randomUUID() *)
+  out(c, (id, E, exporter(es, SENDTAG),
+          senc((who, m, sign(m, sk)), appkey(es), r))).
+
+process
+  out(c, pk(skA)) | out(c, pk(skB)) |
+  (* Both members keep posting normally ... *)
+  !Post(skA, pk(skA)) | !Post(skB, pk(skB)) |
+  (* ... and one post comes from A on the left, from B on the right. *)
+  !(in(c, m: bitstring);
+    new r: bitstring;
+    new id: bitstring;
+    out(c, (id, E, exporter(es, SENDTAG),
+            senc((choice[pk(skA), pk(skB)], m, choice[sign(m, skA), sign(m, skB)]), appkey(es), r))))

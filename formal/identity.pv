@@ -1,0 +1,158 @@
+(* Veil: identity keys, device certificates and device linking.
+ *
+ * Code this models:
+ *   src/shared/identity.ts   certMessage, checkLeaf, safetyCode
+ *   src/shared/recovery.ts   identityFromPhrase (24 words -> Ed25519 identity key)
+ *   src/client/device.ts     authService (checkLeaf on every MLS credential),
+ *                            approveLink, acceptCert, lookup (TOFU pinning)
+ *   web/session/devices.ts   linkThisBrowser / requestDeviceApproval
+ *   src/server/devices.ts    /api/devices/links/... (claim, approve, poll)
+ *
+ * Attacker: the network AND the server (Dolev-Yao on channel c). It runs
+ * the directory, so every directory answer and every link/poll response is
+ * an input on c. MLS is not modelled here: a "leaf" is just the tuple the
+ * MLS BasicCredential carries, {u, ik, cert}, plus the leaf's signature key.
+ *
+ * Human checks are private channels: the person looks at both screens.
+ * The 8-digit safety code is modelled as an ideal (collision-free) hash;
+ * see formal/README.md for why that is too generous for 8 digits.
+ *)
+
+free c: channel.
+free screen: channel [private].   (* new device's screen -> person -> approving device (today) *)
+free screenB: channel [private].  (* proposed fix: new device's code, read on the approving device *)
+free screenA: channel [private].  (* proposed fix: approving device's code, confirmed on the new device *)
+
+type skey.
+type pkey.
+
+fun pk(skey): pkey.
+fun sign(bitstring, skey): bitstring.
+reduc forall m: bitstring, k: skey; checksig(sign(m, k), pk(k), m) = true.
+
+(* "veil-device-cert-v1\0" || u || "\0" || mlsSigPub *)
+fun certmsg(bitstring, pkey): bitstring [data].
+(* safetyCode(mlsSigPub) today; code2 = proposed code over (new device key, identity key) *)
+fun code(pkey): bitstring.
+fun code2(pkey, pkey): bitstring.
+
+(* One honest user U. Their identity key is derived from the 24 words and
+ * exists only on devices where the words were typed (assumption: never
+ * leaked). The attacker may register any other users with its own keys. *)
+free U: bitstring.
+free ikU: skey [private].
+
+event Holder(bitstring, pkey).          (* a device holding U's identity key (pk) took part *)
+event Certified(bitstring, pkey).       (* U's identity key signed a cert for this device key *)
+event DeviceKey(pkey).                  (* an honest new browser generated this device key *)
+event Approved(bitstring, pkey).        (* a device of U approved this key in the linking flow *)
+event AcceptLeaf(bitstring, pkey).      (* a member accepted a leaf as U's device (key pinned/verified) *)
+event AcceptLeafTofu(bitstring, pkey).  (* same, key taken from the directory's first answer *)
+event LinkedAs(bitstring, pkey).        (* a linked browser stored this as its account's identity key *)
+event LinkedAsFixed(bitstring, pkey).   (* same, with the proposed fix *)
+
+(* Q1. A member that checks a leaf against U's pinned (or safety-number
+ * verified) identity key accepts only device keys U's identity key
+ * certified. Expected: true. *)
+query u: bitstring, k: pkey; event(AcceptLeaf(u, k)) ==> event(Certified(u, k)).
+
+(* Q2. With TOFU only, the server can hand out its own key at first
+ * contact. Known and documented (threat-model.md 2.2); kept as a check
+ * that the attacker in this model is not toothless. Expected: false. *)
+query u: bitstring, k: pkey; event(AcceptLeafTofu(u, k)) ==> event(Certified(u, k)).
+
+(* Q3. Linking (both today's flow and the fixed one): the approving device signs only a key that an honest new
+ * browser generated and showed on its screen. Expected: true (but see the
+ * README: 8 digits can be ground by the server). *)
+query u: bitstring, k: pkey; event(Approved(u, k)) ==> event(DeviceKey(k)).
+
+(* Q4. Linking today: the new browser takes its account's identity key from
+ * the server's poll answer and checks the cert against that same key, so
+ * the server can make it accept a key of its own. Expected: false. *)
+query u: bitstring, k: pkey; event(LinkedAs(u, k)) ==> event(Holder(u, k)).
+
+(* Q5. Proposed fix: both screens show a code over (new device key,
+ * identity key) and the person confirms on both. Expected: true. *)
+query u: bitstring, k: pkey; event(LinkedAsFixed(u, k)) ==> event(Holder(u, k)).
+
+(* Sanity (reachability): these must be reachable, otherwise the true
+ * results above would be vacuous. ProVerif prints "not event(...) is
+ * false" when the event is reachable. *)
+query k: pkey; event(AcceptLeaf(U, k)).
+query k: pkey; event(LinkedAs(U, k)).
+query k: pkey; event(LinkedAsFixed(U, k)).
+
+(* A device where the 24 words were typed: makes its own device key and
+ * certificate (VeilDevice.doInit). *)
+let HolderDevice =
+  new dsk: skey;
+  event Certified(U, pk(dsk));
+  out(c, (U, pk(ikU), pk(dsk), sign(certmsg(U, pk(dsk)), ikU))).
+
+(* ---- linking, as the code does it today ---- *)
+
+let NewDevice =
+  new dskB: skey;
+  event DeviceKey(pk(dskB));
+  out(c, pk(dskB));                               (* claim: "this is my key" *)
+  (out(screen, code(pk(dskB))) |                  (* safety code on the new screen *)
+   (in(c, (ik2: pkey, cert2: bitstring));         (* poll answer: identityKey, cert *)
+    if checksig(cert2, ik2, certmsg(U, pk(dskB))) = true then   (* acceptCert *)
+    event LinkedAs(U, ik2); 0)).
+
+let Approver =
+  in(c, spk: pkey);                               (* pending link's sigKey, from the server *)
+  in(screen, cd: bitstring);                      (* person compares both screens *)
+  if cd = code(spk) then
+  event Holder(U, pk(ikU));
+  event Approved(U, spk);
+  event Certified(U, spk);
+  out(c, sign(certmsg(U, spk), ikU)).
+
+(* ---- linking with the proposed fix ---- *)
+
+let NewDeviceFixed =
+  new dskB: skey;
+  event DeviceKey(pk(dskB));
+  in(c, ik2: pkey);                               (* account's identity key, from the server *)
+  out(c, pk(dskB));
+  out(screenB, code2(pk(dskB), ik2));
+  in(screenA, cdA: bitstring);                    (* person confirms "same code" here too *)
+  if cdA = code2(pk(dskB), ik2) then
+  in(c, cert2: bitstring);
+  if checksig(cert2, ik2, certmsg(U, pk(dskB))) = true then
+  event LinkedAsFixed(U, ik2); 0.
+
+let ApproverFixed =
+  in(c, spk: pkey);
+  in(screenB, cd: bitstring);
+  if cd = code2(spk, pk(ikU)) then
+  event Holder(U, pk(ikU));
+  out(screenA, cd);
+  event Approved(U, spk);
+  event Certified(U, spk);
+  out(c, sign(certmsg(U, spk), ikU)).
+
+(* ---- members checking leaves (authService -> checkLeaf) ---- *)
+
+let Member =
+  in(c, (u: bitstring, ik: pkey, spk: pkey, cert: bitstring));
+  if u = U then
+  if ik = pk(ikU) then                            (* pinned earlier, or verified by safety number *)
+  if checksig(cert, ik, certmsg(u, spk)) = true then
+  event AcceptLeaf(u, spk); 0.
+
+let MemberTofu =
+  in(c, pinned: pkey);                            (* the directory's first answer for U *)
+  in(c, (u: bitstring, ik: pkey, spk: pkey, cert: bitstring));
+  if u = U then
+  if ik = pinned then
+  if checksig(cert, ik, certmsg(u, spk)) = true then
+  event AcceptLeafTofu(u, spk); 0.
+
+process
+  out(c, pk(ikU)) |
+  !HolderDevice |
+  !NewDevice | !Approver |
+  !NewDeviceFixed | !ApproverFixed |
+  !Member | !MemberTofu

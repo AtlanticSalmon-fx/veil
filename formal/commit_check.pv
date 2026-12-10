@@ -1,0 +1,108 @@
+(* Veil: members checking a commit against what the room allowed.
+ *
+ * Code this models:
+ *   src/server/room.ts    onCommit: the committer declares {adds, removes,
+ *                         removeDevices}; the room checks them against the
+ *                         committer's role and broadcasts them as `changes`
+ *                         with the (encrypted) commit, the committer's user
+ *                         and device (from its logged-in socket)
+ *   src/client/commit.ts  checkCommit: the decrypted proposals may add and
+ *                         remove only what `changes` lists, and the MLS
+ *                         sender leaf must be the device the room named
+ *   src/client/incoming.ts  calls checkCommit before processMessage applies it
+ *
+ * Simplifications: one proposal per commit (add(x) or rem(x)); roles are
+ * fixed (O is the owner, M an ordinary member who may add people but not
+ * remove them); MLS is ideal: a commit is signed by the sender leaf's key
+ * and encrypted under the epoch's key, which every member, M included,
+ * knows. Epochs are not modelled (MLS binds a commit to its epoch, so it
+ * cannot be replayed into another).
+ *
+ * Attacker: the network and the malicious member M (its leaf key and the
+ * group key are public). The room is honest here: if the server is
+ * malicious it decides roles anyway (threat-model.md 2.2, "Forging roles"),
+ * so this check is about members, not the server.
+ *)
+
+free c: channel.
+free bcast: channel [private].     (* room -> members (TLS) *)
+free wsO: channel [private].       (* the owner's logged-in socket *)
+free wsM: channel.                 (* M's logged-in socket: M is the attacker *)
+
+type skey.
+type pkey.
+fun pk(skey): pkey.
+fun sign(bitstring, skey): bitstring.
+reduc forall m: bitstring, k: skey; checksig(sign(m, k), pk(k), m) = true.
+
+fun senc(bitstring, bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: bitstring, r: bitstring; sdec(senc(m, k, r), k) = m.
+
+fun add(bitstring): bitstring [data].
+fun rem(bitstring): bitstring [data].
+fun devid(pkey): bitstring.
+
+const Victim: bitstring.
+
+free gk: bitstring [private].      (* epoch key; M knows it (output below) *)
+free skO: skey [private].          (* owner's leaf signature key *)
+free skM: skey [private].          (* M's leaf key; M knows it (output below) *)
+
+event Allowed(bitstring, bitstring).          (* room allowed (committer device, proposal) *)
+event OwnerCommitted(bitstring).
+event Applied(bitstring, bitstring).          (* member applied (signer device, proposal), with checkCommit *)
+event AppliedUnchecked(bitstring, bitstring). (* member without checkCommit (before the Dec 2026 fix) *)
+
+(* C1. A member applies only what the room allowed that committer. Expected: true. *)
+query d: bitstring, p: bitstring; event(Applied(d, p)) ==> event(Allowed(d, p)).
+
+(* C2. In particular, an ordinary member cannot get a removal applied. Expected: true. *)
+query x: bitstring; event(Applied(devid(pk(skM)), rem(x))).
+
+(* C3. Commits that members apply as the owner's were made by the owner. Expected: true. *)
+query p: bitstring; event(Applied(devid(pk(skO)), p)) ==> event(OwnerCommitted(p)).
+
+(* C4. Without checkCommit, M hides "remove someone" inside its encrypted
+ * commit and declares an add. The bug fixed in December 2026. Expected: false. *)
+query d: bitstring, p: bitstring; event(AppliedUnchecked(d, p)) ==> event(Allowed(d, p)).
+
+(* Sanity: the owner's removal and M's add are applied. Expected: "not event ... is false". *)
+query event(Applied(devid(pk(skO)), rem(Victim))).
+query x: bitstring; event(Applied(devid(pk(skM)), add(x))).
+
+let Owner =
+  new r: bitstring;
+  event OwnerCommitted(rem(Victim));
+  out(wsO, (rem(Victim), senc((pk(skO), rem(Victim), sign(rem(Victim), skO)), gk, r))).
+
+(* The room's onCommit, per socket: the owner may add and remove, M may only add. *)
+let RoomOwner =
+  in(wsO, (decl: bitstring, blob: bitstring));
+  event Allowed(devid(pk(skO)), decl);
+  out(bcast, (devid(pk(skO)), decl, blob));
+  out(c, (devid(pk(skO)), decl, blob)).
+
+let RoomMember =
+  in(wsM, (decl: bitstring, blob: bitstring));
+  let add(x: bitstring) = decl in
+  event Allowed(devid(pk(skM)), decl);
+  out(bcast, (devid(pk(skM)), decl, blob));
+  out(c, (devid(pk(skM)), decl, blob)).
+
+(* An honest member processing a commit from the log. *)
+let Member =
+  in(bcast, (d: bitstring, decl: bitstring, blob: bitstring));
+  let (spk: pkey, p: bitstring, s: bitstring) = sdec(blob, gk) in
+  if spk = pk(skO) || spk = pk(skM) then          (* a leaf in the tree *)
+  if checksig(s, spk, p) = true then              (* MLS verifies the sender's signature *)
+  (
+    (* checkCommit: sender leaf is the device the room named, and the
+     * proposal is among the declared changes *)
+    (if devid(spk) = d then if p = decl then event Applied(d, p); 0)
+  |
+    (event AppliedUnchecked(devid(spk), p); 0)
+  ).
+
+process
+  out(c, gk) | out(c, skM) | out(c, pk(skO)) |
+  !Owner | !RoomOwner | !RoomMember | !Member

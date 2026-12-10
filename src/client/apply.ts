@@ -15,7 +15,7 @@ import type { VeilClient } from "./veil.js";
 import { FAVS_MAX, PINS_MAX, PIN_TEXT_MAX, cut, savedKey, type Saved } from "./saved.js";
 import {
   type ChatMessage, type Leaf, type Payload,
-  REACTIONS_MAX, cleanTimer, editWindowText, effectiveTtl, fileText, hasAllTag, timerText, userToken,
+  REACTIONS_MAX, cleanTimer, editWindowText, effectiveTtl, fileText, hasAllTag, plainText, timerText, userToken,
 } from "./messages.js";
 
 /**
@@ -215,7 +215,7 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
       const first = !c.groupName;
       c.groupName = p.name;
       // The adder re-sends the name for each new member; only note real renames.
-      if (!first) c.system(seq, 0, $t("{who} 把群名改成了「{name}」", { who: sender === c.name ? $t("你") : userToken(sender), name: p.name }));
+      if (!first) c.system(seq, 0, $t("{who} 把群名改成了「{name}」", { who: sender === c.name ? $t("你") : userToken(sender), name: plainText(p.name) }));
       changed = true;
     }
     // The group's avatar: only the owner's and admins' count. Left out
@@ -239,8 +239,8 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
     c.profiles.set(sender, { name: p.name, seq, ts: p.ts, ...(p.avatar ? { avatar: p.avatar } : {}) });
     // Renames are noted, so nobody can quietly take on someone else's name.
     if (before && before.name !== p.name && sender !== c.name) {
-      const was = before.name ? $t("「{name}」", { name: before.name }) : userToken(sender);
-      c.system(seq, 0, p.name ? $t("{was}把显示名改成了「{name}」", { was, name: p.name }) : $t("{was}去掉了显示名", { was }));
+      const was = before.name ? $t("「{name}」", { name: plainText(before.name) }) : userToken(sender);
+      c.system(seq, 0, p.name ? $t("{was}把显示名改成了「{name}」", { was, name: plainText(p.name) }) : $t("{was}去掉了显示名", { was }));
     }
     if (sender === c.name) {
       c.profileEpoch = Math.max(c.profileEpoch, epoch);
@@ -274,8 +274,8 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
     if (JSON.stringify(p.team) !== JSON.stringify(before)) {
       c.teamAi = p.team;
       if (!p.team) c.system(seq, n++, $t("{who}移除了本群共享的 AI Key", { who }));
-      else if (!before || before.apiKey !== p.team.apiKey) c.system(seq, n++, $t("{who}设置了本群共享的 AI Key（{model}），大家 @AI 时不用自己准备 Key", { who, model: p.team.model }));
-      else c.system(seq, n++, $t("{who}把本群的 AI 模型改成了 {model}", { who, model: p.team.model }));
+      else if (!before || before.apiKey !== p.team.apiKey) c.system(seq, n++, $t("{who}设置了本群共享的 AI Key（{model}），大家 @AI 时不用自己准备 Key", { who, model: plainText(p.team.model) }));
+      else c.system(seq, n++, $t("{who}把本群的 AI 模型改成了 {model}", { who, model: plainText(p.team.model) }));
     }
     c.save();
     c.onChange?.();
@@ -307,7 +307,7 @@ export function applyTask(c: VeilClient, seq: number, sender: string, p: Extract
   const who = sender === c.name ? $t("你") : userToken(sender);
   const whom = (u: string) => (u === sender ? (u === c.name ? $t("自己@@你") : $t("自己")) : u === c.name ? $t("你@@宾语") : userToken(u));
   // The note stays in the chat for good, so it names the task only when the task does too.
-  const title = (t: Task) => (t.expiresAt ? $t("一条待办") : $t("待办「{text}」", { text: shorten(t.text, 40) }));
+  const title = (t: Task) => (t.expiresAt ? $t("一条待办") : $t("待办「{text}」", { text: plainText(shorten(t.text, 40)) }));
   if (p.op === "add") {
     const t: Task = { id: String(seq), text: p.text, by: sender, ts: p.ts };
     if (p.to) t.to = p.to;

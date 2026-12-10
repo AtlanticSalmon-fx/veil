@@ -1,0 +1,147 @@
+(* Veil: chat history for a new device (HPKE + signatures, through the server).
+ *
+ * Code this models:
+ *   src/client/history.ts   makeRequest/checkRequest, sealHistory/openHistory
+ *   src/client/device.ts    historyRequests, sendHistory, receiveHistory,
+ *                           devicesOf (cert check), lookup (TOFU pinning)
+ *   src/server/history.ts   stores requests and sealed blobs (the attacker here)
+ *
+ * Attacker: network and server. It answers every directory question
+ * (GET /api/users/:u and /api/users/:u/devices) and stores/forwards requests
+ * and blobs. HPKE is ideal public-key encryption with associated data; the
+ * blob signature covers (to, from, SHA-256(enc || ct)), modelled as (to,
+ * from, ct). Device certificates are issued only by U's identity key, and
+ * identity.pv shows a member only accepts such certificates.
+ *
+ * The question is where each device gets "my own identity key" when it
+ * checks the certificates of its own devices (devicesOf(this.name)):
+ *   - pinned: the device uses the key it knows for itself (proposed fix:
+ *     lookup(self) returns this.ikB64 and a linked device learns ikB64
+ *     authentically, see identity.pv).
+ *   - directory: today devicesOf(self) calls lookup(self), which on a device
+ *     that has not pinned its own name yet (always the case on a fresh
+ *     device) trusts the server's first answer.
+ *)
+
+free c: channel.
+
+type skey.
+type pkey.
+type hkey.
+type hpub.
+
+fun pk(skey): pkey.
+fun sign(bitstring, skey): bitstring.
+reduc forall m: bitstring, k: skey; checksig(sign(m, k), pk(k), m) = true.
+
+fun hpk(hkey): hpub.
+(* HPKE single-shot seal: plaintext, recipient key, aad, randomness *)
+fun hseal(bitstring, hpub, bitstring, bitstring): bitstring.
+reduc forall m: bitstring, k: hkey, a: bitstring, r: bitstring; hopen(hseal(m, hpk(k), a, r), k, a) = m.
+
+fun certmsg(bitstring, pkey): bitstring [data].           (* veil-device-cert-v1 *)
+fun reqmsg(bitstring, hpub): bitstring [data].            (* veil-history-key-v1 \0 device \0 pub *)
+fun blobmsg(bitstring, bitstring, bitstring): bitstring [data]. (* veil-history-blob-v1 \0 to \0 from \0 H(enc||ct) *)
+fun aad(bitstring, bitstring): bitstring [data].          (* to \0 from *)
+fun devid(pkey): bitstring.                              (* deviceId: SHA-256 of the signature key *)
+
+free U: bitstring.
+free ikU: skey [private].
+
+event SendHist(bitstring, bitstring, bitstring).          (* from device, to device, history *)
+event AcceptHist(bitstring, bitstring, bitstring).        (* at device, from device, history; own key pinned *)
+event AcceptHistDir(bitstring, bitstring, bitstring).     (* same, own key from the directory (today) *)
+
+(* H1. History an existing device sends, when it checks the requester
+ * against its own (pinned) identity key, stays secret. Expected: true. *)
+query attacker(new histPinned).
+
+(* H2. Today: the sender's own key comes from the directory if it has not
+ * pinned itself yet, so the server can get the history sealed to a key of
+ * its own. Expected: false. *)
+query attacker(new histDir).
+
+(* H3. A new device that checks the sender against its own (pinned)
+ * identity key only imports history one of its devices sent it.
+ * Expected: true. *)
+query b: bitstring, s: bitstring, m: bitstring; event(AcceptHist(b, s, m)) ==> event(SendHist(s, b, m)).
+
+(* H4. Today: the new device's devicesOf(self) asks the directory, so the
+ * server can make it import history (and "verified" marks, which pin other
+ * people's keys) that it wrote itself. Expected: false. *)
+query b: bitstring, s: bitstring, m: bitstring; event(AcceptHistDir(b, s, m)) ==> event(SendHist(s, b, m)).
+
+(* Sanity: both receivers can finish. Expected: "not event ... is false". *)
+query b: bitstring, s: bitstring, m: bitstring; event(AcceptHist(b, s, m)).
+query b: bitstring, s: bitstring, m: bitstring; event(AcceptHistDir(b, s, m)).
+
+(* A certified device of U: its key, id and certificate go to the
+ * directory (the attacker). *)
+
+(* ---- the device that has history (historyRequests + sendHistory) ---- *)
+
+let OldDevicePinned(dskA: skey) =
+  let spkA = pk(dskA) in
+  let idA = devid(spkA) in
+  in(c, (idX: bitstring, spkX: pkey, certX: bitstring, hpX: hpub, sigX: bitstring));
+  if devid(spkX) = idX then
+  if checksig(certX, pk(ikU), certmsg(U, spkX)) = true then
+  if checksig(sigX, spkX, reqmsg(idX, hpX)) = true then
+  new histPinned: bitstring;
+  event SendHist(idA, idX, histPinned);
+  new r: bitstring;
+  let ct = hseal(histPinned, hpX, aad(idX, idA), r) in
+  out(c, (idA, ct, sign(blobmsg(idX, idA, ct), dskA))).
+
+let OldDeviceDir(dskA: skey) =
+  let spkA = pk(dskA) in
+  let idA = devid(spkA) in
+  in(c, ikSelf: pkey);                           (* lookup(self): server's first answer *)
+  in(c, (idX: bitstring, spkX: pkey, certX: bitstring, hpX: hpub, sigX: bitstring));
+  if devid(spkX) = idX then
+  if checksig(certX, ikSelf, certmsg(U, spkX)) = true then
+  if checksig(sigX, spkX, reqmsg(idX, hpX)) = true then
+  new histDir: bitstring;
+  event SendHist(idA, idX, histDir);
+  new r: bitstring;
+  let ct = hseal(histDir, hpX, aad(idX, idA), r) in
+  out(c, (idA, ct, sign(blobmsg(idX, idA, ct), dskA))).
+
+(* ---- the new device (requestHistory + receiveHistory) ---- *)
+
+let NewDevicePinned =
+  new dskB: skey;
+  let spkB = pk(dskB) in
+  let idB = devid(spkB) in
+  out(c, (idB, spkB, sign(certmsg(U, spkB), ikU)));   (* certified (recovery phrase or approval) *)
+  new hk: hkey;
+  out(c, (idB, spkB, sign(certmsg(U, spkB), ikU), hpk(hk), sign(reqmsg(idB, hpk(hk)), dskB)));
+  in(c, (idS: bitstring, spkS: pkey, certS: bitstring, ct: bitstring, sigS: bitstring));
+  if devid(spkS) = idS then
+  if checksig(certS, pk(ikU), certmsg(U, spkS)) = true then
+  if checksig(sigS, spkS, blobmsg(idB, idS, ct)) = true then
+  let m = hopen(ct, hk, aad(idB, idS)) in
+  event AcceptHist(idB, idS, m); 0.
+
+let NewDeviceDir =
+  new dskB: skey;
+  let spkB = pk(dskB) in
+  let idB = devid(spkB) in
+  out(c, (idB, spkB, sign(certmsg(U, spkB), ikU)));
+  new hk: hkey;
+  out(c, (idB, spkB, sign(certmsg(U, spkB), ikU), hpk(hk), sign(reqmsg(idB, hpk(hk)), dskB)));
+  in(c, ikSelf: pkey);                           (* lookup(self) on a fresh device *)
+  in(c, (idS: bitstring, spkS: pkey, certS: bitstring, ct: bitstring, sigS: bitstring));
+  if devid(spkS) = idS then
+  if checksig(certS, ikSelf, certmsg(U, spkS)) = true then
+  if checksig(sigS, spkS, blobmsg(idB, idS, ct)) = true then
+  let m = hopen(ct, hk, aad(idB, idS)) in
+  event AcceptHistDir(idB, idS, m); 0.
+
+process
+  out(c, pk(ikU)) |
+  !(new dskA: skey;
+    out(c, (devid(pk(dskA)), pk(dskA), sign(certmsg(U, pk(dskA)), ikU)));
+    (!OldDevicePinned(dskA) | !OldDeviceDir(dskA))) |
+  !NewDevicePinned |
+  !NewDeviceDir
