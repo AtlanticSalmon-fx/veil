@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { readdirSync, readFileSync } from "node:fs";
 import { statements } from "../src/selfhost/sql.ts";
 import { aiStandIn } from "../src/selfhost/ai.ts";
-import { clientIpRequest, withoutEmpty } from "../src/selfhost/request.ts";
+import { proxiedRequest, withoutEmpty } from "../src/selfhost/request.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 let failures = 0;
@@ -31,8 +31,12 @@ async function main() {
 
   // ---- pure parts of the entry ----
   const forged = new Request("http://x/", { headers: { "cf-connecting-ip": "1.2.3.4", "x-forwarded-for": "9.9.9.9, 5.6.7.8" } });
-  check("forged cf-connecting-ip is dropped without a trusted proxy", !clientIpRequest(forged, false).headers.has("cf-connecting-ip"));
-  check("with a trusted proxy: the last X-Forwarded-For entry", clientIpRequest(forged, true).headers.get("cf-connecting-ip") === "5.6.7.8");
+  check("forged cf-connecting-ip is dropped without a trusted proxy", !proxiedRequest(forged, false).headers.has("cf-connecting-ip"));
+  check("with a trusted proxy: the last X-Forwarded-For entry", proxiedRequest(forged, true).headers.get("cf-connecting-ip") === "5.6.7.8");
+  const tls = new Request("http://chat.example.com/api/x?a=1", { method: "POST", body: "b", headers: { "x-forwarded-proto": "https" } });
+  const viaProxy = proxiedRequest(tls, true);
+  check("HTTPS ended at a trusted proxy: the app sees an https: URL", viaProxy.url === "https://chat.example.com/api/x?a=1" && viaProxy.method === "POST" && (await viaProxy.text()) === "b", viaProxy.url);
+  check("X-Forwarded-Proto is ignored without a trusted proxy", proxiedRequest(tls, false).url.startsWith("http:"));
   check("empty settings are dropped", JSON.stringify(withoutEmpty({ A: "", B: "0", C: "x" })) === JSON.stringify({ B: "0", C: "x" }));
 
   // ---- 2. client IP, against the server (the test runner sets VEIL_TRUST_PROXY=1) ----

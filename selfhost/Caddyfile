@@ -1,0 +1,19 @@
+# HTTPS in front of Veil. Caddy gets and renews a Let's Encrypt certificate for
+# VEIL_DOMAIN by itself (ports 80 and 443 must be reachable from the internet).
+#
+# No public domain (an office network, a test machine): set VEIL_TLS=internal in
+# .env. Caddy then uses its own certificate authority (local_certs); install its
+# root certificate on every device (docs/self-host.md), because passkeys only work
+# on pages the browser trusts.
+{
+	{$VEIL_CADDY_GLOBAL}
+}
+
+{$VEIL_DOMAIN} {
+	encode zstd gzip
+	# Largest upload Veil takes: a chat history package for a new device (100 MB).
+	request_body {
+		max_size 128MB
+	}
+	reverse_proxy veil:8787
+}

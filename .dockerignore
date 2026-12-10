@@ -1,0 +1,11 @@
+node_modules
+dist
+.selfhost
+.wrangler
+.git
+app/android
+app/ios
+app/node_modules
+test-results
+backups
+*.log

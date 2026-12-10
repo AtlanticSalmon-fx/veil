@@ -21,7 +21,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 ### 改进
 
-- 维护：为「部署在自己的服务器上」做准备（还不能用，镜像和文档在后续版本）。新增自托管入口 `src/selfhost/`：用 Cloudflare 开源的 workerd 运行同一份服务端代码，启动时自动执行数据库迁移，客户端 IP 取自反向代理（`VEIL_TRUST_PROXY=1`），服务端 @AI 可以接任意 OpenAI 兼容接口（`VEIL_AI_BASE_URL`、`VEIL_AI_MODEL`、`VEIL_AI_API_KEY`）。`npm run test:all -- --runtime workerd` 把全部测试对 workerd 再跑一遍。Cloudflare 部署不受影响。
+- 维护：为「部署在自己的服务器上」做准备（还没正式发布：镜像还没推送，文档在后续版本）。新增自托管入口 `src/selfhost/`：用 Cloudflare 开源的 workerd 运行同一份服务端代码，启动时自动执行数据库迁移，客户端 IP 取自反向代理（`VEIL_TRUST_PROXY=1`），服务端 @AI 可以接任意 OpenAI 兼容接口（`VEIL_AI_BASE_URL`、`VEIL_AI_MODEL`、`VEIL_AI_API_KEY`）。`npm run test:all -- --runtime workerd` 把全部测试对 workerd 再跑一遍。仓库根目录新增 `Dockerfile`，`selfhost/` 里是 docker compose 配置（Veil + Caddy 自动 HTTPS）和设置样例 `.env.example`。Cloudflare 部署不受影响。
 - **@AI 设置里的「Claude」改为「Anthropic 兼容接口」**，可以填接口地址：留空仍是 Anthropic 官方；也可以填 DeepSeek、Kimi、智谱、OpenRouter 等提供 Anthropic 格式（Messages API）的接口，和「OpenAI 兼容接口」对称。群主共享的 Key 同样可以带地址。已保存的设置不受影响（照旧用官方接口）。第三方接口要允许浏览器直接访问（CORS），有些服务商不支持，设置里有说明。
 - 维护：服务端入口 `src/server/worker.ts` 拆成几个按职责分开的文件（`room.ts` 是每个群的 Durable Object），新增架构说明 [docs/architecture.md](docs/architecture.zh-CN.md)，依赖每周由 Dependabot 自动提更新。部署和行为不变。
 - 维护：客户端 `VeilClient`、网页状态 `web/session.ts` 和聊天界面 `RoomView.vue` 按职责拆成几个文件（见 [docs/architecture.md](docs/architecture.zh-CN.md)），方便多人同时改。部署和行为不变。
