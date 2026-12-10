@@ -28,6 +28,10 @@ const SUITES = new Set([SUITE_CLASSIC, SUITE_PQ]);
 export const POOL_MAX = 50;
 /** Most key packages per upload request. */
 const UPLOAD_MAX = 20;
+/** Largest key package accepted, bytes (an X-Wing one is about 2 KB). */
+const KP_MAX_BYTES = 16 * 1024;
+/** Longest lifetime accepted: ts-mls makes them for 4 months at most. */
+const KP_MAX_LIFETIME_S = 130n * 86400n;
 /** Claims of one user's key packages by one claimer, and of anyone's, per hour. */
 const CLAIMS_PER_TARGET = { max: 20, windowMs: 3600_000 };
 const CLAIMS_PER_HOUR = { max: 300, windowMs: 3600_000 };
@@ -87,6 +91,7 @@ export async function checkKeyPackage(encoded: Uint8Array, user: string, lookup:
   const now = BigInt(Math.floor(Date.now() / 1000));
   const { notBefore, notAfter } = leaf.lifetime;
   if (notBefore > now + 300n || notAfter <= now) return { ok: false, error: "key package lifetime is not valid now" };
+  if (notAfter > now + KP_MAX_LIFETIME_S) return { ok: false, error: "key package lifetime is too long" };
   return { ok: true, ref: await keyPackageRef(encoded), expiresAt: Number(notAfter) * 1000, device: deviceId(leaf.signaturePublicKey), suite: kp.cipherSuite };
 }
 
@@ -114,7 +119,7 @@ const needDevice = (c: { var: Vars }) => c.var.device;
 
 // Upload a batch of my own key packages: { keyPackages: [base64, ...] }.
 keypackages.post("/", async (c) => {
-  const { keyPackages } = await c.req.json<{ keyPackages: string[] }>();
+  const { keyPackages } = await c.req.json<{ keyPackages: string[] }>().catch(() => ({ keyPackages: null as unknown as string[] }));
   if (!Array.isArray(keyPackages) || keyPackages.length === 0 || keyPackages.length > UPLOAD_MAX) {
     return c.json({ error: `send 1-${UPLOAD_MAX} key packages` }, 400);
   }
@@ -124,7 +129,13 @@ keypackages.post("/", async (c) => {
   const lookup = lookupUser(c.env.DB);
   const rows: { ref: string; data: Uint8Array; expiresAt: number; suite: number }[] = [];
   for (const b64 of keyPackages) {
-    const data = fromB64(b64);
+    if (typeof b64 !== "string" || b64.length > (KP_MAX_BYTES * 4) / 3 + 4) return c.json({ error: "key package too large" }, 413);
+    let data: Uint8Array;
+    try {
+      data = fromB64(b64);
+    } catch {
+      return c.json({ error: "bad key package" }, 400);
+    }
     const r = await checkKeyPackage(data, user, lookup);
     if (!r.ok) return c.json({ error: r.error }, 403);
     if (r.device !== device) return c.json({ error: "key package is for another device" }, 403);
@@ -209,7 +220,13 @@ keypackages.post("/:user/claim", async (c) => {
   if (!SUITES.has(suite)) return c.json({ error: "unsupported ciphersuite" }, 400);
   // Consent (consent.ts): someone else's key packages only for a room they
   // are in, or have accepted an invite to, unless they let anyone add them.
-  if (user !== c.var.user && !(await mayAdd(c.env.DB, typeof body.room === "string" ? body.room : "", user))) {
+  // The room named must be one the claimer is in: someone else's room
+  // proves nothing about who may add whom.
+  const forRoom = typeof body.room === "string" ? body.room : "";
+  if (user !== c.var.user && forRoom && !(await c.env.DB.prepare("SELECT 1 AS x FROM room_members WHERE room=? AND user=?").bind(forRoom, c.var.user).first("x"))) {
+    return c.json({ error: tr(c, "你不在这个群里") }, 403);
+  }
+  if (user !== c.var.user && !(await mayAdd(c.env.DB, forRoom, user))) {
     return c.json({ error: tr(c, "{user} 还没有同意加入这个群", { user }), consent: true }, 403);
   }
   let devices = (

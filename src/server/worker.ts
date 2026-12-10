@@ -35,6 +35,7 @@
 // room.ts is the Durable Object; retention.ts is how long ciphertext is kept;
 // env.ts lists bindings and settings; debug.ts is test-only routes.
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { auth, requireUser, sameOrigin, type Vars } from "./auth.js";
 import { keypackages, lookupUser } from "./keypackages.js";
 import { hit, tooMany } from "./ratelimit.js";
@@ -68,6 +69,17 @@ export type { Env } from "./env.js";
 const ROOMS_PER_HOUR = { max: 30, windowMs: 3600_000 };
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
+
+const roomExists = async (db: D1Database, id: string) => !!(await db.prepare("SELECT 1 AS x FROM rooms WHERE id=?").bind(id).first("x"));
+
+// A body that is not JSON is the client's mistake (400), not a server error:
+// otherwise anyone could set off the deployer's error alerts (ops.ts) with junk.
+app.onError((err, c) => {
+  if (err instanceof SyntaxError) return c.json({ error: "bad json" }, 400);
+  if (err instanceof HTTPException) return err.getResponse();
+  console.log(`error: ${err?.message ?? err}`);
+  return c.json({ error: "internal error" }, 500);
+});
 
 // Failed requests are counted (a bare number) for the deployer's alerts (ops.ts).
 app.use("/api/*", countErrors);
@@ -153,12 +165,18 @@ app.get("/api/rooms", requireUser, async (c) => {
 app.post("/api/rooms/:room/send", async (c) => {
   const id = c.req.param("room");
   if (!ROOM_RE.test(id)) return c.json({ error: "bad room" }, 400);
-  if (Number(c.req.header("content-length")) > MAX_FRAME * 1.5) return c.json({ error: "frame too large" }, 413);
+  // No length (a chunked body) would skip this check and buffer up to the
+  // platform's 100 MB before the size check below.
+  const len = Number(c.req.header("content-length"));
+  if (!len || len > MAX_FRAME * 1.5) return c.json({ error: "frame too large" }, 413);
   const b = await c.req.json<{ id?: unknown; epoch?: unknown; data?: unknown; token?: unknown; quiet?: unknown }>().catch(() => null);
   if (!b || typeof b.data !== "string" || typeof b.token !== "string" || typeof b.id !== "string" || !Number.isSafeInteger(b.epoch)) {
     return c.json({ error: "bad request" }, 400);
   }
   if (b.data.length > MAX_FRAME || b.token.length > 64) return c.json({ error: "frame too large" }, 413);
+  // Only rooms that exist: waking a Durable Object for any made-up id would
+  // create storage for it, with no login needed.
+  if (!(await roomExists(c.env.DB, id))) return c.json({ error: "no such room" }, 404);
   const r = (await room(c.env, id).sealed({ id: b.id.slice(0, 64), epoch: b.epoch as number, data: b.data, token: b.token, quiet: b.quiet === true, lang: langOf(c.req.raw) })) as unknown as SealedResult;
   return c.json(r.body, r.status as 200);
 });
@@ -171,14 +189,19 @@ app.get("/api/rooms/:room/ws", sameOrigin, requireUser, async (c) => {
   if (!ROOM_RE.test(c.req.param("room"))) return c.json({ error: "bad room name" }, 400);
   // Each device is its own MLS member, so the room needs to know which one.
   if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 409);
+  if (!(await roomExists(c.env.DB, c.req.param("room")))) return c.json({ error: "no such room" }, 404);
   const req = new Request(c.req.raw);
   req.headers.set("x-veil-user", c.var.user);
   req.headers.set("x-veil-device", c.var.device);
   return room(c.env, c.req.param("room")).fetch(req);
 });
 
+/** Both run even if the other fails (a failure in one used to skip the metadata cleanup for a day). */
 async function expireAll(env: Env, now: number) {
-  return { ...(await expireFiles(env, now)), ...(await tidyMetadata(env.DB, now)) };
+  const [files, meta] = await Promise.allSettled([expireFiles(env, now), tidyMetadata(env.DB, now)]);
+  const failed = [files, meta].find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed) throw failed.reason;
+  return { ...(files.status === "fulfilled" ? files.value : {}), ...(meta.status === "fulfilled" ? meta.value : {}) };
 }
 
 export default {

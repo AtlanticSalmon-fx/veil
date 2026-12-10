@@ -200,7 +200,7 @@ async function sendViaRelay(env: PushEnv, sub: PushSub, body: Uint8Array): Promi
   // The relay changed its keys (or never knew ours): get a new one, once.
   if (res.status === 401) res = await post(await relayKey(env.DB, relay, true));
   if (res.status === 410) return false;
-  if (!res.ok) console.warn("push relay", res.status, await res.text().catch(() => ""));
+  if (!res.ok) console.warn("push relay", res.status, (await res.text().catch(() => "")).slice(0, 300));
   return true;
 }
 
@@ -222,7 +222,7 @@ export async function sendPush(env: PushEnv, sub: PushSub, data: unknown): Promi
     body: body as Uint8Array<ArrayBuffer>,
   });
   if (res.status === 404 || res.status === 410) return false;
-  if (!res.ok) console.warn("push", new URL(sub.endpoint).hostname, res.status, await res.text().catch(() => ""));
+  if (!res.ok) console.warn("push", new URL(sub.endpoint).hostname, res.status, (await res.text().catch(() => "")).slice(0, 300));
   return true;
 }
 
