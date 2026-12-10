@@ -164,6 +164,9 @@ const en: Dict = {
   "@AI 问题": "@AI your question",
   "服务商": "Provider",
   "接口地址": "API address",
+  "留空 = Anthropic 官方（{url}）": "Leave empty for Anthropic's own API ({url})",
+  "DeepSeek、Kimi、智谱、OpenRouter 等提供 Anthropic 格式（Messages API）的接口都可以，填 /v1 之前的部分，比如 https://api.deepseek.com/anthropic。要求接口允许浏览器直接访问（CORS），有些服务商不支持。":
+    "Any API that speaks Anthropic's format (the Messages API) works, such as DeepSeek, Kimi, Zhipu or OpenRouter. Enter the part before /v1, for example https://api.deepseek.com/anthropic. The API must allow requests from a browser (CORS); some providers don't.",
   "OpenAI、OpenRouter、DeepSeek 等兼容 Chat Completions 的接口都可以，要求接口允许浏览器直接访问（CORS）。":
     "Any Chat Completions-compatible API works (OpenAI, OpenRouter, DeepSeek and so on), as long as it allows requests from a browser (CORS).",
   "模型": "Model",
