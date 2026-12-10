@@ -10,6 +10,8 @@
     "test:all": "node scripts/test-all.mjs",
     "release:notes": "node scripts/release-notes.mjs",
     "test:devices": "tsx tests/devices.ts",
+    "test:sync": "tsx tests/sync.ts",
+    "test:sync-ui": "tsx tests/sync-ui.ts",
     "test:device-request": "tsx tests/device-request.ts",
     "test:ids": "tsx tests/ids.ts",
     "test:metadata": "tsx tests/metadata.ts",
@@ -54,6 +56,8 @@
     "test:i18n-ui": "tsx tests/i18n-ui.ts",
     "test:interop": "tsx tests/interop.ts",
     "test:mls-vectors": "tsx tests/mls-vectors.ts",
+    "test:fuzz": "tsx tests/fuzz.ts",
+    "test:fuzz-server": "tsx tests/fuzz-server.ts",
     "backup": "node scripts/backup.mjs",
     "test:selfhost": "tsx tests/selfhost.ts",
     "build:selfhost": "vite build && node scripts/selfhost.mjs build"
@@ -74,7 +78,8 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261208.1",
     "@vitejs/plugin-vue": "^6.1.1",
-    "esbuild": "0.28.2",
+    "esbuild": "^0.28.2",
+    "fast-check": "^4.11.0",
     "playwright-core": "^1.65.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
