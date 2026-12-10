@@ -52,7 +52,7 @@ const json = async (f: typeof fetch, path: string, method = "GET", body?: unknow
 
 /** Send a real (empty) commit over X's socket with `declared` changes; resolves with the room's answer. */
 async function declare(X: VeilClient, dev: VeilDevice, declared: Record<string, unknown>): Promise<string> {
-  const r = await createCommit({ context: dev.ctx, state: X.state!, extraProposals: [], ratchetTreeExtension: true });
+  const r = await createCommit({ context: X.ctx, state: X.state!, extraProposals: [], ratchetTreeExtension: true });
   const { hash } = await sendToken(X, r.newState);
   const id = crypto.randomUUID();
   return new Promise<string>((resolve) => {
