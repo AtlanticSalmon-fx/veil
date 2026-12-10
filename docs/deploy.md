@@ -121,6 +121,7 @@ Add these as repository variables on the **Variables** tab (not Secrets):
 | `VEIL_AI_NEW_USERS` | `on` lets new accounts use the built-in Workers AI straight away. Off by default: an admin enables accounts one by one |
 | `VEIL_AI_PER_DAY` | Built-in Workers AI uses per person per day. Default 100; `0` means no limit |
 | `VEIL_ADD_POLICY` | `anyone` lets new accounts be added to groups directly. Default `ask` (they must agree first) |
+| `VEIL_ANDROID_APPS` | Android apps that may sign in to this server with passkeys. Default: the official app only; `none` trusts no app; for an app you built and signed yourself add `package=SHA256-of-signing-cert`, comma separated (see [app.md](app.md)) |
 | `VEIL_ADMINS` | Extra admin IDs, comma-separated. The first registered account is always an admin |
 | `VEIL_BACKUP` | `off` disables the daily D1 backup. On by default; see [backup.md](backup.md) |
 | `VEIL_BACKUP_KEEP_DAYS` | Days to keep backups. Default 30 |

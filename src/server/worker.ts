@@ -49,6 +49,7 @@ import { demoEnv, wipeDue, wipeIfDue } from "./demo.js";
 import { ops, health, countErrors, scheduled as opsScheduled } from "./ops.js";
 import { langOf, tr } from "./lang.js";
 import { debug } from "./debug.js";
+import { android } from "./android.js";
 import { expireFiles } from "./retention.js";
 import { MAX_FRAME, ROOM_RE, roomStub as room, type SealedResult } from "./room.js";
 import type { Env } from "./env.js";
@@ -96,6 +97,7 @@ app.route("/api", health);
 app.route("/api", consent);
 app.route("/api", links);
 app.route("/api", debug);
+app.route("/", android); // /.well-known/assetlinks.json: passkeys in the Android app
 
 // ---- user directory (D1): name -> identity public key ----------------------
 // The identity key is bound to the name at registration and never changes

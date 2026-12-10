@@ -26,12 +26,15 @@ import { checkUsername, randomId } from "../shared/ids.js";
 import { isAdmin, newAccountFlags, newAccountPolicy } from "./accounts.js";
 import { checkInvite, checkTurnstile, registerPerHour, registrationInfo, releaseInvite, takeInvite } from "./registration.js";
 import { tr } from "./lang.js";
+import { androidOrigins } from "./android.js";
 
 export interface AuthEnv {
   DB: D1Database;
   /** Optional overrides; by default both come from the request URL. */
   RP_ID?: string;
   ORIGIN?: string;
+  /** Android apps whose passkeys this site accepts (android.ts). */
+  ANDROID_APPS?: string;
   /** Passkey ceremonies one IP may start per minute (default 30). */
   AUTH_RATE_LIMIT?: string;
   /** "invite": only with an invite; default open (registration.ts). */
@@ -64,6 +67,8 @@ export const rp = (c: C) => {
   const url = new URL(c.req.url);
   return { id: c.env.RP_ID ?? url.hostname, origin: c.env.ORIGIN ?? url.origin, secure: url.protocol === "https:" };
 };
+/** Origins a passkey's clientDataJSON may carry: this site, and the Android apps it trusts (android.ts). */
+const passkeyOrigins = (c: C) => [rp(c).origin, ...androidOrigins(c.env)];
 
 // __Host- prefix pins the cookie to this exact host over HTTPS. Plain-HTTP
 // local dev (http://localhost) cannot use it, so falls back to a bare name.
@@ -171,12 +176,12 @@ const userExists = async (c: C, name: string) =>
   !!(await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE name=?").bind(name).first("x"));
 
 async function verifyNewPasskey(c: C, challenge: string, response: RegistrationResponseJSON) {
-  const { id, origin } = rp(c);
+  const { id } = rp(c);
   try {
     const v = await verifyRegistrationResponse({
       response,
       expectedChallenge: challenge,
-      expectedOrigin: origin,
+      expectedOrigin: passkeyOrigins(c),
       expectedRPID: id,
       requireUserVerification: true,
       supportedAlgorithmIDs: ALGS,
@@ -309,14 +314,14 @@ async function verifyAssertion(c: C, challenge: string, response: Authentication
     .bind(response?.id ?? "")
     .first<{ user: string; public_key: ArrayBuffer | number[]; counter: number; transports: string }>();
   if (!row) return { error: tr(c, "这个 passkey 没有注册过") };
-  const { id, origin } = rp(c);
+  const { id } = rp(c);
   let verified = false;
   let newCounter = row.counter;
   try {
     const v = await verifyAuthenticationResponse({
       response,
       expectedChallenge: challenge,
-      expectedOrigin: origin,
+      expectedOrigin: passkeyOrigins(c),
       expectedRPID: id,
       requireUserVerification: true,
       credential: { id: response.id, publicKey: new Uint8Array(row.public_key as ArrayBuffer), counter: row.counter, transports: JSON.parse(row.transports) },

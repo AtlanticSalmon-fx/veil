@@ -32,6 +32,8 @@
 //                           Telegram / ntfy or any URL that takes JSON (docs/monitoring.md). "off" removes it
 //   VEIL_ALERT_ERRORS       optional, failed requests within 30 minutes that raise an alert (default 20, 0 = never)
 //   VEIL_ALERT_AI_PER_DAY   optional, Workers AI calls within 24 hours that raise an alert (default 500, 0 = never)
+//   VEIL_ANDROID_APPS       optional, Android apps whose passkeys this server accepts (default: the official app;
+//                           "none", or package=SHA256 entries, comma separated; src/server/android.ts)
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -184,6 +186,7 @@ const deployCfg = {
     ...(setting("VEIL_ALERT_ERRORS") ? { ALERT_ERRORS: setting("VEIL_ALERT_ERRORS") } : {}),
     ...(setting("VEIL_ALERT_AI_PER_DAY") ? { ALERT_AI_PER_DAY: setting("VEIL_ALERT_AI_PER_DAY") } : {}),
     ...(setting("VEIL_LANG") ? { VEIL_LANG: setting("VEIL_LANG") } : {}),
+    ...(setting("VEIL_ANDROID_APPS") ? { ANDROID_APPS: setting("VEIL_ANDROID_APPS") } : {}),
     SITE_NAME: workerName,
   },
 };
