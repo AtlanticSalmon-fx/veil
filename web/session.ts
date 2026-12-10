@@ -105,6 +105,7 @@ export const ui = reactive({
 let device: VeilDevice | undefined;
 const rooms = new Map<string, RoomEntry>();
 let pollTimer: ReturnType<typeof setInterval> | undefined;
+let linkTimer: ReturnType<typeof setInterval> | undefined;
 let pendingAccount: account.Account | undefined;
 
 const w = window as any;
@@ -360,6 +361,7 @@ export async function unlock(phrase: string) {
 
 export async function logout() {
   if (pollTimer) clearInterval(pollTimer);
+  if (linkTimer) clearInterval(linkTimer);
   aiKey = "";
   await forgetPush();
   for (const r of rooms.values()) r.client.disconnect();
@@ -414,6 +416,11 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
     collectHistory().catch(() => {});
   }, 15_000);
   window.addEventListener("focus", () => refreshRooms().catch(() => {}));
+  // Coming back to this tab to approve a new device: do not wait for the next poll.
+  const linksNow = () => document.visibilityState === "visible" && refreshLinks().catch(() => {});
+  window.addEventListener("focus", linksNow);
+  document.addEventListener("visibilitychange", linksNow);
+  linkTimer = setInterval(linksNow, 5_000);
   await startNotifications({
     describe: describeRoom,
     open: (id) => rooms.has(id) && select(id),
@@ -454,7 +461,8 @@ export async function refreshLinks() {
   const before = new Set(ui.pendingLinks.filter((l) => l.status === "claimed").map((l) => l.id));
   ui.pendingLinks = links.map((l) => ({ ...l, code: l.sigKey ? safetyCode(l.sigKey) : "" }));
   const fresh = ui.pendingLinks.filter((l) => l.status === "claimed" && !before.has(l.id));
-  if (fresh.length && device.canApprove) toast(`有新设备请求加入：「${fresh[0].label}」。在「设备」里确认。`);
+  // Where it can be approved, the devices panel opens by itself (ChatScreen).
+  if (fresh.length && !device.canApprove) toast(`有新设备请求加入：「${fresh[0].label}」。请在输入过恢复密钥的设备上确认。`);
   await refreshHistoryRequests();
 }
 
@@ -570,6 +578,7 @@ export async function denyDevice(link: DeviceLink) {
 async function revoked() {
   if (ui.view === "revoked") return;
   if (pollTimer) clearInterval(pollTimer);
+  if (linkTimer) clearInterval(linkTimer);
   for (const r of rooms.values()) r.client.disconnect();
   rooms.clear();
   ui.roomIds = [];
