@@ -23,6 +23,8 @@ import { isVoice } from "../../src/client/files.js";
 import { canRecord, voiceFileName, type Recording } from "../voice.js";
 import { notifyUi, setMuted } from "../notify.js";
 import { ALL_TAG, fileLabel, timerText } from "../../src/client/veil.js";
+import { backCloses } from "../nav.js";
+import { enterSends } from "../viewport.js";
 
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
@@ -225,6 +227,24 @@ watch(() => allMessages.value.length + outbox.value.length, () => {
   markRead(props.id);
 });
 onMounted(() => (ui.jump ? jump() : scrollDown(true)));
+// The space for messages changed (the keyboard came up, a bar appeared): if the
+// newest message was in view, keep it in view.
+let nearBottom = !ui.jump;
+let sizeWatch: ResizeObserver | undefined;
+onMounted(() => {
+  const el = scroller.value;
+  if (!el || typeof ResizeObserver === "undefined") return;
+  let height = el.clientHeight;
+  el.addEventListener("scroll", () => (nearBottom = atBottom()), { passive: true });
+  sizeWatch = new ResizeObserver(() => {
+    // Only when the height changed: the first call, and a jump to an older message, are not that.
+    if (el.clientHeight === height) return;
+    height = el.clientHeight;
+    if (nearBottom) el.scrollTop = el.scrollHeight;
+  });
+  sizeWatch.observe(el);
+});
+onBeforeUnmount(() => sizeWatch?.disconnect());
 // A search result in this room was picked.
 watch(() => ui.jump, (id) => id && jump());
 async function jump() {
@@ -442,6 +462,18 @@ const sendFiles = guard(async (list: File[]) => {
 // Voice messages: recorded here, then sent like any attachment (encrypted
 // and padded in this browser), with the length and a waveform in the message.
 const showFiles = ref(false);
+// The back button closes these one at a time, the last opened first.
+for (const [isOpen, close] of [
+  [showMembers, () => (showMembers.value = false)],
+  [thread, () => (thread.value = "")],
+  [showAiSettings, () => (showAiSettings.value = false)],
+  [showSearch, () => (showSearch.value = false)],
+  [showSummary, () => (showSummary.value = false)],
+  [showTasks, () => (showTasks.value = false)],
+  [showNotice, () => (showNotice.value = false)],
+  [showFiles, () => (showFiles.value = false)],
+  [asking, () => (asking.value = "")],
+] as const) backCloses(isOpen, close);
 const recording = ref(false);
 function startRecording() {
   if (!canRecord()) return toast("这个浏览器不支持录音");
@@ -507,7 +539,7 @@ function onKey(e: KeyboardEvent) {
   }
   if (e.key === "Escape" && replyTo.value) replyTo.value = "";
   if (e.key === "Escape" && editing.value) cancelEdit();
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && enterSends()) {
     e.preventDefault();
     send();
   }
@@ -729,6 +761,7 @@ function onKey(e: KeyboardEvent) {
             rows="1"
             :placeholder="canSend ? (aiOn ? '发消息，@ 成员或 @AI' : '发消息，@ 提到成员') : '连接中…'"
             :title="`Enter 发送，Shift+Enter 换行，@ 提到成员${aiOn ? '，@AI 提问' : ''}`"
+            enterkeyhint="enter"
             :disabled="!c.state"
             @keydown="onKey"
             @input="updatePick"

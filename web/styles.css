@@ -226,9 +226,18 @@ svg.lucide { width: 1.15em; height: 1.15em; vertical-align: -.2em; flex-shrink: 
 .dialog .actions { margin-top: .9rem; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+/* 手机键盘（web/viewport.ts）：--app-h 是当前真正看得见的高度。聊天界面和弹窗都只占这么高，
+   键盘弹出时输入框贴着键盘、顶栏留在原位，而不是整页被浏览器往上推。 */
+html:has(.shell), html:has(.shell) body { overflow: hidden; }
+.shell { height: var(--app-h, 100%) !important; }
+@media (max-width: 720px) {
+  .overlay { bottom: auto; height: var(--app-h, 100%); }
+  /* 键盘弹出时把地方让给消息：收起置顶条和公告条 */
+  html.kb #pinBar, html.kb #noticeBar { display: none; }
+}
 @media (max-width: 720px) {
   .overlay { padding: 0; align-items: flex-end !important; }
-  .overlay > .dialog { max-width: none !important; max-height: 92dvh; border-radius: 24px 24px 0 0; border-width: 1px 0 0; padding-bottom: calc(1.35rem + env(safe-area-inset-bottom)); }
+  .overlay > .dialog { max-width: none !important; max-height: calc(var(--app-h, 100dvh) * .92); border-radius: 24px 24px 0 0; border-width: 1px 0 0; padding-bottom: calc(1.35rem + env(safe-area-inset-bottom)); }
   input:not([type="checkbox"]):not([type="radio"]), textarea, select { font-size: 16px; } /* iOS 不放大页面 */
 }
 @media (prefers-reduced-motion: reduce) {
