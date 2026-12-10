@@ -4,4 +4,6 @@
     <string name="title_activity_main">Veil</string>
     <string name="package_name">chat.veil.app</string>
     <string name="custom_url_scheme">chat.veil.app</string>
+    <string name="push_channel">Messages</string>
+    <string name="push_new_message">You have a new message</string>
 </resources>

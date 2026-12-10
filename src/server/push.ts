@@ -16,13 +16,49 @@
 //
 // The VAPID key pair is made on first use and kept in D1, so a fresh
 // deployment needs no extra secrets.
+//
+// The Android app cannot use Web Push (an app WebView has none). It registers
+// its Firebase (FCM) token instead, as the endpoint "fcm:<token>", with keys
+// it made itself in the same form as a browser's. Its pushes are encrypted the
+// same way, then go through a push relay (relay/, docs/push-relay.md): only
+// the app's publisher may send FCM messages to it. The relay is set by
+// VEIL_PUSH_RELAY (default: the official app's relay; "off": none). This
+// server gets its relay key on first use and keeps it in D1.
 import { Hono } from "hono";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { tr } from "./lang.js";
 
 export interface PushEnv extends AuthEnv {
   VEIL_DEBUG?: string;
+  /** The push relay for the Android app: a URL, or "off". Default: OFFICIAL_RELAY. */
+  PUSH_RELAY?: string;
 }
+
+/** The relay of the official Android app (chat.veil.app), run by its publisher. */
+export const OFFICIAL_RELAY = "https://veil-push.akndink.workers.dev";
+
+/**
+ * The relay to use, or null for none. Tests (VEIL_DEBUG=1 only) point it at a
+ * local relay with POST /api/debug/push-relay.
+ */
+export async function relayUrl(env: { DB: D1Database; PUSH_RELAY?: string; VEIL_DEBUG?: string }): Promise<string | null> {
+  let v = (env.PUSH_RELAY ?? "").trim();
+  if (env.VEIL_DEBUG === "1") v = (await env.DB.prepare("SELECT v FROM server_keys WHERE k='debug:relay'").first<{ v: string }>())?.v ?? v;
+  if (["off", "none", "0", "false"].includes(v.toLowerCase())) return null;
+  if (!v) return OFFICIAL_RELAY;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return null;
+  }
+  const local = env.VEIL_DEBUG === "1" && u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost");
+  if (u.protocol !== "https:" && !local) return null;
+  return u.origin + u.pathname.replace(/\/+$/, "");
+}
+
+const FCM_PREFIX = "fcm:";
+const FCM_TOKEN_RE = /^[A-Za-z0-9_:.-]{20,1000}$/;
 
 export type PushSub = { device: string; endpoint: string; p256dh: string; auth: string };
 
@@ -51,7 +87,8 @@ const concat = (...parts: Uint8Array[]) => {
  */
 const PUSH_HOSTS = [/(^|\.)fcm\.googleapis\.com$/, /(^|\.)android\.googleapis\.com$/, /(^|\.)push\.apple\.com$/, /(^|\.)push\.services\.mozilla\.com$/, /(^|\.)notify\.windows\.com$/];
 
-export function endpointAllowed(endpoint: string, debug: boolean): boolean {
+export function endpointAllowed(endpoint: string, debug: boolean, relay: string | null = null): boolean {
+  if (endpoint.startsWith(FCM_PREFIX)) return !!relay && FCM_TOKEN_RE.test(endpoint.slice(FCM_PREFIX.length));
   let u: URL;
   try {
     u = new URL(endpoint);
@@ -133,8 +170,44 @@ export async function encryptPayload(p256dh: string, authSecret: string, data: u
   return concat(salt, rs, new Uint8Array([asPub.length]), asPub, ct);
 }
 
+// ---- the push relay (Android app) ---------------------------------------------------
+
+/** This server's key at the relay, fetched on first use (or again with fresh=true). */
+async function relayKey(db: D1Database, relay: string, fresh = false): Promise<string> {
+  const k = `relay:${relay}`;
+  if (!fresh) {
+    const row = await db.prepare("SELECT v FROM server_keys WHERE k=?").bind(k).first<{ v: string }>();
+    if (row) return row.v;
+  }
+  const res = await fetch(`${relay}/v1/register`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  if (!res.ok) throw new Error(`push relay register: ${res.status}`);
+  const { key } = (await res.json()) as { key?: string };
+  if (typeof key !== "string" || key.length > 200) throw new Error("push relay register: no key");
+  await db.prepare("INSERT OR REPLACE INTO server_keys (k, v) VALUES (?, ?)").bind(k, key).run();
+  return key;
+}
+
+async function sendViaRelay(env: PushEnv, sub: PushSub, body: Uint8Array): Promise<boolean> {
+  const relay = await relayUrl(env);
+  if (!relay) return false; // relay turned off: the subscription is no use
+  const post = async (key: string) =>
+    fetch(`${relay}/v1/send`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ token: sub.endpoint.slice(FCM_PREFIX.length), data: b64url(body), ttl: 24 * 3600 }),
+    });
+  let res = await post(await relayKey(env.DB, relay));
+  // The relay changed its keys (or never knew ours): get a new one, once.
+  if (res.status === 401) res = await post(await relayKey(env.DB, relay, true));
+  if (res.status === 410) return false;
+  if (!res.ok) console.warn("push relay", res.status, await res.text().catch(() => ""));
+  return true;
+}
+
 /** Send one push. Returns false if the subscription is gone (delete it). */
-export async function sendPush(db: D1Database, sub: PushSub, data: unknown): Promise<boolean> {
+export async function sendPush(env: PushEnv, sub: PushSub, data: unknown): Promise<boolean> {
+  const db = env.DB;
+  if (sub.endpoint.startsWith(FCM_PREFIX)) return sendViaRelay(env, sub, await encryptPayload(sub.p256dh, sub.auth, data));
   const v = await vapid(db);
   const body = await encryptPayload(sub.p256dh, sub.auth, data);
   const res = await fetch(sub.endpoint, {
@@ -182,7 +255,8 @@ push.use("*", sameOrigin);
 
 push.get("/push/key", requireUser, async (c) => {
   const v = await vapid(c.env.DB, new URL(c.req.url).origin);
-  return c.json({ publicKey: v.pub });
+  // relay: whether the Android app can get pushes from this server.
+  return c.json({ publicKey: v.pub, relay: !!(await relayUrl(c.env)) });
 });
 
 push.put("/push/subscription", requireUser, async (c) => {
@@ -192,7 +266,7 @@ push.put("/push/subscription", requireUser, async (c) => {
   if (typeof endpoint !== "string" || typeof p256dh !== "string" || typeof auth !== "string" || endpoint.length > 1024 || p256dh.length > 120 || auth.length > 40) {
     return c.json({ error: "bad subscription" }, 400);
   }
-  if (!endpointAllowed(endpoint, c.env.VEIL_DEBUG === "1")) return c.json({ error: tr(c, "不支持这个推送服务") }, 400);
+  if (!endpointAllowed(endpoint, c.env.VEIL_DEBUG === "1", await relayUrl(c.env))) return c.json({ error: tr(c, "不支持这个推送服务") }, 400);
   try {
     if (fromB64url(p256dh).length !== 65 || fromB64url(auth).length !== 16) throw 0;
   } catch {

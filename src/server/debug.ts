@@ -32,6 +32,14 @@ debug.post("/debug/ops", async (c) => {
   return c.json({ ok: true, status: q("status") ? await opsStatus(env, now) : undefined });
 });
 
+// Debug only: send Android app pushes to this relay (a local one in tests/push-relay.ts); "" = back to normal.
+debug.post("/debug/push-relay", async (c) => {
+  const { url } = await c.req.json<{ url?: string }>();
+  if (url) await c.env.DB.prepare("INSERT OR REPLACE INTO server_keys (k, v) VALUES ('debug:relay', ?)").bind(url).run();
+  else await c.env.DB.prepare("DELETE FROM server_keys WHERE k='debug:relay' OR k LIKE 'relay:%'").run();
+  return c.json({ ok: true });
+});
+
 // Debug only: run the demo wipe (demo.ts) as the cron would.
 debug.post("/debug/demo-wipe", async (c) => {
   await wipeDue(c.env);

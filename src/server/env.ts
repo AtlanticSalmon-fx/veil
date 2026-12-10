@@ -32,4 +32,6 @@ export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_
   ALERT_ERRORS?: string;
   ALERT_AI_PER_DAY?: string;
   SITE_NAME?: string;
+  /** Push relay for the Android app (push.ts): a URL, or "off". Default: the official app's relay. */
+  PUSH_RELAY?: string;
 }
