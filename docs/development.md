@@ -39,11 +39,20 @@ web/public/sw.js           Service Worker：缓存界面（不碰 /api）、显�
 src/server/files.ts        加密附件：上传 / 下载密文（R2），只限群成员，大小和配额限制
 src/server/keypackages.ts  KeyPackage 池（D1）：上传时校验签名和身份、单次领取
 src/client/device.ts       一台设备：MLS 签名密钥、KeyPackage 池、钉住的目录、群列表接口
-src/client/veil.ts         一个群的 MLS 客户端（浏览器 / Node 通用）：建群、加人、移人、换密钥、收发、断线补拉、本地持久化
+src/client/veil.ts         一个群的 MLS 客户端（浏览器 / Node 通用）：群的状态和界面调用的操作；细节在下面几个文件
+src/client/socket.ts       群的 WebSocket：连接、补拉、退避重连、心跳
+src/client/incoming.ts     收到的成员名单、Welcome、提交和聊天消息
+src/client/apply.ts        解密后的每种负载带来的变化，以及谁能做什么
+src/client/sealed.ts       发送：加密、填充、匿名发出、重试
+src/client/membership.ts   提交（加人、移人、换密钥）和设备同步
+src/client/persist.ts      一个群在本机保存的内容（SavedRoom）
 src/client/messages.ts     MLS 消息里装的东西：各种负载的类型、限制，parsePayload 清洗别人发来的内容
 src/client/commit.ts       成员核对解密后的提交没有超出群允许的增删（checkCommit）
 web/api.ts                 不涉及界面状态的接口调用（注册邀请、管理面板）
-web/room/                  聊天界面（RoomView）的分块逻辑：@成员、表情回应、已读回执、贴底滚动、日期格式
+web/session.ts             网页状态：登录、退出、打开聊天；界面组件都从这里导入
+web/session/               网页状态的各块：core（共用状态）、rooms、devices、invites、people、views、favorites、ai
+web/room/                  聊天界面（RoomView）的分块逻辑：@成员、表情回应、已读回执、贴底滚动、日期格式、附件和语音
+web/components/RoomHeader.vue  群的标题栏和「更多」菜单
 src/client/files.ts        附件加解密（每个文件一把随机 AES-256-GCM 密钥）
 src/client/ai.ts           @AI：调用 Workers AI（经本站）、Claude（官方 SDK）或 OpenAI 兼容接口，拼提示词，流式读取
 src/server/ai.ts           @AI 默认来源：Cloudflare Workers AI（只限群成员、每人每小时限次，不保存内容）

@@ -2,7 +2,7 @@
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import NoticeDialog from "./NoticeDialog.vue";
-import { avatarOf, roomAvatar, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, room, roomTitle, select, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
+import { avatarOf, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, room, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
 import { shorten, type Quote } from "../../src/shared/chat.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
@@ -12,16 +12,15 @@ import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
 import SummaryDialog from "./SummaryDialog.vue";
 import TasksPanel from "./TasksPanel.vue";
-import { ArrowUp, Bell, Copy, BellOff, Bot, CheckCheck, ChevronLeft, Ellipsis, FolderOpen, ListPlus, ListTodo, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, Search, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
+import { ArrowUp, Copy, Bot, CheckCheck, ListPlus, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
 import ThreadPanel from "./ThreadPanel.vue";
 import PinBar from "./PinBar.vue";
+import RoomHeader from "./RoomHeader.vue";
 import SearchPanel from "./SearchPanel.vue";
 import FilesPanel from "./FilesPanel.vue";
 import VoiceBubble from "./VoiceBubble.vue";
 import VoiceRecorder from "./VoiceRecorder.vue";
 import { isVoice } from "../../src/client/files.js";
-import { canRecord, voiceFileName, type Recording } from "../voice.js";
-import { notifyUi, setMuted } from "../notify.js";
 import { hasAllTag, fileLabel, timerText } from "../../src/client/veil.js";
 import { backCloses } from "../nav.js";
 import { enterSends } from "../viewport.js";
@@ -35,6 +34,7 @@ import { EVERYONE, useMentions } from "../room/mentions.js";
 import { REACTIONS, useReactions } from "../room/reactions.js";
 import { useReceipts } from "../room/receipts.js";
 import { useStickyBottom } from "../room/scroll.js";
+import { useAttachments } from "../room/attachments.js";
 import type { Msg } from "../room/types.js";
 
 const props = defineProps<{ id: string }>();
@@ -82,10 +82,6 @@ const scroller = ref<HTMLElement>();
 const logEl = ref<HTMLElement>();
 // The input grows with its text, up to a few lines (watch below).
 const input = ref<HTMLTextAreaElement>();
-const picker = ref<HTMLInputElement>();
-const dragging = ref(false);
-/** Matches the server's default FILE_MAX_MB; the server has the final say. */
-const MAX_MB = 25;
 
 /** Everything in the room, thread replies included. */
 const allMessages = computed(() => (void ui.tick, [...(c.value?.messages ?? [])]));
@@ -131,8 +127,6 @@ const highlight = ref<string[]>([]);
 const showSearch = ref(false);
 // AI summary and to-dos.
 const showSummary = ref(false);
-/** Phones: the strip of less-used header buttons is open. */
-const showMore = ref(false);
 // A phone has room for a short hint only in the message box.
 const narrow = isPhone();
 /** Messages that were unread when this room was opened (what the summary offers first). */
@@ -140,8 +134,6 @@ const unreadCount = computed(() => (void ui.tick, unreadWhenOpened(props.id).fil
 const showTasks = ref(false);
 /** The message being turned into a to-do. */
 const taskFrom = ref<Msg>();
-const openTasks = computed(() => (void ui.tick, c.value?.taskList.filter((t) => !t.done) ?? []));
-const myTasks = computed(() => openTasks.value.filter((t) => t.to === ui.me?.name).length);
 function toTask(m: Msg) {
   tapped.value = "";
   taskFrom.value = m;
@@ -151,15 +143,12 @@ function closeTasks() {
   showTasks.value = false;
   taskFrom.value = undefined;
 }
-const muted = computed(() => notifyUi.muted.includes(props.id));
-const toggleMute = guard(async () => setMuted(props.id, !muted.value));
 /** The other person, when this is a one-to-one chat. */
 const peer = computed(() => (void ui.tick, dmPeer(entry.value)));
 
 
 const { picking, reactionsOf, react, openPicker } = useReactions(c);
 
-const memberCount = computed(() => (void ui.tick, c.value?.members.length ?? 0));
 const timer = computed(() => (void ui.tick, c.value?.timer ?? 0));
 
 
@@ -362,6 +351,10 @@ const { mentioned, mentionedIn, pick, cands, updatePick, choose, parts } = useMe
 
 const { others, readers, receiptAt, receiptText, receiptOpen } = useReceipts(c, messages, isMine);
 
+// ---- attachments and voice messages ---------------------------------------------------
+
+const { picker, dragging, recording, onPick, onPaste, onDrop, startRecording, stopRecording, sendVoice } = useAttachments(c, canSend, () => scrollDown(true));
+
 const askAi = guard(async (shared: string[]) => {
   const v = asking.value;
   asking.value = "";
@@ -388,18 +381,6 @@ function showShared(ids: string[]) {
   setTimeout(() => (highlight.value = []), 2500);
 }
 
-// Attachments: picked, pasted or dropped. Each is encrypted in this browser
-// before it is uploaded; the key goes to the group inside an MLS message.
-const sendFiles = guard(async (list: File[]) => {
-  if (!c.value) return;
-  const tooBig = list.filter((f) => f.size > MAX_MB * 1024 * 1024);
-  if (tooBig.length) throw new Error($t("{names} 超过 {max} MB，没有发送", { names: listJoin(tooBig.map((f) => f.name)), max: MAX_MB }));
-  scrollDown(true);
-  for (const f of list) await c.value.sendFile(new Uint8Array(await f.arrayBuffer()), f.name || "image.png", f.type);
-});
-
-// Voice messages: recorded here, then sent like any attachment (encrypted
-// and padded in this browser), with the length and a waveform in the message.
 const showFiles = ref(false);
 // The back button closes these one at a time, the last opened first.
 for (const [isOpen, close] of [
@@ -414,41 +395,6 @@ for (const [isOpen, close] of [
   [asking, () => (asking.value = "")],
   [sheet, () => (sheet.value = "")],
 ] as const) backCloses(isOpen, close);
-const recording = ref(false);
-function startRecording() {
-  if (!canRecord()) return toast($t("这个浏览器不支持录音"));
-  recording.value = true;
-}
-function stopRecording(error?: string) {
-  recording.value = false;
-  if (error) toast(error);
-}
-const sendVoice = guard(async (rec: Recording) => {
-  recording.value = false;
-  if (!c.value) return;
-  scrollDown(true);
-  await c.value.sendFile(rec.data, voiceFileName(rec.mime), rec.mime, { dur: rec.dur, wave: rec.wave });
-});
-
-function onPick() {
-  const files = [...(picker.value?.files ?? [])];
-  if (picker.value) picker.value.value = "";
-  if (files.length) sendFiles(files);
-}
-
-function onPaste(e: ClipboardEvent) {
-  const files = [...(e.clipboardData?.files ?? [])];
-  if (!files.length || !canSend.value) return;
-  e.preventDefault();
-  sendFiles(files);
-}
-
-function onDrop(e: DragEvent) {
-  dragging.value = false;
-  const files = [...(e.dataTransfer?.files ?? [])];
-  if (files.length && canSend.value) sendFiles(files);
-}
-
 // The input grows with its text, up to a few lines.
 watch(text, async () => {
   await nextTick();
@@ -495,38 +441,15 @@ function onKey(e: KeyboardEvent) {
       @dragleave.self="dragging = false"
       @drop.prevent="onDrop"
     >
-      <header class="head row">
-        <button class="icon-btn back" :title="$t('返回')" @click="select('')"><ChevronLeft /></button>
-        <Avatar v-if="entry && peer" :id="peer" :name="roomTitle(entry)" :img="roomAvatar(entry)" :size="38" />
-        <Avatar v-else-if="entry" :id="id" :name="roomTitle(entry)" :img="roomAvatar(entry)" :size="38" square />
-        <div class="grow">
-          <div class="name" id="roomTitle">{{ entry ? roomTitle(entry) : "" }}</div>
-          <div class="muted meta">
-            <template v-if="peer">{{ $t('私聊') }}</template><template v-else>{{ $t('{memberCount} 人', { memberCount }) }}</template>
-            <span v-if="!c.connected && !gone"> {{ $t('· 连接中…') }}</span>
-            <span v-if="peer && c.state && !c.members.includes(peer)"> {{ $t('· 等对方上线') }}</span>
-            <span v-else-if="peer"></span>
-            <span v-else-if="c.role === 'owner'"> {{ $t('· 你是群主') }}</span>
-            <span v-else-if="c.role === 'admin'"> {{ $t('· 你是管理员') }}</span>
-            <span v-if="timer" id="timerBadge" class="timer-badge" :title="$t('新消息送达 {timer}后从所有设备上删除', { timer: timerText(timer) })"> · <Timer :size="12" />{{ $t('{timer}后消失', { timer: timerText(timer) }) }}</span>
-          </div>
-        </div>
-        <button id="openTasks" class="icon-btn tasks-btn" :title="openTasks.length ? (myTasks ? $t('待办：{n} 条没完成，其中 {mine} 条交给你', { n: openTasks.length, mine: myTasks }) : $t('待办：{n} 条没完成', { n: openTasks.length })) : $t('待办')" @click="showTasks = true">
-          <ListTodo /><span class="sr-only">{{ $t('待办') }}</span><span v-if="openTasks.length" class="dot" :class="{ mine: myTasks }">{{ myTasks || openTasks.length }}</span>
-        </button>
-        <!-- Phones: the less-used buttons fold into a menu under this one, each with its name. -->
-        <button id="moreBtn" type="button" class="icon-btn more-btn" :class="{ on: showMore }" :title="$t('更多')" aria-haspopup="menu" :aria-expanded="showMore" @click.stop="showMore = !showMore"><Ellipsis /><span class="sr-only">{{ $t('更多') }}</span></button>
-        <div v-if="showMore" class="more-shade" @click="showMore = false"></div>
-        <div id="moreMenu" class="more" :class="{ open: showMore }" @click="showMore = false">
-          <button v-if="aiOn" id="summarize" class="icon-btn" :title="$t('AI 摘要：让 AI 总结没读的消息（会先让你确认）')" @click="showSummary = true"><Sparkles /><span class="lbl">{{ $t('AI 摘要') }}</span></button>
-          <button id="searchRoom" class="icon-btn" :title="$t('在这个群里搜索聊天记录（只在本机搜索）')" @click="showSearch = true"><Search /><span class="lbl">{{ $t('搜索聊天记录') }}</span></button>
-          <button id="openFiles" class="icon-btn" :title="$t('图片、文件和链接（只看本机已解密的记录）')" @click="showFiles = true"><FolderOpen /><span class="lbl">{{ $t('图片、文件和链接') }}</span></button>
-          <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? $t('已免打扰：这个群的新消息不通知。点一下恢复') : $t('免打扰：这个群的新消息不通知')" @click="toggleMute">
-            <BellOff v-if="muted" /><Bell v-else /><span class="lbl">{{ muted ? $t('取消免打扰') : $t('免打扰@@动作') }}</span>
-          </button>
-        </div>
-        <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" :title="peer ? $t('聊天设置') : $t('成员和群设置')" @click="(showMembers = !showMembers), (thread = '')"><Users /><span class="sr-only">{{ $t('成员') }}</span></button>
-      </header>
+      <RoomHeader
+        :id="id"
+        :members-open="showMembers"
+        @tasks="showTasks = true"
+        @summary="showSummary = true"
+        @search="showSearch = true"
+        @files="showFiles = true"
+        @members="(showMembers = !showMembers), (thread = '')"
+      />
       <PinBar :id="id" :can-unpin="canSend" @open="goTo" />
 
       <button v-if="notice" type="button" id="noticeBar" class="notice-bar" :title="$t('查看群公告')" @click="showNotice = true">
@@ -741,13 +664,6 @@ function onKey(e: KeyboardEvent) {
 .room { display: grid; grid-template-columns: 1fr; gap: var(--gap); min-height: 0; height: 100%; }
 .room.with-members { grid-template-columns: 1fr 360px; }
 .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; background: var(--surface); }
-.head { padding: .6rem .75rem .6rem 1.1rem; border-bottom: 1px solid var(--line); background: var(--head); gap: .25rem; padding-top: calc(.6rem + env(safe-area-inset-top)); }
-.head .avatar { margin-right: .5rem; }
-.name { font-weight: 600; font-size: 16px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meta { font-size: 12.5px; line-height: 1.4; }
-.back { display: none; margin-left: -.5rem; }
-.timer-badge { white-space: nowrap; }
-.timer-badge svg { vertical-align: -1px; margin-right: .15rem; }
 
 .scroll { flex: 1; overflow-y: auto; padding: 1.1rem 1.25rem 1rem; }
 /* 群公告：标题栏下面的一行，点开看全文 */
@@ -812,19 +728,12 @@ function onKey(e: KeyboardEvent) {
 .pick { width: 34px; height: 34px; min-height: 0; padding: 0; border: 0; background: none; border-radius: 10px; font-size: 20px; line-height: 1; cursor: pointer; box-shadow: none; }
 .pick:hover { background: var(--side-hover); }
 .pick.on { background: var(--accent-soft); }
-/* 气泡和它旁边的操作（回复）排成一行；操作在悬停或点一下气泡时出现 */
-.more { display: contents; }
-.more-btn, .more-shade { display: none; }
-/* 按钮的名字：电脑上只给读屏软件，手机的「更多」菜单里显示出来 */
-.lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.tasks-btn { position: relative; }
-.tasks-btn .dot { position: absolute; top: 2px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--muted); color: var(--surface); font-size: 10.5px; font-weight: 600; line-height: 15px; text-align: center; }
-.tasks-btn .dot.mine { background: var(--fill); color: var(--on-accent); }
 .pill-wrap { position: relative; height: 0; z-index: 3; }
 .pill { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; background: var(--raised); border: 1px solid var(--glass-line); border-radius: 999px; box-shadow: var(--shadow-1); white-space: nowrap; }
 .pill button { border: none; background: none; min-height: 32px; display: inline-flex; align-items: center; gap: .35rem; font-size: 13px; }
 .pill .go { color: var(--accent); font-weight: 600; padding: 0 .3rem 0 .85rem; border-radius: 999px 0 0 999px; }
 .pill .x { color: var(--muted); padding: 0 .6rem 0 .3rem; border-radius: 0 999px 999px 0; }
+/* 气泡和它旁边的操作（回复）排成一行；操作在悬停或点一下气泡时出现 */
 .brow { display: flex; align-items: center; gap: .15rem; width: 100%; }
 .mine .brow { flex-direction: row-reverse; }
 .acts { display: flex; flex: none; }
@@ -906,21 +815,7 @@ function onKey(e: KeyboardEvent) {
 .gone-note { text-align: center; padding: .6rem; }
 
 @media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
-  .head { position: relative; }
-  .more-btn { display: inline-grid; }
-  .more { display: none; }
-  /* 「更多」：带文字的下拉菜单，点菜单外面收起 */
-  .more-shade { display: block; position: fixed; inset: 0; z-index: 4; }
-  .more.open { display: flex; flex-direction: column; position: absolute; z-index: 5; right: .5rem; top: calc(100% + 6px); min-width: 200px; max-width: calc(100vw - 1rem); padding: 5px; background: var(--sheet); border: 1px solid var(--glass-line); border-radius: 18px; box-shadow: var(--shadow-2); }
-  .more.open .icon-btn { display: flex; align-items: center; justify-content: flex-start; gap: .8rem; width: 100%; height: auto; min-height: 46px; padding: 0 .9rem; border-radius: 13px; color: var(--text); font-size: 15.5px; font-weight: 400; background: none; }
-  .more.open .icon-btn:active { background: var(--side-hover); }
-  .more.open .icon-btn svg { width: 20px; height: 20px; color: var(--muted); }
-  .more.open .icon-btn.on svg { color: var(--accent); }
-  .more.open .lbl { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
-  .head { gap: 0; }
-  .back { display: inline-grid; }
   .main { border-radius: 0; border: 0; }
-  .head { padding-left: .75rem; }
   .scroll { padding: .9rem .7rem .8rem; }
   .composer { padding: .2rem .6rem .6rem; padding-bottom: calc(.6rem + env(safe-area-inset-bottom)); }
   .bubble { max-width: 86%; }
@@ -953,6 +848,5 @@ function onKey(e: KeyboardEvent) {
 @media (max-width: 720px), (pointer: coarse) {
   .ts, .receipt, .shared-tag { font-size: 12px; }
   .ai-label .model, .mentions .id { font-size: 12px; }
-  .tasks-btn .dot { font-size: 12px; min-width: 17px; height: 17px; line-height: 17px; }
 }
 </style>

@@ -1,0 +1,269 @@
+// What arrives over the room's socket, for VeilClient (veil.ts): the member
+// list, Welcomes, the log (commits and sealed chat messages), and answers to
+// our own requests. Everything here runs one at a time in the client's queue.
+// Decrypted chat payloads go on to apply.ts.
+import { type IncomingMessageCallback, decode, joinGroup, mlsMessageDecoder, processMessage, wireformats, zeroOutUint8Array } from "ts-mls";
+import { fromB64, toB64 } from "../shared/b64.js";
+import { $t } from "../shared/i18n/index.js";
+import type { VeilClient } from "./veil.js";
+import { type Leaf, type Role, parsePayload, timerText } from "./messages.js";
+import { type CommitChanges, checkCommit } from "./commit.js";
+import { applyPayload, noteMembership } from "./apply.js";
+
+export async function handle(c: VeilClient, msg: any) {
+  switch (msg.t) {
+    case "members":
+      c.roles = new Map((msg.members as { user: string; role: Role }[]).map((m) => [m.user, m.role]));
+      c.onChange?.();
+      return;
+    case "welcome":
+      return handleWelcome(c, msg.seq, msg.data);
+    case "accepted":
+      // Someone accepted an invite to this group (we are owner or admin).
+      c.addAccepted(String(msg.user), String(msg.by ?? ""));
+      return;
+    case "devices":
+      // Someone's devices changed: add the new one / remove the revoked one.
+      c.scheduleDeviceSync(msg.user);
+      // Stop accepting messages from a revoked device right away.
+      c.device
+        .devicesOf(msg.user, true)
+        .then((d) => d.revoked.forEach((id) => c.revokedDevices.add(id)))
+        .catch(() => {});
+      return;
+    case "retention":
+      c.retention = { days: Number(msg.days) || 0, room: msg.room ?? null, server: Number(msg.server) || 0, vanish: Number(msg.vanish) || 0 };
+      c.onChange?.();
+      return;
+    case "backlog":
+      if (msg.expired && c.state && c.since > 0) {
+        const days = c.retention?.days;
+        const vanish = c.retention?.vanish || c.timer;
+        c.system(
+          c.since,
+          99,
+          vanish
+            ? $t("这台设备离线期间，有一部分消息已经到了定时消失的时间（{timer}）或服务器的保留期限，已从服务器删除，所以没能收到。", { timer: timerText(vanish) })
+            : days
+              ? $t("这台设备离线期间，有一部分消息超过了服务器的保留期限（{days} 天），已从服务器删除，所以没能收到。其他设备上已经收到的记录不受影响。", { days })
+              : $t("这台设备离线期间，有一部分消息超过了服务器的保留期限，已从服务器删除，所以没能收到。其他设备上已经收到的记录不受影响。"),
+        );
+      }
+      for (const item of msg.items) await handleLogItem(c, item);
+      // Saved outbox entries the server never stored: send them again.
+      for (const id of c.restoredOutbox) {
+        const p = c.pendingApp.get(id);
+        c.pendingApp.delete(id);
+        if (p && c.state && !c.removed) c.enqueue(() => c.sendAppNow(p.payload)).catch((e) => c.fail(e));
+      }
+      c.restoredOutbox.clear();
+      return;
+    case "msg":
+      return handleLogItem(c, msg);
+    case "ok": {
+      const op = c.pendingOps.get(msg.id);
+      c.pendingOps.delete(msg.id);
+      op?.resolve();
+      return;
+    }
+    case "reject": {
+      const p = c.pending.get(msg.id);
+      if (p) {
+        c.pending.delete(msg.id);
+        c.stats.commitRejects++;
+        p.consumed.length = 0; // nothing to wipe: new state was never used
+        // We stay on the old state, so keys consumed meanwhile can go now.
+        c.deferredWipe.forEach(zeroOutUint8Array);
+        c.deferredWipe = [];
+        p.resolve(msg.reason === "forbidden" ? { ok: false, error: msg.error } : { ok: false });
+      }
+      const app = c.pendingApp.get(msg.id);
+      if (app) {
+        c.pendingApp.delete(msg.id);
+        c.stats.appRejects++;
+        // Epoch moved under us; the commit that moved it is already queued
+        // ahead of us, so re-encrypting now uses the new epoch.
+        c.enqueue(() => c.sendAppNow(app.payload)).catch((e) => c.fail(e));
+      }
+      return;
+    }
+    case "error": {
+      const op = msg.id && c.pendingOps.get(msg.id);
+      if (op) {
+        c.pendingOps.delete(msg.id);
+        return op.reject(new Error(msg.error));
+      }
+      c.fail(new Error(msg.error));
+    }
+  }
+}
+
+export async function handleWelcome(c: VeilClient, seq: number, data: string) {
+  if (c.state) return;
+  const m = decode(mlsMessageDecoder, fromB64(data));
+  if (!m || m.wireformat !== wireformats.mls_welcome) throw new Error("bad welcome");
+  // The Welcome names which of our key packages it was built for.
+  const found = c.device.keyPackageFor(m.welcome.secrets.map((x) => toB64(x.newMember)));
+  if (!found) throw new Error("welcome is not for any key package this device holds");
+  const [ref, kp] = found;
+  c.state = await joinGroup({
+    context: c.device.ctx,
+    welcome: m.welcome,
+    keyPackage: kp.publicPackage,
+    privateKeys: kp.privatePackage,
+  });
+  c.since = seq; // the commit that added us is already reflected
+  c.joinSeq = seq;
+  c.joinEpoch = c.epoch;
+  c.joinedAt = Date.now();
+  c.removed = false;
+  const otherOfMine = c.leaves.some((l) => l.user === c.name && l.device !== c.device.id);
+  c.system(
+    seq,
+    0,
+    otherOfMine
+      ? $t("这台设备加入了群聊。加入之前的消息不是加密给这台设备的（MLS 只加密给当时在群里的设备），可以由你的其他设备加密同步过来。")
+      : $t("你加入了群聊。加入之前的消息看不到：那些消息不是加密给你的。"),
+  );
+  c.save();
+  await c.saving; // state on disk before the key package is forgotten
+  await c.device.dropKeyPackage(ref); // single use
+  c.device.topUpKeyPackages().catch((e) => c.fail(e));
+  c.log(`[${c.name}] joined ${c.room} at epoch ${c.epoch}`);
+  c.onChange?.();
+  c.scheduleDeviceSync();
+  // Introduce myself: nobody here has seen my display name yet.
+  c.scheduleProfile();
+}
+
+export async function handleLogItem(c: VeilClient, item: {
+  seq: number;
+  kind: string;
+  sender: string;
+  device?: string | null;
+  data: string;
+  id?: string;
+  epoch: number;
+  at?: number;
+  /** Commits: the membership changes the room allowed (absent on commits from before this check). */
+  changes?: CommitChanges;
+}) {
+  if (item.seq <= c.since) return;
+  if (!c.state || c.removed) return; // not a member (yet / anymore)
+
+  // Commits are sent over our logged-in socket, so the server says which
+  // device sent them. Chat messages are sealed (no sender on the server):
+  // we recognise our own by the random id we sent with them, and learn
+  // everyone else's sender from MLS when decrypting.
+  const mine = item.kind === "commit" && (item.device ? item.device === c.device.id : item.sender === c.name);
+  if (mine && item.id) {
+    const p = c.pending.get(item.id);
+    if (p) {
+      c.pending.delete(item.id);
+      c.state = p.newState;
+      p.consumed.forEach(zeroOutUint8Array);
+      // The adopted state shares key buffers with the state those keys came
+      // from, so zeroing them now would corrupt its previous-epoch keys.
+      c.deferredWipe = [];
+      c.since = item.seq;
+      c.prevLeaves = { epoch: c.epoch - 1, leaves: p.before };
+      noteMembership(c, item.seq, item.sender, p.before, true);
+      c.save();
+      p.resolve({ ok: true });
+      c.onChange?.();
+      return;
+    }
+  }
+  if (item.kind === "app" && item.id) {
+    const app = c.pendingApp.get(item.id);
+    if (app) {
+      c.pendingApp.delete(item.id);
+      c.since = item.seq;
+      applyPayload(c, item.seq, item.epoch, c.name, app.payload, item.at);
+      c.save();
+      return;
+    }
+  }
+  if (item.kind === "app" && item.epoch < c.joinEpoch) {
+    // Sent (within the server's grace window) under an epoch before we
+    // joined: it was never encrypted for us. Skip it.
+    c.since = item.seq;
+    c.stats.skippedPreJoin++;
+    c.save();
+    return;
+  }
+  if (item.kind === "app" && item.device === c.device.id) {
+    // (Logs from before sealed sender.) Our own message whose echo we
+    // missed: MLS does not let us decrypt our own ciphertext.
+    c.since = item.seq;
+    c.save();
+    return;
+  }
+
+  const m = decode(mlsMessageDecoder, fromB64(item.data));
+  if (!m || (m.wireformat !== wireformats.mls_private_message && m.wireformat !== wireformats.mls_public_message)) {
+    throw new Error("bad frame");
+  }
+  const before = c.leaves;
+  const beforeEpoch = c.epoch;
+  let res;
+  // A commit may only change what the room checked and allowed. Without
+  // this, a plain member could hide a removal inside the encrypted commit
+  // and declare nothing to the server.
+  let refused: string | null = null;
+  const callback: IncomingMessageCallback | undefined =
+    item.kind === "commit"
+      ? (incoming) => {
+          if (incoming.kind !== "commit") return "reject";
+          refused = checkCommit(before, item.changes, item.device ?? null, incoming.senderLeafIndex, incoming.proposals.map((p) => p.proposal));
+          return refused ? "reject" : "accept";
+        }
+      : undefined;
+  try {
+    res = await processMessage({ context: c.device.ctx, state: c.state, message: m, callback });
+  } catch (e) {
+    if (item.kind === "app") {
+      // A chat message we cannot open: one of our own whose echo we
+      // missed (MLS never lets the sender decrypt it), or one whose keys
+      // are gone (sent long ago, the messages before it expired on the
+      // server). Skip it rather than get stuck; the group state is fine.
+      c.log(`[${c.name}/${c.room}] skipping message #${item.seq} (epoch ${item.epoch}): ${e}`);
+      c.since = item.seq;
+      c.stats.undecryptable++;
+      c.save();
+      return;
+    }
+    throw new Error(
+      `${c.name} @epoch ${c.epoch}: cannot process ${item.kind} #${item.seq} from ${item.sender} (epoch ${item.epoch}): ${e}`,
+    );
+  }
+  if (refused) {
+    // Everyone honest refuses the same commit, so the group cannot move on
+    // from here; better stuck and loud than quietly changed.
+    throw new Error(`${c.name} @epoch ${c.epoch}: refusing commit #${item.seq} from ${item.sender}: ${refused}`);
+  }
+  c.state = res.newState;
+  c.wipe(res.consumed);
+  c.since = item.seq;
+  c.stats.processed++;
+  if (res.kind === "applicationMessage") {
+    const leaf = leafAt(c, item.epoch, res.senderLeafIndex);
+    if (!leaf) c.log(`[${c.name}/${c.room}] message #${item.seq} from unknown leaf ${res.senderLeafIndex}`);
+    else if (c.revokedDevices.has(leaf.device)) {
+      c.log(`[${c.name}/${c.room}] dropping message #${item.seq} from revoked device ${leaf.device}`);
+      c.stats.fromRevoked++;
+    } else applyPayload(c, item.seq, item.epoch, leaf.user, parsePayload(res.message), item.at);
+  } else {
+    c.prevLeaves = { epoch: beforeEpoch, leaves: before };
+    if (!c.leaves.some((l) => l.device === c.device.id)) c.markRemoved();
+    noteMembership(c, item.seq, item.sender, before, false);
+    c.onChange?.();
+  }
+  c.save();
+}
+
+/** Who held a leaf in a given epoch (the current one, or the one before). */
+export function leafAt(c: VeilClient, epoch: number, index: number): Leaf | undefined {
+  const leaves = epoch !== c.epoch && c.prevLeaves?.epoch === epoch ? c.prevLeaves.leaves : c.leaves;
+  return leaves.find((l) => l.index === index);
+}

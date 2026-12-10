@@ -12,34 +12,18 @@
 // Group state, the read position and the plaintext history are saved to the
 // device's store after every change, so a reload picks up where it left off
 // (and our own messages, which MLS does not let us decrypt, stay readable).
-import {
-  type ClientState,
-  type KeyPackage,
-  type Proposal,
-  type IncomingMessageCallback,
-  createApplicationMessage,
-  createCommit,
-  createGroup,
-  joinGroup,
-  processMessage,
-  processKeyPackage,
-  defaultProposalTypes,
-  encode,
-  decode,
-  mlsMessageEncoder,
-  mlsMessageDecoder,
-  clientStateEncoder,
-  clientStateDecoder,
-  wireformats,
-  zeroOutUint8Array,
-  mlsExporter,
-} from "ts-mls";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { pad } from "../shared/pad.js";
-import { toB64, fromB64 } from "../shared/b64.js";
+//
+// The class holds the room's state and the operations the interface calls.
+// The machinery behind them lives beside it, as functions that take the
+// client: socket.ts (connection), incoming.ts (what arrives), apply.ts
+// (what each payload changes), sealed.ts (sending), membership.ts (commits,
+// devices) and persist.ts (what is saved). Members those files use are not
+// `private` but marked @internal: they are not for the interface.
+import { type ClientState, createGroup, decode, encode, clientStateEncoder, clientStateDecoder, zeroOutUint8Array } from "ts-mls";
+import { toB64 } from "../shared/b64.js";
 import { VeilDevice, HttpError, type VeilDeviceOptions } from "./device.js";
 import { type FileRef, type VoiceInfo, encryptFile, decryptFile } from "./files.js";
-import { cleanAvatar, sameAvatar, type AvatarRef } from "../shared/avatar.js";
+import { type AvatarRef } from "../shared/avatar.js";
 import type { HistoryProfile } from "./history.js";
 import { type Quote, QUOTE_MAX, cleanMentions, shorten } from "../shared/chat.js";
 import { type Saved, type SavedDraft, FAVS_MAX, PINS_MAX, PIN_TEXT_MAX, cut, savedKey } from "./saved.js";
@@ -49,50 +33,24 @@ export type { FileRef, VoiceInfo } from "./files.js";
 export type { Quote } from "../shared/chat.js";
 export type { Saved } from "./saved.js";
 export type { Task } from "../shared/tasks.js";
-import { cleanTaskOp, makeRoom, sortTasks, TASKS_SYNC_MAX, type Task } from "../shared/tasks.js";
+import { cleanTaskOp, sortTasks, TASKS_SYNC_MAX, type Task } from "../shared/tasks.js";
 import { $t } from "../shared/i18n/index.js";
 
 const te = new TextEncoder();
-const td = new TextDecoder();
 
 export * from "./messages.js";
 export { checkCommit, type CommitChanges } from "./commit.js";
 import {
-  type AiMeta, type ChatMessage, type DeviceRef, type Leaf, type Notice, type OutgoingItem, type Payload, type Profile, type Role, type TeamAi,
-  AI_QUESTION_MAX, AI_SHARED_MAX, EDIT_WINDOW_DEFAULT, NOTICE_MAX, REACTIONS_MAX,
-  cleanEditWindow, cleanReaction, cleanTeamAi, cleanTimer, editWindowText, effectiveTtl, fileLabel, fileText, hasAllTag, notifies, parsePayload, timerText, userToken,
+  type AiMeta, type ChatMessage, type Leaf, type Notice, type OutgoingItem, type Payload, type Profile, type Role, type TeamAi,
+  AI_QUESTION_MAX, AI_SHARED_MAX, EDIT_WINDOW_DEFAULT, NOTICE_MAX,
+  cleanEditWindow, cleanReaction, cleanTeamAi, cleanTimer, editWindowText, fileLabel, hasAllTag,
 } from "./messages.js";
-import { checkCommit, leavesOf, type CommitChanges } from "./commit.js";
-
-type SavedRoom = {
-  state?: string;
-  since: number;
-  joinEpoch: number;
-  removed: boolean;
-  name: string;
-  joinedAt?: number;
-  aiEnabled?: boolean;
-  teamAi?: TeamAi | null;
-  /** Sent but not yet confirmed: kept so a reload neither loses nor duplicates them. */
-  outbox?: { id: string; payload: Payload }[];
-  profiles?: [string, Profile][];
-  /** The group's avatar, if it has one. */
-  avatar?: AvatarRef | null;
-  /** ts of the newest display name of ours this group has seen. */
-  profileSent?: number;
-  /** Disappearing-message timer (seconds, 0 = off). */
-  timer?: number;
-  /** Read receipts: how far each member said they have read (log seq). */
-  reads?: [string, number][];
-  /** Pinned messages (in my own room: favourites). */
-  pins?: Saved[];
-  /** Log seq at which this device joined (0: it started the group). */
-  joinSeq?: number;
-  /** The group's to-dos. */
-  tasks?: Task[];
-  editWindow?: number;
-  notice?: Notice | null;
-};
+import { leavesOf } from "./commit.js";
+import { type SavedRoom, msgKey, restoreRoom, snapshotRoom } from "./persist.js";
+import * as socket from "./socket.js";
+import * as sealed from "./sealed.js";
+import * as membership from "./membership.js";
+import { type Built, type Pending, removeProposal } from "./membership.js";
 
 export type VeilClientOptions = {
   room: string;
@@ -122,9 +80,6 @@ export interface Retention {
   vanish: number;
 }
 
-type Verdict = { ok: true } | { ok: false; error?: string };
-type Pending = { resolve: (v: Verdict) => void; newState: ClientState; consumed: Uint8Array[]; before: Leaf[] };
-type Built = { proposals: Proposal[]; adds?: { user: string; device: string; kp: KeyPackage }[]; removes?: string[]; removeDevices?: DeviceRef[] };
 
 export class VeilClient {
   readonly device: VeilDevice;
@@ -180,16 +135,17 @@ export class VeilClient {
   pins: Saved[] = [];
   /** My own room: nobody to tell about a pin, and room for more of them. */
   personal = false;
-  /** Log seq at which this device joined: pins from before it reach us as a list sent again. */
-  private joinSeq = 0;
+  /** @internal Log seq at which this device joined: pins from before it reach us as a list sent again. */
+  joinSeq = 0;
   /** The group's to-dos, by id (the log seq that created each). */
   tasks = new Map<string, Task>();
   /** Another device of mine read up to here (log seq). */
   onSelfRead?: (upTo: number) => void;
-  private profileSent = 0;
+  /** @internal */
+  profileSent = 0;
   private profileTimer?: ReturnType<typeof setTimeout>;
-  /** Epoch of the last announcement of my display name (from any device of mine). */
-  private profileEpoch = -1;
+  /** @internal Epoch of the last announcement of my display name (from any device of mine). */
+  profileEpoch = -1;
   /** Members or devices joined at this epoch and have not heard my name yet. */
   private profileDueEpoch = -1;
   /** When we joined (Date.now()), for the "earlier messages are hidden" note. */
@@ -203,37 +159,49 @@ export class VeilClient {
   away = false;
   errors: unknown[] = [];
 
-  private ws: WebSocket | undefined;
-  private wantOpen = false;
-  private autoReconnect: boolean;
-  private retryMs = 1000;
-  private retryTimer?: ReturnType<typeof setTimeout>;
-  /** When the server was last heard from on the current socket. */
-  private heardAt = 0;
-  private beatTimer?: ReturnType<typeof setInterval>;
-  private probeTimer?: ReturnType<typeof setTimeout>;
+  /** @internal */
+  ws: WebSocket | undefined;
+  /** @internal */
+  wantOpen = false;
+  /** @internal */
+  autoReconnect: boolean;
+  /** @internal */
+  retryMs = 1000;
+  /** @internal */
+  retryTimer?: ReturnType<typeof setTimeout>;
+  /** @internal When the server was last heard from on the current socket. */
+  heardAt = 0;
+  /** @internal */
+  beatTimer?: ReturnType<typeof setInterval>;
+  /** @internal */
+  probeTimer?: ReturnType<typeof setTimeout>;
   private queue: Promise<unknown> = Promise.resolve();
-  private pending = new Map<string, Pending>();
-  private pendingApp = new Map<string, { payload: Payload; tries?: number }>();
-  /** Sealed sends go out one after another, so they reach the room in order. */
-  private postChain: Promise<unknown> = Promise.resolve();
-  /** Send token per epoch (sealed sender), derived from the MLS exporter. */
-  private tokenCache?: { epoch: number; token: string; hash: string };
-  /** The group's devices in the epoch before the current one (for messages sent in the grace window). */
-  private prevLeaves?: { epoch: number; leaves: Leaf[] };
-  /** Devices their owners revoked: their messages are dropped even before a commit removes them. */
-  private revokedDevices = new Set<string>();
+  /** @internal */
+  pending = new Map<string, Pending>();
+  /** @internal */
+  pendingApp = new Map<string, { payload: Payload; tries?: number }>();
+  /** @internal Sealed sends go out one after another, so they reach the room in order. */
+  postChain: Promise<unknown> = Promise.resolve();
+  /** @internal Send token per epoch (sealed sender), derived from the MLS exporter. */
+  tokenCache?: { epoch: number; token: string; hash: string };
+  /** @internal The group's devices in the epoch before the current one (for messages sent in the grace window). */
+  prevLeaves?: { epoch: number; leaves: Leaf[] };
+  /** @internal Devices their owners revoked: their messages are dropped even before a commit removes them. */
+  revokedDevices = new Set<string>();
   /** Attachments being encrypted and uploaded (before their message goes out). */
   private uploading = new Map<string, string>();
-  /** Outbox entries loaded from disk; any not in the backlog never reached the server. */
-  private restoredOutbox = new Set<string>();
-  private pendingOps = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
-  private commitLock: Promise<unknown> = Promise.resolve();
-  /** Keys consumed while a commit of ours was in flight; see wipe(). */
-  private deferredWipe: Uint8Array[] = [];
-  private log: (...a: unknown[]) => void;
-  /** Epoch at which we joined; earlier-epoch messages were never meant for us. */
-  private joinEpoch = -1;
+  /** @internal Outbox entries loaded from disk; any not in the backlog never reached the server. */
+  restoredOutbox = new Set<string>();
+  /** @internal */
+  pendingOps = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
+  /** @internal */
+  commitLock: Promise<unknown> = Promise.resolve();
+  /** @internal Keys consumed while a commit of ours was in flight; see wipe(). */
+  deferredWipe: Uint8Array[] = [];
+  /** @internal */
+  log: (...a: unknown[]) => void;
+  /** @internal Epoch at which we joined; earlier-epoch messages were never meant for us. */
+  joinEpoch = -1;
   private ownDevice: boolean;
   private syncDelay: (user: string | undefined, me: VeilClient) => number;
   private syncTimer?: ReturnType<typeof setTimeout>;
@@ -307,35 +275,7 @@ export class VeilClient {
   async init() {
     if (this.ownDevice) await this.device.init();
     const saved = await this.device.store.get<SavedRoom>(`room:${this.room}`);
-    if (saved) {
-      if (saved.state) {
-        const s = decode(clientStateDecoder, fromB64(saved.state));
-        if (!s) throw new Error("bad saved state");
-        this.state = s;
-      }
-      this.since = saved.since;
-      this.joinEpoch = saved.joinEpoch;
-      this.removed = saved.removed;
-      this.groupName = saved.name;
-      this.groupAvatar = cleanAvatar(saved.avatar) ?? null;
-      this.joinedAt = saved.joinedAt ?? 0;
-      this.aiEnabled = !!saved.aiEnabled;
-      this.teamAi = saved.teamAi ?? null;
-      this.profiles = new Map(saved.profiles ?? []);
-      this.profileSent = saved.profileSent ?? 0;
-      this.timer = cleanTimer(saved.timer);
-      this.reads = new Map(saved.reads ?? []);
-      this.pins = (saved.pins ?? []).filter((p) => !(p.expiresAt !== undefined && p.expiresAt <= Date.now()));
-      this.joinSeq = saved.joinSeq ?? 0;
-      const nowT = Date.now();
-      this.tasks = new Map((saved.tasks ?? []).filter((t) => !(t.expiresAt && t.expiresAt <= nowT)).map((t) => [t.id, t]));
-      this.editWindow = cleanEditWindow(saved.editWindow);
-      this.notice = saved.notice ?? null;
-      for (const o of saved.outbox ?? []) {
-        this.pendingApp.set(o.id, { payload: o.payload });
-        this.restoredOutbox.add(o.id);
-      }
-    }
+    if (saved) restoreRoom(this, saved);
     // Also history imported from another of our devices before we joined.
     const all = (await this.device.store.list<ChatMessage>(`msg:${this.room}:`)).map(([, m]) => m);
     // Whatever disappeared while the page was closed goes before anyone sees it.
@@ -348,8 +288,8 @@ export class VeilClient {
 
   // ---- disappearing messages ----------------------------------------------------
 
-  /** Make sure the next message to disappear does so on time. */
-  private scheduleSweep() {
+  /** @internal Make sure the next message to disappear does so on time. */
+  scheduleSweep() {
     let due = Infinity;
     for (const m of [...this.messages, ...this.pins]) if (m.expiresAt !== undefined && m.expiresAt < due) due = m.expiresAt;
     for (const t of this.tasks.values()) if (t.expiresAt !== undefined && t.expiresAt < due) due = t.expiresAt;
@@ -464,38 +404,20 @@ export class VeilClient {
 
   // ---- persistence ------------------------------------------------------------
 
-  private saving = Promise.resolve();
-  private unsaved: ChatMessage[] = [];
+  /** @internal */
+  saving = Promise.resolve();
+  /** @internal */
+  unsaved: ChatMessage[] = [];
   private saveQueued = false;
 
-  /** Save state + read position together, after the current step finishes. */
-  private save() {
+  /** @internal Save state + read position together, after the current step finishes. */
+  save() {
     if (this.saveQueued) return;
     this.saveQueued = true;
     this.saving = this.saving.then(async () => {
       this.saveQueued = false;
       // Snapshot synchronously so state and `since` always match.
-      const rec: SavedRoom = {
-        state: this.state ? toB64(encode(clientStateEncoder, this.state)) : undefined,
-        since: this.since,
-        joinEpoch: this.joinEpoch,
-        removed: this.removed,
-        name: this.groupName,
-        avatar: this.groupAvatar,
-        joinedAt: this.joinedAt,
-        aiEnabled: this.aiEnabled,
-        teamAi: this.teamAi,
-        profiles: [...this.profiles],
-        profileSent: this.profileSent,
-        timer: this.timer,
-        reads: [...this.reads],
-        pins: this.pins,
-        joinSeq: this.joinSeq,
-        tasks: [...this.tasks.values()],
-        editWindow: this.editWindow,
-        notice: this.notice,
-        outbox: [...this.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
-      };
+      const rec = snapshotRoom(this);
       const msgs = this.unsaved.splice(0);
       // History first: if we stop in between, the next start replays from the
       // old position and rewrites the same keys, so nothing is lost.
@@ -512,143 +434,27 @@ export class VeilClient {
 
   // ---- connection -------------------------------------------------------------
 
-  private api(path: string) {
+  /** @internal */
+  api(path: string) {
     return `${this.device.baseUrl}/api/rooms/${encodeURIComponent(this.room)}${path}`;
   }
 
+  /** Open the room's socket; resolves once the backlog is in. */
   connect(): Promise<void> {
-    this.wantOpen = true;
-    const url = this.api("/ws").replace(/^http/, "ws");
-    // Node's WebSocket (undici) accepts extra headers; browsers send cookies.
-    const ws = this.device.wsHeaders
-      ? new WebSocket(url, { headers: this.device.wsHeaders() } as unknown as string[])
-      : new WebSocket(url);
-    this.ws = ws;
-    return new Promise((resolve, reject) => {
-      let backlogSeen = false;
-      ws.onopen = () => {
-        ws.send(JSON.stringify({ t: "hello", since: this.since, joined: !!this.state }));
-        if (this.away) ws.send(JSON.stringify({ t: "away", away: true }));
-      };
-      ws.onerror = (e) => {
-        if (!backlogSeen) reject(new Error(`cannot connect to room ${this.room}`, { cause: e }));
-      };
-      ws.onclose = (ev) => this.dropped(ws, ev.code);
-      ws.onmessage = (ev) => {
-        this.heardAt = Date.now();
-        if (ev.data === "pong") return; // answer to a heartbeat, see probe()
-        const msg = JSON.parse(typeof ev.data === "string" ? ev.data : td.decode(ev.data as ArrayBuffer));
-        this.enqueue(() => this.handle(msg)).catch((e) => this.fail(e));
-        if (msg.t === "backlog" && !backlogSeen) {
-          backlogSeen = true;
-          this.retryMs = 1000;
-          this.startBeat();
-          this.enqueue(async () => {
-            this.connected = true;
-            this.onChange?.();
-          }).then(() => {
-            resolve();
-            // Devices may have come or gone while we were away.
-            this.scheduleDeviceSync();
-            // My display name changed while this group was offline.
-            this.syncProfile().catch((e) => this.log(`[${this.name}/${this.room}] profile: ${e}`));
-          });
-        }
-      };
-    });
-  }
-
-  /** The socket is gone (closed by either side, or given up on): tidy up and maybe retry. */
-  private dropped(ws: WebSocket, code: number) {
-    if (this.ws !== ws) return;
-    this.ws = undefined;
-    this.connected = false;
-    this.stopBeat();
-    for (const [, op] of this.pendingOps) op.reject(new Error($t("连接断开")));
-    this.pendingOps.clear();
-    if (code === 4003) this.markRemoved();
-    // This device was revoked on another device of ours.
-    if (code === 4010) {
-      this.wantOpen = false;
-      this.device.onRevoked?.();
-    }
-    this.onChange?.();
-    if (this.wantOpen && this.autoReconnect && !this.removed) {
-      this.retryTimer = setTimeout(() => {
-        this.retryTimer = undefined;
-        if (this.wantOpen && !this.ws) this.connect().catch(() => {});
-      }, this.retryMs);
-      this.retryMs = Math.min(this.retryMs * 2, 30_000);
-    }
-  }
-
-  // Phones freeze pages in the background and drop their sockets without a
-  // close event, so a socket can look open long after it died. A heartbeat
-  // finds that out: "ping" is answered with "pong" by Cloudflare itself (the
-  // room's auto-response), without waking the Durable Object.
-  private static readonly BEAT_MS = 25_000;
-  private static readonly PROBE_MS = 5_000;
-
-  private startBeat() {
-    this.stopBeat();
-    if (!this.autoReconnect) return;
-    this.beatTimer = setInterval(() => this.probe(), VeilClient.BEAT_MS);
-    (this.beatTimer as { unref?: () => void }).unref?.();
-  }
-
-  private stopBeat() {
-    if (this.beatTimer) clearInterval(this.beatTimer);
-    if (this.probeTimer) clearTimeout(this.probeTimer);
-    this.beatTimer = this.probeTimer = undefined;
-  }
-
-  /** Ask the server for a sign of life; with none in a few seconds, give the socket up and reconnect. */
-  private probe() {
-    const ws = this.ws;
-    if (!ws || ws.readyState !== 1 || this.probeTimer) return;
-    const asked = Date.now();
-    try {
-      ws.send("ping");
-    } catch {}
-    this.probeTimer = setTimeout(() => {
-      this.probeTimer = undefined;
-      if (this.ws !== ws || this.heardAt >= asked) return;
-      this.log(`[${this.name}/${this.room}] no answer from the server, reconnecting`);
-      this.giveUp(ws);
-    }, VeilClient.PROBE_MS);
-    (this.probeTimer as { unref?: () => void }).unref?.();
-  }
-
-  /** Stop waiting for a socket that is not coming back; dropped() then schedules the reconnect. */
-  private giveUp(ws: WebSocket) {
-    // close() on a dead socket can take a minute to report back: move on now.
-    ws.onclose = ws.onmessage = ws.onerror = null;
-    try {
-      ws.close();
-    } catch {}
-    this.retryMs = 1000;
-    this.dropped(ws, 1006);
+    return socket.connect(this);
   }
 
   /**
-   * The page is in front again, or the network is back: do not wait for the
-   * retry timer or the next heartbeat. Reconnects at once if the socket is
-   * gone, and checks that it is alive if it looks open.
+   * The page is in front again, or the network is back: reconnect now, or
+   * check that the socket that looks open is alive (socket.ts).
    */
   resume() {
-    if (!this.wantOpen || this.removed) return;
-    // Closing or closed, and the close event has not reached us (yet).
-    if (this.ws && this.ws.readyState > 1) this.giveUp(this.ws);
-    if (this.ws) return this.probe();
-    if (this.retryTimer) clearTimeout(this.retryTimer);
-    this.retryTimer = undefined;
-    this.retryMs = 1000;
-    this.connect().catch(() => {});
+    socket.resume(this);
   }
 
   disconnect() {
     this.wantOpen = false;
-    this.stopBeat();
+    socket.stopBeat(this);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     if (this.syncTimer) clearTimeout(this.syncTimer);
@@ -665,23 +471,27 @@ export class VeilClient {
     return this.enqueue(async () => {});
   }
 
-  private fail(e: unknown) {
+  /** @internal */
+  fail(e: unknown) {
     this.errors.push(e);
     this.log(`[${this.name}/${this.room}] ERROR`, e);
   }
 
-  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+  /** @internal */
+  enqueue<T>(fn: () => Promise<T>): Promise<T> {
     const p = this.queue.then(fn);
     this.queue = p.catch(() => {});
     return p;
   }
 
-  private send(obj: unknown) {
+  /** @internal */
+  send(obj: unknown) {
     if (!this.ws || this.ws.readyState !== 1) throw new Error($t("没有连上服务器"));
     this.ws.send(JSON.stringify(obj));
   }
 
-  private markRemoved() {
+  /** @internal */
+  markRemoved() {
     if (this.removed) return;
     this.removed = true;
     this.wantOpen = false;
@@ -689,659 +499,10 @@ export class VeilClient {
     this.save();
   }
 
-  // ---- incoming ------------------------------------------------------------
+  // ---- used by incoming.ts and apply.ts --------------------------------------------
 
-  private async handle(msg: any) {
-    switch (msg.t) {
-      case "members":
-        this.roles = new Map((msg.members as { user: string; role: Role }[]).map((m) => [m.user, m.role]));
-        this.onChange?.();
-        return;
-      case "welcome":
-        return this.handleWelcome(msg.seq, msg.data);
-      case "accepted":
-        // Someone accepted an invite to this group (we are owner or admin).
-        this.addAccepted(String(msg.user), String(msg.by ?? ""));
-        return;
-      case "devices":
-        // Someone's devices changed: add the new one / remove the revoked one.
-        this.scheduleDeviceSync(msg.user);
-        // Stop accepting messages from a revoked device right away.
-        this.device
-          .devicesOf(msg.user, true)
-          .then((d) => d.revoked.forEach((id) => this.revokedDevices.add(id)))
-          .catch(() => {});
-        return;
-      case "retention":
-        this.retention = { days: Number(msg.days) || 0, room: msg.room ?? null, server: Number(msg.server) || 0, vanish: Number(msg.vanish) || 0 };
-        this.onChange?.();
-        return;
-      case "backlog":
-        if (msg.expired && this.state && this.since > 0) {
-          const days = this.retention?.days;
-          const vanish = this.retention?.vanish || this.timer;
-          this.system(
-            this.since,
-            99,
-            vanish
-              ? $t("这台设备离线期间，有一部分消息已经到了定时消失的时间（{timer}）或服务器的保留期限，已从服务器删除，所以没能收到。", { timer: timerText(vanish) })
-              : days
-                ? $t("这台设备离线期间，有一部分消息超过了服务器的保留期限（{days} 天），已从服务器删除，所以没能收到。其他设备上已经收到的记录不受影响。", { days })
-                : $t("这台设备离线期间，有一部分消息超过了服务器的保留期限，已从服务器删除，所以没能收到。其他设备上已经收到的记录不受影响。"),
-          );
-        }
-        for (const item of msg.items) await this.handleLogItem(item);
-        // Saved outbox entries the server never stored: send them again.
-        for (const id of this.restoredOutbox) {
-          const p = this.pendingApp.get(id);
-          this.pendingApp.delete(id);
-          if (p && this.state && !this.removed) this.enqueue(() => this.sendAppNow(p.payload)).catch((e) => this.fail(e));
-        }
-        this.restoredOutbox.clear();
-        return;
-      case "msg":
-        return this.handleLogItem(msg);
-      case "ok": {
-        const op = this.pendingOps.get(msg.id);
-        this.pendingOps.delete(msg.id);
-        op?.resolve();
-        return;
-      }
-      case "reject": {
-        const p = this.pending.get(msg.id);
-        if (p) {
-          this.pending.delete(msg.id);
-          this.stats.commitRejects++;
-          p.consumed.length = 0; // nothing to wipe: new state was never used
-          // We stay on the old state, so keys consumed meanwhile can go now.
-          this.deferredWipe.forEach(zeroOutUint8Array);
-          this.deferredWipe = [];
-          p.resolve(msg.reason === "forbidden" ? { ok: false, error: msg.error } : { ok: false });
-        }
-        const app = this.pendingApp.get(msg.id);
-        if (app) {
-          this.pendingApp.delete(msg.id);
-          this.stats.appRejects++;
-          // Epoch moved under us; the commit that moved it is already queued
-          // ahead of us, so re-encrypting now uses the new epoch.
-          this.enqueue(() => this.sendAppNow(app.payload)).catch((e) => this.fail(e));
-        }
-        return;
-      }
-      case "error": {
-        const op = msg.id && this.pendingOps.get(msg.id);
-        if (op) {
-          this.pendingOps.delete(msg.id);
-          return op.reject(new Error(msg.error));
-        }
-        this.fail(new Error(msg.error));
-      }
-    }
-  }
-
-  private async handleWelcome(seq: number, data: string) {
-    if (this.state) return;
-    const m = decode(mlsMessageDecoder, fromB64(data));
-    if (!m || m.wireformat !== wireformats.mls_welcome) throw new Error("bad welcome");
-    // The Welcome names which of our key packages it was built for.
-    const found = this.device.keyPackageFor(m.welcome.secrets.map((x) => toB64(x.newMember)));
-    if (!found) throw new Error("welcome is not for any key package this device holds");
-    const [ref, kp] = found;
-    this.state = await joinGroup({
-      context: this.device.ctx,
-      welcome: m.welcome,
-      keyPackage: kp.publicPackage,
-      privateKeys: kp.privatePackage,
-    });
-    this.since = seq; // the commit that added us is already reflected
-    this.joinSeq = seq;
-    this.joinEpoch = this.epoch;
-    this.joinedAt = Date.now();
-    this.removed = false;
-    const otherOfMine = this.leaves.some((l) => l.user === this.name && l.device !== this.device.id);
-    this.system(
-      seq,
-      0,
-      otherOfMine
-        ? $t("这台设备加入了群聊。加入之前的消息不是加密给这台设备的（MLS 只加密给当时在群里的设备），可以由你的其他设备加密同步过来。")
-        : $t("你加入了群聊。加入之前的消息看不到：那些消息不是加密给你的。"),
-    );
-    this.save();
-    await this.saving; // state on disk before the key package is forgotten
-    await this.device.dropKeyPackage(ref); // single use
-    this.device.topUpKeyPackages().catch((e) => this.fail(e));
-    this.log(`[${this.name}] joined ${this.room} at epoch ${this.epoch}`);
-    this.onChange?.();
-    this.scheduleDeviceSync();
-    // Introduce myself: nobody here has seen my display name yet.
-    this.scheduleProfile();
-  }
-
-  private async handleLogItem(item: {
-    seq: number;
-    kind: string;
-    sender: string;
-    device?: string | null;
-    data: string;
-    id?: string;
-    epoch: number;
-    at?: number;
-    /** Commits: the membership changes the room allowed (absent on commits from before this check). */
-    changes?: CommitChanges;
-  }) {
-    if (item.seq <= this.since) return;
-    if (!this.state || this.removed) return; // not a member (yet / anymore)
-
-    // Commits are sent over our logged-in socket, so the server says which
-    // device sent them. Chat messages are sealed (no sender on the server):
-    // we recognise our own by the random id we sent with them, and learn
-    // everyone else's sender from MLS when decrypting.
-    const mine = item.kind === "commit" && (item.device ? item.device === this.device.id : item.sender === this.name);
-    if (mine && item.id) {
-      const p = this.pending.get(item.id);
-      if (p) {
-        this.pending.delete(item.id);
-        this.state = p.newState;
-        p.consumed.forEach(zeroOutUint8Array);
-        // The adopted state shares key buffers with the state those keys came
-        // from, so zeroing them now would corrupt its previous-epoch keys.
-        this.deferredWipe = [];
-        this.since = item.seq;
-        this.prevLeaves = { epoch: this.epoch - 1, leaves: p.before };
-        this.noteMembership(item.seq, item.sender, p.before, true);
-        this.save();
-        p.resolve({ ok: true });
-        this.onChange?.();
-        return;
-      }
-    }
-    if (item.kind === "app" && item.id) {
-      const app = this.pendingApp.get(item.id);
-      if (app) {
-        this.pendingApp.delete(item.id);
-        this.since = item.seq;
-        this.applyPayload(item.seq, item.epoch, this.name, app.payload, item.at);
-        this.save();
-        return;
-      }
-    }
-    if (item.kind === "app" && item.epoch < this.joinEpoch) {
-      // Sent (within the server's grace window) under an epoch before we
-      // joined: it was never encrypted for us. Skip it.
-      this.since = item.seq;
-      this.stats.skippedPreJoin++;
-      this.save();
-      return;
-    }
-    if (item.kind === "app" && item.device === this.device.id) {
-      // (Logs from before sealed sender.) Our own message whose echo we
-      // missed: MLS does not let us decrypt our own ciphertext.
-      this.since = item.seq;
-      this.save();
-      return;
-    }
-
-    const m = decode(mlsMessageDecoder, fromB64(item.data));
-    if (!m || (m.wireformat !== wireformats.mls_private_message && m.wireformat !== wireformats.mls_public_message)) {
-      throw new Error("bad frame");
-    }
-    const before = this.leaves;
-    const beforeEpoch = this.epoch;
-    let res;
-    // A commit may only change what the room checked and allowed. Without
-    // this, a plain member could hide a removal inside the encrypted commit
-    // and declare nothing to the server.
-    let refused: string | null = null;
-    const callback: IncomingMessageCallback | undefined =
-      item.kind === "commit"
-        ? (incoming) => {
-            if (incoming.kind !== "commit") return "reject";
-            refused = checkCommit(before, item.changes, item.device ?? null, incoming.senderLeafIndex, incoming.proposals.map((p) => p.proposal));
-            return refused ? "reject" : "accept";
-          }
-        : undefined;
-    try {
-      res = await processMessage({ context: this.device.ctx, state: this.state, message: m, callback });
-    } catch (e) {
-      if (item.kind === "app") {
-        // A chat message we cannot open: one of our own whose echo we
-        // missed (MLS never lets the sender decrypt it), or one whose keys
-        // are gone (sent long ago, the messages before it expired on the
-        // server). Skip it rather than get stuck; the group state is fine.
-        this.log(`[${this.name}/${this.room}] skipping message #${item.seq} (epoch ${item.epoch}): ${e}`);
-        this.since = item.seq;
-        this.stats.undecryptable++;
-        this.save();
-        return;
-      }
-      throw new Error(
-        `${this.name} @epoch ${this.epoch}: cannot process ${item.kind} #${item.seq} from ${item.sender} (epoch ${item.epoch}): ${e}`,
-      );
-    }
-    if (refused) {
-      // Everyone honest refuses the same commit, so the group cannot move on
-      // from here; better stuck and loud than quietly changed.
-      throw new Error(`${this.name} @epoch ${this.epoch}: refusing commit #${item.seq} from ${item.sender}: ${refused}`);
-    }
-    this.state = res.newState;
-    this.wipe(res.consumed);
-    this.since = item.seq;
-    this.stats.processed++;
-    if (res.kind === "applicationMessage") {
-      const leaf = this.leafAt(item.epoch, res.senderLeafIndex);
-      if (!leaf) this.log(`[${this.name}/${this.room}] message #${item.seq} from unknown leaf ${res.senderLeafIndex}`);
-      else if (this.revokedDevices.has(leaf.device)) {
-        this.log(`[${this.name}/${this.room}] dropping message #${item.seq} from revoked device ${leaf.device}`);
-        this.stats.fromRevoked++;
-      } else this.applyPayload(item.seq, item.epoch, leaf.user, parsePayload(res.message), item.at);
-    } else {
-      this.prevLeaves = { epoch: beforeEpoch, leaves: before };
-      if (!this.leaves.some((l) => l.device === this.device.id)) this.markRemoved();
-      this.noteMembership(item.seq, item.sender, before, false);
-      this.onChange?.();
-    }
-    this.save();
-  }
-
-  /** Who held a leaf in a given epoch (the current one, or the one before). */
-  private leafAt(epoch: number, index: number): Leaf | undefined {
-    const leaves = epoch !== this.epoch && this.prevLeaves?.epoch === epoch ? this.prevLeaves.leaves : this.leaves;
-    return leaves.find((l) => l.index === index);
-  }
-
-  /**
-   * `at`: when the room received it (server clock). Disappearing messages
-   * count from then, not from the sender's clock, which may be off.
-   */
-  private applyPayload(seq: number, epoch: number, sender: string, p: Payload, at?: number) {
-    if (p.type === "timer") {
-      // Who the owner and admins are comes from the server's member list;
-      // the sender is authenticated by MLS. Anyone else's is ignored.
-      const role = this.roles.get(sender);
-      if (role !== "owner" && role !== "admin") {
-        this.log(`[${this.name}] ignoring timer from ${sender} (${role ?? "not a member"})`);
-        return;
-      }
-      const s = cleanTimer(p.seconds);
-      if (s !== this.timer) {
-        this.timer = s;
-        const who = sender === this.name ? $t("你") : userToken(sender);
-        // A repeat is for members who joined since (they cannot read the
-        // original); to them it is not news that someone changed it.
-        if (p.repeat) this.system(seq, 0, s ? $t("本群开启了消息定时消失：新消息送达 {timer}后，会从所有成员的设备上删除", { timer: timerText(s) }) : $t("本群的消息定时消失已关闭"));
-        else if (s) this.system(seq, 0, $t("{who}把消息定时消失设为 {timer}：之后的新消息送达 {timer}后，会从所有成员的设备上删除", { who, timer: timerText(s) }));
-        else this.system(seq, 0, $t("{who}关闭了消息定时消失：之后的新消息会一直保留", { who }));
-      }
-      this.save();
-      this.onChange?.();
-      return;
-    }
-    if (p.type === "read") {
-      // Never further than where the receipt itself sits in the log.
-      const upTo = Math.min(Math.floor(p.upTo), seq);
-      if (!(upTo > (this.reads.get(sender) ?? 0))) return;
-      this.reads.set(sender, upTo);
-      if (sender === this.name) this.onSelfRead?.(upTo);
-      this.save();
-      this.onChange?.();
-      return;
-    }
-    if (p.type === "unknown") return;
-    if (p.type === "pin") {
-      const k = savedKey(p.item);
-      const had = this.pins.some((x) => savedKey(x) === k);
-      const rest = this.pins.filter((x) => savedKey(x) !== k);
-      if (p.on) {
-        // Already up: it keeps its place, and whoever pinned it first.
-        if (had || rest.length >= (this.personal ? FAVS_MAX : PINS_MAX)) return;
-        const item: Saved = { ...p.item, by: sender, seq };
-        // Never longer than the message itself would live here.
-        const orig = item.room ? undefined : this.messages.find((m) => m.id === item.id);
-        const exp = orig ? orig.expiresAt : item.expiresAt ?? (this.timer && !this.personal ? Date.now() + this.timer * 1000 : undefined);
-        if (exp === undefined) delete item.expiresAt;
-        else item.expiresAt = exp;
-        if (exp !== undefined && exp <= Date.now()) return;
-        rest.push(item);
-      } else if (!had) return;
-      this.pins = rest;
-      if (!this.personal && had !== p.on) {
-        const who = sender === this.name ? $t("你") : userToken(sender);
-        this.system(seq, 0, p.on ? $t("{who}置顶了一条消息", { who }) : $t("{who}取消了一条置顶", { who }));
-      }
-      this.scheduleSweep();
-      this.save();
-      this.onChange?.();
-      return;
-    }
-    if (p.type === "task") return this.applyTask(seq, sender, p, at);
-    if (p.type === "edit" || p.type === "recall") {
-      // On a message this device has. Its author may, within the group's
-      // time limit (counted on the server's clock, the same for everyone);
-      // the owner and admins may recall anyone's, any time.
-      const m = this.messages.find((x) => x.id === p.target);
-      // A pinned copy follows its message. (On a device that joined later and
-      // has only the copy, there is no arrival time to check the limit against.)
-      const pin = this.pins.find((x) => !x.room && x.id === p.target);
-      if (pin && !m && (pin.sender === sender || (p.type === "recall" && this.canRecallOthers(sender, pin.sender)))) {
-        if (p.type === "recall") this.pins = this.pins.filter((x) => x !== pin);
-        else if (pin.kind === "text" && p.text.trim()) pin.text = cut(p.text, PIN_TEXT_MAX);
-        this.save();
-        this.onChange?.();
-      }
-      if (!m || m.kind === "system") return;
-      const late = this.editWindow > 0 && (Number(at) || Date.now()) - (m.recv ?? m.ts) > this.editWindow * 1000;
-      const mine = m.sender === sender && !late;
-      if (p.type === "edit") {
-        if (!mine || m.kind !== "text" || !p.text.trim()) return;
-        m.text = p.text;
-        m.edited = p.ts || Date.now();
-        if (p.at?.length) m.at = p.at;
-        else delete m.at;
-        if (m.all && !hasAllTag(p.text)) delete m.all;
-        if (pin) pin.text = cut(p.text, PIN_TEXT_MAX);
-      } else {
-        const role = this.roles.get(sender);
-        // Not in a chat of two: there, each can only take back their own.
-        const manager = (role === "owner" || role === "admin") && this.roles.get(m.sender) !== "owner" && this.members.length > 2;
-        if (!mine && !(manager && m.sender !== sender)) return;
-        const before = { ...m };
-        const who = sender === this.name ? $t("你") : userToken(sender);
-        m.text =
-          m.sender === sender ? $t("{who}撤回了一条消息", { who })
-          : m.sender === this.name ? $t("{who}撤回了你的一条消息", { who })
-          : $t("{who}撤回了{whose}的一条消息", { who, whose: userToken(m.sender) });
-        m.kind = "system";
-        m.recalled = true;
-        delete m.file;
-        delete m.ai;
-        delete m.re;
-        delete m.at;
-        delete m.all;
-        delete m.reactions;
-        delete m.edited;
-        // Its decrypted attachment goes too, and its pin.
-        if (before.file) this.onExpire?.([before]);
-        if (pin) this.pins = this.pins.filter((x) => x !== pin);
-      }
-      if (!this.unsaved.includes(m)) this.unsaved.push(m);
-      this.save();
-      this.onChange?.();
-      return;
-    }
-    if (p.type === "pins") {
-      // Only what this device could not have seen itself: pins made before it
-      // joined. Anything later it has from the log, unpinning included.
-      const have = new Set(this.pins.map(savedKey));
-      const now = Date.now();
-      const add = p.list.filter((x) => x.seq <= this.joinSeq && !have.has(savedKey(x)) && !(x.expiresAt !== undefined && x.expiresAt <= now));
-      if (!add.length) return;
-      this.pins = [...add, ...this.pins].sort((a, b) => a.seq - b.seq).slice(-(this.personal ? FAVS_MAX : PINS_MAX));
-      this.scheduleSweep();
-      this.save();
-      this.onChange?.();
-      return;
-    }
-    if (p.type === "notice") {
-      const role = this.roles.get(sender);
-      if (role !== "owner" && role !== "admin") {
-        this.log(`[${this.name}] ignoring notice from ${sender} (${role ?? "not a member"})`);
-        return;
-      }
-      const cur = this.notice;
-      if (p.repeat) {
-        // For members who joined since; not news to those who have it (or a newer one).
-        if (cur && cur.ts >= p.ts) return;
-        this.notice = { text: p.text, by: p.by ?? sender, ts: p.ts, seq };
-      } else {
-        if (!p.text && !cur?.text) return;
-        this.notice = { text: p.text, by: sender, ts: p.ts, seq };
-        const who = sender === this.name ? $t("你") : userToken(sender);
-        this.system(seq, 0, !p.text ? $t("{who}撤下了群公告", { who }) : cur?.text ? $t("{who}更新了群公告", { who }) : $t("{who}发布了群公告", { who }));
-        if (p.text && sender !== this.name) this.onNotice?.(this.notice);
-      }
-      this.save();
-      this.onChange?.();
-      return;
-    }
-    if (p.type === "react") {
-      // On a message this device has (not one from before it joined, or one
-      // that has disappeared). The reaction goes when the message does.
-      const m = this.messages.find((x) => x.id === p.target);
-      if (!m || m.kind === "system") return;
-      const all = { ...(m.reactions ?? {}) };
-      const who = (all[p.emoji] ?? []).filter((u) => u !== sender);
-      if (p.on) {
-        if (!(p.emoji in all) && Object.keys(all).length >= REACTIONS_MAX) return;
-        who.push(sender);
-      }
-      if (who.length) all[p.emoji] = who;
-      else delete all[p.emoji];
-      if (Object.keys(all).length) m.reactions = all;
-      else delete m.reactions;
-      if (!this.unsaved.includes(m)) this.unsaved.push(m);
-      this.save();
-      this.onChange?.();
-      return;
-    }
-    // Chat payloads: when (if ever) they disappear.
-    const exp = p.type === "text" || p.type === "file" || p.type === "ai" ? effectiveTtl(p.exp, this.timer) : 0;
-    const timed: Pick<ChatMessage, "expiresAt" | "ttl"> = {};
-    if (exp) {
-      const now = Date.now();
-      const base = Math.min(Number(at) || now, now);
-      timed.expiresAt = base + exp * 1000;
-      timed.ttl = exp;
-      if (timed.expiresAt <= now) {
-        // Arrived after its time was up (this device was offline): never shown.
-        this.stats.expiredOnArrival++;
-        return;
-      }
-    }
-    const recv: Pick<ChatMessage, "recv"> = Number(at) ? { recv: Number(at) } : {};
-    if (p.type === "meta") {
-      let changed = false;
-      // A repeat (for someone who just joined) carries the name as the sender
-      // knows it: it fills in a missing name, it does not rename.
-      if (p.name !== this.groupName && !(p.repeat && this.groupName)) {
-        const first = !this.groupName;
-        this.groupName = p.name;
-        // The adder re-sends the name for each new member; only note real renames.
-        if (!first) this.system(seq, 0, $t("{who} 把群名改成了「{name}」", { who: sender === this.name ? $t("你") : userToken(sender), name: p.name }));
-        changed = true;
-      }
-      // The group's avatar: only the owner's and admins' count. Left out
-      // (a rename, an older client): it stays as it is.
-      const role = this.roles.get(sender);
-      if (p.avatar !== undefined && (role === "owner" || role === "admin") && !sameAvatar(p.avatar, this.groupAvatar)) {
-        if (!p.repeat) {
-          const who = sender === this.name ? $t("你") : userToken(sender);
-          this.system(seq, 1, p.avatar ? $t("{who}换了群头像", { who }) : $t("{who}去掉了群头像", { who }));
-        }
-        if (!p.repeat || !this.groupAvatar) {
-          this.groupAvatar = p.avatar;
-          changed = true;
-        }
-      }
-      if (changed) (this.save(), this.onChange?.());
-      return;
-    }
-    if (p.type === "profile") {
-      const before = this.profiles.get(sender);
-      this.profiles.set(sender, { name: p.name, seq, ts: p.ts, ...(p.avatar ? { avatar: p.avatar } : {}) });
-      // Renames are noted, so nobody can quietly take on someone else's name.
-      if (before && before.name !== p.name && sender !== this.name) {
-        const was = before.name ? $t("「{name}」", { name: before.name }) : userToken(sender);
-        this.system(seq, 0, p.name ? $t("{was}把显示名改成了「{name}」", { was, name: p.name }) : $t("{was}去掉了显示名", { was }));
-      }
-      if (sender === this.name) {
-        this.profileEpoch = Math.max(this.profileEpoch, epoch);
-        // Mine, from this device or another of mine: this group has it, and
-        // a newer one from another device becomes this device's name too.
-        this.profileSent = Math.max(this.profileSent, p.ts);
-        this.device.adoptProfile({ name: p.name, ts: p.ts, avatar: p.avatar }).catch((e) => this.fail(e));
-      }
-      this.save();
-      this.onChange?.();
-      return;
-    }
-    if (p.type === "settings") {
-      // Who the owner is comes from the server's member list; the sender is
-      // authenticated by MLS. Anyone else's settings are ignored.
-      if (this.roles.get(sender) !== "owner") {
-        this.log(`[${this.name}] ignoring settings from non-owner ${sender}`);
-        return;
-      }
-      const who = sender === this.name ? $t("你") : $t("群主@@主语");
-      let n = 0;
-      if (p.ai !== this.aiEnabled) {
-        this.aiEnabled = p.ai;
-        this.system(seq, n++, p.ai ? $t("{who}开启了本群的 @AI", { who }) : $t("{who}关闭了本群的 @AI", { who }));
-      }
-      if (p.edit !== undefined && p.edit !== this.editWindow) {
-        this.editWindow = p.edit;
-        this.system(seq, n++, p.edit ? $t("{who}把消息的撤回和编辑时限设为 {limit}", { who, limit: editWindowText(p.edit) }) : $t("{who}取消了消息的撤回和编辑时限", { who }));
-      }
-      const before = this.teamAi;
-      if (JSON.stringify(p.team) !== JSON.stringify(before)) {
-        this.teamAi = p.team;
-        if (!p.team) this.system(seq, n++, $t("{who}移除了本群共享的 AI Key", { who }));
-        else if (!before || before.apiKey !== p.team.apiKey) this.system(seq, n++, $t("{who}设置了本群共享的 AI Key（{model}），大家 @AI 时不用自己准备 Key", { who, model: p.team.model }));
-        else this.system(seq, n++, $t("{who}把本群的 AI 模型改成了 {model}", { who, model: p.team.model }));
-      }
-      this.save();
-      this.onChange?.();
-      return;
-    }
-    if (p.type === "file") {
-      this.push({ id: String(seq), seq, kind: "file", sender, text: fileText(p.file), file: p.file, epoch, ts: p.ts, ...timed, ...recv });
-      return;
-    }
-    if (p.type === "ai") {
-      this.push({ id: String(seq), seq, kind: "ai", sender, text: p.text, ai: p.ai, epoch, ts: p.ts, ...timed, ...recv });
-      return;
-    }
-    const extra: Pick<ChatMessage, "re" | "at" | "all" | "th"> = {};
-    if (p.re) extra.re = p.re;
-    if (p.th) extra.th = p.th;
-    if (p.at?.length) extra.at = p.at;
-    // "@所有人" counts only from the owner and admins.
-    if (p.all && hasAllTag(p.text) && ["owner", "admin"].includes(this.roles.get(sender) ?? "")) extra.all = true;
-    this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts, ...timed, ...extra, ...recv });
-  }
-
-  /**
-   * A to-do message. Any member may create a task, tick it and hand it on;
-   * removing one is for whoever created it, the owner and admins. Changes
-   * apply in log order, so all devices agree.
-   */
-  private applyTask(seq: number, sender: string, p: Extract<Payload, { type: "task" }>, at?: number) {
-    const who = sender === this.name ? $t("你") : userToken(sender);
-    const whom = (u: string) => (u === sender ? (u === this.name ? $t("自己@@你") : $t("自己")) : u === this.name ? $t("你@@宾语") : userToken(u));
-    // The note stays in the chat for good, so it names the task only when the task does too.
-    const title = (t: Task) => (t.expiresAt ? $t("一条待办") : $t("待办「{text}」", { text: shorten(t.text, 40) }));
-    if (p.op === "add") {
-      const t: Task = { id: String(seq), text: p.text, by: sender, ts: p.ts };
-      if (p.to) t.to = p.to;
-      if (p.src) t.src = p.src;
-      // With a timer on, a to-do lives as long as a message would.
-      const exp = effectiveTtl(p.exp, this.timer);
-      if (exp) {
-        const now = Date.now();
-        t.expiresAt = Math.min(Number(at) || now, now) + exp * 1000;
-        if (t.expiresAt <= now) return;
-      }
-      if (this.tasks.has(t.id) || !makeRoom(this.tasks)) return;
-      this.tasks.set(t.id, t);
-      this.system(seq, 0, t.to ? $t("{who}创建了{title}，交给{whom}", { who, title: title(t), whom: whom(t.to) }) : $t("{who}创建了{title}", { who, title: title(t) }));
-      this.scheduleSweep();
-    } else if (p.op === "set") {
-      const t = this.tasks.get(p.id);
-      if (!t) return;
-      let n = 0;
-      if (p.done !== undefined && p.done !== !!t.done) {
-        if (p.done) t.done = { by: sender, ts: p.ts };
-        else delete t.done;
-        this.system(seq, n++, p.done ? $t("{who}完成了{title}", { who, title: title(t) }) : $t("{who}重新打开了{title}", { who, title: title(t) }));
-      }
-      if (p.to !== undefined && (p.to ?? undefined) !== t.to) {
-        if (p.to) t.to = p.to;
-        else delete t.to;
-        this.system(seq, n++, p.to ? $t("{who}把{title}交给了{whom}", { who, title: title(t), whom: whom(p.to) }) : $t("{who}取消了{title}的负责人", { who, title: title(t) }));
-      }
-      if (!n) return;
-    } else if (p.op === "del") {
-      const t = this.tasks.get(p.id);
-      const role = this.roles.get(sender);
-      if (!t || (t.by !== sender && role !== "owner" && role !== "admin")) return;
-      this.tasks.delete(t.id);
-      this.system(seq, 0, $t("{who}删除了{title}", { who, title: title(t) }));
-    } else {
-      // From whoever added new members: only tasks this device has never
-      // heard of, and none that claim to be newer than this very message.
-      let n = 0;
-      for (const t of p.tasks) {
-        if (this.tasks.has(t.id) || Number(t.id) >= seq || (t.expiresAt && t.expiresAt <= Date.now()) || !makeRoom(this.tasks)) continue;
-        this.tasks.set(t.id, t);
-        n++;
-      }
-      if (!n) return;
-      this.scheduleSweep();
-    }
-    this.save();
-    this.onChange?.();
-  }
-
-  /** System notes for who (and which devices) joined / left in a commit. */
-  private noteMembership(seq: number, by: string, before: Leaf[], byMe: boolean) {
-    const after = this.leaves;
-    const usersBefore = new Set(before.map((l) => l.user));
-    const usersAfter = new Set(after.map((l) => l.user));
-    const devBefore = new Set(before.map((l) => l.device));
-    const devAfter = new Set(after.map((l) => l.device));
-    const who = (u: string) => (u === this.name ? $t("你") : userToken(u));
-    const whom = (u: string) => (u === this.name ? $t("你@@宾语") : userToken(u));
-    let n = 1;
-    let added = false;
-    for (const u of usersAfter) if (!usersBefore.has(u)) (added = true), this.system(seq, n++, $t("{who} 邀请 {whom} 加入了群聊", { who: who(by), whom: whom(u) }));
-    for (const l of after) {
-      if (devBefore.has(l.device) || !usersBefore.has(l.user)) continue;
-      added = true;
-      this.system(seq, n++, l.user === this.name ? $t("你的一台新设备加入了群聊（它看不到之前的消息）") : $t("{user} 的一台新设备加入了群聊（它看不到之前的消息）", { user: userToken(l.user) }));
-    }
-    // New members and devices can't read earlier settings. When someone else
-    // added them, the owner tells them again (the owner's own adds do this
-    // in add() and syncDevices()).
-    if (added && !byMe && this.role === "owner" && this.hasSettings) {
-      this.updateSettings({}).catch((e) => this.log(`[${this.name}] resend settings: ${e}`));
-    }
-    // Same for the disappearing-message timer. (Their messages would still
-    // disappear: every message carries its own timer, and the server deletes
-    // the ciphertext. This is so they see the setting and follow it too.)
-    if (added && !byMe && this.role === "owner" && this.timer) {
-      this.resendTimer().catch((e) => this.log(`[${this.name}] resend timer: ${e}`));
-    }
-    // And for what is pinned.
-    if (added && !byMe && this.role === "owner") this.resendPins().catch((e) => this.log(`[${this.name}] resend pins: ${e}`));
-    // And the announcement.
-    if (added && !byMe && this.role === "owner" && this.notice?.text) {
-      this.resendNotice().catch((e) => this.log(`[${this.name}] resend notice: ${e}`));
-    }
-    // And the group's avatar (whoever added them sent the name, but only
-    // the owner's and admins' word counts for the avatar).
-    if (added && !byMe && this.role === "owner" && this.groupAvatar) {
-      this.resendMeta().catch((e) => this.log(`[${this.name}] resend avatar: ${e}`));
-    }
-    // Nor anyone's display name: everyone introduces themselves again
-    // (whoever added them already did, in afterAdd()).
-    if (added && !byMe) this.scheduleProfile();
-    for (const u of usersBefore) if (!usersAfter.has(u)) this.system(seq, n++, $t("{who} 把 {whom} 移出了群聊", { who: who(by), whom: whom(u) }));
-    for (const l of before) {
-      if (devAfter.has(l.device) || !usersAfter.has(l.user)) continue;
-      this.system(seq, n++, l.user === this.name ? $t("你的一台设备已移出群聊") : $t("{user} 的一台设备已移出群聊", { user: userToken(l.user) }));
-    }
-  }
-
-  private system(seq: number, n: number, text: string) {
+  /** @internal */
+  system(seq: number, n: number, text: string) {
     this.push({ id: `${seq}.${n}`, seq, kind: "system", sender: "", text, epoch: this.epoch, ts: Date.now() });
   }
 
@@ -1351,13 +512,15 @@ export class VeilClient {
    * was derived from an older state) we must not zero anything the pending
    * state may still reference. Found in this PoC: zeroing here breaks
    * decryption of previous-epoch messages after our commit is accepted.
+   * @internal
    */
-  private wipe(keys: Uint8Array[]) {
+  wipe(keys: Uint8Array[]) {
     if (this.pending.size > 0) this.deferredWipe.push(...keys);
     else keys.forEach(zeroOutUint8Array);
   }
 
-  private push(m: ChatMessage) {
+  /** @internal */
+  push(m: ChatMessage) {
     if (this.messages.some((x) => x.id === m.id)) return;
     this.messages.push(m);
     this.unsaved.push(m);
@@ -1366,22 +529,28 @@ export class VeilClient {
     this.onMessage?.(m);
   }
 
-  /** Tell the group the timer again, unchanged (new members cannot read the earlier one). */
-  private resendTimer(): Promise<void> {
+  /** @internal Tell the group the timer again, unchanged (new members cannot read the earlier one). */
+  resendTimer(): Promise<void> {
     return this.enqueue(() => this.sendAppNow({ type: "timer", seconds: this.timer, ts: Date.now(), repeat: true }));
   }
 
-  /** Settings differ from what a new member's client assumes, so they need telling. */
-  private get hasSettings(): boolean {
+  /** @internal Settings differ from what a new member's client assumes, so they need telling. */
+  get hasSettings(): boolean {
     return this.aiEnabled || !!this.teamAi || this.editWindow !== EDIT_WINDOW_DEFAULT;
   }
 
-  private resendNotice(): Promise<void> {
+  /** @internal */
+  resendNotice(): Promise<void> {
     const n = this.notice!;
     return this.enqueue(() => this.sendAppNow({ type: "notice", text: n.text, ts: n.ts, by: n.by, repeat: true }));
   }
 
   // ---- outgoing ------------------------------------------------------------
+
+  /** @internal Encrypt a payload and send it to the group now (sealed.ts). Call through enqueue(). */
+  sendAppNow(payload: Payload, tries = 0): Promise<void> {
+    return sealed.sendAppNow(this, payload, tries);
+  }
 
   /** Start the MLS group for a room we just created on the server (we are its only member). */
   createGroup(groupName: string) {
@@ -1427,8 +596,8 @@ export class VeilClient {
     return this.enqueue(() => this.sendAppNow(p));
   }
 
-  /** Whether `by` (owner or admin) may take back a message of `author`. */
-  private canRecallOthers(by: string, author: string): boolean {
+  /** @internal Whether `by` (owner or admin) may take back a message of `author`. */
+  canRecallOthers(by: string, author: string): boolean {
     const role = this.roles.get(by);
     return (role === "owner" || role === "admin") && by !== author && this.roles.get(author) !== "owner" && this.members.length > 2;
   }
@@ -1480,8 +649,8 @@ export class VeilClient {
     return this.enqueue(() => this.sendAppNow({ type: "pin", on, item: draft, ts: Date.now() }));
   }
 
-  /** Tell the group the pins again (new members and devices cannot read the earlier ones). */
-  private async resendPins(): Promise<void> {
+  /** @internal Tell the group the pins again (new members and devices cannot read the earlier ones). */
+  async resendPins(): Promise<void> {
     // A few at a time: a favourite can hold a long text.
     for (let i = 0; i < this.pins.length; i += 8) {
       const list = this.pins.slice(i, i + 8);
@@ -1695,8 +864,8 @@ export class VeilClient {
     if (!avatar) await this.device.deleteAvatar(this.room).catch((e) => this.log(`[${this.name}] avatar: ${e}`));
   }
 
-  /** The group's name and avatar again, for members and devices that just joined. */
-  private resendMeta(): Promise<void> {
+  /** @internal The group's name and avatar again, for members and devices that just joined. */
+  resendMeta(): Promise<void> {
     return this.enqueue(() =>
       this.sendAppNow({ type: "meta", name: this.groupName, ts: Date.now(), repeat: true, ...(this.canManage ? { avatar: this.groupAvatar } : {}) }),
     );
@@ -1707,120 +876,8 @@ export class VeilClient {
     return this.profiles.get(user)?.avatar;
   }
 
-  private async sendAppNow(payload: Payload, tries = 0) {
-    if (!this.state || this.removed) throw new Error("not in a group");
-    if (!this.ws || this.ws.readyState !== 1) throw new Error($t("没有连上服务器"));
-    // Chat messages carry the timer they were sent under (receivers also
-    // apply the group's, whichever is shorter).
-    if ((payload.type === "text" || payload.type === "file" || payload.type === "ai") && payload.exp === undefined && this.timer) {
-      payload = { ...payload, exp: this.timer };
-    }
-    if (payload.type === "task" && payload.op === "add" && payload.exp === undefined && this.timer) payload = { ...payload, exp: this.timer };
-    const res = await createApplicationMessage({
-      context: this.device.ctx,
-      state: this.state,
-      // Padded to a size bucket, so the ciphertext does not give away the length.
-      message: pad(te.encode(JSON.stringify(payload))),
-    });
-    this.state = res.newState;
-    this.wipe(res.consumed);
-    const id = crypto.randomUUID();
-    this.pendingApp.set(id, { payload, tries });
-    const { token } = await this.sendToken();
-    this.postSealed(id, this.epoch, toB64(encode(mlsMessageEncoder, res.message)), token);
-    this.save();
-    this.onChange?.();
-  }
-
-  /**
-   * This epoch's send token: any member can derive it from MLS, the server
-   * only knows its hash. Posting with it proves membership without saying
-   * who is posting.
-   */
-  private async sendToken(state = this.state!): Promise<{ token: string; hash: string }> {
-    const epoch = Number(state.groupContext.epoch);
-    if (state === this.state && this.tokenCache?.epoch === epoch) return this.tokenCache;
-    const raw = await mlsExporter(state.keySchedule.exporterSecret, "veil send token", new Uint8Array(), 32, this.device.impl);
-    const t = { epoch, token: toB64(raw), hash: hex(sha256(raw)) };
-    if (state === this.state) this.tokenCache = t;
-    return t;
-  }
-
-  /**
-   * Sealed sender: post the ciphertext without our login cookie. Our echo
-   * comes back over the socket like everyone's; failures are handled here.
-   */
-  private postSealed(id: string, epoch: number, data: string, token: string, attempt = 0) {
-    this.postChain = this.postChain.then(async () => {
-      let status = 0;
-      let body: { ok?: boolean; reason?: string; epoch?: number; error?: string } = {};
-      try {
-        const r = await fetch(this.api("/send"), {
-          method: "POST",
-          credentials: "omit",
-          headers: { "content-type": "application/json" },
-          // quiet: not a chat message (names, settings, timers), so nobody needs a notification.
-          body: JSON.stringify({ id, epoch, data, token, quiet: !notifies(this.pendingApp.get(id)?.payload) }),
-        });
-        status = r.status;
-        body = (await r.json().catch(() => ({}))) as typeof body;
-        if (r.ok && body.ok) return;
-      } catch (e) {
-        // Network trouble: try the same ciphertext again a few times.
-        if (attempt < 4 && this.pendingApp.has(id)) {
-          setTimeout(() => this.postSealed(id, epoch, data, token, attempt + 1), 500 * 2 ** attempt);
-          return;
-        }
-        this.log(`[${this.name}/${this.room}] sealed send failed: ${e}`);
-      }
-      await this.enqueue(() => this.sealedFailed(id, epoch, data, status, body));
-    });
-  }
-
-  private async sealedFailed(id: string, epoch: number, data: string, status: number, body: { reason?: string; epoch?: number; error?: string }) {
-    const p = this.pendingApp.get(id);
-    if (!p) return;
-    const tries = (p.tries ?? 0) + 1;
-    if (body.reason === "no-token" && body.epoch === epoch && epoch === this.epoch && tries < 5) {
-      // Nobody registered this epoch's token yet (a new room, or one from
-      // before sealed sender). Register it over our socket, then post again.
-      p.tries = tries;
-      const t = await this.sendToken();
-      // Not awaited here: the "ok" comes through this same queue.
-      this.op({ t: "token", epoch, hash: t.hash }).then(
-        () => this.postSealed(id, epoch, data, t.token),
-        () => this.enqueue(() => this.sealedFailed(id, epoch, data, 0, {})),
-      );
-      return;
-    }
-    this.pendingApp.delete(id);
-    if (body.reason === "stale-epoch" || body.reason === "no-token") {
-      // The epoch moved on: re-encrypt once we have caught up.
-      this.stats.appRejects++;
-      if (tries < 10) this.enqueue(() => this.sendAppNow(p.payload, tries)).catch((e) => this.fail(e));
-      return;
-    }
-    if (body.reason === "bad-token" && tries < 3) {
-      // Someone registered a wrong token for this epoch. Start a new epoch
-      // (our commit carries the right token) and send again after it.
-      this.rotate()
-        .catch((e) => this.fail(e))
-        .finally(() => this.enqueue(() => this.sendAppNow(p.payload, tries)).catch((e) => this.fail(e)));
-      return;
-    }
-    // Could not reach the server: keep it in the outbox, resent on the next connect.
-    if (status === 0) {
-      this.pendingApp.set(id, p);
-      this.restoredOutbox.add(id);
-      return;
-    }
-    this.save();
-    this.onChange?.();
-    this.fail(new Error(body.error ?? $t("发送失败（HTTP {status}）", { status })));
-  }
-
-  /** Send a request over the socket and wait for its "ok". */
-  private op(msg: Record<string, unknown>): Promise<void> {
+  /** @internal Send a request over the socket and wait for its "ok". */
+  op(msg: Record<string, unknown>): Promise<void> {
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID();
       this.pendingOps.set(id, { resolve, reject });
@@ -1883,8 +940,9 @@ export class VeilClient {
    * `user` accepted an invite to this group: add them, if nobody else does
    * first. The one who invited them goes first; other owners and admins wait
    * a little, then check whether it is still needed.
+   * @internal
    */
-  private addAccepted(user: string, by: string) {
+  addAccepted(user: string, by: string) {
     if (!this.canManage || this.addingAccepted.has(user)) return;
     this.addingAccepted.add(user);
     const delay = by === this.name ? Math.random() * 300 : 1500 + Math.random() * 2500;
@@ -1899,8 +957,9 @@ export class VeilClient {
   /**
    * New members and devices cannot read anything from before they joined, so
    * tell them the group's name (and, from the owner, the settings) again.
+   * @internal
    */
-  private async afterAdd() {
+  async afterAdd() {
     if (this.groupName || (this.canManage && this.groupAvatar)) await this.resendMeta();
     if (this.role === "owner" && this.hasSettings) await this.updateSettings({});
     if (this.canManage && this.timer) await this.resendTimer();
@@ -1941,8 +1000,9 @@ export class VeilClient {
    * soon, encrypted for the group as it is now. Several of my devices may be
    * online; if one of them already did it at this epoch or later, the
    * others skip it.
+   * @internal
    */
-  private scheduleProfile() {
+  scheduleProfile() {
     if (!this.device.profile.ts) return;
     this.profileDueEpoch = Math.max(this.profileDueEpoch, this.epoch);
     if (this.profileTimer) return;
@@ -1980,56 +1040,13 @@ export class VeilClient {
       try {
         do {
           this.syncAgain = false;
-          await this.syncOnce();
+          await membership.syncOnce(this);
         } while (this.syncAgain);
       } finally {
         this.syncing = undefined;
       }
     })();
     return this.syncing;
-  }
-
-  private async syncOnce() {
-    if (!this.state || this.removed || !this.connected) return;
-    // Everyone the room lists as a member, including members whose devices
-    // were all removed (they may have a new one now).
-    const users = [...new Set([...this.members, ...this.roles.keys()])];
-    const have = new Set(this.leaves.map((l) => l.device));
-    const toAdd: { user: string; devices: string[] }[] = [];
-    const revoked = new Set<string>();
-    for (const u of users) {
-      const d = await this.device.devicesOf(u);
-      const missing = [...d.active.keys()].filter((id) => !have.has(id));
-      if (missing.length) toAdd.push({ user: u, devices: missing });
-      for (const id of d.revoked) {
-        this.revokedDevices.add(id);
-        if (have.has(id)) revoked.add(id);
-      }
-    }
-    if (!toAdd.length && !revoked.size) return;
-    const claimed: { user: string; device: string; kp: KeyPackage }[] = [];
-    for (const a of toAdd) {
-      try {
-        const { kps } = await this.device.claimKeyPackages(a.user, a.devices, this.room);
-        claimed.push(...kps.map((k) => ({ user: a.user, device: k.device, kp: k.kp })));
-      } catch (e) {
-        if (!(e instanceof HttpError && e.status === 404)) throw e;
-        // No key packages yet: the device announces itself again once it has some.
-      }
-    }
-    if (!claimed.length && !revoked.size) return;
-    let added = 0;
-    await this.commit(async (state) => {
-      // Re-check against the group as it is now: someone may have beaten us to it.
-      const now = leavesOf(state);
-      const present = new Set(now.map((l) => l.device));
-      const adds = claimed.filter((c) => !present.has(c.device));
-      const removeDevices = now.filter((l) => revoked.has(l.device) && l.device !== this.device.id).map(({ user, device }) => ({ user, device }));
-      added = adds.length;
-      if (!adds.length && !removeDevices.length) return null;
-      return { proposals: [], adds, removeDevices };
-    });
-    if (added) await this.afterAdd();
   }
 
   /** Owner only: allow or forbid @AI in this group. */
@@ -2073,68 +1090,11 @@ export class VeilClient {
   }
 
   /**
-   * Build a commit on the current epoch and ask the room to accept it.
-   * If someone else's commit won the epoch, catch up and rebuild. `build`
-   * may return null when, on the current state, there is nothing to do.
+   * @internal Build a commit on the current epoch and get the room to accept
+   * it, rebuilding if another commit won the epoch (membership.ts).
    */
-  private commit(build: (s: ClientState) => Promise<Built | null>) {
-    const run = async () => {
-      for (let attempt = 0; attempt < 50; attempt++) {
-        const { done } = await this.enqueue(async () => {
-          if (!this.state || this.removed) throw new Error("not in a group");
-          const b = await build(this.state);
-          if (!b) return { done: Promise.resolve({ ok: true } as Verdict) };
-          const proposals = [...b.proposals];
-          for (const a of b.adds ?? []) {
-            proposals.push(await processKeyPackage({ context: this.device.ctx, state: this.state, keyPackage: a.kp }));
-          }
-          for (const r of b.removeDevices ?? []) {
-            const leaf = leavesOf(this.state).find((l) => l.device === r.device);
-            if (leaf) proposals.push(removeProposal(leaf.index));
-          }
-          const r = await createCommit({
-            context: this.device.ctx,
-            state: this.state,
-            extraProposals: proposals,
-            ratchetTreeExtension: true,
-          });
-          const id = crypto.randomUUID();
-          const done = new Promise<Verdict>((resolve) =>
-            this.pending.set(id, { resolve, newState: r.newState, consumed: r.consumed, before: this.leaves }),
-          );
-          const adds = (b.adds ?? []).map(({ user, device }) => ({ user, device }));
-          const welcome = adds.length && r.welcome ? toB64(encode(mlsMessageEncoder, r.welcome)) : undefined;
-          // The new epoch's send token (its hash), so members can post sealed right away.
-          const { hash: token } = await this.sendToken(r.newState);
-          this.stats.commitsSent++;
-          try {
-            this.send({
-              t: "commit",
-              id,
-              epoch: this.epoch,
-              data: toB64(encode(mlsMessageEncoder, r.commit)),
-              welcome,
-              adds,
-              removes: b.removes ?? [],
-              removeDevices: b.removeDevices ?? [],
-              token,
-            });
-          } catch (e) {
-            this.pending.delete(id);
-            throw e;
-          }
-          return { done }; // wrapped so the queue does not wait for the verdict
-        });
-        const v = await done;
-        if (v.ok) return attempt;
-        if (v.error) throw new Error(v.error);
-        // Rejected: the winning commit is already in our queue. Retry after it.
-      }
-      throw new Error("commit kept losing; giving up");
-    };
-    const p = this.commitLock.then(run);
-    this.commitLock = p.catch(() => {});
-    return p;
+  commit(build: (s: ClientState) => Promise<Built | null>) {
+    return membership.commit(this, build);
   }
 
   // ---- raw state (tests) -----------------------------------------------------
@@ -2151,11 +1111,8 @@ export class VeilClient {
   }
 }
 
-const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
-const msgKey = (room: string, m: ChatMessage) => `msg:${room}:${String(m.seq).padStart(12, "0")}.${m.id.split(".")[1] ?? ""}`;
 
-const removeProposal = (leafIndex: number) => ({ proposalType: defaultProposalTypes.remove, remove: { removed: leafIndex } }) as Proposal;
 
 /**
  * Who adds a new device first: its own user's other devices right away, then
