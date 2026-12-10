@@ -30,6 +30,7 @@ const SUITES = [
   { name: "mls-vectors", server: false, chrome: false },
   { name: "e2e", server: true, chrome: false },
   { name: "devices", server: true, chrome: false },
+  { name: "pq", server: true, chrome: false },
   { name: "ids", server: true, chrome: false },
   { name: "metadata", server: true, chrome: false },
   { name: "vanish", server: true, chrome: false },

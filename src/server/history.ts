@@ -43,22 +43,25 @@ const active = (db: D1Database, user: string, device: string) =>
 
 history.post("/devices/history-request", requireUser, async (c) => {
   if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
-  const { pub, sig } = await c.req.json<{ pub: string; sig: string }>().catch(() => ({ pub: "", sig: "" }));
+  type Body = { pub: string; sig: string; pub2?: string; sig2?: string };
+  const { pub, sig, pub2, sig2 } = await c.req.json<Body>().catch(() => ({ pub: "", sig: "" }) as Body);
   if (typeof pub !== "string" || typeof sig !== "string" || pub.length > 100 || sig.length > 200 || !pub || !sig) {
     return c.json({ error: "bad request" }, 400);
   }
+  // Optional second key for X-Wing (an X-Wing public key is 1216 bytes).
+  const pq = typeof pub2 === "string" && typeof sig2 === "string" && pub2.length > 0 && pub2.length <= 2000 && sig2.length > 0 && sig2.length <= 200;
   await c.env.DB.prepare(
-    `INSERT INTO history_requests (device, user, pub, sig, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)
-     ON CONFLICT(device) DO UPDATE SET pub=excluded.pub, sig=excluded.sig, status='pending', created_at=excluded.created_at`,
+    `INSERT INTO history_requests (device, user, pub, sig, pub2, sig2, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+     ON CONFLICT(device) DO UPDATE SET pub=excluded.pub, sig=excluded.sig, pub2=excluded.pub2, sig2=excluded.sig2, status='pending', created_at=excluded.created_at`,
   )
-    .bind(c.var.device, c.var.user, pub, sig, Date.now())
+    .bind(c.var.device, c.var.user, pub, sig, pq ? pub2 : null, pq ? sig2 : null, Date.now())
     .run();
   return c.json({ ok: true });
 });
 
 history.get("/devices/history-requests", requireUser, async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT r.device, r.pub, r.sig, r.created_at AS createdAt, d.label
+    `SELECT r.device, r.pub, r.sig, r.pub2, r.sig2, r.created_at AS createdAt, d.label
      FROM history_requests r JOIN devices d ON d.id = r.device
      WHERE r.user=? AND r.status='pending' AND d.revoked_at IS NULL AND r.device != ? AND r.created_at > ?
      ORDER BY r.created_at`,
