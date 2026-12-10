@@ -7,8 +7,11 @@
 # Put it behind a reverse proxy that terminates HTTPS (passkeys need HTTPS) and set
 # VEIL_TRUST_PROXY=1; selfhost/docker-compose.yml does both with Caddy.
 
+# Stages 1 and 2 make files that are the same on every CPU, so they run on the
+# builder's own platform; only stage 3 is per platform (linux/amd64, linux/arm64).
+
 # ---- 1. the web app, the bundled Worker, and workerd's config for it ----
-FROM node:22-bookworm-slim AS build
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -17,7 +20,7 @@ COPY . .
 RUN npx vite build && node scripts/selfhost.mjs build --out /app --no-config
 
 # ---- 2. patch the config (scripts/selfhost-config.py, needs pycapnp) ----
-FROM python:3.13-slim AS config
+FROM --platform=$BUILDPLATFORM python:3.13-slim AS config
 RUN pip install --no-cache-dir pycapnp==2.2.4
 COPY --from=build /app /app
 COPY --from=build /src/node_modules/workerd/workerd.capnp /src/scripts/selfhost-config.py /build/
