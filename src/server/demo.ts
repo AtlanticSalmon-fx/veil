@@ -59,7 +59,9 @@ export async function wipeStep(env: DemoEnv): Promise<boolean> {
   }
   // 3. Accounts and everything attached to them.
   const tables = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all<{ name: string }>();
-  const names = tables.results.map((t) => t.name).filter((t) => !KEEP(t));
+  // users last: other tables refer to it.
+  const names = tables.results.map((t) => t.name).filter((t) => !KEEP(t) && t !== "users");
+  names.push("users");
   if (names.length) await env.DB.batch(names.map((t) => env.DB.prepare(`DELETE FROM "${t.replace(/"/g, '""')}"`)));
   return true;
 }
