@@ -79,7 +79,7 @@ export function parseFileRef(v: any): FileRef | null {
     key: v.key,
     iv: v.iv,
     size: v.size,
-    name: String(v.name ?? "file").replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 200) || "file",
+    name: String(v.name ?? "file").replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069/\\]/g, "_").slice(0, 200) || "file",
     mime: String(v.mime ?? "").slice(0, 100),
   };
 }

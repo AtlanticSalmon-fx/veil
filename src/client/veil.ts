@@ -40,6 +40,7 @@ const te = new TextEncoder();
 
 export * from "./messages.js";
 export { checkCommit, type CommitChanges } from "./commit.js";
+export { SyncSocket, type SyncEvent, type SyncHandlers } from "./sync.js";
 import {
   type AiMeta, type ChatMessage, type Leaf, type Notice, type OutgoingItem, type Payload, type Profile, type Role, type TeamAi,
   AI_QUESTION_MAX, AI_SHARED_MAX, EDIT_WINDOW_DEFAULT, NOTICE_MAX,
