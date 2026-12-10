@@ -233,6 +233,8 @@ async function main() {
   const href = (await cp.getAttribute("#openInAppBtn", "href")) ?? "";
   check("安卓浏览器打开群链接：提供「在 App 里打开」，带着原链接",
     href.startsWith("intent://open?url=" + encodeURIComponent(LINK) + "#Intent;scheme=veilapp;package=chat.veil.app;") && href.includes("S.browser_fallback_url="), href);
+  const dl = await cp.waitForSelector("#androidApp a", { timeout: 10000 }).then((e) => e.getAttribute("href"), () => null);
+  check("安卓浏览器的登录页：有「下载安卓 App」，指向最新版本", dl === "https://github.com/AtlanticSalmon-fx/veil/releases/latest", String(dl));
   await cp.goto(`${BASE}/`);
   await cp.reload();
   await sleep(500);
@@ -242,7 +244,7 @@ async function main() {
   const dp = await d.newPage();
   await dp.goto(LINK);
   await sleep(1000);
-  check("电脑浏览器：不显示", (await dp.locator("#openInApp").count()) === 0);
+  check("电脑浏览器：不显示", (await dp.locator("#openInApp").count()) === 0 && (await dp.locator("#androidApp").count()) === 0);
   await d.close();
 
   check("页面无报错", errors.length === 0, errors.slice(0, 3).join(" | "));
