@@ -12,6 +12,8 @@ import { DeviceRevokedError, type DeviceLink, type MyDevice, type RoomInfo } fro
 import { safetyCode } from "../src/shared/identity.js";
 import { parseSafetyLink, safetyLink } from "../src/shared/safety.js";
 import { forgetFile } from "./fileCache.js";
+import { rememberAvatar, setAvatarFetcher } from "./avatars.js";
+import type { AvatarRef } from "../src/shared/avatar.js";
 import { forgetPush, localNotify, startNotifications } from "./notify.js";
 import { searchMessages } from "../src/client/search.js";
 import { FAV_TEXT_MAX, type Saved } from "../src/client/saved.js";
@@ -37,6 +39,8 @@ export const ui = reactive({
   roomInvites: [] as RoomInvite[],
   /** My display name (only group members see it). Empty = they see my ID. */
   displayName: "",
+  /** My avatar (only group members can open it). null = the generated one. */
+  avatar: null as AvatarRef | null,
   /** Someone's personal invite link was opened: their ID, until handled. */
   invite: "",
   /** A group invite link (#g=<code>) was opened or scanned: until joined. `ok` false = no longer valid. */
@@ -385,8 +389,10 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   device.onRevoked = () => void revoked();
   device.onProfile = () => {
     ui.displayName = device!.profile.name;
+    ui.avatar = device!.profile.avatar ?? null;
     bump();
   };
+  setAvatarFetcher((ref) => device!.fetchAvatar(ref));
   device.onTrust = bump;
   try {
     await device.init();
@@ -395,6 +401,7 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
     throw e;
   }
   ui.displayName = device.profile.name;
+  ui.avatar = device.profile.avatar ?? null;
   ui.devices.canApprove = device.canApprove;
   // A brand-new device: ask my other devices for the history they have.
   if (device.isNew) await device.requestHistory().catch((e) => console.warn("history request", e));
@@ -531,7 +538,7 @@ async function collectHistory() {
       if (p.verified?.length) await device.importVerified(p.verified);
       for (const r of p.rooms) {
         const entry = await ensureRoom(r.id);
-        const n = await entry.client.importHistory(r.messages, r.name, p.from, r.profiles);
+        const n = await entry.client.importHistory(r.messages, r.name, p.from, r.profiles, r.avatar);
         if (n) rooms++, (msgs += n);
         const last = entry.client.messages.at(-1);
         if (last && !ui.lastRead[r.id]) ui.lastRead[r.id] = last.id;
@@ -913,6 +920,54 @@ export async function setDisplayName(name: string) {
   ui.displayName = device!.profile.name;
   await Promise.all([...rooms.values()].map((r) => r.client.syncProfile().catch((e) => console.warn("profile", r.id, e))));
   bump();
+}
+
+/**
+ * Set my avatar (null: back to the generated one) and tell every group I am
+ * in. The picture is encrypted here; groups get its key inside MLS.
+ */
+export async function setMyAvatar(picture: { bytes: Uint8Array; mime: string } | null) {
+  await device!.setAvatar(picture?.bytes ?? null);
+  ui.avatar = device!.profile.avatar ?? null;
+  if (picture && ui.avatar) rememberAvatar(ui.avatar, picture.bytes, picture.mime);
+  await Promise.all([...rooms.values()].map((r) => r.client.syncProfile().catch((e) => console.warn("profile", r.id, e))));
+  bump();
+}
+
+/** Set a group's avatar (owner and admins), or with null take it away. */
+export async function setRoomAvatar(id: string, picture: { bytes: Uint8Array; mime: string } | null) {
+  const c = rooms.get(id)?.client;
+  if (!c) return;
+  await c.setGroupAvatar(picture?.bytes ?? null);
+  if (picture && c.groupAvatar) rememberAvatar(c.groupAvatar, picture.bytes, picture.mime);
+  bump();
+}
+
+/** A member's avatar as this group knows it (mine: the one set on this device). */
+export function avatarOf(c: VeilClient | undefined, user: string): AvatarRef | undefined {
+  void ui.tick;
+  if (user === ui.me?.name) return ui.avatar ?? undefined;
+  return c?.avatarOf(user);
+}
+
+/** Someone's avatar from any group we share (for places outside a group). */
+export function anyAvatarOf(user: string): AvatarRef | undefined {
+  void ui.tick;
+  if (user === ui.me?.name) return ui.avatar ?? undefined;
+  for (const r of rooms.values()) {
+    const a = r.client.avatarOf(user);
+    if (a) return a;
+  }
+  return undefined;
+}
+
+/** What a chat shows in lists: the other person's avatar (one-to-one), or the group's. */
+export function roomAvatar(r: RoomEntry | undefined): AvatarRef | undefined {
+  void ui.tick;
+  if (!r) return undefined;
+  const peer = dmPeer(r);
+  if (peer) return r.client.avatarOf(peer) ?? anyAvatarOf(peer);
+  return r.client.groupAvatar ?? undefined;
 }
 
 export function dismissInvite() {

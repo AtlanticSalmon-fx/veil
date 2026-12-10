@@ -35,6 +35,7 @@ const SUITES = [
   { name: "threads", server: true, chrome: false },
   { name: "tasks", server: true, chrome: false },
   { name: "edit", server: true, chrome: false },
+  { name: "avatar", server: true, chrome: false },
   { name: "resume", server: true, chrome: false },
   { name: "browser", server: true, chrome: true },
   { name: "pwa", server: true, chrome: true },
@@ -51,6 +52,7 @@ const SUITES = [
   { name: "demo", server: true, chrome: true },
   { name: "tasks-ui", server: true, chrome: true },
   { name: "media", server: true, chrome: true },
+  { name: "avatar-ui", server: true, chrome: true },
   { name: "app", server: true, chrome: true },
 ];
 // Not for CI: these measure or check a real deployment.
