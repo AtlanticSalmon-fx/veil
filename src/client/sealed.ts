@@ -23,7 +23,7 @@ export async function sendAppNow(c: VeilClient, payload: Payload, tries = 0) {
   }
   if (payload.type === "task" && payload.op === "add" && payload.exp === undefined && c.timer) payload = { ...payload, exp: c.timer };
   const res = await createApplicationMessage({
-    context: c.device.ctx,
+    context: c.ctx,
     state: c.state,
     // Padded to a size bucket, so the ciphertext does not give away the length.
     message: pad(te.encode(JSON.stringify(payload))),
@@ -46,7 +46,7 @@ export async function sendAppNow(c: VeilClient, payload: Payload, tries = 0) {
 export async function sendToken(c: VeilClient, state = c.state!): Promise<{ token: string; hash: string }> {
   const epoch = Number(state.groupContext.epoch);
   if (state === c.state && c.tokenCache?.epoch === epoch) return c.tokenCache;
-  const raw = await mlsExporter(state.keySchedule.exporterSecret, "veil send token", new Uint8Array(), 32, c.device.impl);
+  const raw = await mlsExporter(state.keySchedule.exporterSecret, "veil send token", new Uint8Array(), 32, c.ctx.cipherSuite);
   const t = { epoch, token: toB64(raw), hash: hex(sha256(raw)) };
   if (state === c.state) c.tokenCache = t;
   return t;

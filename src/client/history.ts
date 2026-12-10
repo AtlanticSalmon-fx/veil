@@ -5,10 +5,15 @@
 // the public key, signed with its MLS signature key (which carries a device
 // certificate from the user's identity key). Another device of the same user
 // checks that signature against the directory, collects its local history,
-// compresses it, seals it to that key with HPKE (X25519, AES-128-GCM) and
-// signs the result with its own MLS signature key. The server stores and
-// forwards ciphertext; the new device checks the sender's signature and
-// certificate before importing anything.
+// compresses it, seals it to that key with HPKE and signs the result with its
+// own MLS signature key. The server stores and forwards ciphertext; the new
+// device checks the sender's signature and certificate before importing
+// anything.
+//
+// Two versions, by the HPKE of the MLS suite used: v1 is X25519 (CIPHERSUITE),
+// v2 is X-Wing, X25519 + ML-KEM-768 (PQ_CIPHERSUITE), so history recorded
+// today cannot be opened later with a quantum computer. A new device asks
+// with a key of each; a device that knows v2 uses it (docs/pq.md).
 import type { CiphersuiteImpl } from "ts-mls";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { fromB64, toB64 } from "../shared/b64.js";
@@ -21,8 +26,9 @@ import { pad, unpad, fileBucket } from "../shared/pad.js";
 
 const te = new TextEncoder();
 const td = new TextDecoder();
-const MAGIC = te.encode("VH1");
-const HPKE_INFO = te.encode("veil-history-v1");
+type Version = 1 | 2;
+const MAGIC = { 1: te.encode("VH1"), 2: te.encode("VH2") } as const;
+const HPKE_INFO = { 1: te.encode("veil-history-v1"), 2: te.encode("veil-history-v2") } as const;
 
 function concat(...parts: Uint8Array[]) {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -46,19 +52,20 @@ export type HistoryProfile = [string, string] | [string, string, AvatarRef];
 
 // ---- the request (new device) ---------------------------------------------------
 
-export const requestMessage = (device: string, pub: Uint8Array) => concat(te.encode(`veil-history-key-v1\0${device}\0`), pub);
+export const requestMessage = (device: string, pub: Uint8Array, v: Version = 1) => concat(te.encode(`veil-history-key-v${v}\0${device}\0`), pub);
 
-export async function makeRequest(impl: CiphersuiteImpl, device: string, signKey: Uint8Array) {
+/** `impl`: the MLS suite whose HPKE the key is for (v1: CIPHERSUITE, v2: PQ_CIPHERSUITE). */
+export async function makeRequest(impl: CiphersuiteImpl, device: string, signKey: Uint8Array, v: Version = 1) {
   const kp = await impl.hpke.generateKeyPair();
   const pub = await impl.hpke.exportPublicKey(kp.publicKey);
   const priv = await impl.hpke.exportPrivateKey(kp.privateKey);
-  const sig = await impl.signature.sign(signKey, requestMessage(device, pub));
+  const sig = await impl.signature.sign(signKey, requestMessage(device, pub, v));
   return { pub: toB64(pub), priv: toB64(priv), sig: toB64(sig) };
 }
 
-export async function checkRequest(impl: CiphersuiteImpl, device: string, sigKeyB64: string, pubB64: string, sigB64: string) {
+export async function checkRequest(impl: CiphersuiteImpl, device: string, sigKeyB64: string, pubB64: string, sigB64: string, v: Version = 1) {
   try {
-    return await impl.signature.verify(fromB64(sigKeyB64), requestMessage(device, fromB64(pubB64)), fromB64(sigB64));
+    return await impl.signature.verify(fromB64(sigKeyB64), requestMessage(device, fromB64(pubB64), v), fromB64(sigB64));
   } catch {
     return false;
   }
@@ -66,8 +73,8 @@ export async function checkRequest(impl: CiphersuiteImpl, device: string, sigKey
 
 // ---- sealing (old device) and opening (new device) --------------------------------
 
-const signedPart = (to: string, from: string, enc: Uint8Array, ct: Uint8Array) =>
-  concat(te.encode(`veil-history-blob-v1\0${to}\0${from}\0`), sha256(concat(enc, ct)));
+const signedPart = (to: string, from: string, enc: Uint8Array, ct: Uint8Array, v: Version) =>
+  concat(te.encode(`veil-history-blob-v${v}\0${to}\0${from}\0`), sha256(concat(enc, ct)));
 
 async function gzip(data: Uint8Array): Promise<Uint8Array> {
   const s = new Blob([data as BlobPart]).stream().pipeThrough(new CompressionStream("gzip"));
@@ -79,24 +86,31 @@ async function gunzip(data: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(s).arrayBuffer());
 }
 
-/** Format: "VH1" | len(from) | from | u16 len(enc) | enc | len(sig) | sig | ct */
+/** Format: "VH1"/"VH2" | len(from) | from | u16 len(enc) | enc | len(sig) | sig | ct */
 export async function sealHistory(
   impl: CiphersuiteImpl,
   o: { to: string; toPub: string; from: string; signKey: Uint8Array },
   payload: HistoryPayload,
+  v: Version = 1,
 ): Promise<Uint8Array> {
   // Padded so the server cannot tell how much history there is to within ~12%.
   const plain = pad(await gzip(te.encode(JSON.stringify(payload))), fileBucket);
   const pk = await impl.hpke.importPublicKey(fromB64(o.toPub));
-  const { enc, ct } = await impl.hpke.seal(pk, plain, HPKE_INFO, te.encode(`${o.to}\0${o.from}`));
-  const sig = await impl.signature.sign(o.signKey, signedPart(o.to, o.from, enc, ct));
+  const { enc, ct } = await impl.hpke.seal(pk, plain, HPKE_INFO[v], te.encode(`${o.to}\0${o.from}`));
+  const sig = await impl.signature.sign(o.signKey, signedPart(o.to, o.from, enc, ct, v));
   const from = te.encode(o.from);
-  return concat(MAGIC, new Uint8Array([from.length]), from, new Uint8Array([enc.length >> 8, enc.length & 255]), enc, new Uint8Array([sig.length]), sig, ct);
+  return concat(MAGIC[v], new Uint8Array([from.length]), from, new Uint8Array([enc.length >> 8, enc.length & 255]), enc, new Uint8Array([sig.length]), sig, ct);
+}
+
+/** Which version a blob is (1: X25519, 2: X-Wing). */
+export function blobVersion(blob: Uint8Array): Version {
+  for (const v of [1, 2] as const) if (blob.length >= 5 && MAGIC[v].every((b, i) => blob[i] === b)) return v;
+  throw new Error("not a history blob");
 }
 
 /** Who sent a blob (read before checking anything, to look up their key). */
 export function blobSender(blob: Uint8Array): string {
-  if (blob.length < 5 || !MAGIC.every((b, i) => blob[i] === b)) throw new Error("not a history blob");
+  blobVersion(blob);
   return td.decode(blob.subarray(4, 4 + blob[3]));
 }
 
@@ -106,6 +120,7 @@ export async function openHistory(
   blob: Uint8Array,
 ): Promise<HistoryPayload> {
   const from = blobSender(blob);
+  const v = blobVersion(blob);
   let i = 4 + blob[3];
   const encLen = (blob[i] << 8) | blob[i + 1];
   i += 2;
@@ -114,11 +129,11 @@ export async function openHistory(
   const sig = blob.subarray(i + 1, i + 1 + blob[i]);
   i += 1 + blob[i];
   const ct = blob.subarray(i);
-  if (!(await impl.signature.verify(fromB64(o.senderSigKey), signedPart(o.to, from, enc, ct), sig))) {
+  if (!(await impl.signature.verify(fromB64(o.senderSigKey), signedPart(o.to, from, enc, ct, v), sig))) {
     throw new Error("history signature does not verify");
   }
   const sk = await impl.hpke.importPrivateKey(fromB64(o.priv));
-  const plain = await impl.hpke.open(sk, enc, ct, HPKE_INFO, te.encode(`${o.to}\0${from}`));
+  const plain = await impl.hpke.open(sk, enc, ct, HPKE_INFO[v], te.encode(`${o.to}\0${from}`));
   // Packages sealed before padding was added are plain gzip.
   const raw = await gunzip(unpad(plain)).catch(() => gunzip(plain));
   return cleanPayload(JSON.parse(td.decode(raw)));

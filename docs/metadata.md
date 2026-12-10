@@ -75,7 +75,7 @@ How this interacts with other features:
 ## 4. What the server stores, item by item
 
 In December 2026 every table was reviewed against SimpleX's idea that a server should keep only what delivery needs. For each item the question was: can we not store it? Keep it for less time? Keep only a hash?
-Items marked **changed** have been done (including what used to be open items C, D and E); items marked **open** need a protocol or interface change, see §4.5.
+Items marked **changed** have been done (including what used to be open items A to E).
 
 ### 4.1 D1 (the account database)
 
@@ -109,8 +109,8 @@ The IP hash does not resist brute force (there are only about four billion IPv4 
 | Table | What | Deleted when | Verdict |
 |---|---|---|---|
 | `log` (chat messages) | Ciphertext, epoch, the sender's random ID, arrival time; **no sender** | With retention | Needed. Clients show the arrival time as the message time |
-| `log` (commits) | Commit ciphertext, **the committer's account and device**, who was added or removed, time | Never (offline devices need them to catch up) | Shows a group's membership history, **open** |
-| `welcome` | Welcome ciphertext for a new device, and which account and device it is for | Only on removal or revocation | Not needed once the device has joined, **open** |
+| `log` (commits) | Commit ciphertext, who was added or removed, time; the committer's account and device only for a while | The commit never (offline devices need it to catch up). **Changed**: the committer is cleared after the group's retention period (30 days where messages are kept forever) | Needed |
+| `welcome`, `welcome_data` | Welcome ciphertext for new devices (stored once per commit), and which account and device each is for | **Changed**: as soon as the device says it has joined; also on removal or revocation | Needed until the device joins |
 | `members` | Account, role, joined | On leaving | Needed |
 | `send_tokens` | Hashes of send tokens | Old epochs at once | Needed |
 | `push_sent` | When each device was last pushed for this group | When the device comes back | Needed (no duplicate pushes) |
@@ -131,12 +131,12 @@ and contain the D1 data (accounts, members and so on), so a deleted row can surv
 - D1 Time Travel keeps data from before deletions (7 days on the free plan, 30 on paid) and cannot be turned off. To whoever holds the Cloudflare account, "deleted" means "gone within 30 days".
 - The push relay (`relay/`) stores nothing; it limits requests with Cloudflare's built-in counters and has logs off.
 
-### 4.5 What could still go (open)
+### 4.5 Done after review (A and B)
 
 | # | Change | Gain | Cost |
 |---|---|---|---|
-| A | Clear the committer (account, device) of commits after a while | A database leak no longer shows who added whom, when | Protocol change: clients use it to recognise their own commits and check permissions; a device offline longer than that could not check them |
-| B | Delete a device's Welcome once it has joined | One less record of which device joined when | Clients must confirm joining; a device whose join failed could not retry |
+| A | **Changed**: the committer (account, device) of a commit is cleared after the retention period | A database leak no longer shows who added whom, when, beyond that period | Clients read the committer from the MLS signature instead. A device offline longer than that skips one check (that the device which sent the commit also signed it); the room's permission check at the time and the check of the commit's content still hold |
+| B | **Changed**: a device's Welcome is deleted once it has joined | One less record of which device joined when | Clients confirm joining once their state is saved; a device whose join failed cannot retry from the same Welcome and has to be added again |
 
 **Not planned**: the group member table and direct-chat pairs (permission checks need them; SimpleX, with no accounts and one anonymous queue per contact, is a different architecture from Veil's accounts and group permissions);
 the arrival time of chat messages (clients show it, and the operator sees it live anyway).

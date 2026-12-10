@@ -88,7 +88,7 @@ export const ui = reactive({
   devices: { list: [] as MyDevice[], current: "" as string | null, canApprove: false },
   pendingLinks: [] as (DeviceLink & { code: string })[],
   /** My new devices asking this one for chat history. */
-  historyRequests: [] as { device: string; label: string; pub: string; createdAt: number }[],
+  historyRequests: [] as { device: string; label: string; pub: string; pub2?: string; createdAt: number }[],
   /** This device asked my other devices for history and is waiting for it. */
   historyWaiting: false,
   /**
