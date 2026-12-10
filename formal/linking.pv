@@ -74,6 +74,7 @@ event LinkedAs(bitstring, pkey).        (* a linked browser stored this as its a
 event DeviceKeyNow(pkey).               (* the same three, now *)
 event ApprovedNow(bitstring, pkey).
 event LinkedAsNow(bitstring, pkey).
+event ApprovedNoCommit(bitstring, pkey). (* control: the new flow without the commitment *)
 
 (* L1. Before: the approving device certifies only a key an honest new
  * browser made. Expected: false (finding 2: the server grinds a key with
@@ -89,6 +90,13 @@ query u: bitstring, k: pkey; event(ApprovedNow(u, k)) ==> event(DeviceKeyNow(k))
 
 (* L4. Now: L2. Expected: true. *)
 query u: bitstring, k: pkey; event(LinkedAsNow(u, k)) ==> event(Holder(u, k)).
+
+(* L5. Control: the same code, but the approving device sends its value
+ * first and only then learns the key and the new device's value (no
+ * commitment). The server grinds a key against it. Expected: false. This
+ * shows the grinding equations for code2 do bite, so L3 being true is down
+ * to the order of the messages. *)
+query u: bitstring, k: pkey; event(ApprovedNoCommit(u, k)) ==> event(DeviceKeyNow(k)).
 
 (* Sanity: the honest runs finish. Expected: reachable ("false"). *)
 query k: pkey; event(Approved(U, k)).
@@ -146,7 +154,17 @@ let ApproverNow =
   event ApprovedNow(U, spk);
   (out(screenA, cd) | out(c, sign(certmsg(U, spk), ikU))).
 
+(* L5's control: no commitment, the approving side's value goes first. *)
+let ApproverNoCommit =
+  new nA: nonce;
+  out(c, nA);
+  in(c, (spk: pkey, nB: nonce));
+  let cd = code2(pk(ikU), spk, nA, nB) in
+  in(screenB, cdB: bitstring);
+  if cdB = cd then
+  event ApprovedNoCommit(U, spk); 0.
+
 process
   out(c, pk(ikU)) |
   !NewDevice | !Approver |
-  !NewDeviceNow | !ApproverNow
+  !NewDeviceNow | !ApproverNow | !ApproverNoCommit

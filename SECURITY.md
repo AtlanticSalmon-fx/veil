@@ -16,6 +16,8 @@ Where possible, include: the affected version or commit, steps to reproduce, and
 - Veil **has not had a third-party security audit**, and neither has ts-mls, the MLS library it uses.
 - What it protects against and what it does not is written down in [docs/threat-model.md](docs/threat-model.md).
 - The results of an internal code review are in [docs/security-review.md](docs/security-review.md).
+- Problems found and fixed in Veil's own protocol, and what to do about them: [docs/advisories.md](docs/advisories.md).
+- Formal models (ProVerif) of the protocol Veil built on top of MLS: [formal/](formal/README.md).
 
 ---
 
@@ -35,3 +37,5 @@ Where possible, include: the affected version or commit, steps to reproduce, and
 - Veil **没有经过第三方安全审计**，它使用的 MLS 库 ts-mls 也没有。
 - 防得住和防不住的事情写在 [docs/threat-model.zh-CN.md](docs/threat-model.zh-CN.md)。
 - 内部代码审查的结果在 [docs/security-review.zh-CN.md](docs/security-review.zh-CN.md)。
+- 在 Veil 自有协议里发现并修复的问题，以及需要做什么：[docs/advisories.zh-CN.md](docs/advisories.zh-CN.md)。
+- Veil 在 MLS 之上自建协议的形式化模型（ProVerif）：[formal/](formal/README.zh-CN.md)。
