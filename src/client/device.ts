@@ -16,6 +16,7 @@ import {
   type PrivateKeyPackage,
   type SignatureKeyPair,
   type AuthenticationService,
+  type CustomExtension,
   getCiphersuiteImpl,
   generateKeyPackageWithKey,
   generateSignatureKeyPair,
@@ -47,6 +48,19 @@ import { $t } from "../shared/i18n/index.js";
 
 // X25519 + AES-128-GCM + Ed25519: needs no extra deps and is fast on phones.
 export const CIPHERSUITE = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519" as const;
+
+/**
+ * Extras for a new key package. ts-mls on its own puts random GREASE
+ * extensions in KeyPackage.extensions without listing them in
+ * leaf_node.capabilities, which RFC 9420 section 10 forbids. Listing them
+ * is not enough either: OpenMLS (0.9) reads a GREASE type in
+ * KeyPackage.extensions as "unknown" and in capabilities as "GREASE", sees
+ * no match, and refuses the key package. So no GREASE there (the RFC says
+ * SHOULD, not MUST); the GREASE in capabilities stays. See tests/interop.ts.
+ */
+export function keyPackageExtras(): { extensions: CustomExtension[] } {
+  return { extensions: [] };
+}
 
 export type KP = { publicPackage: KeyPackage; privatePackage: PrivateKeyPackage };
 type StoredKP = { pub: string; priv: string; at: number };
@@ -563,6 +577,7 @@ export class VeilDevice {
       credential: await this.credential(),
       signatureKeyPair: this.deviceKey,
       cipherSuite: this.impl,
+      ...keyPackageExtras(),
     });
   }
 

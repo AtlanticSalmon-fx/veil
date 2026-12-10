@@ -6,6 +6,7 @@ import { wipeDue, wipeIfDue } from "./demo.js";
 import { scheduled as opsScheduled, status as opsStatus, bump, type OpsEnv } from "./ops.js";
 import { DAY, expireFiles } from "./retention.js";
 import { roomStub } from "./room.js";
+import { tidyMetadata } from "./tidy.js";
 import type { Env } from "./env.js";
 
 export const debug = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -30,6 +31,15 @@ debug.post("/debug/ops", async (c) => {
   const env: OpsEnv = { ...c.env, ALERT_WEBHOOK: q("webhook") ?? c.env.ALERT_WEBHOOK, BACKUP: q("backup") ?? c.env.BACKUP, BACKUP_KEEP_DAYS: q("keep") ?? c.env.BACKUP_KEEP_DAYS };
   if (q("run")) await opsScheduled(env, async () => {}, now);
   return c.json({ ok: true, status: q("status") ? await opsStatus(env, now) : undefined });
+});
+
+// Debug only: run the daily metadata cleanup (tidy.ts) as if it were `now`,
+// and show the rate-limit keys so tests can check no IP is stored in clear.
+debug.post("/debug/tidy", async (c) => {
+  const now = Number(c.req.query("now")) || Date.now();
+  const deleted = await tidyMetadata(c.env.DB, now);
+  const keys = await c.env.DB.prepare("SELECT key FROM rate_limits").all<{ key: string }>();
+  return c.json({ deleted, rateLimitKeys: keys.results.map((r) => r.key) });
 });
 
 // Debug only: send Android app pushes to this relay (a local one in tests/push-relay.ts); "" = back to normal.

@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { renderSVG } from "uqr";
 import {
-  approveDevice, createDeviceLink, declineHistoryTo, denyDevice, guard, loadDevices, refreshLinks, requestHistoryAgain, revokeDevice, sendHistoryTo, toast, ui,
+  approveDevice, createDeviceLink, declineHistoryTo, denyDevice, guard, loadDevices, refreshLinks, requestHistoryAgain, revokeDevice, sendHistoryTo, syncLive, toast, ui,
 } from "../session.js";
 import type { DeviceLink } from "../../src/client/device.js";
 import { History, MonitorSmartphone, Plus, X } from "@lucide/vue";
@@ -43,15 +43,18 @@ function run(fn: () => Promise<unknown>) {
 
 onMounted(() => {
   run(loadDevices);
-  // While this is open, look for new devices often.
+  // The countdown. New devices are announced by the server (session/sync.ts);
+  // only without that connection does this look for them itself.
   timer = setInterval(() => {
     now.value = Date.now();
-    refreshLinks().catch(() => {});
+    if (!syncLive()) refreshLinks().catch(() => {});
   }, 2000);
 });
 onUnmounted(() => timer && clearInterval(timer));
 
 const fmt = (t: number | null) => (t ? new Date(t).toLocaleString(locale()) : "—");
+// The server keeps "last opened" by day only, as UTC midnight.
+const fmtDay = (t: number | null) => (t ? new Date(t).toLocaleDateString(locale(), { timeZone: "UTC" }) : "—");
 
 const revoke = (id: string) => {
   if (confirmRevoke.value !== id) {
@@ -136,7 +139,7 @@ const deny = (l: DeviceLink) =>
           <span class="grow">
             <b>{{ d.label }}</b>
             <span v-if="d.id === ui.devices.current" class="badge">{{ $t('这台设备') }}</span>
-            <div class="muted small">{{ $t('添加于 {added} · 最近打开 {seen}', { added: fmt(d.createdAt), seen: fmt(d.lastSeen) }) }}</div>
+            <div class="muted small">{{ $t('添加于 {added} · 最近打开 {seen}', { added: fmt(d.createdAt), seen: fmtDay(d.lastSeen) }) }}</div>
           </span>
           <button v-if="d.id !== ui.devices.current" class="link small danger revoke" :disabled="busy" @click="revoke(d.id)">
             {{ confirmRevoke === d.id ? $t('确认移除') : $t('移除') }}

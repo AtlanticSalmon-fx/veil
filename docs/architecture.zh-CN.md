@@ -47,6 +47,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 |---|---|
 | `worker.ts` | 入口：路由、安全响应头、建群和群列表、匿名发送接口、WebSocket 升级、定时任务 |
 | `room.ts` | `Room` Durable Object：成员和角色、提交排序、密文记录、广播、到期删除、触发推送 |
+| `sync.ts` | `Sync` Durable Object（同步），每个用户一个：每台设备连它一条，群列表、新设备请求、聊天记录请求有变化时收到 `rooms`、`links`、`history`，不用轮询。它不存东西；设备重连后整体刷新一次，连接断开时网页每 2 分钟查一次 |
 | `env.ts` | Worker 拿到的全部绑定和设置 |
 | `retention.ts` | 密文保留多久；定时任务里的附件清理 |
 | `auth.ts`、`registration.ts`、`invites.ts`、`accounts.ts`、`admin.ts` | Passkey 账号和会话；谁能注册；管理员 |
@@ -93,6 +94,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 |---|---|---|
 | 设备（IndexedDB，AES-GCM） | 身份密钥、MLS 状态、解密后的聊天记录、设置 | 不离开设备 |
 | 群的 Durable Object（SQLite） | 成员和角色、当前 epoch、密文记录、待领取的 Welcome、发送令牌的哈希 | 成员关系能，内容不能 |
+| 同步 Durable Object | 不存东西；只有这个用户开着的连接，按设备标记 | 这个用户哪几台设备在线 |
 | D1 | 账号、passkey、会话、设备和公钥、KeyPackage、群列表镜像、邀请、推送订阅、限流、报警用的计数 | 能，都是公钥和账目 |
 | R2 | 加密附件、头像、历史记录包、D1 备份 | 只有密文（备份就是 D1 的内容） |
 

@@ -72,6 +72,8 @@ scripts/startup-bench.ts   测启动耗时（慢速 4G + 4 倍 CPU 降速），�
 tests/i18n.ts              界面语言：每句话都有英文、没有漏抽取的中文（不用服务器和浏览器）
 tests/i18n-ui.ts           英文界面（Chrome）：各页面和面板没有残留中文，切换语言马上生效并记住，服务器报错跟着页面语言
 tests/latency.ts           延迟测量，VEIL_URL 指向部署地址
+tests/interop.ts           MLS 互通（差分）测试：ts-mls 和 OpenMLS 成员在同一个群里互相加人、移人、更新、收发，比对每个 epoch（要 Rust，见「MLS 互通测试」）
+tests/interop/openmls/     互通测试的 OpenMLS 一端（Rust 小程序，stdin/stdout 一行一个 JSON 命令）
 scripts/deploy.mjs         一键部署脚本：找或建 D1 / R2、生成部署配置、迁移、构建、deploy
 .github/workflows/deploy.yml  GitHub Actions：手动运行（或 push 自动）调用上面的脚本
 docs/deploy.md             部署文档（docs/development.md 是本文档）
@@ -130,6 +132,15 @@ npm run test:all -- browser --shard 1/2   # 把选中的测试分成 2 份，只
 | 测试（node） | 不用浏览器的那些：e2e、devices、metadata、security、chat 等（`scripts/test-all.mjs` 的 `SUITES` 里 `chrome: false` 的） |
 | 测试（browser 1/2、2/2） | 驱动 Chrome 的那些（`chrome: true`），分成两份同时跑（`--shard`），用 runner 自带的 Chrome |
 | ci | 汇总：上面任何一个没过它就不过。**分支保护只需要把这一项设为必须通过** |
+
+### 模糊测试
+
+任何群成员都能在 MLS 消息里放任意字节，服务器看不到；任何人都能往 API 和 WebSocket 发任意内容。两套模糊测试（[fast-check](https://fast-check.dev/) 属性测试）专门喂这些：
+
+- `npm run test:fuzz`（不用服务器）：`parsePayload` 收到任意字节、任意 JSON、被篡改字段的合法负载（`{"toString":1}`、`"Infinity"`、双向控制字符、`{@id}`……）不抛异常、结果在各项上限内、再编码再解析不变；`applyPayload` 把随机成员发的随机负载序列套到真的 `VeilClient` 上，每一步检查没有越权（设置只认群主，定时消失/公告/群头像只认群主和管理员，别人的消息改不了、撤回规则）、不超上限、保存再载入不变；`checkCommit` 放行的提交不超出服务器允许的范围；新设备收到的历史同步内容随便怎么写都不出错。
+- `npm run test:fuzz-server`（要本地服务）：一个普通成员 mallory 发恶意负载、对所有 API 路由发随机请求（登录和未登录）、往群的 WebSocket 发随机帧和内容是乱码的 MLS 消息；之后其他成员照常收发、客户端没有报错、成员和角色没变、服务器没有 5xx、处理帧没有出错。
+
+两套都在 CI 里跑（每项 300 次，十几秒）。`.github/workflows/fuzz.yml` 每周一和手动运行时跑 20 倍次数。失败时输出里有种子：`FUZZ_SEED=<种子> npm run test:fuzz` 重现，`FUZZ_RUNS=5000` 跑更多次。fast-check 会把失败的输入缩到最小再打印。加新负载类型时，在 `tests/fuzz.ts` 的 `validPayload` 和 `payloadProblem` 里各加一项。
 
 失败的那套测试会自动在全新的服务上再跑一次（`VEIL_TEST_RETRIES`），两次都不过才算失败；运行摘要里有每套的结果和用时。
 
@@ -394,6 +405,18 @@ npm run test:all -- browser --shard 1/2   # 把选中的测试分成 2 份，只
 延迟基本就是一次网络往返，DO 本身和 MLS 运算的耗时可以忽略（本地 p50 4ms）。
 
 注意：发送方还没处理到加人提交时发的消息，是按加人前的群加密的，新成员本来就解不开，会被跳过。这符合 MLS 的语义，界面上需要说明「入群前的消息不可见」。
+
+### MLS 互通测试（ts-mls ↔ OpenMLS）
+
+`npm run test:interop`（要装 Rust：https://rustup.rs；第一次会 `cargo build`，约一分钟）。不在 `test:all` 和必须通过的 `ci` 里，由单独的工作流 `.github/workflows/interop.yml` 在改到 `src/client`、`src/shared`、依赖或测试本身时跑，另外每周一跑一次，也可以手动运行。
+
+做法：同一个 MLS 群里一部分成员用 ts-mls（Veil 实际用的库），一部分用 OpenMLS 0.9.2（Rust 原生，`tests/interop/openmls`），用 Veil 的套件和设置（`device.ts` 的 clientConfig、带设备证书的 Veil 身份、commit 带 ratchet tree、PrivateMessage、保留 1 个旧 epoch）。ts-mls 一方照 Veil 的样子用 `checkLeaf` 校验每个证书、用 `checkCommit` 校验每个提交、每步把状态存取一遍（persist.ts）。每一步之后所有成员必须一致：epoch、tree hash、confirmed transcript hash、epoch authenticator、`veil send token` 导出值、成员列表。场景：两边各自建群并接收对方的 Welcome；对方加人、移人（包括移除建群者）、一个提交里同时移旧设备加新设备；路径更新；乱序消息、晚一个 epoch 到的消息、中间丢了 300 条后的消息；8 人树里挖空、截短、再填回；改坏一个字节的消息两边都拒收。
+
+2026-12-10 首次运行发现并处理：
+
+- ts-mls 默认在 `KeyPackage.extensions` 里随机放 GREASE 扩展，却不写进 `leaf_node.capabilities`，违反 RFC 9420 第 10 节（"MUST be included in the leaf_node.capabilities field"），约 79% 的 KeyPackage 会被 OpenMLS 拒收。写进 capabilities 也不行：OpenMLS 0.9.2（0.10.0-rc.2 也一样）把 KeyPackage 扩展里的 GREASE 编号解析成 Unknown、把 capabilities 里的解析成 Grease，两者对不上，仍然拒收。现在 `device.ts` 的 `keyPackageExtras()` 不往 `KeyPackage.extensions` 放 GREASE（RFC 是 SHOULD），capabilities 里的 GREASE 保留。
+- ts-mls 自己收到这种不合规的 KeyPackage 时不拒收（OpenMLS 拒收）。只影响校验严格程度，测试里只打印提示。
+- 其余（Welcome、提交、路径更新、移除、应用消息、导出值、tree hash）两边完全一致。
 
 ### 发现的问题 / 下一步
 
