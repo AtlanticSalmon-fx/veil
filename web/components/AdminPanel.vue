@@ -112,8 +112,8 @@ const size = (n = 0) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFix
       </ul>
       <p id="adminVersion" class="muted small">
         Veil {{ version }} ·
-        <a href="https://github.com/JohnSmith-dink/veil/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">更新记录</a> ·
-        <a href="https://github.com/JohnSmith-dink/veil/blob/main/docs/upgrade.md" target="_blank" rel="noopener noreferrer">怎么升级</a>
+        <a href="https://github.com/AtlanticSalmon-fx/veil/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">更新记录</a> ·
+        <a href="https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/upgrade.md" target="_blank" rel="noopener noreferrer">怎么升级</a>
       </p>
     </section>
   </div>
