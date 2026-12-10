@@ -15,7 +15,8 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 - **界面语言：中文和英文**。默认跟随浏览器语言（中文浏览器显示中文，其他语言显示英文），在「个人资料」和登录页可以手动切换，选择记在这个浏览器里。界面、出错提示（包括服务器返回的）、通知、新手引导、管理面板、演示站提示条和手机 App 的服务器地址页都有英文。报警消息默认仍是中文，仓库变量 `VEIL_LANG` 设成 `en` 改成英文。聊天里的系统提示按收到时的语言写入本机记录，切换语言后旧的提示不会变；英文界面下 `@所有人` 写作 `@all`，两种写法都有效。
 - **头像**：成员可以上传自己的头像（在浏览器里裁剪、缩小），群主和管理员可以设群头像。和显示名一样加密发给群成员；服务器上只有大小全都一样的密文，下载时也不带登录信息。没设的沿用自动生成的头像。见 [docs/avatar.md](docs/avatar.md)。
-- **安卓 App 可以用 passkey 登录了**，并开始随版本发布：每个版本的 GitHub Release 里附一个正式签名的 APK（`veil-<版本>.apk`），装上后填自己的服务器地址即可。服务器新增 `/.well-known/assetlinks.json`，默认信任官方 App 用本站的 passkey；不想信任的部署者把仓库变量 `VEIL_ANDROID_APPS` 设成 `none`，自己编译签名 App 的团队在里面加上 `包名=签名证书SHA256`。见 [docs/app.md](docs/app.md)。iOS App 和 App 里的推送通知还没做。
+- **安卓 App 可以用 passkey 登录了**，并开始随版本发布：每个版本的 GitHub Release 里附一个正式签名的 APK（`veil-<版本>.apk`），装上后填自己的服务器地址即可。服务器新增 `/.well-known/assetlinks.json`，默认信任官方 App 用本站的 passkey；不想信任的部署者把仓库变量 `VEIL_ANDROID_APPS` 设成 `none`，自己编译签名 App 的团队在里面加上 `包名=签名证书SHA256`。见 [docs/app.md](docs/app.md)。iOS App 还没做。
+- **安卓 App 有推送通知了**：在 App 里打开通知后，关掉 App 也能收到「你有新消息」，点开进入那个群。服务器照旧只把加密的群编号发出去，经官方 App 的推送中转交给 Google FCM；中转和 Google 都看不到群和内容。部署者不用做任何事；不想让 App 收推送就把仓库变量 `VEIL_PUSH_RELAY` 设成 `off`，自己发布 App 的团队可以部署自己的中转（新工作流「Deploy push relay」）。没有 Google 服务的手机（国内大多数安卓手机）收不到，只有打开 App 时才有消息。见 [docs/push-relay.md](docs/push-relay.zh-CN.md)。
 - **公开演示站**：运行「Deploy to Cloudflare」时勾选「Deploy a public demo」，会另外部署一个 `veil-demo` 实例：页面顶部有提示，所有数据每天清空，没有管理员和备份，附件限额更小。不影响正式实例。见 [docs/demo.md](docs/demo.zh-CN.md)。
 
 ### 改进

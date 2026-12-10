@@ -26,6 +26,21 @@
 
         </activity>
 
+        <!-- Push notifications (VeilPush): encrypted FCM data messages from the push relay. -->
+        <service
+            android:name=".VeilMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_veil" />
+        <!-- Nothing goes to Google until the person turns notifications on (VeilPush.subscribe asks for the token). -->
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <meta-data android:name="firebase_analytics_collection_deactivated" android:value="true" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -40,6 +55,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 新消息通知（安卓 13 起要用户同意） -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 语音消息 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />

@@ -1,0 +1,18 @@
+// The push relay for the Veil Android app (docs/push-relay.md). Not part of a
+// normal Veil deployment: only whoever publishes an app build runs one.
+// Deploy: GitHub Actions → "Deploy push relay", or
+//   npx wrangler deploy -c relay/wrangler.jsonc
+//   npx wrangler secret put FCM_SERVICE_ACCOUNT -c relay/wrangler.jsonc < service-account.json
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "veil-push",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // Approximate, per Cloudflare location; enough to stop a flood.
+  "ratelimits": [
+    { "name": "REGISTER_LIMIT", "namespace_id": "4801", "simple": { "limit": 5, "period": 60 } },
+    { "name": "SEND_LIMIT", "namespace_id": "4802", "simple": { "limit": 600, "period": 60 } }
+  ],
+  "observability": { "enabled": false }
+}

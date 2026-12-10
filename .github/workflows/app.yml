@@ -8,6 +8,8 @@
 #   - 没填：用所选分支的代码编，APK 放在这次运行的 Artifacts 里（真机试用）
 # 需要仓库 Secret VEIL_ANDROID_KEYSTORE（PKCS12 密钥库的 base64）和 VEIL_ANDROID_KEYSTORE_PASSWORD，
 # 别名默认 veil（仓库变量 VEIL_ANDROID_KEY_ALIAS 可改）。步骤见 docs/app.md「安卓正式签名」。
+# 推送通知：仓库 Secret VEIL_GOOGLE_SERVICES_JSON（Firebase 的 google-services.json 全文）。没设也能编，只是 App 没有推送。
+# 见 docs/push-relay.md。
 name: App
 
 on:
@@ -61,9 +63,13 @@ jobs:
       - name: 把启动页和设置同步进安卓工程
         working-directory: app
         run: npx cap sync android
+      - name: 推送配置（有 Secret 时）
+        env:
+          GOOGLE_SERVICES: ${{ secrets.VEIL_GOOGLE_SERVICES_JSON }}
+        run: if [ -n "$GOOGLE_SERVICES" ]; then printf '%s' "$GOOGLE_SERVICES" > app/android/app/google-services.json; fi
       - name: 构建
         working-directory: app/android
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
       - uses: actions/upload-artifact@v5
         with:
           name: veil-android-debug
@@ -158,6 +164,17 @@ jobs:
       - name: 把启动页和设置同步进安卓工程
         working-directory: app
         run: npx cap sync android
+      - name: 推送配置
+        env:
+          GOOGLE_SERVICES: ${{ secrets.VEIL_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES" ]; then
+            echo "::warning::没有设置仓库 Secret VEIL_GOOGLE_SERVICES_JSON：这个 APK 没有推送通知（见 docs/push-relay.md）"
+          else
+            printf '%s' "$GOOGLE_SERVICES" > app/android/app/google-services.json
+            node -e "const j=JSON.parse(require('fs').readFileSync('app/android/app/google-services.json'));if(!j.client?.some(c=>c.client_info?.android_client_info?.package_name==='chat.veil.app'))throw new Error('google-services.json 里没有 chat.veil.app')"
+            echo "推送：Firebase 项目 $(node -p "require('./app/android/app/google-services.json').project_info.project_id")" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: 构建
         working-directory: app/android
         env:
@@ -167,7 +184,7 @@ jobs:
       - name: 检查签名
         id: sig
         run: |
-          rm -f "$VEIL_ANDROID_KEYSTORE_FILE"
+          rm -f "$VEIL_ANDROID_KEYSTORE_FILE" app/android/app/google-services.json
           apk=app/android/app/build/outputs/apk/release/app-release.apk
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
           "$apksigner" verify --print-certs "$apk" | tee sig.txt
