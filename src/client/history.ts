@@ -16,6 +16,7 @@ import { parseFileRef } from "./files.js";
 import type { ChatMessage } from "./veil.js";
 import { cleanMentions, cleanQuote } from "../shared/chat.js";
 import { ID_RE, cleanDisplayName } from "../shared/ids.js";
+import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
 import { pad, unpad, fileBucket } from "../shared/pad.js";
 
 const te = new TextEncoder();
@@ -34,11 +35,14 @@ function concat(...parts: Uint8Array[]) {
 export interface HistoryPayload {
   /** Sender's device label, for "synced from …". */
   from: string;
-  /** profiles: members' display names as this device knows them (user id, name). */
-  rooms: { id: string; name: string; messages: ChatMessage[]; profiles?: [string, string][] }[];
+  /** profiles: members' display names and avatars as this device knows them. avatar: the group's. */
+  rooms: { id: string; name: string; messages: ChatMessage[]; profiles?: HistoryProfile[]; avatar?: AvatarRef }[];
   /** People this device verified by safety number: (user id, identity key). */
   verified?: [string, string][];
 }
+
+/** (user id, display name) or (user id, display name, avatar). */
+export type HistoryProfile = [string, string] | [string, string, AvatarRef];
 
 // ---- the request (new device) ---------------------------------------------------
 
@@ -193,8 +197,12 @@ function cleanPayload(v: any): HistoryPayload {
         profiles: (Array.isArray(r.profiles) ? r.profiles : [])
           .filter((x: any) => Array.isArray(x) && typeof x[0] === "string" && ID_RE.test(x[0]) && typeof x[1] === "string")
           .slice(0, 1000)
-          .map((x: any) => [x[0], cleanDisplayName(x[1])] as [string, string])
-          .filter((x: [string, string]) => x[1]),
+          .map((x: any) => {
+            const avatar = cleanAvatar(x[2]);
+            return (avatar ? [x[0], cleanDisplayName(x[1]), avatar] : [x[0], cleanDisplayName(x[1])]) as HistoryProfile;
+          })
+          .filter((x: HistoryProfile) => x[1] || x[2]),
+        ...(cleanAvatar(r.avatar) ? { avatar: cleanAvatar(r.avatar) } : {}),
       })),
   };
 }

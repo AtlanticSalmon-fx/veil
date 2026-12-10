@@ -5,7 +5,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import { shorten } from "../../src/shared/chat.js";
 import { TASK_TEXT_MAX } from "../../src/shared/tasks.js";
 import { timerText, type ChatMessage, type Task } from "../../src/client/veil.js";
-import { guard, jumpTo, nameOf, room, ui } from "../session.js";
+import { avatarOf, guard, jumpTo, nameOf, room, ui } from "../session.js";
 import Avatar from "./Avatar.vue";
 import { Check, ListTodo, LockKeyhole, MessageSquareText, Timer, Trash2, X } from "@lucide/vue";
 
@@ -95,7 +95,7 @@ const day = (ts: number) => new Date(ts).toLocaleDateString([], { month: "numeri
             <div class="txt">{{ t.text }}</div>
             <div class="meta small muted row">
               <span class="row assignee" :class="{ me: t.to === me }">
-                <Avatar v-if="t.to" :id="t.to" :name="who(t.to)" :size="18" />
+                <Avatar v-if="t.to" :id="t.to" :name="who(t.to)" :img="avatarOf(c, t.to)" :size="18" />
                 <select class="to" :value="t.to ?? ''" :disabled="!canWrite" title="改负责人" @change="assign(t, ($event.target as HTMLSelectElement).value)">
                   <option value="">未指定</option>
                   <option v-if="t.to && !members.includes(t.to)" :value="t.to">{{ who(t.to) }}</option>
