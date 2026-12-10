@@ -45,6 +45,13 @@ export const registerMessage = (u: string, ikB64: string) => te.encode(`veil-reg
 /** Signed with the identity key (from the recovery phrase) to add a passkey. */
 export const recoverMessage = (u: string, challenge: string) => te.encode(`veil-recover-v1\0${u}\0${challenge}`);
 
+/**
+ * Signed with the device's MLS signature key to add a passkey while logged in:
+ * the cookie alone is not enough, the request must come from the device the
+ * session belongs to.
+ */
+export const addPasskeyMessage = (u: string, challenge: string) => te.encode(`veil-add-passkey-v1\0${u}\0${challenge}`);
+
 const ED = { name: "Ed25519" } as const;
 
 export async function generateIdentityKey(): Promise<CryptoKeyPair> {

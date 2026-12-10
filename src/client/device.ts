@@ -37,7 +37,7 @@ import {
 import { toB64, fromB64 } from "../shared/b64.js";
 import { safetyNumber } from "../shared/safety.js";
 import {
-  certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, linkCode, linkCommit, linkNonce, sign, verify,
+  addPasskeyMessage, certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, linkCode, linkCommit, linkNonce, sign, verify,
 } from "../shared/identity.js";
 import { MemoryStore, type Store } from "./store.js";
 import { blobSender, blobVersion, checkRequest, makeRequest, openHistory, sealHistory, type HistoryPayload, type HistoryProfile } from "./history.js";
@@ -1009,6 +1009,17 @@ export class VeilDevice {
     if (!saved || saved.cert) throw new Error("no pending device key");
     if (!(await verify(identityKey, cert, certMessage(user, fromB64(saved.publicKey))))) throw new Error($t("设备证书无效"));
     await store.put("device", { ...saved, ik: identityKey, cert } satisfies SavedDevice);
+  }
+
+  /**
+   * Sign the server's challenge for adding a passkey with this store's device
+   * key (the server checks it against the device the session is bound to).
+   */
+  static async signAddPasskey(store: Store, user: string, challenge: string): Promise<string> {
+    const saved = await store.get<SavedDevice>("device");
+    if (!saved) throw new Error("no device key");
+    const impl = await getCiphersuiteImpl(CIPHERSUITE);
+    return toB64(await impl.signature.sign(fromB64(saved.signKey), addPasskeyMessage(user, challenge)));
   }
 
   /** Whether the store holds a certified device key for this identity (a linked device). */

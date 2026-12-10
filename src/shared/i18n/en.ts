@@ -267,6 +267,8 @@ const en: Dict = {
   "这个群主名下的群今天收发的数据太多了，请明天再试": "Groups owned by this person have sent too much data today. Please try again tomorrow",
   "等待传给其他设备的聊天记录太多了，请先在那些设备上打开 Veil 接收": "Too much chat history is waiting for your other devices. Open Veil on them first to receive it",
   "你不在这个群里": "You are not in this group",
+  "需要这台设备的签名才能添加 passkey，请刷新页面后重试": "Adding a passkey needs this device's signature. Reload the page and try again",
+  "至少要留一个 passkey": "At least one passkey must stay",
 };
 
 export default en;

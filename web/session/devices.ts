@@ -116,6 +116,21 @@ export async function collectHistory() {
   }
 }
 
+/** This account's passkeys (Devices panel). */
+export function listPasskeys(): Promise<account.PasskeyInfo[]> {
+  return account.passkeys(api);
+}
+
+/** Remove a passkey: the server wants a fresh confirmation with a passkey. */
+export async function removePasskey(id: string) {
+  try {
+    await account.removePasskey(api, id);
+  } catch (e) {
+    if (e instanceof account.ApiError) throw e;
+    throw new Error($t("没有完成 passkey 确认，passkey 没有删除。"));
+  }
+}
+
 export async function revokeDevice(id: string) {
   // The server wants a fresh passkey confirmation, not just the session.
   let proof;
@@ -231,7 +246,10 @@ export async function linkThisBrowser(linkId: string) {
 
 /** After a QR link: create a passkey for this device (or skip), then open the chat. */
 export async function finishLink(withPasskey: boolean) {
-  if (withPasskey) await account.addPasskey(api);
+  if (withPasskey) {
+    const [{ VeilDevice }, store] = await Promise.all([mls(), IdbStore.open(ui.me!.name)]);
+    await account.addPasskey(api, (challenge) => VeilDevice.signAddPasskey(store, ui.me!.name, challenge));
+  }
   ui.linking.status = "approved";
   await openChat(ui.me!.name, undefined);
 }
