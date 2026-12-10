@@ -190,8 +190,9 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 | `VEIL_ALERT_ERRORS` / `VEIL_ALERT_AI_PER_DAY` | `20` / `500` | 报警阈值：30 分钟内出错的请求数；24 小时内本站 AI 调用次数（`0` 不报） |
 | `VEIL_URL` | 无 | 你的 Veil 网址。设了就每 30 分钟从 GitHub 检查一次网站是否在线，打不开时 GitHub 发邮件 |
 | `VEIL_WORKER_NAME`、`VEIL_D1_NAME`、`VEIL_R2_BUCKET` | `veil-poc`、`veil`、`veil-files` | 资源名字。要在第一次部署前定；之后改名等于换成空的新库 |
-| `VEIL_DEMO` | 关 | `on`：把一个**单独的**实例变成公开演示站：页面有提示，所有数据每天清空，没有管理员和备份，附件限额更小（[docs/demo.md](docs/demo.md)）。不要在团队正在用的实例上打开 |
 | `VEIL_AUTO_DEPLOY` | `false` | `true`：每次 push 到 `main` 自动部署 |
+
+**公开演示站**：运行部署时勾选「部署成公开演示站」，会另外部署一个 `veil-demo` 实例：页面有提示，所有数据每天清空，正式实例不受影响（[docs/demo.md](docs/demo.md)）。
 
 **升级**：在你 Fork 的仓库首页点「**Sync fork → Update branch**」，再跑一次部署。数据都保留，只跑新的迁移。每个版本改了什么见 [CHANGELOG.md](CHANGELOG.md)，升级和退回旧版本的细节见 [docs/upgrade.md](docs/upgrade.md)。想在出新版本时收到通知，在本仓库点「Watch → Custom → Releases」。
 

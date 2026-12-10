@@ -1,6 +1,6 @@
 # 公开演示站（演示模式）
 
-想放一个谁都能点进来试用的 Veil，用演示模式：仓库变量 `VEIL_DEMO` 设成 `on` 再部署。**不要在自己团队正在用的实例上打开它**：演示模式每天会把所有数据清空。
+想放一个谁都能点进来试用的 Veil，用演示模式：部署时勾选「部署成公开演示站」，得到一个单独的 `veil-demo` 实例。**演示模式每天会把所有数据清空**，所以它只能开在单独的实例上，不能开在团队正在用的实例上。
 
 ## 打开之后有什么不同
 
@@ -20,20 +20,24 @@
 - **没有公共大厅**：端到端加密下，新成员要由在线的群主或管理员设备拉进群。访客需要自己建群，再开第二个浏览器窗口（或请朋友）一起试；@AI 一个人在自己的群里就能试。
 - **你看不到内容**：谁都能注册、传文件，而你看不到里面是什么。靠每天清空、小的附件限额和注册限制来控制滥用。
 
-## 建议的设置
+## 怎么部署
 
-用单独的一份资源，和你自己的实例完全隔离。在一个**单独的 fork**（或单独的仓库）里设置这些变量后运行「部署到 Cloudflare」；也可以在自己电脑上带着这些环境变量跑 `npm run deploy:auto`。
+演示站用单独的一份资源（Worker、数据库、桶），和你自己的实例完全隔离。
 
-| 变量 | 值 | 说明 |
+**用 GitHub Actions（推荐）**：Actions →「部署到 Cloudflare」→ Run workflow，勾选 **「部署成公开演示站」**，其他留空，运行。它会部署到 `veil-demo`（数据库 `veil-demo`，桶 `veil-demo-files`），网址是 `https://veil-demo.<你的子域>.workers.dev`，在运行摘要里也能看到。你的正式实例不受影响；仓库变量里给正式实例的设置（管理员、注册方式、AI 限额等）也不会用到演示站上，演示站用下面这组默认值。以后升级演示站，再这样运行一次。
+
+| 设置 | 演示站的默认值 | 说明 |
 |---|---|---|
-| `VEIL_DEMO` | `on` | 打开演示模式 |
-| `VEIL_WORKER_NAME` / `VEIL_D1_NAME` / `VEIL_R2_BUCKET` | `veil-demo` / `veil-demo` / `veil-demo-files` | 独立的 Worker、数据库和桶 |
-| `VEIL_REGISTER_PER_HOUR` | `5` | 每个 IP 每小时能注册的账号数。人机验证（Turnstile）保持默认的开启 |
-| `VEIL_AI_NEW_USERS` | `on` | 演示站没有管理员能逐个开通，想让访客试 @AI 就要对新账号默认开放 |
-| `VEIL_AI_PER_DAY` | `10` | 每人每天用站点 AI 的次数 |
-| `VEIL_ALERT_AI_PER_DAY` | `200` | 站点 AI 用量报警线（需要配置 `VEIL_ALERT_WEBHOOK`） |
+| 每个 IP 每小时可注册 | 5 个账号 | 人机验证（Turnstile）照常自动开启 |
+| 新账号能否用站点 AI | 能 | 演示站没有管理员逐个开通 |
+| 每人每天用站点 AI | 10 次 | |
+| 站点 AI 用量报警线 | 24 小时 200 次 | 配了 `VEIL_ALERT_WEBHOOK` 才会发 |
 
-关于费用：Workers AI 免费额度是每天 1 万 neurons，用完当天 @AI 会报错，不会产生账单；账号升级到 Workers Paid 之后超出部分会计费，这时请把 `VEIL_AI_PER_DAY` 设小，或用 `VEIL_WORKERS_AI=off` 关掉站点 AI，让访客用自己的 Key。
+**在自己电脑上**：`VEIL_DEMO=on VEIL_WORKER_NAME=veil-demo VEIL_D1_NAME=veil-demo VEIL_R2_BUCKET=veil-demo-files npm run deploy:auto`（还需要 `CLOUDFLARE_ACCOUNT_ID`）。这种方式下其他 `VEIL_*` 环境变量照常生效，没设的用上表的默认值。
+
+**防误开**：`VEIL_DEMO=on` 时，Worker、D1、R2 三个名字都必须带 `demo`，否则部署直接报错退出，免得把正式实例清空。所以不要把 `VEIL_DEMO` 设成仓库变量，除非这个仓库只用来部署演示站。
+
+关于费用：Workers AI 免费额度是每天 1 万 neurons，用完当天 @AI 会报错，不会产生账单；账号升级到 Workers Paid 之后超出部分会计费，介意的话在演示站上关掉站点 AI（电脑上部署时加 `VEIL_WORKERS_AI=off`），让访客用自己的 Key。
 
 ## 清空是怎么做的
 

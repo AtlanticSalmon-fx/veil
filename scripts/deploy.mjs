@@ -110,6 +110,18 @@ if (process.env.GITHUB_ACTIONS && !process.env.CLOUDFLARE_API_TOKEN) fail("没�
 const workerName = checkName("Worker 名", process.env.VEIL_WORKER_NAME?.trim() || cfg.name);
 const d1Name = checkName("D1 数据库名", process.env.VEIL_D1_NAME?.trim() || cfg.d1_databases[0].database_name);
 const bucket = checkName("R2 桶名", process.env.VEIL_R2_BUCKET?.trim() || cfg.r2_buckets[0].bucket_name);
+// Demo mode wipes everything daily, so it must never land on the instance a team
+// uses: all three resources need "demo" in their names.
+const demo = ["on", "1", "true"].includes((process.env.VEIL_DEMO ?? "").trim().toLowerCase());
+if (demo && ![workerName, d1Name, bucket].every((n) => n.includes("demo"))) {
+  fail(`VEIL_DEMO=on 会每天清空所有数据，只能用在单独的演示实例上：Worker、D1、R2 的名字都要带 demo（现在是「${workerName}」「${d1Name}」「${bucket}」）。例如 VEIL_WORKER_NAME=veil-demo、VEIL_D1_NAME=veil-demo、VEIL_R2_BUCKET=veil-demo-files；用 GitHub Actions 部署时勾选「演示站」即可。见 docs/demo.md。`);
+}
+// The workflow's "demo" box: the repository's variables describe the main
+// instance, so the demo takes none of them, only the demo defaults.
+const demoRun = demo && process.env.VEIL_DEMO_RUN === "true";
+const DEMO_DEFAULTS = { VEIL_REGISTER_PER_HOUR: "5", VEIL_AI_NEW_USERS: "on", VEIL_AI_PER_DAY: "10", VEIL_ALERT_AI_PER_DAY: "200" };
+/** A deploy setting: the environment variable, or on a demo its demo default. */
+const setting = (name) => (demoRun ? "" : process.env[name]?.trim()) || (demo ? DEMO_DEFAULTS[name] : "") || "";
 const version = currentVersion();
 console.log(`Veil ${version}，账号 ${accountId.slice(0, 6)}…，Worker「${workerName}」，D1「${d1Name}」，R2「${bucket}」`);
 
@@ -157,20 +169,20 @@ const deployCfg = {
   vars: {
     ...cfg.vars,
     VEIL_VERSION: version, // read back on the next deploy (upgradeInfo)
-    ...(process.env.VEIL_WORKERS_AI?.trim() ? { WORKERS_AI: process.env.VEIL_WORKERS_AI.trim() } : {}),
-    ...(process.env.VEIL_AI_MODEL?.trim() ? { AI_MODEL: process.env.VEIL_AI_MODEL.trim() } : {}),
-    ...(process.env.VEIL_RETENTION_DAYS?.trim() ? { RETENTION_DAYS: process.env.VEIL_RETENTION_DAYS.trim() } : {}),
-    ...(process.env.VEIL_REGISTRATION?.trim() ? { REGISTRATION: process.env.VEIL_REGISTRATION.trim() } : {}),
-    ...(process.env.VEIL_REGISTER_PER_HOUR?.trim() ? { REGISTER_PER_HOUR: process.env.VEIL_REGISTER_PER_HOUR.trim() } : {}),
-    ...(process.env.VEIL_AI_NEW_USERS?.trim() ? { AI_NEW_USERS: process.env.VEIL_AI_NEW_USERS.trim() } : {}),
-    ...(process.env.VEIL_ADD_POLICY?.trim() ? { ADD_POLICY: process.env.VEIL_ADD_POLICY.trim() } : {}),
-    ...(process.env.VEIL_ADMINS?.trim() ? { ADMINS: process.env.VEIL_ADMINS.trim() } : {}),
-    ...(process.env.VEIL_AI_PER_DAY?.trim() ? { AI_PER_DAY: process.env.VEIL_AI_PER_DAY.trim() } : {}),
-    ...(process.env.VEIL_DEMO?.trim() ? { DEMO: process.env.VEIL_DEMO.trim() } : {}),
-    ...(process.env.VEIL_BACKUP?.trim() ? { BACKUP: process.env.VEIL_BACKUP.trim() } : {}),
-    ...(process.env.VEIL_BACKUP_KEEP_DAYS?.trim() ? { BACKUP_KEEP_DAYS: process.env.VEIL_BACKUP_KEEP_DAYS.trim() } : {}),
-    ...(process.env.VEIL_ALERT_ERRORS?.trim() ? { ALERT_ERRORS: process.env.VEIL_ALERT_ERRORS.trim() } : {}),
-    ...(process.env.VEIL_ALERT_AI_PER_DAY?.trim() ? { ALERT_AI_PER_DAY: process.env.VEIL_ALERT_AI_PER_DAY.trim() } : {}),
+    ...(setting("VEIL_WORKERS_AI") ? { WORKERS_AI: setting("VEIL_WORKERS_AI") } : {}),
+    ...(setting("VEIL_AI_MODEL") ? { AI_MODEL: setting("VEIL_AI_MODEL") } : {}),
+    ...(setting("VEIL_RETENTION_DAYS") ? { RETENTION_DAYS: setting("VEIL_RETENTION_DAYS") } : {}),
+    ...(setting("VEIL_REGISTRATION") ? { REGISTRATION: setting("VEIL_REGISTRATION") } : {}),
+    ...(setting("VEIL_REGISTER_PER_HOUR") ? { REGISTER_PER_HOUR: setting("VEIL_REGISTER_PER_HOUR") } : {}),
+    ...(setting("VEIL_AI_NEW_USERS") ? { AI_NEW_USERS: setting("VEIL_AI_NEW_USERS") } : {}),
+    ...(setting("VEIL_ADD_POLICY") ? { ADD_POLICY: setting("VEIL_ADD_POLICY") } : {}),
+    ...(setting("VEIL_ADMINS") ? { ADMINS: setting("VEIL_ADMINS") } : {}),
+    ...(setting("VEIL_AI_PER_DAY") ? { AI_PER_DAY: setting("VEIL_AI_PER_DAY") } : {}),
+    ...(demo ? { DEMO: "on" } : {}),
+    ...(setting("VEIL_BACKUP") ? { BACKUP: setting("VEIL_BACKUP") } : {}),
+    ...(setting("VEIL_BACKUP_KEEP_DAYS") ? { BACKUP_KEEP_DAYS: setting("VEIL_BACKUP_KEEP_DAYS") } : {}),
+    ...(setting("VEIL_ALERT_ERRORS") ? { ALERT_ERRORS: setting("VEIL_ALERT_ERRORS") } : {}),
+    ...(setting("VEIL_ALERT_AI_PER_DAY") ? { ALERT_AI_PER_DAY: setting("VEIL_ALERT_AI_PER_DAY") } : {}),
     SITE_NAME: workerName,
   },
 };

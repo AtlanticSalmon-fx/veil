@@ -192,8 +192,9 @@ Add these under **Settings → Secrets and variables → Actions → Variables**
 | `VEIL_ALERT_ERRORS` / `VEIL_ALERT_AI_PER_DAY` | `20` / `500` | Alert thresholds: failed requests in 30 minutes; site AI calls in 24 hours (`0` = never) |
 | `VEIL_URL` | (none) | Your Veil URL. When set, GitHub checks every 30 minutes that the site is up and emails you if it is not |
 | `VEIL_WORKER_NAME`, `VEIL_D1_NAME`, `VEIL_R2_BUCKET` | `veil-poc`, `veil`, `veil-files` | Resource names. Set before the first deploy; renaming later starts with empty data |
-| `VEIL_DEMO` | off | `on` turns a **separate** instance into a public demo: a notice on the page, all data wiped daily, no admin, no backups, small attachments ([docs/demo.md](docs/demo.md), in Chinese). Never set it on an instance your team uses |
 | `VEIL_AUTO_DEPLOY` | `false` | `true` deploys on every push to `main` |
+
+**A public demo**: tick *部署成公开演示站* ("deploy as a public demo") when running the workflow to get a separate `veil-demo` instance with a notice on the page and all data wiped daily; your main instance is not touched ([docs/demo.md](docs/demo.md), in Chinese).
 
 **Upgrading**: on your fork's page click **Sync fork → Update branch**, then run the workflow again. Data is kept; only new migrations run, and the run summary lists anything in the versions you skipped that needs your attention. Releases follow semantic versioning: see [CHANGELOG.md](CHANGELOG.md) and the [upgrade guide](docs/upgrade.md) (both in Chinese; covers deploying a specific version, rolling back, and forks with local changes). To hear about new versions, click **Watch → Custom → Releases** on this repository.
 

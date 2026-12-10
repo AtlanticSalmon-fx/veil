@@ -17,6 +17,11 @@ on:
         description: "R2 桶名。留空：仓库变量 VEIL_R2_BUCKET，再不然用 wrangler.jsonc 里的"
         required: false
         default: ""
+      demo:
+        description: "部署成公开演示站（docs/demo.md）：单独的 veil-demo 实例，所有数据每天清空。不影响你的正式实例，仓库变量里给正式实例的设置也不会用到它身上"
+        type: boolean
+        required: false
+        default: false
       version:
         description: "要部署的版本，例如 v0.1.0（用于退回旧版本，见 docs/upgrade.md）。留空：部署当前分支最新的代码"
         required: false
@@ -88,14 +93,16 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          VEIL_WORKER_NAME: ${{ inputs.worker_name || vars.VEIL_WORKER_NAME }}
-          VEIL_D1_NAME: ${{ inputs.d1_name || vars.VEIL_D1_NAME }}
-          VEIL_R2_BUCKET: ${{ inputs.r2_bucket || vars.VEIL_R2_BUCKET }}
+          VEIL_WORKER_NAME: ${{ inputs.worker_name || (inputs.demo && 'veil-demo') || vars.VEIL_WORKER_NAME }}
+          VEIL_D1_NAME: ${{ inputs.d1_name || (inputs.demo && 'veil-demo') || vars.VEIL_D1_NAME }}
+          VEIL_R2_BUCKET: ${{ inputs.r2_bucket || (inputs.demo && 'veil-demo-files') || vars.VEIL_R2_BUCKET }}
           VEIL_WORKERS_AI: ${{ vars.VEIL_WORKERS_AI }}
           VEIL_AI_MODEL: ${{ vars.VEIL_AI_MODEL }}
           VEIL_RETENTION_DAYS: ${{ vars.VEIL_RETENTION_DAYS }}
           VEIL_REGISTRATION: ${{ vars.VEIL_REGISTRATION }}
-          VEIL_DEMO: ${{ vars.VEIL_DEMO }}
+          VEIL_DEMO: ${{ inputs.demo && 'on' || vars.VEIL_DEMO }}
+          # 勾了「演示站」：仓库变量是给正式实例的，演示站只用演示默认值（scripts/deploy.mjs）
+          VEIL_DEMO_RUN: ${{ inputs.demo }}
           VEIL_REGISTER_PER_HOUR: ${{ inputs.register_per_hour || vars.VEIL_REGISTER_PER_HOUR }}
           VEIL_TURNSTILE: ${{ inputs.turnstile || vars.VEIL_TURNSTILE }}
           VEIL_TURNSTILE_SITE_KEY: ${{ vars.VEIL_TURNSTILE_SITE_KEY }}
