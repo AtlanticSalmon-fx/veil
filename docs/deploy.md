@@ -123,7 +123,6 @@
 | `VEIL_ALERT_ERRORS` | 30 分钟内出错的请求达到多少个就报警，默认 20，`0` 不报。见 [monitoring.md](monitoring.md) |
 | `VEIL_ALERT_AI_PER_DAY` | 24 小时内本站 Workers AI 调用达到多少次就报警，默认 500，`0` 不报 |
 | `VEIL_URL` | 你的 Veil 网址。设了以后「在线检查」工作流每 30 分钟看一次网站是否在线 |
-| `VEIL_DEMO` | `on`：公开演示站模式，**所有数据每天清空**，只用于单独的演示实例，见 [demo.md](demo.md) |
 | `VEIL_AUTO_DEPLOY` | `true`：push 到 main 自动部署 |
 
 还有一个放在 **Secrets** 标签页的：`VEIL_ALERT_WEBHOOK`，报警发到哪（飞书、企业微信、Slack、ntfy 等的 Webhook 地址），见 [monitoring.md](monitoring.md)。
