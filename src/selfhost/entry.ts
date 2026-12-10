@@ -4,7 +4,8 @@
 //   - D1 migrations, before the first request (migrate.ts).
 //   - The client's IP: Cloudflare sets cf-connecting-ip; here it comes from the
 //     reverse proxy's X-Forwarded-For when VEIL_TRUST_PROXY=1, and a
-//     cf-connecting-ip sent by the client is always dropped.
+//     cf-connecting-ip sent by the client is always dropped. Behind that proxy
+//     the app also sees the https: address the browser used (request.ts).
 //   - Server-side @AI through an OpenAI-compatible endpoint instead of Workers
 //     AI (ai.ts).
 //   - Settings: each one is read from a VEIL_* environment variable
@@ -15,7 +16,7 @@ import worker, { Room as AppRoom } from "../server/worker.js";
 import type { Env } from "../server/env.js";
 import { migrate } from "./migrate.js";
 import { aiStandIn, type SelfhostAiEnv } from "./ai.js";
-import { clientIpRequest, withoutEmpty } from "./request.js";
+import { proxiedRequest, withoutEmpty } from "./request.js";
 
 type SelfhostEnv = Env & SelfhostAiEnv & { TRUST_PROXY?: string };
 
@@ -44,10 +45,31 @@ export class Room extends AppRoom {
   }
 }
 
+async function drain(body: ReadableStream<Uint8Array>) {
+  try {
+    const reader = body.getReader();
+    for (let n = 0; n < 256 << 20; ) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      n += value.byteLength;
+    }
+    await reader.cancel();
+  } catch {
+    /* the client went away */
+  }
+}
+
 export default {
   async fetch(req: Request, env: SelfhostEnv, ctx: ExecutionContext) {
     await prepare(env);
-    return worker.fetch(clientIpRequest(req, env.TRUST_PROXY === "1"), appEnv(env), ctx);
+    const appReq = proxiedRequest(req, env.TRUST_PROXY === "1");
+    const res = await worker.fetch(appReq, appEnv(env), ctx);
+    // A refusal sent before the upload was read (a file over the limit: 413)
+    // makes a reverse proxy that is still sending it report 502 instead.
+    // Cloudflare's edge handles that; here the rest of the upload is read and
+    // dropped first (the proxy caps its size, selfhost/Caddyfile).
+    if (res.status >= 400 && appReq.body && !appReq.bodyUsed) await drain(appReq.body);
+    return res;
   },
   async scheduled(ev: ScheduledController, env: SelfhostEnv, ctx: ExecutionContext) {
     await prepare(env);

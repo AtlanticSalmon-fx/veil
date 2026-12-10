@@ -2,13 +2,16 @@
 // Build the self-hosted server (docs/self-host.md): the same Worker as on
 // Cloudflare, run by workerd instead of Cloudflare's network.
 //
-//   node scripts/selfhost.mjs build [--out .selfhost] [--data-dir /data] [--listen *:8787] [--no-web]
+//   node scripts/selfhost.mjs build [--out .selfhost] [--data-dir /data] [--listen 0.0.0.0:8787] [--no-web] [--no-config]
 //
 // Writes into --out:
 //   app/worker.js      src/selfhost/entry.ts bundled (with migrations/*.sql inside)
 //   app/wrangler.json  wrangler.jsonc as workerd reads it: no Workers AI binding
 //   app/dist/          the web app (run `vite build` first, or leave out --no-web)
+//   workerd.bin        workerd's own config for app/wrangler.json
+//   settings.txt       the settings the server reads (for scripts/selfhost-config.py --vars)
 //   veil.bin           the config to run: workerd serve -b veil.bin --experimental
+//                      (not with --no-config: the Dockerfile patches in a Python stage)
 //
 // veil.bin is workerd's own config for app/wrangler.json, patched by
 // scripts/selfhost-config.py (needs Python 3 and `pip install pycapnp`): state in
@@ -38,7 +41,7 @@ const opt = (name, def) => {
 const cmd = args[0];
 const out = resolve(opt("--out", join(root, ".selfhost")));
 const dataDir = opt("--data-dir", "/data");
-const listen = opt("--listen", "*:8787");
+const listen = opt("--listen", "0.0.0.0:8787");
 const workerdBin = join(dirname(require.resolve("workerd/package.json")), "bin", "workerd");
 const workerdSchema = join(dirname(require.resolve("workerd/package.json")), "workerd.capnp");
 
@@ -148,6 +151,8 @@ async function build() {
   const r = spawnSync(workerdBin, ["compile", join(app, "wrangler.json"), "--config-only"], { maxBuffer: 1 << 30 });
   if (r.status !== 0) fail(`workerd compile failed:\n${r.stderr}`);
   writeFileSync(join(out, "workerd.bin"), r.stdout);
+  writeFileSync(join(out, "settings.txt"), settingNames().join(",") + "\n");
+  if (args.includes("--no-config")) return console.log(`selfhost: built ${out} (no veil.bin: --no-config)`);
   writeConfig(join(out, "veil.bin"), dataDir, listen);
   console.log(`selfhost: built ${out}\n  run: ${workerdBin} serve -b ${join(out, "veil.bin")} --experimental`);
 }
