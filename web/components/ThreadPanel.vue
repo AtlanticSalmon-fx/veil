@@ -5,11 +5,15 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { enterSends } from "../viewport.js";
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
-import { avatarOf, guard, markThreadSeen, nameOf, room, systemText, ui } from "../session.js";
+import { avatarOf, guard, markThreadSeen, nameOf, room, systemText, toast, ui } from "../session.js";
 import { isAiMention } from "../../src/client/ai.js";
 import Avatar from "./Avatar.vue";
 import FileBubble from "./FileBubble.vue";
-import { ArrowUp, Bot, CornerUpLeft, MessageSquareX, MessagesSquare, X } from "@lucide/vue";
+import { ArrowUp, Bot, Copy, CornerUpLeft, MessageSquareX, MessagesSquare, X } from "@lucide/vue";
+import MessageActions, { type Action } from "./MessageActions.vue";
+import { onHold } from "../longpress.js";
+import { backCloses } from "../nav.js";
+import { shorten } from "../../src/shared/chat.js";
 import { $t, locale } from "../i18n/index.js";
 
 const props = defineProps<{ id: string; root: string }>();
@@ -61,6 +65,35 @@ watch(text, async () => {
 const recall = guard(async (id: string) => {
   await c.value!.recall(id);
 });
+// Phones: holding a reply brings up its actions in a sheet (as in the chat).
+const logEl = ref<HTMLElement>();
+const sheet = ref("");
+const sheetMsg = computed(() => replies.value.find((m) => m.id === sheet.value && m.kind !== "system"));
+watch(sheetMsg, (m) => !m && (sheet.value = ""));
+backCloses(sheet, () => (sheet.value = ""));
+onHold(logEl, "li[data-id]:not(.note)", (el) => {
+  input.value?.blur();
+  sheet.value = el.dataset.id ?? "";
+});
+const sheetActions = computed<Action[]>(() => {
+  void ui.tick;
+  const m = sheetMsg.value;
+  if (!m) return [];
+  const out: Action[] = [{ key: "copy", label: $t("复制"), icon: Copy }];
+  if (canSend.value && c.value?.can("recall", m)) out.push({ key: "recall", label: $t("撤回"), icon: MessageSquareX, danger: true });
+  return out;
+});
+const copyText = guard(async (text: string) => {
+  await navigator.clipboard.writeText(text);
+  toast($t("已复制"));
+});
+function sheetPick(key: string) {
+  const m = sheetMsg.value;
+  sheet.value = "";
+  if (!m) return;
+  if (key === "copy") copyText(m.text);
+  else if (key === "recall") recall(m.id);
+}
 const send = guard(async () => {
   const v = text.value.trim();
   if (!v || !c.value) return;
@@ -102,7 +135,7 @@ function onKey(e: KeyboardEvent) {
       </div>
       <div v-else class="root missing"><div class="muted small">{{ $t('原消息已经不在这台设备上。') }}</div></div>
 
-      <ul id="threadLog" class="replies">
+      <ul id="threadLog" ref="logEl" class="replies">
         <li v-for="m in replies" :key="m.id" :data-id="m.id" :class="{ mine: m.sender === ui.me?.name, note: m.kind === 'system' }">
           <span v-if="m.kind === 'system'" class="muted small">{{ systemText(c, m.text) }}</span>
           <template v-else>
@@ -124,6 +157,10 @@ function onKey(e: KeyboardEvent) {
       <textarea id="threadText" enterkeyhint="enter" ref="input" v-model="text" class="grow" rows="1" :placeholder="canSend ? $t('回复话题') : $t('连接中…')" :disabled="!canSend" :title="$t('Enter 发送，Shift+Enter 换行')" @keydown="onKey"></textarea>
       <button id="threadSend" class="primary send" :title="$t('发送（Enter）')" :disabled="!canSend || !text.trim()"><ArrowUp /><span class="sr-only">{{ $t('发送') }}</span></button>
     </form>
+    <!-- Outside the panel: its frosted background would otherwise keep the sheet inside it. -->
+    <Teleport to="body">
+      <MessageActions v-if="sheetMsg" :who="who(sheetMsg.sender)" :preview="shorten(sheetMsg.text, 80)" :actions="sheetActions" @pick="sheetPick" @close="sheet = ''" />
+    </Teleport>
   </aside>
 </template>
 
@@ -146,7 +183,9 @@ function onKey(e: KeyboardEvent) {
 .recall-btn { width: 24px; height: 24px; min-height: 0; flex: none; color: var(--muted); opacity: 0; margin: -4px 0; }
 .recall-btn svg { width: 14px; height: 14px; }
 .replies li:hover .recall-btn, .recall-btn:focus-visible { opacity: 1; }
-@media (hover: none) { .recall-btn { opacity: .7; } }
+/* 手机：撤回在长按出来的操作表里 */
+@media (max-width: 720px), (pointer: coarse) { .recall-btn { display: none; } }
+@media (pointer: coarse) { .replies li { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
 .re { display: flex; gap: .3rem; align-items: center; font-size: 12.5px; color: var(--muted); border-left: 2px solid var(--line-strong); padding-left: .45rem; margin: .1rem 0 .2rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .re svg { flex: none; }
 .empty { margin: 1rem 0; line-height: 1.6; }

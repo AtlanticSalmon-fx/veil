@@ -5,6 +5,9 @@
 //   - Enter is a new line on a touch screen; the button sends
 //   - with the keyboard up the chat keeps to the visible height, hides the
 //     pin and notice bars, and keeps the newest message in view
+//   - holding a message brings its actions up in a sheet from the bottom; the
+//     bubble keeps its width (M5, M19)
+//   - an AI answer that grows while it is written stays in view
 // The real on-screen keyboard cannot be emulated: it is stood in for by
 // shrinking the visible height, which is what Android Chrome does with
 // interactive-widget=resizes-content.
@@ -22,7 +25,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"], headless: true });
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "zh-CN" });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "zh-CN", deviceScaleFactor: process.env.VEIL_SHOTS ? 2 : 1 });
   await ctx.addInitScript("globalThis.__name = (f) => f"); // tsx wraps inner functions in __name()
   const p = await ctx.newPage();
   const cdp = await ctx.newCDPSession(p);
@@ -32,11 +35,30 @@ async function main() {
   });
   const ready = (v: string) => p.waitForFunction((v) => (window as any).veilReady === v || (window as any).veilError, v, { timeout: 20000 });
   const active = () => p.evaluate(() => (window as any).veilApp.ui.activeId as string);
+  /** Screenshots for the docs and the PR, when VEIL_SHOTS names a folder. */
+  const shot = async (name: string) => {
+    if (process.env.VEIL_SHOTS) await p.screenshot({ path: `${process.env.VEIL_SHOTS}/${name}.png` });
+  };
   const back = async () => {
     await p.goBack();
     await sleep(250);
   };
   const li = (text: string) => `#log li[data-id]:has(.bubble:has-text("${text}"))`;
+  /** A finger held still on the element, then lifted. */
+  const hold = async (selector: string, ms = 650) => {
+    await p.locator(selector).scrollIntoViewIfNeeded();
+    const box = (await p.locator(selector).boundingBox())!;
+    const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await sleep(ms);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await sleep(450); // the sheet ignores taps on its backdrop for a moment after it opens
+  };
+  const act = async (text: string, key: string) => {
+    await hold(`${li(text)} .bubble`);
+    await p.tap(`#messageActions [data-act="${key}"]`);
+  };
+  const width = async (text: string) => Math.round((await p.locator(`${li(text)} .bubble`).boundingBox())!.width);
 
   // A page before Veil, so that "left Veil" is something that can happen.
   await p.goto(`${BASE}/manifest.webmanifest`);
@@ -114,10 +136,8 @@ async function main() {
   // ---- keyboard ----
   await p.tap(`#rooms li[data-room="${room}"]`);
   await p.waitForSelector(li("消息 14"));
-  await p.tap(`${li("消息 3")} .bubble`);
-  await p.tap(`${li("消息 3")} .pin-btn`);
+  await act("消息 3", "pin");
   await p.waitForSelector("#pinBar");
-  await p.tap(`${li("消息 14")} .bubble`);
   await sleep(300);
   const seen = () =>
     p.evaluate(() => {
@@ -152,6 +172,129 @@ async function main() {
   await sleep(400);
   const down = await seen();
   check("键盘收起：恢复原样", down.appH === "844px" && !down.kb && down.pin && down.lastInView, JSON.stringify(down));
+
+  // ---- message actions ----
+  const long = "这是一条比较长的消息，用来看气泡的宽度在点它和长按它的时候会不会变窄，一行肯定放不下";
+  await p.fill("#text", long);
+  await p.tap("#send");
+  await p.waitForSelector(li(long));
+  const wide = await width(long);
+  check("气泡旁没有操作按钮，右下角没有加表情的小圆钮", !(await p.isVisible(`${li(long)} .acts`)) && !(await p.isVisible(`${li(long)} .add-react`)));
+  await p.tap(`${li(long)} .bubble`);
+  await sleep(300);
+  check("点一下消息：气泡不变窄，也不弹出什么", (await width(long)) === wide && wide > 300 && !(await p.isVisible("#messageActions")), `${wide}px`);
+  await hold(`${li(long)} .bubble`);
+  const sheet = await p.evaluate(() => {
+    const el = document.querySelector("#messageActions");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const items = [...el.querySelectorAll<HTMLElement>(".item")];
+    return {
+      bottom: Math.round(r.bottom),
+      left: Math.round(r.left),
+      width: Math.round(r.width),
+      labels: items.map((b) => b.textContent!.trim()),
+      heights: items.map((b) => Math.round(b.getBoundingClientRect().height)),
+      emojis: el.querySelectorAll(".emojis .pick[data-emoji]").length,
+      last: items[items.length - 1]?.classList.contains("danger"),
+    };
+  });
+  check("长按消息：底部升起操作表，贴着屏幕底、占满宽度", !!sheet && sheet.bottom === 844 && sheet.left === 0 && sheet.width === 390, JSON.stringify(sheet));
+  check(
+    "操作表每项都带文字、够高，撤回在最后并标红，顶上有一排表情",
+    !!sheet && sheet.labels.join("|") === "回复|话题|复制|置顶|收藏|转为待办|编辑|撤回" && sheet.heights.every((h) => h >= 44) && !!sheet.last && sheet.emojis === 6,
+    JSON.stringify(sheet),
+  );
+  check("操作表开着时气泡还是原来的宽度", (await width(long)) === wide);
+  await shot("actions-sheet");
+  await back();
+  check("操作表开着按返回：只关操作表", !(await p.isVisible("#messageActions")) && (await active()) === room);
+  await hold(`${li(long)} .bubble`);
+  await p.tap("#actionsCancel");
+  check("点取消关掉操作表", !(await p.isVisible("#messageActions")));
+  await hold(`${li(long)} .bubble`);
+  await p.tap('#messageActions .pick[data-emoji="👍"]');
+  await p.waitForSelector(`${li(long)} .chip[data-emoji="👍"]`);
+  check("操作表里点表情：回应上了，操作表关闭", !(await p.isVisible("#messageActions")));
+  await hold(`${li(long)} .bubble`);
+  await p.tap("#moreEmojis");
+  check("表情一排放不下的在「更多」里", (await p.locator("#messageActions .pick[data-emoji]").count()) === 16);
+  await shot("actions-emojis");
+  await p.tap("#actionsCancel");
+  await act(long, "reply");
+  await p.waitForSelector("#replyBar");
+  check("操作表里点回复：输入栏上方出现回复条", ((await p.textContent("#replyBar")) ?? "").includes("比较长的消息"));
+  await p.tap("#replyBar button");
+  await act(long, "fav");
+  await hold(`${li(long)} .bubble`);
+  check("收藏过的消息，操作表里是「取消收藏」", ((await p.textContent('#messageActions [data-act="fav"]')) ?? "").trim() === "取消收藏");
+  await p.emulateMedia({ colorScheme: "dark" });
+  if (process.env.VEIL_SHOTS) await p.waitForSelector(".toast", { state: "detached", timeout: 10000 }).catch(() => {});
+  await shot("actions-dark");
+  await p.emulateMedia({ colorScheme: "light" });
+  await p.tap("#actionsCancel");
+  await shot("actions-chat");
+  await act("消息 14", "edit");
+  await p.waitForSelector("#editBar");
+  check("操作表里点编辑：原文进了输入框", (await p.inputValue("#text")) === "消息 14");
+  await p.fill("#text", "消息 14 改过");
+  await p.tap("#send");
+  await p.waitForSelector(li("消息 14 改过"));
+  await act("消息 13", "recall");
+  await p.waitForFunction(() => !!document.querySelector("#log li.system .sys")?.textContent && [...document.querySelectorAll("#log li.system .sys")].some((e) => e.textContent!.includes("撤回")));
+  check("操作表里点撤回：消息撤回了", (await p.locator(li("消息 13")).count()) === 0);
+  // A finger that moves is scrolling, not holding.
+  {
+    const box = (await p.locator(`${li(long)} .bubble`).boundingBox())!;
+    const at = (dy: number) => [{ x: Math.round(box.x + 40), y: Math.round(box.y + box.height / 2 + dy) }];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(0) });
+    await sleep(100);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(40) });
+    await sleep(600);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await sleep(300);
+    check("手指按着滑动（滚动）不弹操作表", !(await p.isVisible("#messageActions")));
+  }
+  // In a thread: the reply's actions are in the same sheet.
+  await act(long, "thread");
+  await p.waitForSelector("#threadPanel");
+  await p.fill("#threadText", "话题里的回复");
+  await p.tap("#threadSend");
+  await p.waitForSelector('#threadLog li[data-id]:has-text("话题里的回复")');
+  await hold('#threadLog li[data-id]:has-text("话题里的回复")');
+  await shot("actions-thread");
+  check("话题里长按回复：操作表里有复制和撤回", (await p.locator("#messageActions .item").allTextContents()).map((t) => t.trim()).join("|") === "复制|撤回");
+  await p.tap('#messageActions [data-act="recall"]');
+  await p.waitForFunction(() => !document.querySelector("#threadLog li[data-id]:not(.note)"));
+  check("话题里撤回了回复", true);
+  await back();
+  await p.waitForSelector("#log", { state: "visible" });
+
+  // ---- the AI answer stays in view ----
+  // A long answer: it grows well past the bottom of the screen while it is written.
+  const answer = Array.from({ length: 40 }, (_, i) => `第 ${i + 1} 点：这是模拟回答里的一行。`).join("\n");
+  await ctx.route("**/api/rooms/*/ai", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 200, contentType: "text/event-stream", body: answer.split("\n").map((l) => `data: ${JSON.stringify({ text: l + "\n" })}\n\n`).join("") + "data: [DONE]\n\n" })
+      : route.continue(),
+  );
+  await p.tap("#toggleMembers");
+  await p.tap("#toggleAi");
+  await p.waitForFunction((id) => (window as any).veilApp.client(id)?.aiEnabled, room);
+  await back();
+  await p.fill("#text", "@AI 总结一下上面说的");
+  await p.tap("#send");
+  await p.waitForSelector("#aiWarning");
+  await p.tap("#aiConfirm button:has-text('最近 5 条')");
+  await p.tap("#aiSend");
+  await p.waitForSelector("#log li.ai[data-id]:has-text('第 40 点')", { timeout: 20000 });
+  await sleep(500);
+  const ai = await p.evaluate(() => {
+    const el = document.querySelector(".scroll")!;
+    return { gap: Math.round(el.scrollHeight - el.scrollTop - el.clientHeight), tags: document.querySelectorAll("#log .shared-tag").length, tall: el.scrollHeight > el.clientHeight * 2 };
+  });
+  await shot("actions-ai-answer");
+  check("@AI 勾选上下文后：回答写完时聊天停在最底下，回答的结尾看得到", ai.gap <= 1 && ai.tags === 5 && ai.tall, JSON.stringify(ai));
 
   await browser.close();
   console.log(failures ? `\n${failures} 项失败` : "\n全部通过");
