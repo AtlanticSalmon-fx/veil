@@ -272,7 +272,7 @@ npm test           # 端到端测试（另开一个终端）
 
 ## 参与
 
-欢迎提 issue 和 PR，尤其是界面翻译。如果 Veil 对你有用，点个 star 能让更多团队看到它。
+欢迎提 issue 和 PR，尤其是界面翻译。本地运行、测试和提 PR 的要求见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)。如果 Veil 对你有用，点个 star 能让更多团队看到它。
 
 ## 许可证
 
