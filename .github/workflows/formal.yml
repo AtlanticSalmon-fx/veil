@@ -32,6 +32,8 @@ concurrency:
 
 env:
   PROVERIF_VERSION: "2.05"
+  # SHA-256 of proverif2.05.tar.gz; update both together.
+  PROVERIF_SHA256: "4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4"
 
 jobs:
   proverif:
@@ -61,7 +63,7 @@ jobs:
           sudo apt-get install -y -q ocaml ocaml-findlib
           cd "$RUNNER_TEMP"
           curl -fsSL -o proverif.tar.gz "https://bblanche.gitlabpages.inria.fr/proverif/proverif${PROVERIF_VERSION}.tar.gz"
-          sha256sum proverif.tar.gz
+          echo "${PROVERIF_SHA256}  proverif.tar.gz" | sha256sum -c -
           tar xzf proverif.tar.gz
           cd "proverif${PROVERIF_VERSION}"
           ./build -nointeract
