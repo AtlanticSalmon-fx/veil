@@ -15,12 +15,13 @@
  *
  * The question is where each device gets "my own identity key" when it
  * checks the certificates of its own devices (devicesOf(this.name)):
- *   - pinned: the device uses the key it knows for itself (proposed fix:
- *     lookup(self) returns this.ikB64 and a linked device learns ikB64
- *     authentically, see identity.pv).
- *   - directory: today devicesOf(self) calls lookup(self), which on a device
- *     that has not pinned its own name yet (always the case on a fresh
- *     device) trusts the server's first answer.
+ *   - pinned (now): lookup(self) returns this.ikB64, the key the device
+ *     knows for itself (from the 24 words, or from linking, where the
+ *     safety code covers it: linking.pv L4).
+ *   - directory (before the fix, finding 3): devicesOf(self) called
+ *     lookup(self), which on a device that had not pinned its own name yet
+ *     (always the case on a fresh device) trusted the server's first answer.
+ *     Kept so the model still shows why the fix matters.
  *)
 
 free c: channel.
@@ -50,13 +51,13 @@ free ikU: skey [private].
 
 event SendHist(bitstring, bitstring, bitstring).          (* from device, to device, history *)
 event AcceptHist(bitstring, bitstring, bitstring).        (* at device, from device, history; own key pinned *)
-event AcceptHistDir(bitstring, bitstring, bitstring).     (* same, own key from the directory (today) *)
+event AcceptHistDir(bitstring, bitstring, bitstring).     (* same, own key from the directory (before the fix) *)
 
 (* H1. History an existing device sends, when it checks the requester
  * against its own (pinned) identity key, stays secret. Expected: true. *)
 query attacker(new histPinned).
 
-(* H2. Today: the sender's own key comes from the directory if it has not
+(* H2. Before the fix: the sender's own key comes from the directory if it has not
  * pinned itself yet, so the server can get the history sealed to a key of
  * its own. Expected: false. *)
 query attacker(new histDir).
@@ -66,7 +67,7 @@ query attacker(new histDir).
  * Expected: true. *)
 query b: bitstring, s: bitstring, m: bitstring; event(AcceptHist(b, s, m)) ==> event(SendHist(s, b, m)).
 
-(* H4. Today: the new device's devicesOf(self) asks the directory, so the
+(* H4. Before the fix: the new device's devicesOf(self) asks the directory, so the
  * server can make it import history (and "verified" marks, which pin other
  * people's keys) that it wrote itself. Expected: false. *)
 query b: bitstring, s: bitstring, m: bitstring; event(AcceptHistDir(b, s, m)) ==> event(SendHist(s, b, m)).
@@ -130,7 +131,7 @@ let NewDeviceDir =
   out(c, (idB, spkB, sign(certmsg(U, spkB), ikU)));
   new hk: hkey;
   out(c, (idB, spkB, sign(certmsg(U, spkB), ikU), hpk(hk), sign(reqmsg(idB, hpk(hk)), dskB)));
-  in(c, ikSelf: pkey);                           (* lookup(self) on a fresh device *)
+  in(c, ikSelf: pkey);                           (* lookup(self) on a fresh device, before the fix *)
   in(c, (idS: bitstring, spkS: pkey, certS: bitstring, ct: bitstring, sigS: bitstring));
   if devid(spkS) = idS then
   if checksig(certS, ikSelf, certmsg(U, spkS)) = true then

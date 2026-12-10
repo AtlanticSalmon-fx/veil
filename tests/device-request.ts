@@ -52,7 +52,6 @@ await phone.page.click("#login");
 await ready(phone.page, "unlock");
 await phone.page.click("#requestApproval");
 await phone.page.waitForSelector("#requestCode");
-const code = ((await phone.page.textContent("#requestCode")) ?? "").trim();
 const steps = (await phone.page.textContent("#unlockView")) ?? "";
 await shot(phone.page, "phone-waiting");
 check(
@@ -60,11 +59,15 @@ check(
   steps.includes("不用填") && steps.includes("左下角") && steps.includes("安全码一致，添加") && (await phone.page.locator("#requestSteps li").count()) === 3,
 );
 
-// The computer shows the request without anyone clicking the devices icon.
-await pc.page.waitForSelector("#devicesPanel .pending .code", { timeout: 15000 });
+// The computer shows the request without anyone clicking the devices icon;
+// the code appears on both once both sides have sent their random values.
+await pc.page.waitForSelector("#devicesPanel .pending .code[data-view=code]", { timeout: 15000 });
 const codePc = ((await pc.page.textContent("#devicesPanel .pending .code")) ?? "").trim();
+await phone.page.waitForSelector("#codeMatch", { timeout: 15000 });
+const code = ((await phone.page.textContent("#requestCode")) ?? "").trim();
 await shot(pc.page, "pc-popup");
-check("已登录的设备自动弹出待确认的请求，安全码和新设备上一样", !!code && code === codePc, code);
+await shot(phone.page, "phone-compare");
+check("已登录的设备自动弹出待确认的请求，安全码和新设备上一样", /^\d{4} \d{4}$/.test(code) && code === codePc, code);
 
 // Closed without answering: the badge stays, and it does not pop up again by itself.
 await pc.page.click("#devicesPanel button:has-text('关闭')");
@@ -79,6 +82,9 @@ await ready(pc.page, "chat");
 await pc.page.waitForSelector("#devicesPanel .pending .approve", { timeout: 15000 });
 check("刷新页面后，还在等的请求会再弹出来", true);
 await pc.page.click("#devicesPanel .pending .approve");
+await pc.page.waitForTimeout(3000);
+check("只在已有设备上确认还不够：新设备上也要点「一致」", await phone.page.isVisible("#codeMatch"));
+await phone.page.click("#codeMatch");
 await ready(phone.page, "chat");
 check("确认后新设备自动进入聊天", await phone.page.isVisible("#rooms"));
 await shot(phone.page, "phone-in");
