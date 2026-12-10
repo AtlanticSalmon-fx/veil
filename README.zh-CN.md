@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="#部署到你的-cloudflare"><img src="https://img.shields.io/badge/部署到你的_Cloudflare-大约_15_分钟-2f6bf6?style=for-the-badge&logo=cloudflare&logoColor=white" alt="部署到你的 Cloudflare，大约 15 分钟"></a>
+  <a href="https://veil-demo.akndink.workers.dev"><img src="https://img.shields.io/badge/试用演示站-数据每天清空-5b6472?style=for-the-badge" alt="试用演示站，数据每天清空"></a>
 </p>
 
 <p align="center">
@@ -21,6 +22,8 @@
 <p align="center"><img src="docs/screenshots/demo.zh-CN.gif" width="880" alt="Veil 群聊演示：收到新消息，有人 @AI 提问，确认哪些消息离开加密，回答发回群里"></p>
 
 <p align="center"><sub>用真实界面录制（<a href="scripts/demo-gif.ts">scripts/demo-gif.ts</a>，AI 的回答是预先写好的）。消息在浏览器里用 MLS 加密，服务器上只有密文。<br><code>@AI</code> 提问前会列出哪些内容要离开加密，你确认了才发出。</sub></p>
+
+<p align="center"><sub><b>演示站：</b><a href="https://veil-demo.akndink.workers.dev">veil-demo.akndink.workers.dev</a>。注册不要邮箱和手机号。上面的所有数据每天清空，请不要放真实内容。建一个群，再开第二个浏览器窗口（或请朋友）一起聊；<code>@AI</code> 一个人在自己建的群里就能试。</sub></p>
 
 > [!WARNING]
 > Veil 还很年轻，**没有经过第三方安全审计**，它用的 MLS 库 [ts-mls](https://github.com/LukaJCB/ts-mls) 也没有。
