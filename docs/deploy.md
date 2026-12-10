@@ -163,7 +163,7 @@ If you would rather not give the token this permission, create the widget by han
 2. Put the **site key** in the repository variable `VEIL_TURNSTILE_SITE_KEY` and the **secret key** in the repository secret `VEIL_TURNSTILE_SECRET`.
 3. Deploy again.
 
-If automatic setup fails, the deployment still succeeds, just without the bot check; the log gives the reason and the steps above. To turn the bot check off, set `VEIL_TURNSTILE=off`. After adding a custom domain, add it to `VEIL_TURNSTILE_DOMAINS` and deploy once more (for a hand-made widget, add it in the dashboard).
+If automatic setup fails, the deployment still succeeds, just without the bot check; the log gives the reason and the steps above. To turn the bot check off, set `VEIL_TURNSTILE=off`. If many members register over Tor and Turnstile gets in their way, see [tor.md](tor.md#sign-up-bot-check-and-per-ip-limits). After adding a custom domain, add it to `VEIL_TURNSTILE_DOMAINS` and deploy once more (for a hand-made widget, add it in the dashboard).
 
 ### Admins
 
@@ -174,6 +174,8 @@ The **first account registered** after deployment is the admin (on deployments u
 Cloudflare dashboard → your Worker → **Settings → Domains & Routes** → add a custom domain. The domain must be in the same Cloudflare account.
 
 Passkeys are bound to the domain. A passkey registered at the `workers.dev` URL does not work on the new domain: each person has to choose **Lost your passkey? Recover with your recovery phrase** there and enter their 24 words, which attaches a new passkey to the account. Groups and chat history are stored in the browser and are tied to the URL as well. So **settle on the domain before you invite anyone**.
+
+With your own domain you can also turn on Cloudflare's free **Onion Routing** (the domain's **Network** page), so Tor Browser users reach the site through Cloudflare's onion service instead of an exit node. See [tor.md](tor.md#onion-routing-needs-your-own-domain), which also explains what does and does not work over Tor.
 
 ## Costs
 
