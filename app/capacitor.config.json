@@ -1,0 +1,9 @@
+{
+  "appId": "chat.veil.app",
+  "appName": "Veil",
+  "webDir": "www",
+  "appendUserAgent": "VeilApp/0.1.0",
+  "backgroundColor": "#eef0f7",
+  "android": { "allowMixedContent": false },
+  "ios": { "contentInset": "never" }
+}
