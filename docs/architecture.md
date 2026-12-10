@@ -62,6 +62,7 @@ and why it is built that way; read that comment first.
 |---|---|
 | `worker.ts` | Entry: routes, security headers, room creation and listing, the sealed-send route, the WebSocket upgrade, the cron |
 | `room.ts` | The `Room` Durable Object: members and roles, commit ordering, ciphertext log, fan-out, expiry, push triggering |
+| `sync.ts` | The `Sync` Durable Object, one per user: each device keeps one socket to it and hears when its group list, device requests or history requests changed (`rooms`, `links`, `history`), instead of polling. It stores nothing; a device that reconnects refreshes everything once, and the page polls every 2 minutes while the socket is down |
 | `env.ts` | Every binding and setting the Worker receives |
 | `retention.ts` | How long ciphertext is kept; the cron's attachment cleanup |
 | `auth.ts`, `registration.ts`, `invites.ts`, `accounts.ts`, `admin.ts` | Passkey accounts and sessions; who may register; server admins |
@@ -141,6 +142,7 @@ in `RoomHeader.vue` and its pieces of logic in `web/room/`.
 |---|---|---|
 | Device (IndexedDB, AES-GCM) | Identity key, MLS state, decrypted history, settings | Never leaves the device |
 | Room Durable Object (SQLite) | Member list and roles, current epoch, ciphertext log, pending Welcomes, send-token hashes | Membership yes; content no |
+| Sync Durable Object | Nothing stored; only the user's open sockets, tagged by device | Which of a user's devices are online |
 | D1 | Accounts, passkeys, sessions, devices and their public keys, key packages, room list mirror, invites, push subscriptions, rate limits, counters for alerts | Yes; it is all public keys and bookkeeping |
 | R2 | Encrypted attachments, avatars, history packages, D1 backups | Ciphertext only (backups are D1's content) |
 

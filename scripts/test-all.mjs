@@ -28,8 +28,10 @@ const SUITES = [
   { name: "ai", server: false, chrome: false },
   { name: "i18n", server: false, chrome: false },
   { name: "mls-vectors", server: false, chrome: false },
+  { name: "fuzz", server: false, chrome: false },
   { name: "e2e", server: true, chrome: false },
   { name: "devices", server: true, chrome: false },
+  { name: "sync", server: true, chrome: false },
   { name: "ids", server: true, chrome: false },
   { name: "metadata", server: true, chrome: false },
   { name: "vanish", server: true, chrome: false },
@@ -43,6 +45,7 @@ const SUITES = [
   { name: "edit", server: true, chrome: false },
   { name: "avatar", server: true, chrome: false },
   { name: "resume", server: true, chrome: false },
+  { name: "fuzz-server", server: true, chrome: false },
   { name: "browser", server: true, chrome: true },
   { name: "pwa", server: true, chrome: true },
   { name: "search", server: true, chrome: true },
@@ -66,9 +69,11 @@ const SUITES = [
   { name: "android", server: true, chrome: false },
   { name: "mobile-ui", server: true, chrome: true },
   { name: "startup", server: true, chrome: true },
+  { name: "sync-ui", server: true, chrome: true },
 ];
-// Not for CI: these measure or check a real deployment.
-const MANUAL = ["latency", "live"];
+// Not in test:all: latency and live measure or check a real deployment;
+// interop needs Rust and has its own workflow (.github/workflows/interop.yml).
+const MANUAL = ["latency", "live", "interop"];
 // Same settings as `npm run dev`.
 const DEV_VARS = ["VEIL_DEBUG:1", "AI_FAKE:1", "REGISTER_PER_HOUR:0", "AI_NEW_USERS:on", "ADD_POLICY:anyone"];
 

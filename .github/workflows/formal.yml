@@ -1,0 +1,76 @@
+# Runs the ProVerif models in formal/ (see formal/README.md) and checks that
+# every result is still what formal/expected.txt says. Runs when the models
+# change, or the code they model. Not part of the required "ci" check.
+name: Formal models
+
+on:
+  pull_request:
+    paths:
+      - "formal/**"
+      - "src/shared/identity.ts"
+      - "src/shared/recovery.ts"
+      - "src/client/history.ts"
+      - "src/client/sealed.ts"
+      - "src/client/commit.ts"
+      - "src/client/device.ts"
+      - "src/server/devices.ts"
+      - "src/server/history.ts"
+      - "src/server/room.ts"
+      - ".github/workflows/formal.yml"
+  push:
+    branches: [main]
+    paths:
+      - "formal/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROVERIF_VERSION: "2.05"
+  # SHA-256 of proverif2.05.tar.gz; update both together.
+  PROVERIF_SHA256: "4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4"
+
+jobs:
+  proverif:
+    name: ProVerif
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # SHA-256 repository: actions/checkout cannot fetch it (see ci.yml).
+      - name: Check out the code
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
+      - name: Cache ProVerif
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/proverif
+          key: proverif-${{ env.PROVERIF_VERSION }}-${{ runner.os }}
+      - name: Build ProVerif
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ocaml ocaml-findlib
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o proverif.tar.gz "https://bblanche.gitlabpages.inria.fr/proverif/proverif${PROVERIF_VERSION}.tar.gz"
+          echo "${PROVERIF_SHA256}  proverif.tar.gz" | sha256sum -c -
+          tar xzf proverif.tar.gz
+          cd "proverif${PROVERIF_VERSION}"
+          ./build -nointeract
+          mkdir -p ~/proverif
+          cp proverif ~/proverif/
+      - name: Run the models
+        run: |
+          export PATH="$HOME/proverif:$PATH"
+          proverif -help 2>&1 | head -n 1 || true
+          formal/run.sh

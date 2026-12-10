@@ -20,10 +20,11 @@ import { requireUser, sameOrigin, randomB64url, type AuthEnv, type Vars } from "
 import { hit, tooMany } from "./ratelimit.js";
 import { DEVICE_ID_RE } from "../shared/identity.js";
 import { tr } from "./lang.js";
+import { poke, type SyncEnv } from "./sync.js";
 
 const isDeviceId = (s: string) => DEVICE_ID_RE.test(s);
 
-export interface HistoryEnv extends AuthEnv {
+export interface HistoryEnv extends AuthEnv, SyncEnv {
   FILES: R2Bucket;
 }
 
@@ -55,6 +56,8 @@ history.post("/devices/history-request", requireUser, async (c) => {
   )
     .bind(c.var.device, c.var.user, pub, sig, Date.now())
     .run();
+  // My other devices offer to send it (sync.ts).
+  await poke(c.env, [c.var.user], "history", c.var.device);
   return c.json({ ok: true });
 });
 
@@ -74,6 +77,7 @@ history.post("/devices/history-requests/:device/decline", requireUser, async (c)
   await c.env.DB.prepare("UPDATE history_requests SET status='declined' WHERE device=? AND user=? AND status='pending'")
     .bind(c.req.param("device"), c.var.user)
     .run();
+  await poke(c.env, [c.var.user], "history", c.var.device);
   return c.json({ ok: true });
 });
 
@@ -109,6 +113,8 @@ history.post("/devices/history/:to", requireUser, async (c) => {
     ),
     c.env.DB.prepare("UPDATE history_requests SET status='sent' WHERE device=? AND user=?").bind(to, c.var.user),
   ]);
+  // The new device collects it now; my other devices stop offering.
+  await poke(c.env, [c.var.user], "history", from);
   return c.json({ id });
 });
 
