@@ -1,0 +1,65 @@
+// Ported from ts-mls v2.0.0 (https://github.com/LukaJCB/ts-mls, MIT License,
+// Copyright (c) 2025 Luka Jacobowitz): see tests/mls-vectors/README.md for what changed.
+import { vectors, test, expect } from "./harness.js"
+import { left, nodeWidth, parent, right, root, sibling, toNodeIndex } from "../../node_modules/ts-mls/dist/src/treemath.js"
+import { InternalError } from "../../node_modules/ts-mls/dist/src/mlsError.js"
+const json = vectors("tree-math")
+
+test.concurrent.each(json.map((x, index) => [index, x]))(`tree math test vectors %i`, (_index, x) => {
+  treemathTest(x)
+})
+
+function treemathTest(t: {
+  n_leaves: number
+  n_nodes: number
+  root: number
+  left: (number | null)[]
+  right: (number | null)[]
+  parent: (number | null)[]
+  sibling: (number | null)[]
+}) {
+  //n_nodes is the number of nodes in the tree with n_leaves leaves
+  expect(nodeWidth(t.n_leaves)).toBe(t.n_nodes)
+  //root is the root node index of the tree
+  expect(root(t.n_leaves)).toBe(t.root)
+
+  //left[i] is the node index of the left child of the node with index i in a tree with n_leaves leaves
+  for (const [i, expected] of t.left.entries()) {
+    const leftFn = () => left(toNodeIndex(i))
+    if (expected != null) {
+      expect(leftFn()).toBe(expected)
+    } else {
+      expect(leftFn).toThrow(InternalError)
+    }
+  }
+
+  //right[i] is the node index of the right child of the node with index i in a tree with n_leaves leaves
+  for (const [i, expected] of t.right.entries()) {
+    const rightFn = () => right(toNodeIndex(i))
+    if (expected != null) {
+      expect(rightFn()).toBe(expected)
+    } else {
+      expect(rightFn).toThrow(InternalError)
+    }
+  }
+
+  //parent[i] is the node index of the parent of the node with index i in a tree with n_leaves leaves
+  for (const [i, expected] of t.parent.entries()) {
+    const parentFn = () => parent(toNodeIndex(i), t.n_leaves)
+    if (expected != null) {
+      expect(parentFn()).toBe(expected)
+    } else {
+      expect(parentFn).toThrow(InternalError)
+    }
+  }
+
+  //sibling[i] is the node index of the sibling of the node with index i in a tree with n_leaves leaves
+  for (const [i, expected] of t.sibling.entries()) {
+    const siblingFn = () => sibling(toNodeIndex(i), t.n_leaves)
+    if (expected != null) {
+      expect(siblingFn()).toBe(expected)
+    } else {
+      expect(siblingFn).toThrow(InternalError)
+    }
+  }
+}

@@ -23,6 +23,8 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 ### 改进
 
 - 开发：`npm run test:all -- --runtime workerd` 用自托管的方式起服务再跑全部测试；CI 新增自托管检查（workerd 上的 Node 端测试、构建镜像、经 Caddy 跑 e2e、备份恢复），发版前对 workerd 跑全部测试。
+- **MLS 互通测试**：新增 ts-mls 与 OpenMLS 的互通（差分）测试，两边成员在同一个群里互相加人、移人、更新密钥、收发消息，每一步比对密钥和成员列表，结果一致。顺带修正：新生成的 KeyPackage 不再在扩展里放 RFC 9420 不允许的随机 GREASE 值（以前约八成会被 OpenMLS 等严格实现拒收）。已有群和已上传的 KeyPackage 不受影响。见 [docs/development.md](docs/development.md)「MLS 互通测试」。
+- 测试：每次 CI 都用 IETF 官方的 MLS 测试向量（[mls-implementations](https://github.com/mlswg/mls-implementations)，固定到某个提交并校验 SHA-256）检查 Veil 实际安装的 ts-mls，覆盖 Veil 用的密码套件（套件 1）和与套件无关的部分，共 395 个；另外按 Veil 的方式在每条消息后保存、重新载入 MLS 状态，确认结果不变。升级 ts-mls 时这些测试会一起跑。`npm run test:mls-vectors`，说明见 [tests/mls-vectors/README.md](tests/mls-vectors/README.md)。部署和行为不变。
 - **@AI 设置里的「Claude」改为「Anthropic 兼容接口」**，可以填接口地址：留空仍是 Anthropic 官方；也可以填 DeepSeek、Kimi、智谱、OpenRouter 等提供 Anthropic 格式（Messages API）的接口，和「OpenAI 兼容接口」对称。群主共享的 Key 同样可以带地址。已保存的设置不受影响（照旧用官方接口）。第三方接口要允许浏览器直接访问（CORS），有些服务商不支持，设置里有说明。
 - 维护：服务端入口 `src/server/worker.ts` 拆成几个按职责分开的文件（`room.ts` 是每个群的 Durable Object），新增架构说明 [docs/architecture.md](docs/architecture.zh-CN.md)，依赖每周由 Dependabot 自动提更新。部署和行为不变。
 - 维护：客户端 `VeilClient`、网页状态 `web/session.ts` 和聊天界面 `RoomView.vue` 按职责拆成几个文件（见 [docs/architecture.md](docs/architecture.zh-CN.md)），方便多人同时改。部署和行为不变。
@@ -35,6 +37,8 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 - 手机上按钮更好点、更好认：触屏上的按钮和图标都不小于 44px；群顶栏的「更多」是带文字的菜单；群列表左下角只留头像一行，点开是带文字的设置列表（个人资料、我的设备、通知、AI 设置、管理），退出登录在最后一行，不再夹在一排图标里；操作提示显示在屏幕顶部，不再盖住弹窗的按钮；最小的字从 11px 调到 12px。电脑上不变。
 - **打开更快**：登录过的浏览器再打开时，不等服务器先画出群列表和每个群的最后一条消息（模拟慢速 4G 的手机上从 2.8 秒到 0.5 秒）；启动时的请求改成同时发出，能发消息的时间从 4.1 秒到 2.5 秒。第一次打开只下载登录页需要的部分（传输从 239KB 到 118KB，出现登录页从 4.0 秒到 2.8 秒），加密库和聊天界面在登录页空闲时再下载。信号差时打开页面最多等网络 3 秒，之后先用缓存的版本。部署方式不变。
 - 手机上的页面更短、横过来也好用：手机横屏时仍是单栏（之前会变成电脑的两栏，消息区只剩一条）；群设置每项收成一行（名称加当前值），点开才显示说明和修改，邀请也收进「邀请成员」一行；注册页的说明收进「了解更多」，键盘弹出时「创建账号」跟着露出来；恢复密钥页标志缩成一行，「我已经抄在纸上了」和「继续」在首屏；iPhone 群列表顶上「添加到主屏幕才能收到通知」的提示缩成一行，注册页上的同类提示默认收起。电脑上群设置的说明照旧全部展开。
+- **服务器少存元数据**：逐表梳理了服务器存的东西，清单和各自保留多久写在 [docs/metadata.md §4](docs/metadata.zh-CN.md#4-服务器到底存了什么逐项清单)。这次改了：限流计数里的 IP 只存哈希，按 IP 的计数一小时内删除（以前在访问少的服务器上会一直留着）；过期的登录会话、登录 challenge、设备配对请求、群邀请链接、新设备的历史请求、没用过的过期注册邀请码每天删除；不再记 passkey 的最近使用时间；关闭 Workers Logs（Cloudflare 的请求日志，会存每个请求的路径和时间）。注册邀请码的使用记录 30 天后删除（管理面板里只看得到 30 天内用掉的）；群邀请 30 天没人理就作废，可以重新邀请；设备的「最近打开」只记日期。
+- **新文档：通过 Tor 使用 Veil**（[docs/tor.md](docs/tor.zh-CN.md)）：推荐用 Orbot 等让普通浏览器或安卓 App 走 Tor（passkey 照常可用）；Tor 浏览器关掉了 passkey，只能作为已有账号的附加设备、关闭即忘，安全级别「最安全」打不开 Veil。部署者绑定自己的域名后可以打开 Cloudflare 免费的 Onion Routing；很多成员通过 Tor 注册时，可以改成只限邀请并关掉 Turnstile。部署文档和威胁模型相应补充。代码和部署不变。
 
 ### 修复
 
@@ -45,6 +49,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 - 有一个新的数据库迁移（`0016_avatars`，只新建一张表），随部署自动执行，不用动手。可以退回 0.2.0：退回后这张表留着不用，头像不显示，其他数据不受影响。
 - 升级后请成员刷新一次页面；还开着旧版本页面的人看不到头像。
+- Workers Logs 现在在 `wrangler.jsonc` 里明确关闭。如果你在 Cloudflare 面板里打开过它，部署后会被关掉；需要排查问题时用 `npx wrangler tail` 实时查看，确实需要存日志的请改 `wrangler.jsonc` 里的 `observability`。
 
 ## [0.2.0] - 2026-12-10
 

@@ -15,6 +15,11 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
   // Every 15 minutes: alert checks (errors, Workers AI use, late backups).
   // The first run after 03:17 UTC also does the daily work: cleanup of expired
-  // attachments and uncollected history packages, and the D1 backup to R2.
-  "triggers": { "crons": ["*/15 * * * *"] }
+  // attachments, uncollected history packages and expired bookkeeping rows
+  // (src/server/tidy.ts), and the D1 backup to R2.
+  "triggers": { "crons": ["*/15 * * * *"] },
+  // No stored request logs (Workers Logs keep each request's path, with the
+  // group id, for days; docs/metadata.md §4). To debug, `npx wrangler tail`
+  // shows requests live without storing them.
+  "observability": { "enabled": false }
 }
