@@ -42,6 +42,8 @@ import { decodeIdentity, deviceId } from "../shared/identity.js";
 import { VeilDevice, HttpError, type VeilDeviceOptions } from "./device.js";
 import { type FileRef, type VoiceInfo, encryptFile, decryptFile, parseFileRef, isVoice, formatDuration } from "./files.js";
 import { cleanDisplayName } from "../shared/ids.js";
+import { cleanAvatar, sameAvatar, type AvatarRef } from "../shared/avatar.js";
+import type { HistoryProfile } from "./history.js";
 import { type Quote, QUOTE_MAX, cleanMentions, cleanQuote, shorten } from "../shared/chat.js";
 import { type Saved, type SavedDraft, FAVS_MAX, PINS_MAX, PIN_TEXT_MAX, cleanSaved, cleanSavedEntry, cut, savedKey } from "./saved.js";
 
@@ -219,7 +221,7 @@ export interface AiMeta {
  */
 type Payload =
   | { type: "text"; text: string; ts: number; exp?: number; re?: Quote; at?: string[]; all?: boolean; th?: Quote }
-  | { type: "meta"; name: string; ts: number }
+  | { type: "meta"; name: string; ts: number; avatar?: AvatarRef | null; repeat?: boolean }
   | { type: "file"; file: FileRef; ts: number; exp?: number }
   | { type: "ai"; text: string; ai: AiMeta; ts: number; exp?: number }
   /** Disappearing messages for the group (0 = off); only the owner's and admins' count. */
@@ -233,7 +235,7 @@ type Payload =
   /** The group's announcement (empty = none); only the owner's and admins' count. `by`: on a repeat, who posted it. */
   | { type: "notice"; text: string; ts: number; repeat?: boolean; by?: string }
   /** The sender's display name (empty = none, show their ID). Only the group sees it. */
-  | { type: "profile"; name: string; ts: number }
+  | { type: "profile"; name: string; ts: number; avatar?: AvatarRef }
   /** Read receipt: the sender has read everything up to this log seq. Only the group sees it. */
   | { type: "read"; upTo: number; ts: number }
   /** Add (on) or take back the sender's emoji reaction to the message with id `target`. */
@@ -250,6 +252,7 @@ type Payload =
 /** A member's display name as last announced in this group. */
 export interface Profile {
   name: string;
+  avatar?: AvatarRef;
   /** Log seq of the announcement. */
   seq: number;
   /** Sender's clock when they set it (orders changes made on different devices). */
@@ -294,6 +297,8 @@ type SavedRoom = {
   /** Sent but not yet confirmed: kept so a reload neither loses nor duplicates them. */
   outbox?: { id: string; payload: Payload }[];
   profiles?: [string, Profile][];
+  /** The group's avatar, if it has one. */
+  avatar?: AvatarRef | null;
   /** ts of the newest display name of ours this group has seen. */
   profileSent?: number;
   /** Disappearing-message timer (seconds, 0 = off). */
@@ -351,6 +356,8 @@ export class VeilClient {
   connected = false;
   /** Group name, as members set it (encrypted, the server never sees it). */
   groupName = "";
+  /** The group's avatar (set by the owner or an admin), if it has one. */
+  groupAvatar: AvatarRef | null = null;
   /**
    * Whether the owner allows @AI in this group (off by default). Set by an
    * encrypted message from the owner; clients refuse to ask the AI while off.
@@ -531,6 +538,7 @@ export class VeilClient {
       this.joinEpoch = saved.joinEpoch;
       this.removed = saved.removed;
       this.groupName = saved.name;
+      this.groupAvatar = cleanAvatar(saved.avatar) ?? null;
       this.joinedAt = saved.joinedAt ?? 0;
       this.aiEnabled = !!saved.aiEnabled;
       this.teamAi = saved.teamAi ?? null;
@@ -635,20 +643,21 @@ export class VeilClient {
    * we already have are skipped; the other device's own notes only fill the
    * time before our first message. Returns how many were added.
    */
-  async importHistory(msgs: ChatMessage[], name: string, fromLabel: string, profiles: [string, string][] = []): Promise<number> {
+  async importHistory(msgs: ChatMessage[], name: string, fromLabel: string, profiles: HistoryProfile[] = [], avatar?: AvatarRef): Promise<number> {
     return this.enqueue(async () => {
-      // Display names my other device knew; ones announced here win.
-      for (const [u, n] of profiles) {
-        if (!this.profiles.has(u)) this.profiles.set(u, { name: n, seq: 0, ts: 0 });
-        if (u === this.name && !this.device.profile.ts) await this.device.adoptProfile({ name: n, ts: 1 });
+      // Display names and avatars my other device knew; ones announced here win.
+      for (const [u, n, a] of profiles) {
+        if (!this.profiles.has(u)) this.profiles.set(u, { name: n, seq: 0, ts: 0, ...(a ? { avatar: a } : {}) });
+        if (u === this.name && !this.device.profile.ts) await this.device.adoptProfile({ name: n, ts: 1, ...(a ? { avatar: a } : {}) });
       }
+      if (avatar && !this.groupAvatar) this.groupAvatar = avatar;
       const have = new Set(this.messages.map((m) => m.id));
       const firstSeq = this.messages.length ? Math.min(...this.messages.map((m) => m.seq)) : Infinity;
       // Messages that disappeared on the other device in the meantime stay gone.
       const now = Date.now();
       const add = msgs.filter((m) => !have.has(m.id) && (m.kind !== "system" || m.seq < firstSeq) && !(m.expiresAt !== undefined && m.expiresAt <= now));
       if (!add.length) {
-        if (profiles.length) (this.save(), this.onChange?.());
+        if (profiles.length || avatar) (this.save(), this.onChange?.());
         return 0;
       }
       const lastSeq = Math.max(...add.map((m) => m.seq));
@@ -691,6 +700,7 @@ export class VeilClient {
         joinEpoch: this.joinEpoch,
         removed: this.removed,
         name: this.groupName,
+        avatar: this.groupAvatar,
         joinedAt: this.joinedAt,
         aiEnabled: this.aiEnabled,
         teamAi: this.teamAi,
@@ -1340,18 +1350,32 @@ export class VeilClient {
     }
     const recv: Pick<ChatMessage, "recv"> = Number(at) ? { recv: Number(at) } : {};
     if (p.type === "meta") {
-      if (p.name !== this.groupName) {
+      let changed = false;
+      // A repeat (for someone who just joined) carries the name as the sender
+      // knows it: it fills in a missing name, it does not rename.
+      if (p.name !== this.groupName && !(p.repeat && this.groupName)) {
         const first = !this.groupName;
         this.groupName = p.name;
         // The adder re-sends the name for each new member; only note real renames.
         if (!first) this.system(seq, 0, `${sender === this.name ? "你" : userToken(sender)} 把群名改成了「${p.name}」`);
-        this.onChange?.();
+        changed = true;
       }
+      // The group's avatar: only the owner's and admins' count. Left out
+      // (a rename, an older client): it stays as it is.
+      const role = this.roles.get(sender);
+      if (p.avatar !== undefined && (role === "owner" || role === "admin") && !sameAvatar(p.avatar, this.groupAvatar)) {
+        if (!p.repeat) this.system(seq, 1, `${sender === this.name ? "你" : userToken(sender)}${p.avatar ? "换了群头像" : "去掉了群头像"}`);
+        if (!p.repeat || !this.groupAvatar) {
+          this.groupAvatar = p.avatar;
+          changed = true;
+        }
+      }
+      if (changed) (this.save(), this.onChange?.());
       return;
     }
     if (p.type === "profile") {
       const before = this.profiles.get(sender);
-      this.profiles.set(sender, { name: p.name, seq, ts: p.ts });
+      this.profiles.set(sender, { name: p.name, seq, ts: p.ts, ...(p.avatar ? { avatar: p.avatar } : {}) });
       // Renames are noted, so nobody can quietly take on someone else's name.
       if (before && before.name !== p.name && sender !== this.name) {
         const was = before.name ? `「${before.name}」` : userToken(sender);
@@ -1362,7 +1386,7 @@ export class VeilClient {
         // Mine, from this device or another of mine: this group has it, and
         // a newer one from another device becomes this device's name too.
         this.profileSent = Math.max(this.profileSent, p.ts);
-        this.device.adoptProfile({ name: p.name, ts: p.ts }).catch((e) => this.fail(e));
+        this.device.adoptProfile({ name: p.name, ts: p.ts, avatar: p.avatar }).catch((e) => this.fail(e));
       }
       this.save();
       this.onChange?.();
@@ -1509,6 +1533,11 @@ export class VeilClient {
     // And the announcement.
     if (added && !byMe && this.role === "owner" && this.notice?.text) {
       this.resendNotice().catch((e) => this.log(`[${this.name}] resend notice: ${e}`));
+    }
+    // And the group's avatar (whoever added them sent the name, but only
+    // the owner's and admins' word counts for the avatar).
+    if (added && !byMe && this.role === "owner" && this.groupAvatar) {
+      this.resendMeta().catch((e) => this.log(`[${this.name}] resend avatar: ${e}`));
     }
     // Nor anyone's display name: everyone introduces themselves again
     // (whoever added them already did, in afterAdd()).
@@ -1862,6 +1891,30 @@ export class VeilClient {
     });
   }
 
+  /**
+   * Give the group an avatar (a picture already cropped and shrunk), or with
+   * null take it away. Owner and admins. The picture is encrypted here; the
+   * group gets its key inside MLS, like the name.
+   */
+  async setGroupAvatar(picture: Uint8Array | null): Promise<void> {
+    if (!this.canManage) throw new Error("只有群主和管理员能换群头像");
+    const avatar = picture ? await this.device.uploadAvatar(picture, this.room) : null;
+    await this.enqueue(() => this.sendAppNow({ type: "meta", name: this.groupName, ts: Date.now(), avatar }));
+    if (!avatar) await this.device.deleteAvatar(this.room).catch((e) => this.log(`[${this.name}] avatar: ${e}`));
+  }
+
+  /** The group's name and avatar again, for members and devices that just joined. */
+  private resendMeta(): Promise<void> {
+    return this.enqueue(() =>
+      this.sendAppNow({ type: "meta", name: this.groupName, ts: Date.now(), repeat: true, ...(this.canManage ? { avatar: this.groupAvatar } : {}) }),
+    );
+  }
+
+  /** A member's avatar as last announced in this group, if they have one. */
+  avatarOf(user: string): AvatarRef | undefined {
+    return this.profiles.get(user)?.avatar;
+  }
+
   private async sendAppNow(payload: Payload, tries = 0) {
     if (!this.state || this.removed) throw new Error("not in a group");
     if (!this.ws || this.ws.readyState !== 1) throw new Error("没有连上服务器");
@@ -2056,7 +2109,7 @@ export class VeilClient {
    * tell them the group's name (and, from the owner, the settings) again.
    */
   private async afterAdd() {
-    if (this.groupName) await this.rename(this.groupName);
+    if (this.groupName || (this.canManage && this.groupAvatar)) await this.resendMeta();
     if (this.role === "owner" && this.hasSettings) await this.updateSettings({});
     if (this.canManage && this.timer) await this.resendTimer();
     await this.resendPins();
@@ -2084,7 +2137,7 @@ export class VeilClient {
     const before = this.profileSent;
     this.profileSent = Math.max(this.profileSent, p.ts);
     try {
-      await this.enqueue(() => this.sendAppNow({ type: "profile", name: p.name, ts: p.ts }));
+      await this.enqueue(() => this.sendAppNow({ type: "profile", name: p.name, ts: p.ts, ...(p.avatar ? { avatar: p.avatar } : {}) }));
     } catch (e) {
       this.profileSent = before; // not sent: try again on the next connect
       throw e;
@@ -2308,7 +2361,15 @@ export class VeilClient {
 
 function parsePayload(bytes: Uint8Array): Payload {
   const v = JSON.parse(td.decode(unpad(bytes)));
-  if (v?.type === "meta" && typeof v.name === "string") return { type: "meta", name: v.name.slice(0, 100), ts: Number(v.ts) || 0 };
+  if (v?.type === "meta" && typeof v.name === "string") {
+    return {
+      type: "meta",
+      name: v.name.slice(0, 100),
+      ts: Number(v.ts) || 0,
+      ...(v.avatar === null ? { avatar: null } : cleanAvatar(v.avatar) ? { avatar: cleanAvatar(v.avatar) } : {}),
+      ...(v.repeat === true ? { repeat: true } : {}),
+    };
+  }
   if (v?.type === "ai" && typeof v.text === "string") {
     const a = v.ai ?? {};
     const ai: AiMeta = {
@@ -2318,7 +2379,10 @@ function parsePayload(bytes: Uint8Array): Payload {
     };
     return { type: "ai", text: v.text, ai, ts: Number(v.ts) || 0, ...expOf(v) };
   }
-  if (v?.type === "profile") return { type: "profile", name: cleanDisplayName(v.name), ts: Number(v.ts) || 0 };
+  if (v?.type === "profile") {
+    const avatar = cleanAvatar(v.avatar);
+    return { type: "profile", name: cleanDisplayName(v.name), ts: Number(v.ts) || 0, ...(avatar ? { avatar } : {}) };
+  }
   if (v?.type === "read") return { type: "read", upTo: Math.max(0, Math.floor(Number(v.upTo)) || 0), ts: Number(v.ts) || 0 };
   if (v?.type === "timer") return { type: "timer", seconds: cleanTimer(v.seconds), ts: Number(v.ts) || 0, repeat: v.repeat === true };
 
