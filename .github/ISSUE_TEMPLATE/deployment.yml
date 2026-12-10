@@ -1,0 +1,55 @@
+name: Deployment problem / 部署问题
+description: Deploying, upgrading, backing up or restoring your own Veil. 部署、升级、备份或恢复自己的 Veil 时遇到问题。
+labels: [deployment]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Chinese are both fine. 中文英文都可以。
+
+        The [troubleshooting section](https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/deploy.md#troubleshooting) of the deployment guide covers the most common errors.
+        常见报错在[部署文档的排查一节](https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/deploy.zh-CN.md)里。
+
+        **Remove API tokens, account IDs and your site's address from anything you paste.** 贴日志前请去掉 API 令牌、账号 ID 和你的站点地址。
+  - type: dropdown
+    id: step
+    attributes:
+      label: What were you doing / 当时在做什么
+      options:
+        - First deployment / 第一次部署
+        - Upgrading / 升级
+        - Backup or restore / 备份或恢复
+        - Alerts or uptime check / 报警或在线检查
+        - Something else / 其他
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: How do you deploy / 怎么部署的
+      options:
+        - GitHub Actions workflow in my fork / 在自己的 fork 里跑工作流
+        - On my own computer (npm run deploy:auto) / 在自己电脑上
+        - Something else / 其他
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Veil version / 版本
+      description: The version or commit you deployed; when upgrading, from which version to which. 部署的版本或提交；升级的话写从哪版到哪版。
+      placeholder: v0.1.0 → v0.2.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / 发生了什么
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log of the failing step / 失败那一步的日志
+      description: From the workflow run or your terminal, with secrets removed. 工作流运行记录或终端输出，去掉密钥。
+      render: text
