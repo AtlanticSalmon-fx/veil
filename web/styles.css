@@ -230,13 +230,13 @@ svg.lucide { width: 1.15em; height: 1.15em; vertical-align: -.2em; flex-shrink: 
    键盘弹出时输入框贴着键盘、顶栏留在原位，而不是整页被浏览器往上推。 */
 html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .shell { height: var(--app-h, 100%) !important; }
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
   .overlay { bottom: auto; height: var(--app-h, 100%); }
   /* 键盘弹出时把地方让给消息：收起置顶条和公告条 */
   html.kb #pinBar, html.kb #noticeBar { display: none; }
 }
-@media (max-width: 720px) {
-  .overlay { padding: 0; align-items: flex-end !important; }
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
+  .overlay { padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); align-items: flex-end !important; }
   .overlay > .dialog { max-width: none !important; max-height: calc(var(--app-h, 100dvh) * .92); border-radius: 24px 24px 0 0; border-width: 1px 0 0; padding-bottom: calc(1.35rem + env(safe-area-inset-bottom)); }
   input:not([type="checkbox"]):not([type="radio"]), textarea, select { font-size: 16px; } /* iOS 不放大页面 */
 }
@@ -271,3 +271,12 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
 .brand { display: flex; flex-direction: column; align-items: center; text-align: center; gap: .55rem; margin-bottom: 1.6rem; }
 .brand h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -.02em; }
 .brand p { margin: 0; }
+/* 手机上登录前的页面：标志缩成一行，把首屏留给表单和恢复密钥（M14） */
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
+  .center { padding: calc(1.1rem + env(safe-area-inset-top)) .75rem 2rem; }
+  .brand { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: .2rem .55rem; margin-bottom: .7rem; }
+  .brand .logo { width: 34px; height: 34px; }
+  .brand h1 { font-size: 22px; }
+  .brand p { flex-basis: 100%; font-size: 14px; }
+  .center .card { padding: 1rem 1.05rem; margin: .65rem 0; }
+}

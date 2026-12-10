@@ -29,6 +29,7 @@ import { $t, listJoin } from "../i18n/index.js";
 import T from "../i18n/T.vue";
 import MessageActions, { type Action } from "./MessageActions.vue";
 import { onHold, sheetMode } from "../longpress.js";
+import { isPhone } from "../layout.js";
 import { clock, dayLabel as dayLine, time, until } from "../room/format.js";
 import { EVERYONE, useMentions } from "../room/mentions.js";
 import { REACTIONS, useReactions } from "../room/reactions.js";
@@ -133,7 +134,7 @@ const showSummary = ref(false);
 /** Phones: the strip of less-used header buttons is open. */
 const showMore = ref(false);
 // A phone has room for a short hint only in the message box.
-const narrow = window.matchMedia("(max-width: 720px)").matches;
+const narrow = isPhone();
 /** Messages that were unread when this room was opened (what the summary offers first). */
 const unreadCount = computed(() => (void ui.tick, unreadWhenOpened(props.id).filter((m) => summarizable(m) && m.sender !== ui.me?.name).length));
 const showTasks = ref(false);
@@ -904,7 +905,7 @@ function onKey(e: KeyboardEvent) {
 .send svg { width: 19px; height: 19px; stroke-width: 2.25; }
 .gone-note { text-align: center; padding: .6rem; }
 
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
   .head { position: relative; }
   .more-btn { display: inline-grid; }
   .more { display: none; }
