@@ -42,7 +42,7 @@ fun code2(pkey, pkey): bitstring.
 free U: bitstring.
 free ikU: skey [private].
 
-event Holder(bitstring, pkey).          (* pk is U's real identity key *)
+event Holder(bitstring, pkey).          (* a device holding U's identity key (pk) took part *)
 event Certified(bitstring, pkey).       (* U's identity key signed a cert for this device key *)
 event DeviceKey(pkey).                  (* an honest new browser generated this device key *)
 event Approved(bitstring, pkey).        (* a device of U approved this key in the linking flow *)
@@ -104,6 +104,7 @@ let Approver =
   in(c, spk: pkey);                               (* pending link's sigKey, from the server *)
   in(screen, cd: bitstring);                      (* person compares both screens *)
   if cd = code(spk) then
+  event Holder(U, pk(ikU));
   event Approved(U, spk);
   event Certified(U, spk);
   out(c, sign(certmsg(U, spk), ikU)).
@@ -126,6 +127,7 @@ let ApproverFixed =
   in(c, spk: pkey);
   in(screenB, cd: bitstring);
   if cd = code2(spk, pk(ikU)) then
+  event Holder(U, pk(ikU));
   out(screenA, cd);
   event Approved(U, spk);
   event Certified(U, spk);
@@ -150,7 +152,6 @@ let MemberTofu =
 
 process
   out(c, pk(ikU)) |
-  !(event Holder(U, pk(ikU)); 0) |
   !HolderDevice |
   !NewDevice | !Approver |
   !NewDeviceFixed | !ApproverFixed |
