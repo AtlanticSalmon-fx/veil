@@ -142,7 +142,7 @@ function takeInviteFromHash() {
   const invited = new URLSearchParams(location.hash.slice(1)).get("u") && parseInvite(location.href);
   if (invited) {
     sessionStorage.setItem("veil:invite", invited);
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(history.state, "", location.pathname + location.search);
   }
   ui.invite = sessionStorage.getItem("veil:invite") ?? "";
 }
@@ -154,7 +154,7 @@ function takeJoinFromHash() {
   const code = new URLSearchParams(location.hash.slice(1)).get("join");
   if (code) {
     sessionStorage.setItem("veil:join", code);
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(history.state, "", location.pathname + location.search);
   }
   ui.joinCode = sessionStorage.getItem("veil:join") ?? "";
 }
@@ -170,7 +170,7 @@ function takeGroupFromHash() {
   const code = q.get("g");
   if (code && /^[A-Za-z0-9_-]{22}$/.test(code)) {
     sessionStorage.setItem("veil:group", JSON.stringify({ code, name: (q.get("n") ?? "").slice(0, 100) }));
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(history.state, "", location.pathname + location.search);
   }
   try {
     ui.groupLink = JSON.parse(sessionStorage.getItem("veil:group") ?? "null");
@@ -243,7 +243,9 @@ export function openScanned(text: string): boolean {
   const q = new URLSearchParams(text.slice(i + 1));
   if (!q.get("g") && !q.get("u") && !q.get("verify")) return false;
   // The same path as opening the link: the hash handlers take it from here.
-  location.hash = text.slice(i);
+  // (Without a new history entry: the back button should not have to step over it.)
+  history.replaceState(history.state, "", text.slice(i));
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
   return true;
 }
 
@@ -254,7 +256,7 @@ export function openScanned(text: string): boolean {
 function takeVerifyFromHash() {
   const v = parseSafetyLink(location.hash);
   if (!v || !device || !ui.me) return; // not logged in yet: openChat() looks again
-  history.replaceState(null, "", location.pathname + location.search);
+  history.replaceState(history.state, "", location.pathname + location.search);
   const me = ui.me.name;
   if (!v.users.includes(me)) return toast("这个安全码不是给你的：它属于另外两个人");
   ui.verify = { user: v.users[0] === me ? v.users[1] : v.users[0], scanned: v.digits };
@@ -286,7 +288,7 @@ export async function start() {
         .catch(() => {});
     }
     if (linkId) {
-      history.replaceState(null, "", location.pathname + location.search);
+      history.replaceState(history.state, "", location.pathname + location.search);
       ui.view = "link";
       setReady("link");
       linkThisBrowser(linkId).catch(showError);
@@ -297,7 +299,7 @@ export async function start() {
     return;
   }
   if (linkId) {
-    history.replaceState(null, "", location.pathname + location.search);
+    history.replaceState(history.state, "", location.pathname + location.search);
     toast("这个浏览器已经登录了，不需要再扫码添加");
   }
   const kp = await account.loadIdentity(who.name);
@@ -743,7 +745,7 @@ export async function createRoom(name: string) {
 export function select(id: string) {
   if (id) noteUnread(id);
   ui.activeId = id;
-  history.replaceState(null, "", id ? `#${id}` : location.pathname + location.search);
+  history.replaceState(history.state, "", id ? `#${id}` : location.pathname + location.search);
   markRead(id);
 }
 
