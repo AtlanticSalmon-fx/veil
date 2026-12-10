@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
 import { guard, login, recover, register, ui } from "../session.js";
-import { ChevronRight, KeyRound, MonitorSmartphone, UserPlus, UsersRound } from "@lucide/vue";
+import { ChevronRight, KeyRound, MonitorSmartphone, Smartphone, UserPlus, UsersRound } from "@lucide/vue";
 import { mountTurnstile } from "../turnstile.js";
+import { notifyUi } from "../notify.js";
+import IosInstallSteps from "./IosInstallSteps.vue";
 
 const displayName = ref("");
 const username = ref("");
@@ -62,6 +64,19 @@ const doRecover = () =>
     <div v-if="ui.invite" id="inviteNotice" class="card small note">
       <UserPlus :size="16" />
       <span>你打开了一个邀请链接（ID <code>{{ ui.invite }}</code>）。登录或注册之后，可以把对方加进你管理的群。</span>
+    </div>
+    <!-- iOS keeps a home-screen app's data apart from Safari's: an account made here in
+         Safari would have to be set up again (as a new device) after installing. -->
+    <div v-if="notifyUi.ios && !notifyUi.installed" id="iosInstallFirst" class="card small">
+      <div class="note">
+        <Smartphone :size="16" />
+        <span><b>在 iPhone 或 iPad 上，建议先把 Veil 添加到主屏幕，再从主屏幕打开来登录或创建账号。</b>
+        主屏幕上的 Veil 和浏览器里的不共用登录和聊天记录，只有主屏幕上的能收到通知，数据也不会因为一周没打开被系统清掉。</span>
+      </div>
+      <details class="fold">
+        <summary class="muted"><ChevronRight class="chev" :size="14" />怎么添加</summary>
+        <IosInstallSteps />
+      </details>
     </div>
     <div class="card">
       <h3>登录</h3>

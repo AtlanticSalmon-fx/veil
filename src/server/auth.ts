@@ -53,6 +53,8 @@ export type Vars = {
 export type C = Context<{ Bindings: AuthEnv; Variables: Vars }>;
 
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
+/** A session in use gets its full lifetime back once it is this old (see session()). */
+const SESSION_RENEW_AFTER = 24 * 3600 * 1000;
 const FLOW_TTL = 5 * 60 * 1000;
 // Ed25519, ES256, RS256: covers platform authenticators and security keys.
 const ALGS = [-8, -7, -257];
@@ -81,30 +83,47 @@ function readCookie(c: C, name: string): string | undefined {
   }
 }
 
+function setSessionCookie(c: C, token: string) {
+  const attrs = ["Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${SESSION_TTL / 1000}`];
+  if (rp(c).secure) attrs.push("Secure");
+  c.header("set-cookie", `${cookieName(c)}=${token}; ${attrs.join("; ")}`, { append: true });
+}
+
 export async function startSession(c: C, user: string, device: string | null = null) {
   const token = randomB64url(32);
   const now = Date.now();
   await c.env.DB.prepare("INSERT INTO sessions (token_hash, user, created_at, expires_at, device) VALUES (?, ?, ?, ?, ?)")
     .bind(await sha256b64(token), user, now, now + SESSION_TTL, device)
     .run();
-  const attrs = ["Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${SESSION_TTL / 1000}`];
-  if (rp(c).secure) attrs.push("Secure");
-  c.header("set-cookie", `${cookieName(c)}=${token}; ${attrs.join("; ")}`, { append: true });
+  setSessionCookie(c, token);
 }
 
 export type Session = { user: string; device: string | null; hash: string };
 
-/** The logged-in user (and their device, if registered) for this request, or null. */
+/**
+ * The logged-in user (and their device, if registered) for this request, or null.
+ *
+ * A session that is being used does not run out: once a day its 30 days start
+ * again (the same token; the row and the cookie get a new expiry). One that is
+ * left unused for 30 days still ends, and logging out or revoking the device
+ * ends it at once, as before.
+ */
 export async function session(c: C): Promise<Session | null> {
   const token = readCookie(c, cookieName(c));
   if (!token) return null;
   const hash = await sha256b64(token);
-  const row = await c.env.DB.prepare("SELECT user, device FROM sessions WHERE token_hash=? AND expires_at>?")
-    .bind(hash, Date.now())
-    .first<{ user: string; device: string | null }>();
-  return row ? { user: row.user, device: row.device, hash } : null;
+  const now = Date.now();
+  const row = await c.env.DB.prepare("SELECT user, device, expires_at FROM sessions WHERE token_hash=? AND expires_at>?")
+    .bind(hash, now)
+    .first<{ user: string; device: string | null; expires_at: number }>();
+  if (!row) return null;
+  // WebSocket upgrades cannot carry a Set-Cookie reliably; the page's other requests renew.
+  if (row.expires_at - now < SESSION_TTL - SESSION_RENEW_AFTER && c.req.header("upgrade")?.toLowerCase() !== "websocket") {
+    await c.env.DB.prepare("UPDATE sessions SET expires_at=? WHERE token_hash=?").bind(now + SESSION_TTL, hash).run();
+    setSessionCookie(c, token);
+  }
+  return { user: row.user, device: row.device, hash };
 }
-
 
 /**
  * CSRF guard. Browsers always send Origin on POST/PUT/DELETE and on
