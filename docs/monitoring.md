@@ -33,7 +33,7 @@ Setup:
 
 1. Get a webhook URL (see the table below).
 2. In your repository, on the **Settings → Secrets and variables → Actions → Secrets** tab, click **New repository secret**, name it `VEIL_ALERT_WEBHOOK`, and paste the URL as its value. (The URL is itself a credential, which is why it goes under Secrets, not Variables.)
-3. Run **部署到 Cloudflare** (Deploy to Cloudflare) again.
+3. Run **Deploy to Cloudflare** again.
 4. Open Veil → **Admin** → **Send a test alert**, and check that it arrives.
 
 To remove it, change the secret's value to `off` and deploy once more.
@@ -63,7 +63,7 @@ A message looks like this: `[veil-poc] 25 requests failed (5xx) in the last 30 m
 
 ## 3. Uptime check (the site is down entirely)
 
-When the Worker is not running at all (a broken deployment, a suspended account), it cannot send its own alerts. The repository ships a GitHub Actions workflow, **在线检查** (uptime check), that requests `/api/health` from outside every 30 minutes. After three failures in a row the run goes red and **GitHub emails you**.
+When the Worker is not running at all (a broken deployment, a suspended account), it cannot send its own alerts. The repository ships a GitHub Actions workflow, **Uptime check**, that requests `/api/health` from outside every 30 minutes. After three failures in a row the run goes red and **GitHub emails you**.
 
 To turn it on, add the variable `VEIL_URL` under **Settings → Secrets and variables → Actions → Variables** in your repository, with your Veil URL as the value (for example `https://veil-poc.alice.workers.dev`). Without the variable the workflow does nothing.
 

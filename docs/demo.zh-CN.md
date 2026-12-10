@@ -2,7 +2,7 @@
 
 [English](demo.md) · 简体中文
 
-想放一个谁都能点进来试用的 Veil，用演示模式：部署时勾选「部署成公开演示站」，得到一个单独的 `veil-demo` 实例。**演示模式每天会把所有数据清空**，所以它只能开在单独的实例上，不能开在团队正在用的实例上。
+想放一个谁都能点进来试用的 Veil，用演示模式：部署时勾选「Deploy a public demo」，得到一个单独的 `veil-demo` 实例。**演示模式每天会把所有数据清空**，所以它只能开在单独的实例上，不能开在团队正在用的实例上。
 
 ## 打开之后有什么不同
 
@@ -26,7 +26,7 @@
 
 演示站用单独的一份资源（Worker、数据库、桶），和你自己的实例完全隔离。
 
-**用 GitHub Actions（推荐）**：Actions →「部署到 Cloudflare」→ Run workflow，勾选 **「部署成公开演示站」**，其他留空，运行。它会部署到 `veil-demo`（数据库 `veil-demo`，桶 `veil-demo-files`），网址是 `https://veil-demo.<你的子域>.workers.dev`，在运行摘要里也能看到。你的正式实例不受影响；仓库变量里给正式实例的设置（管理员、注册方式、AI 限额等）也不会用到演示站上，演示站用下面这组默认值。以后升级演示站，再这样运行一次。
+**用 GitHub Actions（推荐）**：Actions →「Deploy to Cloudflare」→ Run workflow，勾选 **「Deploy a public demo」**，其他留空，运行。它会部署到 `veil-demo`（数据库 `veil-demo`，桶 `veil-demo-files`），网址是 `https://veil-demo.<你的子域>.workers.dev`，在运行摘要里也能看到。你的正式实例不受影响；仓库变量里给正式实例的设置（管理员、注册方式、AI 限额等）也不会用到演示站上，演示站用下面这组默认值。以后升级演示站，再这样运行一次。
 
 | 设置 | 演示站的默认值 | 说明 |
 |---|---|---|

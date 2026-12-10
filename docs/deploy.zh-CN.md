@@ -64,7 +64,7 @@
 
 ## 第 3 步：运行部署
 
-「Actions」→ 左边「部署到 Cloudflare」→ 右边「Run workflow」→ 直接点绿色按钮（输入框都可以留空）。
+「Actions」→ 左边「Deploy to Cloudflare」→ 右边「Run workflow」→ 直接点绿色按钮（输入框都可以留空）。
 
 它会依次：
 
@@ -92,9 +92,9 @@
 
 ## 升级
 
-升级前建议在「管理」面板点一下「立即备份」。升级后数据不对：用「Actions → 恢复数据库」回到升级前（[backup.md](backup.zh-CN.md)）。
+升级前建议在「管理」面板点一下「立即备份」。升级后数据不对：用「Actions → Restore database」回到升级前（[backup.md](backup.zh-CN.md)）。
 
-上游有新版本时：在你的 Fork 首页点「Sync fork → Update branch」，然后再跑一次「部署到 Cloudflare」。已有的数据库、桶和数据都会保留，迁移只跑新的。运行摘要里会写明从哪一版升到了哪一版，以及中间有没有需要你留意的「升级须知」。
+上游有新版本时：在你的 Fork 首页点「Sync fork → Update branch」，然后再跑一次「Deploy to Cloudflare」。已有的数据库、桶和数据都会保留，迁移只跑新的。运行摘要里会写明从哪一版升到了哪一版，以及中间有没有需要你留意的「升级须知」。
 
 版本号怎么读、部署指定版本或退回旧版本、自己改过代码的 Fork 怎么同步，见 **[upgrade.md](upgrade.zh-CN.md)**；每个版本改了什么见 [CHANGELOG.md](../CHANGELOG.md)。
 
@@ -125,7 +125,7 @@
 | `VEIL_ALERT_ERRORS` | 30 分钟内出错的请求达到多少个就报警，默认 20，`0` 不报。见 [monitoring.md](monitoring.zh-CN.md) |
 | `VEIL_ALERT_AI_PER_DAY` | 24 小时内本站 Workers AI 调用达到多少次就报警，默认 500，`0` 不报 |
 | `VEIL_LANG` | 报警消息用的语言：`zh`（默认）或 `en`。界面语言不受它影响：每个人的界面跟随自己的浏览器，也可以自己切换 |
-| `VEIL_URL` | 你的 Veil 网址。设了以后「在线检查」工作流每 30 分钟看一次网站是否在线 |
+| `VEIL_URL` | 你的 Veil 网址。设了以后「Uptime check」工作流每 30 分钟看一次网站是否在线 |
 | `VEIL_AUTO_DEPLOY` | `true`：push 到 main 自动部署 |
 
 还有一个放在 **Secrets** 标签页的：`VEIL_ALERT_WEBHOOK`，报警发到哪（飞书、企业微信、Slack、ntfy 等的 Webhook 地址），见 [monitoring.md](monitoring.zh-CN.md)。
@@ -152,7 +152,7 @@
 
 1. Cloudflare 控制台右上角头像 →「我的个人资料 → API 令牌」，找到给 GitHub 用的那个 Token，点「编辑」。
 2. 在「帐户 策略」里点铅笔，在「搜索权限组……」里输入 Turnstile，点它右边的「**编辑**」，保存（Token 的值不变，不用改仓库 secret）。
-3. 重新运行「部署到 Cloudflare」。部署日志最后的表格里「人机验证」一行显示「已启用」就好了。
+3. 重新运行「Deploy to Cloudflare」。运行摘要的表格里「Sign-up bot check (Turnstile)」一行显示 on 就好了。
 
 不想给 Token 这个权限，也可以手动建：
 

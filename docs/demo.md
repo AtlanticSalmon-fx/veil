@@ -2,7 +2,7 @@
 
 English · [简体中文](demo.zh-CN.md)
 
-If you want a Veil that anyone can click into and try, use demo mode: tick **部署成公开演示站** (deploy as a public demo) when deploying, and you get a separate `veil-demo` instance. **Demo mode wipes all data every day**, so it can only run on an instance of its own, never on the one your team uses.
+If you want a Veil that anyone can click into and try, use demo mode: tick **Deploy a public demo** (deploy as a public demo) when deploying, and you get a separate `veil-demo` instance. **Demo mode wipes all data every day**, so it can only run on an instance of its own, never on the one your team uses.
 
 ## What is different
 
@@ -26,7 +26,7 @@ After a wipe, earlier visitors have to create a new account. The old passkey lef
 
 The demo uses its own set of resources (Worker, database, bucket), fully separate from your real instance.
 
-**With GitHub Actions (recommended)**: Actions → **部署到 Cloudflare** (Deploy to Cloudflare) → Run workflow, tick **部署成公开演示站**, leave everything else empty, and run. It deploys to `veil-demo` (database `veil-demo`, bucket `veil-demo-files`) at `https://veil-demo.<your-subdomain>.workers.dev`; the URL is also in the run summary. Your real instance is not touched, and the repository variables you set for it (admins, sign-up mode, AI limits and so on) are not applied to the demo, which uses the defaults below. To upgrade the demo later, run the workflow the same way again.
+**With GitHub Actions (recommended)**: Actions → **Deploy to Cloudflare** → Run workflow, tick **Deploy a public demo**, leave everything else empty, and run. It deploys to `veil-demo` (database `veil-demo`, bucket `veil-demo-files`) at `https://veil-demo.<your-subdomain>.workers.dev`; the URL is also in the run summary. Your real instance is not touched, and the repository variables you set for it (admins, sign-up mode, AI limits and so on) are not applied to the demo, which uses the defaults below. To upgrade the demo later, run the workflow the same way again.
 
 | Setting | Demo default | Notes |
 |---|---|---|

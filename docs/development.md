@@ -120,11 +120,11 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 1. 开一个 PR：把 `package.json` 和 `package-lock.json` 的 `version` 改成新版本（`npm version 0.2.0 --no-git-tag-version`），把 CHANGELOG「未发布」下面的内容归到 `## [0.2.0] - 日期` 下（「未发布」留空），在文件末尾加上链接行。`npm run release:notes -- --check` 可以先在本地检查。
 2. 合并。`.github/workflows/release.yml` 发现 `main` 上的版本还没有 tag，会把全部测试再跑一遍，然后打 `v0.2.0` 的 tag 并创建 GitHub Release，正文就是 CHANGELOG 里这一版的内容。
 
-不用手动打 tag。版本没变的合并不会发布。部署脚本读 CHANGELOG 里的「升级须知」，在部署者升级时显示给他们（`scripts/deploy.mjs` 的 `upgradeInfo`），所以这一节的标题不要改名。
+不用手动打 tag。版本没变的合并不会发布。部署脚本读 CHANGELOG 里的「升级须知」，在部署者升级时显示给他们（`scripts/deploy.mjs` 的 `upgradeInfo`），所以这一节的标题不要改名（英文写作「### Upgrade notes」也认）。
 
 ## 部署到 Cloudflare
 
-**一键部署**：Fork 仓库 → 在 Actions secrets 里加 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` → 运行「部署到 Cloudflare」workflow。
+**一键部署**：Fork 仓库 → 在 Actions secrets 里加 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` → 运行「Deploy to Cloudflare」workflow。
 它会自动创建 D1 和 R2（已有就复用）、跑迁移、构建并部署。详细步骤、令牌权限、Workers AI、费用和隐私说明见 **[docs/deploy.md](deploy.zh-CN.md)**。
 
 **注册默认开放**，有 Turnstile 人机验证和每 IP 限额；部署完请马上注册第一个账号，它是管理员，新账号要管理员开通才能用本站 Workers AI；拉人进群要本人同意。也可以改成只限邀请。见 [docs/deploy.md](deploy.zh-CN.md#谁能注册)。

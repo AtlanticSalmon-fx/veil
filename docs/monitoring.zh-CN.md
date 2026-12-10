@@ -33,7 +33,7 @@ Worker 每 15 分钟检查一次，出现下面的情况就往你给的地址发
 
 1. 拿一个 Webhook 地址（见下表）。
 2. 仓库「**Settings → Secrets and variables → Actions → Secrets**」标签页 →「New repository secret」，名字 `VEIL_ALERT_WEBHOOK`，值是那个地址。（地址本身就是凭证，所以放 Secrets，不是 Variables。）
-3. 重新跑一次「部署到 Cloudflare」。
+3. 重新跑一次「Deploy to Cloudflare」。
 4. 打开 Veil →「管理」→ 点「**发送测试报警**」，确认收到。
 
 想去掉：把这个 secret 的值改成 `off` 再部署一次。
@@ -63,7 +63,7 @@ Worker 每 15 分钟检查一次，出现下面的情况就往你给的地址发
 
 ## 3. 在线检查（网站整个打不开）
 
-Worker 根本没在跑的时候（部署坏了、账号被停），它自己发不出报警。仓库里带了一个 GitHub Actions 工作流「在线检查」，每 30 分钟从外面请求一次 `/api/health`，连续三次失败就标红，**GitHub 会给你发邮件**。
+Worker 根本没在跑的时候（部署坏了、账号被停），它自己发不出报警。仓库里带了一个 GitHub Actions 工作流「Uptime check」，每 30 分钟从外面请求一次 `/api/health`，连续三次失败就标红，**GitHub 会给你发邮件**。
 
 开启：仓库「Settings → Secrets and variables → Actions → **Variables**」加 `VEIL_URL`，值是你的 Veil 网址（例如 `https://veil-poc.alice.workers.dev`）。没设这个变量时它什么也不做。
 
