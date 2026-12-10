@@ -26,7 +26,7 @@ MLS 规定一个群的套件终身不变，而且旧页面（Service Worker 缓�
 
 ## 本版改了什么
 
-- **KeyPackage 池按套件分开**（迁移 `0017_pq_suite.sql`）：服务器接受两种套件，每个用户每种最多 50 个；领取时按群的套件领，不带 `suite` 就是原套件（旧客户端）。
+- **KeyPackage 池按套件分开**（迁移 `0018_pq_suite.sql`）：服务器接受两种套件，每个用户每种最多 50 个；领取时按群的套件领，不带 `suite` 就是原套件（旧客户端）。
   `GET /api/keypackages` 新增 `counts`（按套件 id 计数），`count` 仍只算原套件，旧页面照常补充。
 - **客户端**：`VeilDevice` 同时加载两种套件（X-Wing 的代码 `@hpke/hybridkem-x-wing` 约 11 KB gzip，登录后才加载；加载失败就只用原套件）。
   每个群按自己的套件取 MLS 上下文（`VeilClient.ctx`、`device.ctxFor`）。新群的套件由 `VeilDeviceOptions.groupSuite` 决定，默认原套件。
