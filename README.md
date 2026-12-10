@@ -23,7 +23,7 @@ Runs entirely on your own Cloudflare account. No servers to manage, no phone num
 
 <p align="center"><sub>Recorded from the real app with <a href="scripts/demo-gif.ts">scripts/demo-gif.ts</a> (the AI answer is canned). Messages are MLS-encrypted in the browser; the server stores only ciphertext.<br>Asking <code>@AI</code> shows exactly what will leave the encryption, and nothing is sent until you confirm.</sub></p>
 
-<p align="center"><sub><b>Demo:</b> <a href="https://veil-demo.akndink.workers.dev">veil-demo.akndink.workers.dev</a>. Sign-up takes no email or phone number. Everything on it is deleted every day, so do not put anything real there. Create a group, then open a second browser window (or invite a friend) to chat; <code>@AI</code> works on your own in a group you created. The interface is in Chinese for now.</sub></p>
+<p align="center"><sub><b>Demo:</b> <a href="https://veil-demo.akndink.workers.dev">veil-demo.akndink.workers.dev</a>. Sign-up takes no email or phone number. Everything on it is deleted every day, so do not put anything real there. Create a group, then register a second account in a private window or another browser (or invite a friend) to chat; <code>@AI</code> works on your own in a group you created. The interface is in Chinese for now.</sub></p>
 
 > [!WARNING]
 > Veil is young software and **has not had a third-party security audit**, and neither has the MLS library it uses ([ts-mls](https://github.com/LukaJCB/ts-mls)).
