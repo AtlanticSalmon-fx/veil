@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watchEffect } from "vue";
+import { computed, ref, watch, watchEffect } from "vue";
 import { roomAvatar, createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
 import { fileLabel } from "../../src/client/veil.js";
 import ScanDialog from "./ScanDialog.vue";
@@ -55,6 +55,11 @@ function when(r: RoomEntry) {
   return d.toLocaleDateString();
 }
 const waitingDevices = computed(() => ui.pendingLinks.filter((l) => l.status === "claimed").length);
+// A new device is waiting for a yes / no: show the request right away instead
+// of leaving it behind a small icon. Only where it can be approved.
+watch(waitingDevices, (n, before) => {
+  if (n > (before ?? 0) && ui.devices.canApprove) showDevices.value = true;
+}, { immediate: true });
 
 const creating = ref(false);
 const newName = ref("");
