@@ -135,6 +135,7 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 - 头像（`web/components/Avatar.vue`）是名字的第一个字，底色由 ID 算出：群是圆角方形，人是圆形。
 - 图标统一用 [Lucide](https://lucide.dev) 线条图标（`@lucide/vue`，按需打包），Logo 是 `web/components/VeilLogo.vue` 里的 SVG。**界面和提示文案里不要用 emoji**：不同系统上样式不一致，和界面风格不搭。AI 回复的内容不受这个限制。
 - 应用图标（`web/public/icons/`）由 `node scripts/icons.mjs` 从 Logo 生成；界面截图由 `npx tsx scripts/ui-shots.ts <目录>` 生成（先 `npm run build && npm run dev`，两个脚本都要 `CHROME_PATH`）。
+- 手机端体验调查见 [mobile-audit.md](mobile-audit.md)；`npx tsx scripts/mobile-audit.ts <目录>` 用触屏手机尺寸把每一屏走一遍，截图并量出过小的按钮、键盘弹出后的可视区域和启动时间，改完手机界面后重跑对比。
 
 ## 账号、登录和恢复密钥
 
@@ -237,6 +238,12 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 ## 通知与安装到桌面
 
 详细说明见 [docs/notifications.md](notifications.md)。Veil 可以装到手机桌面（PWA，iOS 要用 Safari「添加到主屏幕」）。
+
+## 手机 App
+
+`app/` 是 iOS / 安卓外壳（Capacitor）的骨架：填服务器地址，然后打开那台服务器上的网页版。和本仓库其余部分分开安装和构建
+（Node 24，`.github/workflows/app.yml`），启动页的测试是 `npm run test:app`。做法、passkey 和推送的方案、上架要求见
+[docs/app.md](app.md)，构建见 [app/README.md](../app/README.md)。
 通知默认关闭，在左下角的铃铛里打开：推送里只有加密的群编号，推送服务和服务器都看不到内容和群名，通知文字在设备上生成；
 预览（发送者和内容）默认关闭；单个群可以免打扰。
 

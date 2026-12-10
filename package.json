@@ -41,6 +41,7 @@
     "test:media": "tsx tests/media.ts",
     "test:avatar": "tsx tests/avatar.ts",
     "test:avatar-ui": "tsx tests/avatar-ui.ts",
+    "test:app": "tsx tests/app.ts",
     "backup": "node scripts/backup.mjs"
   },
   "dependencies": {

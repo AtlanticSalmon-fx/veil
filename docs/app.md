@@ -1,0 +1,169 @@
+# 手机 App（iOS / 安卓）
+
+Veil 的「轻量」说的是**服务器**：一个 Cloudflare Worker，点一下就部署。App 不改变这一点，它只是可选的客户端，
+网页版和 PWA 照常能用。这份文档写三件事：App 现在是什么样、为什么这么做、离能上架还差什么（passkey、推送、
+签名和上架的要求与费用）。
+
+状态（2026-12）：**骨架**。工程在 [`app/`](../app/)，能编出安卓调试版 APK 和 iOS 模拟器版；启动页有自动测试。
+**还没有在真机上跑过**，下面凡是标「待真机验证」的都是按官方文档和 Capacitor 源码推出来的。
+
+## 做法：外壳只负责「去哪台服务器」
+
+每个团队的 Veil 地址都不一样，所以 App 第一次打开先问地址（[`app/www`](../app/www/)）：
+
+1. 填地址。可以只填域名，自动补 `https://`；只接受 https。
+2. App 请求 `<地址>/api/health`，回答是 `{"ok":true}` 才算 Veil 服务器。填错、连不上、不是 Veil，各有一句人话。
+3. 记住地址，把整个窗口交给 `https://<地址>/`。之后看到的就是那台服务器上的网页版，登录、密钥、聊天记录都在
+   那个网址名下，和在浏览器里打开一样。
+4. 下次启动直接连过去；连不上时显示原因，可以重试或更换服务器。Veil 登录页在 App 里会多一行
+   「当前服务器：…　更换服务器」。
+
+没有把网页版打包进 App，原因：
+
+| | 外壳打开服务器上的网页（现在的做法） | 把网页版打包进 App |
+|---|---|---|
+| 服务器和界面的版本 | 永远一致，服务器升级 App 立刻跟上 | App 里的界面要兼容各团队新旧不一的服务器 |
+| 登录 Cookie、WebSocket、同源检查 | 都是同源，服务端一行不用改 | 全部变成跨域，要改 Cookie 策略、CORS、同源检查 |
+| passkey 认的域名 | 就是服务器域名，和网页版是同一把 passkey | 页面来源是 `capacitor://localhost`，网页 passkey 用不了，只能全走原生插件 |
+| 对 `web/` 的改动 | 很小（见下） | 所有 `/api` 请求都要改成带服务器地址 |
+| 界面代码由谁保证 | 和网页版一样：信任自己团队的服务器 | 随 App 签名分发，服务器换不了（这点更好） |
+| 苹果审核 | 「套壳网页」风险（见上架一节） | 同样是网页技术，风险略低 |
+
+最后两行是这个做法的代价。Home Assistant 的官方 App 也是「填自己服务器地址，然后在 App 里打开服务器上的界面」，
+并长期在两个商店上架，说明这条路走得通，但前提是有通知这类原生功能。
+
+### 安全上的处理
+
+- 窗口**只能**打开两样东西：启动页，和填的那一个 https 地址。其他任何链接（包括聊天里的链接）都交给系统浏览器，
+  不会在 App 窗口里打开。由原生的 `VeilShell` 插件在每次跳转时判断
+  （[安卓](../app/android/app/src/main/java/chat/veil/app/VeilShellPlugin.java)、
+  [iOS](../app/ios/App/App/CapacitorView.swift)）。
+- 没有用 Capacitor 的 `allowNavigation: ["*"]`（那会把原生接口开放给窗口里出现的任何网站）。安卓上服务器的页面
+  拿不到原生接口；iOS 上 Capacitor 会给窗口里的页面注入接口，而窗口里只可能是启动页和填的那台服务器。
+- 安卓关掉了系统云备份和换机迁移（`allowBackup=false`）：聊天密钥在 WebView 的存储里，不该进 Google 的备份。
+  换手机用 Veil 自己的「添加新设备」。
+- 启动页自己有 CSP，不加载任何外部脚本。
+
+### 对网页版的改动
+
+都很小，都不在聊天界面里：
+
+- `web/app.ts`：App 在浏览器标识里加了 `VeilApp/<版本>`，`inApp` 据此判断。
+- `web/notify.ts`：在 App 里不再提示「添加到主屏幕」。
+- `web/components/AuthScreen.vue`：在 App 里登录页底部显示当前服务器和「更换服务器」（链接 `veilapp://change-server`，
+  由外壳接住，回到启动页）。
+
+## passkey
+
+Veil 所有登录方式都要 passkey（登录、注册、用恢复密钥找回都会用到），只有「在已登录的设备上扫码添加新设备」不用。
+网页里的 passkey 接口（WebAuthn）在 App 的内嵌窗口里**默认不可用**，两个平台情况不同：
+
+**安卓：能做，服务器要声明一下。**
+- 外壳已经打开了 WebView 的 passkey 支持（`MainActivity` 里的 `setWebAuthenticationSupport`，androidx.webkit 1.12 起）。
+- 系统只在**网站声明信任这个 App** 时放行：服务器要在 `/.well-known/assetlinks.json` 里列出 App 的包名和签名证书
+  指纹。声明在服务器一侧，所以任意自己部署的域名都行，不需要 App 预先知道域名。
+- 还差：Veil 服务器提供这个文件（内置官方 App 的包名和指纹，自己编 App 的团队可用变量覆盖）。要等有了正式签名
+  密钥才有指纹可填。工作量小，改动在 `src/server/`。待真机验证。
+- 已知限制：WebView 里不支持 passkey 的「自动填充式」登录（conditional UI），Veil 没用到。
+
+**iOS：内嵌窗口里做不到「任意域名」。**
+- 苹果只允许 App 使用它**关联域名**（Associated Domains）里的 passkey，而关联域名是编进 App 签名里的，
+  官方 App 不可能预先写上每个团队的域名。能对任意网站用 passkey 的只有拿到浏览器专用权限的浏览器 App。
+- 可行的三条路：
+  1. **系统登录窗口**（`ASWebAuthenticationSession`）：点登录时弹出系统的 Safari 小窗打开服务器的登录页，在那里用
+     passkey（和 Safari 里是同一把），成功后服务器给一个一次性代码带回 App 换成会话。要写一个小的原生插件和
+     服务端「一次性代码换会话」接口。这是推荐做法，体验接近「用 Safari 登录」。
+  2. **只用扫码添加设备**：不改任何东西，现在就能用，但第一台设备不能是 iPhone App，只能当第二台设备。
+     可以作为第一个测试版的权宜之计。
+  3. 团队**自己编 App** 并把自己的域名写进关联域名：对自己部署的团队可行，但每个团队都要有苹果开发者账号，
+     和「装官方 App、填地址」的目标相悖。
+- 还要注意：App 里的窗口和 Safari 的存储是分开的。每台设备是一个独立的 MLS 成员，所以 App 算一台新设备
+  （要恢复密钥或已有设备确认），这和现在「换个浏览器」的行为一致。
+
+## 推送通知
+
+现在的网页推送（Web Push，见 [notifications.md](notifications.md)）在 App 的内嵌窗口里**两个平台都收不到**：
+iOS 只给 Safari 和装到主屏幕的网页推送，安卓 WebView 没有推送接口。App 要走系统通道：iOS 是 APNs，安卓是 FCM。
+
+难点不在加密，在**谁有资格发**：往某个 App 发推送要用这个 App 发布者的凭证（APNs 密钥 / FCM 服务账号），
+不能交给每个团队的服务器。所有「官方 App + 自己部署服务器」的产品都是同一个解法：发布者运营一个**推送中转**
+（Mattermost 的 push proxy、Home Assistant、Element 都是如此）。
+
+建议的方案，沿用现有设计（服务器只说「哪个群有动静」，文字在设备上生成）：
+
+1. App 启动时向系统注册，拿到设备令牌，连同一把本机生成的公钥登记到团队的 Veil 服务器（和现在登记 Web Push
+   订阅是同一张表的思路）。
+2. 有新消息时，团队服务器照旧把 `{"r": 群编号}` 加密给那台设备（可以继续用 RFC 8291 的加密方式），发给**中转**。
+3. 中转只做一件事：拿发布者的凭证把这段密文转给 APNs / FCM。它看到的是：某个设备令牌、一段固定长度的密文、时间。
+   看不到是哪个群、谁发的、内容是什么。
+4. 设备收到后在本机解密、生成通知文字：安卓用后台数据消息即可；iOS 要一个通知服务扩展
+   （Notification Service Extension）在显示前解密改写，否则只能显示固定的「你有新消息」。
+
+要决定和要做的：
+
+- **中转由谁运营**。官方 App 只能配官方中转（这是一个要长期在线的小服务，一个 Cloudflare Worker 就够，但等于
+  Veil 项目方替所有团队转发推送，需要写进威胁模型：中转能看到「哪台设备何时有消息」）。自己编 App 的团队可以
+  自己部署中转。
+- 安卓不想依赖 Google 的用户可以后续支持 UnifiedPush；国内安卓手机没有 Google 服务时 FCM 收不到，需要另想办法
+  （厂商通道很重，短期建议接受「国内安卓只有打开 App 时才有消息」）。
+- 工作量：原生推送插件接入 + iOS 通知扩展 + 服务端新增一种订阅类型 + 中转服务。是 App 里最大的一块。
+
+## 内嵌窗口里的其他差异（待真机验证）
+
+- iOS 内嵌窗口没有 Service Worker：没有离线界面缓存，不影响聊天（消息本来就不缓存在那里）。
+- 语音消息和扫码要麦克风、摄像头权限：两边的权限声明已经加上。
+- 下载附件：网页的「另存为」在内嵌窗口里通常不工作，需要走系统的分享 / 保存面板。属于手机端体验优化的范围。
+- 注册页的 Turnstile 人机验证在 App 窗口里一般能过，但 Cloudflare 对内嵌窗口有额外要求，要实测。
+- 安卓返回键、键盘遮挡、安全区：和手机端体验优化一起做。
+
+## 签名、上架、费用
+
+| | 苹果 App Store | Google Play | 安卓直接发 APK |
+|---|---|---|---|
+| 费用 | 开发者账号 99 美元 / 年 | 注册费 25 美元，一次性 | 免费 |
+| 需要的设备 | 一台 Mac（Xcode）；或用 GitHub Actions 的 macOS 机器编译和上传 | 无 | 无 |
+| 签名 | 苹果签发的发布证书和描述文件 | 自己生成的上传密钥，Google 托管正式签名 | 自己生成的密钥，**丢了就没法再发更新** |
+| 上架前 | TestFlight 内测（100 名内部测试者免审核，外部测试要过一次简单审核） | 2023-11-13 之后注册的**个人**账号：必须先做封闭测试，至少 12 名测试者连续参与 14 天，才能申请正式发布 | 无 |
+| 审核 | 每个版本人工审核，通常 1 到 2 天 | 首次较慢（几天），之后较快 | 无 |
+
+需要提前知道的坑：
+
+- **苹果「套壳网页」条款（审核指南 4.2）**：只是把网站包一层的 App 会被拒。Veil 要靠原生功能过审：推送通知、
+  系统登录、分享面板等。**没做推送之前不建议提交审核。**
+- **审核员要能登录**：审核时要提供一台可用的演示服务器地址和测试账号（审核员没有 passkey，得准备一条审核用的
+  登录办法，或者录屏说明）。
+- **加密出口合规**：两个商店都会问 App 是否使用加密。Veil 是端到端加密应用，要如实申报；只用标准算法的 App
+  通常适用豁免，但要按苹果的问卷逐项填，个别国家（如法国）另有申报要求。没查到可以一句话带过的结论，提交前要
+  专门核对一次。
+- **中国大陆区**：苹果要求在大陆区上架的 App 提供 ICP 备案号（据我所知从 2023 年起，未重新核实）；2026-11 起
+  带生成式 AI 功能（聊天机器人等）的 App 还要在 App Store Connect 提交合规申报，已上架的最迟 2027-01-31。
+  Veil 有 @AI，两条都沾边。**建议第一版不上大陆区**，国内 iPhone 用户继续用 PWA。
+- **AGPL 和商店**：有观点认为 GPL 系许可证和 App Store 的使用条款冲突。版权都在自己手里时，作者可以另行授权
+  自己发布；一旦接受了外部贡献就要所有贡献者同意。接受外部 PR 之前值得定一个贡献者协议。
+- **包名 / Bundle ID**（现在是 `chat.veil.app`）和安卓签名密钥一旦上架就不能换。
+
+建议的顺序：
+
+1. 现在：安卓调试版 APK 自己装着试（GitHub Actions 每次都会编出来，免费、不用账号）。
+2. 定下安卓正式签名密钥，服务器加 `assetlinks.json`，安卓 passkey 真机跑通。安卓可以先通过 GitHub Releases
+   发 APK，一分钱不花，也符合「自己部署」用户的习惯。
+3. iOS 系统登录窗口 + 推送中转 + 通知。这之后才值得交 99 美元上 TestFlight。
+4. 商店上架放最后。
+
+## 构建
+
+见 [`app/README.md`](../app/README.md)。GitHub Actions 的「App」流程（`.github/workflows/app.yml`）在 `app/` 有改动时
+编译两个平台，并把安卓调试版 APK 作为 Artifact 留 14 天。它不属于必须通过的 `ci`。
+
+启动页的自动测试是 `npm run test:app`（已登记进 `npm run test:all`）：在 Chrome 里测填地址的各种情况、记住和更换
+服务器，用假的原生接口测 App 内的路径，并把本地 Veil 当成团队服务器从启动页一路打开到登录页。
+
+## 参考
+
+- Android：[在 WebView 里用 passkey](https://developer.android.com/identity/sign-in/credential-manager-webview)、
+  [passkey 的几种接入方式](https://developer.android.com/identity/passkeys/architecture)
+- iOS：[passkeys.dev 的 iOS 说明](https://passkeys.dev/docs/reference/ios)（内嵌窗口只能用关联域名的 passkey，
+  系统登录窗口可以用任意域名的）
+- Google Play：[新个人账号的测试要求](https://support.google.com/googleplay/android-developer/answer/14151465)
+- 推送中转的先例：[Mattermost push proxy](https://docs.mattermost.com/deployment-guide/mobile/host-your-own-push-proxy-service.html)
+- 大陆区生成式 AI 申报：[TechNode 2026-11-17](https://technode.com/2026/11/17/apple-adds-generative-ai-compliance-filings-to-app-store-connect-in-china/)
