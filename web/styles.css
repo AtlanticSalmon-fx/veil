@@ -100,6 +100,17 @@
 
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }
+/* 手机上：聊天滚到头不带动整页，也不触发浏览器的下拉刷新 */
+html, body { overscroll-behavior: none; }
+/* 演示站（服务器 DEMO=on）：顶部一条提示，页面其余部分让出这一条的高度 */
+.demo-banner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 50; margin: 0;
+  height: calc(28px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) .75rem 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: var(--fill); color: #fff;
+}
+html.demo #app { height: calc(100% - 28px - env(safe-area-inset-top, 0px)); margin-top: calc(28px + env(safe-area-inset-top, 0px)); }
 body {
   font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   background: var(--mesh), var(--bg);
@@ -202,7 +213,7 @@ svg.lucide { width: 1.15em; height: 1.15em; vertical-align: -.2em; flex-shrink: 
   animation: fade .14s ease-out;
 }
 .overlay > .dialog {
-  width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto; margin: 0;
+  width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto; overscroll-behavior: contain; margin: 0;
   display: flex; flex-direction: column; gap: .5rem;
   background: var(--sheet); border: 1px solid var(--glass-line); border-radius: 24px; padding: 1.25rem 1.35rem 1.35rem;
   box-shadow: var(--shadow-2); animation: rise .18s cubic-bezier(.2, .8, .3, 1);
@@ -215,9 +226,18 @@ svg.lucide { width: 1.15em; height: 1.15em; vertical-align: -.2em; flex-shrink: 
 .dialog .actions { margin-top: .9rem; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+/* 手机键盘（web/viewport.ts）：--app-h 是当前真正看得见的高度。聊天界面和弹窗都只占这么高，
+   键盘弹出时输入框贴着键盘、顶栏留在原位，而不是整页被浏览器往上推。 */
+html:has(.shell), html:has(.shell) body { overflow: hidden; }
+.shell { height: var(--app-h, 100%) !important; }
+@media (max-width: 720px) {
+  .overlay { bottom: auto; height: var(--app-h, 100%); }
+  /* 键盘弹出时把地方让给消息：收起置顶条和公告条 */
+  html.kb #pinBar, html.kb #noticeBar { display: none; }
+}
 @media (max-width: 720px) {
   .overlay { padding: 0; align-items: flex-end !important; }
-  .overlay > .dialog { max-width: none !important; max-height: 92dvh; border-radius: 24px 24px 0 0; border-width: 1px 0 0; padding-bottom: calc(1.35rem + env(safe-area-inset-bottom)); }
+  .overlay > .dialog { max-width: none !important; max-height: calc(var(--app-h, 100dvh) * .92); border-radius: 24px 24px 0 0; border-width: 1px 0 0; padding-bottom: calc(1.35rem + env(safe-area-inset-bottom)); }
   input:not([type="checkbox"]):not([type="radio"]), textarea, select { font-size: 16px; } /* iOS 不放大页面 */
 }
 @media (prefers-reduced-motion: reduce) {

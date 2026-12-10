@@ -1,4 +1,5 @@
 // Who may register: helpers for auth.ts (see invites.ts for the routes).
+import { demoEnv } from "./demo.js";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 
 const sha256b64 = async (s: string) =>
@@ -35,6 +36,11 @@ export const debugHeader = (c: Ctx, name: string) => (c.env.VEIL_DEBUG === "1" ?
 export function inviteOnly(c: Ctx): boolean {
   const mode = (debugHeader(c, "registration") ?? c.env.REGISTRATION ?? "").trim().toLowerCase();
   return mode === "invite";
+}
+
+/** Whether this deployment is a public demo (demo.ts). */
+export function demoOn(c: Ctx & { env: { DEMO?: string } }): boolean {
+  return demoEnv({ DEMO: debugHeader(c, "demo") ?? c.env.DEMO });
 }
 
 /** Turnstile settings, or null when this deployment does not use it. */
@@ -107,9 +113,9 @@ async function noUsers(db: D1Database): Promise<boolean> {
 }
 
 /** What a new visitor needs to register here. */
-export async function registrationInfo(c: Ctx & { env: { DB: D1Database } }) {
+export async function registrationInfo(c: Ctx & { env: { DB: D1Database; DEMO?: string } }) {
   const invite = inviteOnly(c) && !(await noUsers(c.env.DB));
-  return { mode: inviteOnly(c) ? "invite" : "open", needInvite: invite, turnstile: turnstile(c)?.siteKey ?? null };
+  return { mode: inviteOnly(c) ? "invite" : "open", needInvite: invite, turnstile: turnstile(c)?.siteKey ?? null, demo: demoOn(c) };
 }
 
 /**

@@ -79,7 +79,7 @@ export async function register(api: AccountApi, username = "", invite = "", turn
 }
 
 /** Whether this deployment needs an invite to register (none for its very first account). */
-export async function registrationInfo(api: AccountApi): Promise<{ mode: "invite" | "open"; needInvite: boolean; turnstile: string | null }> {
+export async function registrationInfo(api: AccountApi): Promise<{ mode: "invite" | "open"; needInvite: boolean; turnstile: string | null; demo?: boolean }> {
   return call(api, "/registration");
 }
 

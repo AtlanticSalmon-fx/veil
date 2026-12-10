@@ -35,6 +35,7 @@ import { auth, requireUser, sameOrigin, type Vars } from "./auth.js";
 import { keypackages, lookupUser } from "./keypackages.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { files } from "./files.js";
+import { avatars } from "./avatars.js";
 import { ai, type AiEnv } from "./ai.js";
 import { devices, isDeviceId } from "./devices.js";
 import { history, HISTORY_KEEP_MS } from "./history.js";
@@ -43,6 +44,7 @@ import { invites } from "./invites.js";
 import { admin } from "./admin.js";
 import { consent, mayAdd } from "./consent.js";
 import { links } from "./links.js";
+import { demoEnv, wipeDue, wipeIfDue } from "./demo.js";
 import { ops, health, countErrors, scheduled as opsScheduled, status as opsStatus, bump, type OpsEnv } from "./ops.js";
 
 /**
@@ -133,6 +135,8 @@ export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_
   FILES: R2Bucket;
   FILE_MAX_MB?: string;
   FILE_QUOTA_MB?: string;
+  /** "on": a public demo: a notice on the page, everything wiped daily, no admin, small attachments (demo.ts). */
+  DEMO?: string;
   /** Days to keep message ciphertext and attachments. Default 30; "0" keeps them forever. */
   RETENTION_DAYS?: string;
   /** "invite": only with an invite. Default: anyone may register (registration.ts). */
@@ -176,6 +180,7 @@ app.use("/api/*", async (c, next) => {
 app.route("/api/auth", auth);
 app.route("/api/keypackages", keypackages);
 app.route("/api/rooms", files);
+app.route("/api", avatars);
 app.route("/api", ai);
 app.route("/api", devices);
 app.route("/api", history);
@@ -235,6 +240,23 @@ app.post("/api/debug/ops", async (c) => {
   const env: OpsEnv = { ...c.env, ALERT_WEBHOOK: q("webhook") ?? c.env.ALERT_WEBHOOK, BACKUP: q("backup") ?? c.env.BACKUP, BACKUP_KEEP_DAYS: q("keep") ?? c.env.BACKUP_KEEP_DAYS };
   if (q("run")) await opsScheduled(env, async () => {}, now);
   return c.json({ ok: true, status: q("status") ? await opsStatus(env, now) : undefined });
+});
+
+// Debug only: run the demo wipe (demo.ts) as the cron would.
+app.post("/api/debug/demo-wipe", async (c) => {
+  if (c.env.VEIL_DEBUG !== "1") return c.notFound();
+  await wipeDue(c.env);
+  let steps = 1;
+  while (!(await wipeIfDue(c.env))) steps++;
+  return c.json({ ok: true, steps });
+});
+
+// Debug only: pretend the caller's session was last renewed `days` days ago.
+app.post("/api/debug/session-age", requireUser, async (c) => {
+  if (c.env.VEIL_DEBUG !== "1") return c.notFound();
+  const days = Number(c.req.query("days")) || 0;
+  await c.env.DB.prepare("UPDATE sessions SET expires_at = expires_at - ? WHERE token_hash=?").bind(days * DAY, c.var.sessionHash).run();
+  return c.json({ ok: true });
 });
 
 // Debug only: dump what the server stores so tests can prove it is
@@ -302,7 +324,13 @@ export default {
   // history packages nobody collected.
   // Every 15 minutes: alert checks. Once a day: expiry and the D1 backup (ops.ts).
   async scheduled(ev: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(opsScheduled(env, () => expireFiles(env), ev.scheduledTime));
+    ctx.waitUntil(
+      (async () => {
+        // A demo is wiped once a day instead of expiring things one by one (demo.ts).
+        await opsScheduled(env, () => (demoEnv(env) ? wipeDue(env) : expireFiles(env)), ev.scheduledTime);
+        if (demoEnv(env)) await wipeIfDue(env).catch((e) => console.log(`demo wipe failed: ${(e as Error)?.message ?? e}`));
+      })(),
+    );
   },
 } satisfies ExportedHandler<Env>;
 
@@ -386,7 +414,15 @@ export class Room extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    // Clients' heartbeat (see probe() in src/client/veil.ts): answered by the
+    // runtime itself, so a sleeping room is not woken (or billed) for it.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     this.sql = ctx.storage.sql;
+    this.schema();
+  }
+
+  /** Create or upgrade this room's tables. */
+  private schema() {
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
       INSERT OR IGNORE INTO meta VALUES ('epoch', 0);
@@ -661,6 +697,14 @@ export class Room extends DurableObject<Env> {
       db.prepare("DELETE FROM room_members WHERE room=?").bind(id),
       ...rows.map((r) => db.prepare("INSERT INTO room_members (room, user, role, added_at) VALUES (?, ?, ?, ?)").bind(id, r.user, r.role, r.added_at)),
     ]);
+  }
+
+  /** Demo mode's daily wipe (demo.ts): forget everything and drop every connection. */
+  async wipe() {
+    for (const ws of this.ctx.getWebSockets()) ws.close(4001, "wiped");
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.schema();
   }
 
   async dump() {

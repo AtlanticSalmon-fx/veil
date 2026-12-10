@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { watchEffect } from "vue";
 import { ui } from "./session.js";
 import AuthScreen from "./components/AuthScreen.vue";
 import PhraseScreen from "./components/PhraseScreen.vue";
@@ -8,9 +9,12 @@ import LinkScreen from "./components/LinkScreen.vue";
 import VeilLogo from "./components/VeilLogo.vue";
 
 const reload = () => (location.href = location.pathname);
+// A public demo (DEMO=on on the server): a thin notice above everything.
+watchEffect(() => document.documentElement.classList.toggle("demo", !!ui.registration.demo));
 </script>
 
 <template>
+  <p v-if="ui.registration.demo" id="demoBanner" class="demo-banner">演示站：所有数据每天清空，请不要存放真实内容</p>
   <ChatScreen v-if="ui.view === 'chat'" />
   <main v-else class="center">
     <div class="brand">

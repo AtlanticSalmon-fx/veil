@@ -3,8 +3,9 @@
 // its own input. A reply is an ordinary encrypted message that names the
 // thread, so it reaches everyone but stays out of the main chat.
 import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { enterSends } from "../viewport.js";
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
-import { guard, markThreadSeen, nameOf, room, systemText, ui } from "../session.js";
+import { avatarOf, guard, markThreadSeen, nameOf, room, systemText, ui } from "../session.js";
 import { isAiMention } from "../../src/client/ai.js";
 import Avatar from "./Avatar.vue";
 import FileBubble from "./FileBubble.vue";
@@ -69,7 +70,7 @@ const send = guard(async () => {
 });
 function onKey(e: KeyboardEvent) {
   if (e.key === "Escape") emit("close");
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && enterSends()) {
     e.preventDefault();
     send();
   }
@@ -86,7 +87,7 @@ function onKey(e: KeyboardEvent) {
       <div v-if="rootMsg" class="root" title="在聊天里找到这条消息" @click="emit('open', rootMsg.id)">
         <div class="by row">
           <span v-if="rootMsg.kind === 'ai'" class="ai-dot"><Bot /></span>
-          <Avatar v-else :id="rootMsg.sender" :name="nameOf(c, rootMsg.sender)" :size="26" />
+          <Avatar v-else :id="rootMsg.sender" :name="nameOf(c, rootMsg.sender)" :img="avatarOf(c, rootMsg.sender)" :size="26" />
           <b>{{ rootMsg.kind === "ai" ? "AI" : who(rootMsg.sender) }}</b><span class="muted small">{{ time(rootMsg.ts) }}</span>
         </div>
         <FileBubble v-if="rootMsg.kind === 'file' && rootMsg.file" :client="c" :file="rootMsg.file" @click.stop />
@@ -104,7 +105,7 @@ function onKey(e: KeyboardEvent) {
         <li v-for="m in replies" :key="m.id" :data-id="m.id" :class="{ mine: m.sender === ui.me?.name, note: m.kind === 'system' }">
           <span v-if="m.kind === 'system'" class="muted small">{{ systemText(c, m.text) }}</span>
           <template v-else>
-          <Avatar :id="m.sender" :name="nameOf(c, m.sender)" :size="26" />
+          <Avatar :id="m.sender" :name="nameOf(c, m.sender)" :img="avatarOf(c, m.sender)" :size="26" />
           <div class="grow">
             <div class="by row">
               <b>{{ who(m.sender) }}</b><span class="muted small grow">{{ time(m.ts) }}</span>
@@ -119,7 +120,7 @@ function onKey(e: KeyboardEvent) {
       <p v-if="!count" class="muted small empty">还没有回复。在这里回复不会刷屏主聊天，群里所有人都能看到并参与。</p>
     </div>
     <form id="threadForm" class="box" @submit.prevent="send">
-      <textarea id="threadText" ref="input" v-model="text" class="grow" rows="1" :placeholder="canSend ? '回复话题' : '连接中…'" :disabled="!canSend" title="Enter 发送，Shift+Enter 换行" @keydown="onKey"></textarea>
+      <textarea id="threadText" enterkeyhint="enter" ref="input" v-model="text" class="grow" rows="1" :placeholder="canSend ? '回复话题' : '连接中…'" :disabled="!canSend" title="Enter 发送，Shift+Enter 换行" @keydown="onKey"></textarea>
       <button id="threadSend" class="primary send" title="发送（Enter）" :disabled="!canSend || !text.trim()"><ArrowUp /><span class="sr-only">发送</span></button>
     </form>
   </aside>

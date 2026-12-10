@@ -25,6 +25,8 @@ src/server/accounts.ts     管理员、本站 AI 权限、谁能把我拉进群
 src/server/admin.ts        管理员接口：搜索账号、开关本站 AI
 src/server/consent.ts      进群邀请：发起 / 接受 / 拒绝，拉人前检查本人是否同意
 src/client/search.ts       本地搜索：在本机已解密的记录里搜（多关键词、全角半角、发送者），高亮
+web/viewport.ts            手机键盘：可见高度写进 --app-h，键盘弹出时 html.kb
+web/nav.ts                 返回键 / 侧滑：打开的弹窗、面板、聊天各占一条历史记录，后退关最上面一层
 web/notify.ts              通知设置、免打扰、安装到桌面、图标未读数
 web/public/sw.js           Service Worker：缓存界面（不碰 /api）、显示推送通知
 src/server/files.ts        加密附件：上传 / 下载密文（R2），只限群成员，大小和配额限制
@@ -43,6 +45,8 @@ tests/e2e.ts               Node 端测试：账号流程 + 3 人端到端（用�
 tests/devices.ts           多设备测试：恢复密钥新设备、扫码添加、已有设备确认、自动入群、吊销、服务端拒绝的情况
 tests/browser.ts           Chrome 端测试（Playwright + Chrome 虚拟 passkey）
 tests/ai.ts                @AI 单元测试（假的 fetch，不花钱、不联网）：提示词内容、两种接口的请求和流式解析、出错、中途停止
+tests/resume.ts            手机上保持连接和登录：会话续期、心跳、连接悄悄断掉后的重连和补消息
+tests/mobile-ui.ts         手机布局（触屏模拟）：返回键逐层关闭、回车换行、键盘弹出时的高度和贴底
 tests/latency.ts           延迟测量，VEIL_URL 指向部署地址
 scripts/deploy.mjs         一键部署脚本：找或建 D1 / R2、生成部署配置、迁移、构建、deploy
 .github/workflows/deploy.yml  GitHub Actions：手动运行（或 push 自动）调用上面的脚本
@@ -151,6 +155,7 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 - **ID**：每个账号一个，注册时定下，不能改。默认由服务器随机生成：20 位 Crockford base32（数字和不含 i/l/o/u 的小写字母），四位一组，例如 `k7xq-m2pd-9fhw-r3tz-c8nb`，100 位随机数，猜不出也列举不出，不带任何个人信息。也可以自选用户名（3 到 32 位，不能长成随机 ID 的样子）。老账号的用户名就是它的 ID，照常使用。
 - **显示名**：在「个人资料」里设置，作为 MLS 应用消息（`type: "profile"`）只发给所在的群，服务器看不到。新成员或新设备入群后，其他成员会重新加密发送自己的显示名（同一个人的几台设备只发一次）；改名会在群里提示；两人显示名相同时附上 ID 前四位；成员列表里显示名下面总带着 ID。在一台设备上改，其他设备从群里收到后自动同步。
 - **邀请**：群主或管理员在「成员」里输入对方的 ID，或粘贴对方的邀请链接（`https://<站点>/#u=<ID>`）。已登录时打开别人的邀请链接，会弹出「加进哪个群」。链接里只有 ID。
+- **头像**：和显示名一起放在 `profile` 里的是头像密文的编号和密钥，图片本身加密后存 R2，见 [avatar.md](avatar.md)。
 - 注意：@AI 时勾选发给 AI 的消息会带上发送者的显示名（和消息一样离开加密范围，确认框里能看到）。
 
 ## 群和成员权限

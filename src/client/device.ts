@@ -36,7 +36,9 @@ import { toB64, fromB64 } from "../shared/b64.js";
 import { safetyNumber } from "../shared/safety.js";
 import { certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, sign, verify } from "../shared/identity.js";
 import { MemoryStore, type Store } from "./store.js";
-import { blobSender, checkRequest, makeRequest, openHistory, sealHistory, type HistoryPayload } from "./history.js";
+import { blobSender, checkRequest, makeRequest, openHistory, sealHistory, type HistoryPayload, type HistoryProfile } from "./history.js";
+import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
+import { decryptAvatar, encryptAvatar } from "./avatar.js";
 import type { ChatMessage } from "./veil.js";
 import { cleanDisplayName } from "../shared/ids.js";
 
@@ -120,6 +122,13 @@ export class HttpError extends Error {
   }
 }
 
+/** My display name and avatar; ts orders changes made on different devices of mine (0 = never set). */
+export interface MyProfile {
+  name: string;
+  ts: number;
+  avatar?: AvatarRef;
+}
+
 export class VeilDevice {
   readonly name: string;
   readonly baseUrl: string;
@@ -149,8 +158,8 @@ export class VeilDevice {
    * inside MLS (VeilClient.syncProfile), never to the server. ts orders
    * changes made on different devices of mine; 0 = never set.
    */
-  profile: { name: string; ts: number } = { name: "", ts: 0 };
-  /** Called when another device of mine changed my display name. */
+  profile: MyProfile = { name: "", ts: 0 };
+  /** Called when another device of mine changed my display name or avatar. */
   onProfile?: () => void;
   /** Directory answers, pinned on first sight and kept across sessions (TOFU). */
   private pinned = new Map<string, string>();
@@ -247,7 +256,7 @@ export class VeilDevice {
     for (const [k, v] of await this.store.list<string>("pin:")) this.pinned.set(k.slice(4), v);
     for (const [k, v] of await this.store.list<string>("vfy:")) this.verifiedKeys.set(k.slice(4), v);
     for (const [k, v] of await this.store.list<{ seen: string; at: number }>("kchg:")) this.keyAlerts.set(k.slice(5), v);
-    this.profile = (await this.store.get<{ name: string; ts: number }>("profile")) ?? this.profile;
+    this.profile = (await this.store.get<MyProfile>("profile")) ?? this.profile;
 
     // Key packages on the server that this device cannot open (another
     // browser, or cleared data) would produce Welcomes nobody can read.
@@ -267,17 +276,65 @@ export class VeilDevice {
 
   /** Set my display name here; VeilClient.syncProfile() then tells each group. */
   async setProfile(name: string): Promise<void> {
-    this.profile = { name: cleanDisplayName(name), ts: Math.max(Date.now(), this.profile.ts + 1) };
+    await this.saveProfile({ name: cleanDisplayName(name), avatar: this.profile.avatar });
+  }
+
+  private async saveProfile(p: Omit<MyProfile, "ts">): Promise<void> {
+    this.profile = { name: p.name, ts: Math.max(Date.now(), this.profile.ts + 1), ...(p.avatar ? { avatar: p.avatar } : {}) };
     await this.store.put("profile", this.profile);
   }
 
-  /** Another device of mine (seen in a group) set a newer display name: use it here too. */
-  async adoptProfile(p: { name: string; ts: number }): Promise<boolean> {
+  /** Another device of mine (seen in a group) set a newer display name or avatar: use it here too. */
+  async adoptProfile(p: MyProfile): Promise<boolean> {
     if (p.ts <= this.profile.ts) return false;
-    this.profile = { name: cleanDisplayName(p.name), ts: p.ts };
+    const avatar = cleanAvatar(p.avatar);
+    this.profile = { name: cleanDisplayName(p.name), ts: p.ts, ...(avatar ? { avatar } : {}) };
     await this.store.put("profile", this.profile);
     this.onProfile?.();
     return true;
+  }
+
+  // ---- avatars ---------------------------------------------------------------------
+
+  /**
+   * Encrypt a picture (already cropped and shrunk: JPEG, PNG or WebP, at most
+   * AVATAR_MAX_BYTES) and store the ciphertext on the server: as my avatar,
+   * or with `room`, as that group's. Replaces the one before it there.
+   */
+  async uploadAvatar(picture: Uint8Array, room?: string): Promise<AvatarRef> {
+    const { data, ref } = await encryptAvatar(picture);
+    const res = await this.fetch(`${this.baseUrl}/api/avatars${room ? `?room=${encodeURIComponent(room)}` : ""}`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: data as Uint8Array<ArrayBuffer>,
+      credentials: "same-origin",
+    });
+    const out = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+    if (!res.ok || !out.id) throw new HttpError(res.status, out.error ?? `上传头像失败（HTTP ${res.status}）`);
+    return { id: out.id, ...ref };
+  }
+
+  /** Take my avatar (or the group's) off the server. */
+  async deleteAvatar(room?: string): Promise<void> {
+    await this.json("DELETE", `/api/avatars${room ? `?room=${encodeURIComponent(room)}` : ""}`);
+  }
+
+  /** Fetch and decrypt an avatar. Without the cookie: the server is not told who is looking. */
+  async fetchAvatar(ref: AvatarRef): Promise<{ bytes: Uint8Array; mime: string }> {
+    const res = await this.fetch(`${this.baseUrl}/api/avatars/${encodeURIComponent(ref.id)}`, { credentials: "omit" });
+    if (!res.ok) throw new HttpError(res.status, res.status === 404 ? "头像已经不在了" : `下载头像失败（HTTP ${res.status}）`);
+    return decryptAvatar(ref, new Uint8Array(await res.arrayBuffer()));
+  }
+
+  /** Set my avatar (null: back to the generated one); VeilClient.syncProfile() then tells each group. */
+  async setAvatar(picture: Uint8Array | null): Promise<void> {
+    if (picture) {
+      const avatar = await this.uploadAvatar(picture);
+      await this.saveProfile({ name: this.profile.name, avatar });
+    } else {
+      await this.saveProfile({ name: this.profile.name });
+      await this.deleteAvatar().catch((e) => this.log(`avatar: ${e}`));
+    }
   }
 
   // ---- HTTP -------------------------------------------------------------------
@@ -679,7 +736,7 @@ export class VeilDevice {
   /** Everything this device has: each group it is still in, with its messages. */
   async exportHistory(label: string): Promise<HistoryPayload> {
     const rooms: HistoryPayload["rooms"] = [];
-    type Saved = { state?: string; removed: boolean; name: string; profiles?: [string, { name: string }][] };
+    type Saved = { state?: string; removed: boolean; name: string; avatar?: AvatarRef | null; profiles?: [string, { name: string; avatar?: AvatarRef }][] };
     for (const [k, r] of await this.store.list<Saved>("room:")) {
       if (!r.state || r.removed) continue;
       const id = k.slice(5);
@@ -688,8 +745,10 @@ export class VeilDevice {
       const now = Date.now();
       const messages = (await this.store.list<ChatMessage>(`msg:${id}:`)).map(([, m]) => m).filter((m) => m.expiresAt === undefined || m.expiresAt > now);
 
-      const profiles = (r.profiles ?? []).filter(([, p]) => p.name).map(([u, p]) => [u, p.name] as [string, string]);
-      if (messages.length) rooms.push({ id, name: r.name, messages, profiles });
+      const profiles = (r.profiles ?? [])
+        .filter(([, p]) => p.name || p.avatar)
+        .map(([u, p]) => (p.avatar ? [u, p.name, p.avatar] : [u, p.name]) as HistoryProfile);
+      if (messages.length) rooms.push({ id, name: r.name, messages, profiles, ...(r.avatar ? { avatar: r.avatar } : {}) });
     }
     return { from: label, rooms, verified: this.verifiedList() };
   }
