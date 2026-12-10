@@ -14,6 +14,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 ### 新增
 
 - **头像**：成员可以上传自己的头像（在浏览器里裁剪、缩小），群主和管理员可以设群头像。和显示名一样加密发给群成员；服务器上只有大小全都一样的密文，下载时也不带登录信息。没设的沿用自动生成的头像。见 [docs/avatar.md](docs/avatar.md)。
+- **公开演示站**：运行「部署到 Cloudflare」时勾选「部署成公开演示站」，会另外部署一个 `veil-demo` 实例：页面顶部有提示，所有数据每天清空，没有管理员和备份，附件限额更小。不影响正式实例。见 [docs/demo.md](docs/demo.md)。
 
 ### 升级须知
 
@@ -82,5 +83,5 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 - 管理面板底部显示当前版本号。
 - 部署时显示「从哪一版升级到哪一版」和跨过版本的升级须知；「部署到 Cloudflare」可以填版本号（如 `v0.1.0`）部署指定版本。
 
-[0.2.0]: https://github.com/JohnSmith-dink/veil/releases/tag/v0.2.0
-[0.1.0]: https://github.com/JohnSmith-dink/veil/releases/tag/v0.1.0
+[0.2.0]: https://github.com/AtlanticSalmon-fx/veil/releases/tag/v0.2.0
+[0.1.0]: https://github.com/AtlanticSalmon-fx/veil/releases/tag/v0.1.0

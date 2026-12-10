@@ -52,7 +52,7 @@ export const ui = reactive({
   /** A registration invite (#join=<code>) was opened: the code, until used. */
   joinCode: "",
   /** What registering here needs (registration.ts on the server). */
-  registration: { mode: "open" as "open" | "invite", needInvite: false, turnstile: null as string | null },
+  registration: { mode: "open" as "open" | "invite", needInvite: false, turnstile: null as string | null, demo: false as boolean | undefined },
   /** The ID of an account just registered (shown with the recovery key). */
   newId: "",
   error: "",
@@ -279,7 +279,10 @@ export async function start() {
   takeInviteFromHash();
   takeJoinFromHash();
   takeGroupFromHash();
-  if (!who) {
+  if (who) {
+    // Only for the demo notice (App.vue); nothing waits for it.
+    void account.registrationInfo(api).then((r) => (ui.registration = r), () => {});
+  } else {
     ui.registration = await account.registrationInfo(api).catch(() => ui.registration);
     // Say so before they register for a link that no longer works.
     const g = ui.groupLink;
