@@ -24,6 +24,8 @@
 //                           have Account > Turnstile > Edit; skipped with a note if it does not)
 //   VEIL_TURNSTILE_SITE_KEY / VEIL_TURNSTILE_SECRET  optional, use this widget instead of "auto"
 //   VEIL_TURNSTILE_DOMAINS  optional, extra hostnames for the widget (custom domains), comma separated
+//   VEIL_DEMO               optional, "on" = a public demo: a notice on the page, everything wiped daily, no admin,
+//                           no backups, small attachments (docs/demo.md)
 //   VEIL_BACKUP             optional, "off" = no daily D1 backup into the R2 bucket (docs/backup.md)
 //   VEIL_BACKUP_KEEP_DAYS   optional, days to keep backups (default 30)
 //   VEIL_ALERT_WEBHOOK      optional (a secret), where alerts go: Slack / Discord / Feishu / WeCom / DingTalk /
@@ -164,6 +166,7 @@ const deployCfg = {
     ...(process.env.VEIL_ADD_POLICY?.trim() ? { ADD_POLICY: process.env.VEIL_ADD_POLICY.trim() } : {}),
     ...(process.env.VEIL_ADMINS?.trim() ? { ADMINS: process.env.VEIL_ADMINS.trim() } : {}),
     ...(process.env.VEIL_AI_PER_DAY?.trim() ? { AI_PER_DAY: process.env.VEIL_AI_PER_DAY.trim() } : {}),
+    ...(process.env.VEIL_DEMO?.trim() ? { DEMO: process.env.VEIL_DEMO.trim() } : {}),
     ...(process.env.VEIL_BACKUP?.trim() ? { BACKUP: process.env.VEIL_BACKUP.trim() } : {}),
     ...(process.env.VEIL_BACKUP_KEEP_DAYS?.trim() ? { BACKUP_KEEP_DAYS: process.env.VEIL_BACKUP_KEEP_DAYS.trim() } : {}),
     ...(process.env.VEIL_ALERT_ERRORS?.trim() ? { ALERT_ERRORS: process.env.VEIL_ALERT_ERRORS.trim() } : {}),

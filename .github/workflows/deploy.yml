@@ -95,6 +95,7 @@ jobs:
           VEIL_AI_MODEL: ${{ vars.VEIL_AI_MODEL }}
           VEIL_RETENTION_DAYS: ${{ vars.VEIL_RETENTION_DAYS }}
           VEIL_REGISTRATION: ${{ vars.VEIL_REGISTRATION }}
+          VEIL_DEMO: ${{ vars.VEIL_DEMO }}
           VEIL_REGISTER_PER_HOUR: ${{ inputs.register_per_hour || vars.VEIL_REGISTER_PER_HOUR }}
           VEIL_TURNSTILE: ${{ inputs.turnstile || vars.VEIL_TURNSTILE }}
           VEIL_TURNSTILE_SITE_KEY: ${{ vars.VEIL_TURNSTILE_SITE_KEY }}

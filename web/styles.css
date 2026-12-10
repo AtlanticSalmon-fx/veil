@@ -102,6 +102,15 @@
 html, body, #app { height: 100%; margin: 0; }
 /* 手机上：聊天滚到头不带动整页，也不触发浏览器的下拉刷新 */
 html, body { overscroll-behavior: none; }
+/* 演示站（服务器 DEMO=on）：顶部一条提示，页面其余部分让出这一条的高度 */
+.demo-banner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 50; margin: 0;
+  height: calc(28px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) .75rem 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: var(--fill); color: #fff;
+}
+html.demo #app { height: calc(100% - 28px - env(safe-area-inset-top, 0px)); margin-top: calc(28px + env(safe-area-inset-top, 0px)); }
 body {
   font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   background: var(--mesh), var(--bg);
