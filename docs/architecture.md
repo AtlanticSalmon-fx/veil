@@ -43,6 +43,15 @@ orders, stores and forwards ciphertext, and keeps the directory of public keys.
 ts-mls directly. That line is what lets the Node tests exercise the real
 client against the real server without a browser.
 
+The web app is split in two for a fast start on phones: the sign-in pages
+are the first script; the MLS client (`src/client/veil.ts` and ts-mls) and
+the chat screen are loaded once signed in, or in the background while the
+sign-in page is up. `web/session.ts` therefore imports only types from
+`veil.ts` and `device.ts`, and gets the classes with `await mls()`; a
+value import from either would pull them back into the first script
+(`tests/startup.ts` checks this). Signed in before, the chat is drawn from
+this browser's own data (`openLocal`) while the server checks the session.
+
 ## The server, file by file
 
 `worker.ts` is the entry: it mounts one small Hono app per area and runs the
