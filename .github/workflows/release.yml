@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: write # start app.yml for the signed Android APK
 
 concurrency:
   group: release
@@ -74,3 +75,14 @@ jobs:
             --title "Veil ${{ steps.v.outputs.version }}" \
             --notes-file release.md
           echo "已发布 https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${{ steps.v.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: 编安卓 APK 并附到这个 Release
+        if: steps.v.outputs.new == 'true'
+        env:
+          HAS_KEY: ${{ secrets.VEIL_ANDROID_KEYSTORE != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "没有安卓签名密钥（仓库 Secret VEIL_ANDROID_KEYSTORE），这一版不附 APK。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh workflow run app.yml --repo "$GITHUB_REPOSITORY" --ref "v${{ steps.v.outputs.version }}" -f release="v${{ steps.v.outputs.version }}"
+          echo "安卓 APK 在「App」流程里编，几分钟后出现在 Release 里。" >> "$GITHUB_STEP_SUMMARY"

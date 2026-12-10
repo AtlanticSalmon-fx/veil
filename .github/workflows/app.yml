@@ -1,7 +1,13 @@
 # 手机 App 外壳（app/）：改到它的 PR 和推送都把安卓和 iOS 工程真的编一遍。
 # 安卓会产出一个调试版 APK（在这次运行的 Artifacts 里），可以直接装到手机上试。
-# 不需要任何 secret：调试版用 runner 临时生成的调试签名，iOS 只编模拟器版、不签名。
+# 这两个不需要任何 secret：调试版用 runner 临时生成的调试签名，iOS 只编模拟器版、不签名。
 # 这不是「ci」的一部分（分支保护不要求它），只在 app/ 有改动时才跑。
+#
+# 手动运行（Run workflow）或发布新版本时（release.yml 自动调用）编正式签名的安卓 APK：
+#   - 填了 release（如 v0.3.0）：用那个 tag 的代码编，APK 附到那个 GitHub Release 上
+#   - 没填：用所选分支的代码编，APK 放在这次运行的 Artifacts 里（真机试用）
+# 需要仓库 Secret VEIL_ANDROID_KEYSTORE（PKCS12 密钥库的 base64）和 VEIL_ANDROID_KEYSTORE_PASSWORD，
+# 别名默认 veil（仓库变量 VEIL_ANDROID_KEY_ALIAS 可改）。步骤见 docs/app.md「安卓正式签名」。
 name: App
 
 on:
@@ -11,6 +17,11 @@ on:
     branches: [main]
     paths: ["app/**", ".github/workflows/app.yml"]
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Attach a signed APK to this release (tag, e.g. v0.3.0). Empty: signed APK from the selected branch, as an artifact"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -22,6 +33,7 @@ concurrency:
 jobs:
   android:
     name: 安卓（调试版 APK）
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -61,6 +73,7 @@ jobs:
 
   ios:
     name: iOS（模拟器版，不签名）
+    if: github.event_name != 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -90,3 +103,91 @@ jobs:
           xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO build | tail -40
+
+  android-release:
+    name: 安卓（正式签名 APK）
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write # gh release upload
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: ${{ inputs.release }}
+    steps:
+      - name: 拉取代码
+        run: |
+          case "$RELEASE" in ""|v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "::error::release 要填 tag，比如 v0.3.0"; exit 1 ;; esac
+          ref="${RELEASE:+refs/tags/$RELEASE}"
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "${ref:-$GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+      - name: 版本号
+        id: v
+        run: |
+          version=$(node -p "require('./package.json').version")
+          code=$(node -p "const [a,b,c]='$version'.split('-')[0].split('.').map(Number); a*1000000+b*1000+c")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # The web page knows it is inside the app by this (web/app.ts).
+          node -e "const f='app/capacitor.config.json',c=JSON.parse(require('fs').readFileSync(f));c.appendUserAgent='VeilApp/$version';require('fs').writeFileSync(f,JSON.stringify(c,null,2)+'\\n')"
+      - name: 取出签名密钥
+        env:
+          KEYSTORE: ${{ secrets.VEIL_ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.VEIL_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::没有设置仓库 Secret VEIL_ANDROID_KEYSTORE / VEIL_ANDROID_KEYSTORE_PASSWORD（见 docs/app.md「安卓正式签名」）"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/veil.p12"
+          echo "VEIL_ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/veil.p12" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: 安装 Capacitor
+        working-directory: app
+        run: npm ci
+      - name: 把启动页和设置同步进安卓工程
+        working-directory: app
+        run: npx cap sync android
+      - name: 构建
+        working-directory: app/android
+        env:
+          VEIL_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.VEIL_ANDROID_KEYSTORE_PASSWORD }}
+          VEIL_ANDROID_KEY_ALIAS: ${{ vars.VEIL_ANDROID_KEY_ALIAS }}
+        run: ./gradlew --no-daemon assembleRelease -PveilVersionName=${{ steps.v.outputs.version }} -PveilVersionCode=${{ steps.v.outputs.code }}
+      - name: 检查签名
+        id: sig
+        run: |
+          rm -f "$VEIL_ANDROID_KEYSTORE_FILE"
+          apk=app/android/app/build/outputs/apk/release/app-release.apk
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$apksigner" verify --print-certs "$apk" | tee sig.txt
+          got=$(grep -m1 'SHA-256 digest' sig.txt | sed 's/.*: //' | tr a-f A-F | sed 's/../&:/g; s/:$//')
+          want=$(grep -oE 'sha256: "[0-9A-F:]+"' src/server/android.ts | head -1 | sed 's/sha256: "//; s/"//')
+          echo "签名证书 SHA-256：$got" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$got" != "$want" ]; then
+            msg="签名证书和 src/server/android.ts 里的官方 App 指纹不一致（$want）。服务器不会信任这个 APK 的 passkey，除非在 VEIL_ANDROID_APPS 里加上 chat.veil.app=$got"
+            if [ "${{ github.event.repository.fork }}" = "true" ]; then echo "::warning::$msg"; else echo "::error::$msg"; exit 1; fi
+          fi
+          cp "$apk" "veil-${{ steps.v.outputs.version }}.apk"
+          sha256sum "veil-${{ steps.v.outputs.version }}.apk" | tee "veil-${{ steps.v.outputs.version }}.apk.sha256"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: veil-android-${{ steps.v.outputs.version }}
+          path: veil-${{ steps.v.outputs.version }}.apk*
+          if-no-files-found: error
+          retention-days: 30
+      - name: 附到 GitHub Release
+        if: inputs.release != ''
+        run: |
+          gh release upload "$RELEASE" veil-*.apk veil-*.apk.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          echo "已附到 https://github.com/${GITHUB_REPOSITORY}/releases/tag/$RELEASE" >> "$GITHUB_STEP_SUMMARY"

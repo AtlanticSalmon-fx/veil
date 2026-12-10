@@ -14,8 +14,9 @@ android {
     defaultConfig {
         applicationId "chat.veil.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "0.1.0"
+        // Release builds get these from the workflow (app.yml): the Veil version, e.g. 0.3.0 -> 3000.
+        versionCode((project.findProperty("veilVersionCode") ?: "1") as Integer)
+        versionName(project.findProperty("veilVersionName") ?: "0.1.0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -23,8 +24,26 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // The official signing key never lives in the repository: app.yml writes it from the
+    // VEIL_ANDROID_KEYSTORE secret to a temporary file and names it here. Without it, a release
+    // build comes out unsigned. Losing this key means no more updates for installed apps
+    // (Android refuses an update signed by another key), and servers trust apps by it
+    // (/.well-known/assetlinks.json, src/server/android.ts).
+    def keystore = System.getenv("VEIL_ANDROID_KEYSTORE_FILE")
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile file(keystore)
+                storeType "pkcs12"
+                storePassword System.getenv("VEIL_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias(System.getenv("VEIL_ANDROID_KEY_ALIAS") ?: "veil")
+                keyPassword System.getenv("VEIL_ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
+            if (keystore) signingConfig signingConfigs.release
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
