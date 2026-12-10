@@ -68,10 +68,14 @@ npx wrangler secret put FCM_SERVICE_ACCOUNT -c relay/wrangler.jsonc < service-ac
 
 - Anyone can get a relay key (`POST /v1/register`, 5 per minute per IP address). A key is an HMAC made with a key
   derived from the service account, so the relay stores nothing.
-- Each key may send 600 pushes a minute. Cloudflare counts per location, so this is approximate.
+- Each key may send 600 pushes a minute. Because keys are free, two more limits are what really bound use:
+  30 pushes a minute to any one device token (whichever key sends them), and 20,000 a minute for the whole relay.
+  Cloudflare counts per location, so all of these are approximate.
 - A key holder can only reach tokens that some Veil server was given by the app, and a push the app cannot
   decrypt shows nothing. The worst case is waking phones silently.
-- To shut out a key, run the workflow with its id (the part before the dot) in **blocked**.
+- To shut out a key, run the workflow with its id (the part before the dot) in **blocked**. A blocked key gets
+  `403`, which Veil servers do not answer by fetching a new key (they do that only on `401`, when the relay's
+  keys changed). The list is set on each run of the workflow, so include earlier ids when you run it again.
 - Replacing the service account key (Firebase: generate a new one, delete the old, update the secret, run the
   workflow) invalidates every relay key. Servers fetch new ones by themselves.
 

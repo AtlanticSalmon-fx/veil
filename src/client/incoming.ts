@@ -99,15 +99,20 @@ export async function handle(c: VeilClient, msg: any) {
 }
 
 export async function handleWelcome(c: VeilClient, seq: number, data: string) {
-  if (c.state) return;
+  if (c.state) {
+    // Joined already (the room keeps Welcomes until told): let it forget.
+    if (!c.removed) ackWelcome(c, seq);
+    return;
+  }
   const m = decode(mlsMessageDecoder, fromB64(data));
   if (!m || m.wireformat !== wireformats.mls_welcome) throw new Error("bad welcome");
   // The Welcome names which of our key packages it was built for.
   const found = c.device.keyPackageFor(m.welcome.secrets.map((x) => toB64(x.newMember)));
   if (!found) throw new Error("welcome is not for any key package this device holds");
   const [ref, kp] = found;
+  if (m.welcome.cipherSuite !== kp.publicPackage.cipherSuite) throw new Error("welcome and key package use different cipher suites");
   c.state = await joinGroup({
-    context: c.device.ctx,
+    context: c.device.ctxFor(m.welcome.cipherSuite),
     welcome: m.welcome,
     keyPackage: kp.publicPackage,
     privateKeys: kp.privatePackage,
@@ -128,12 +133,26 @@ export async function handleWelcome(c: VeilClient, seq: number, data: string) {
   c.save();
   await c.saving; // state on disk before the key package is forgotten
   await c.device.dropKeyPackage(ref); // single use
+  ackWelcome(c, seq);
   c.device.topUpKeyPackages().catch((e) => c.fail(e));
   c.log(`[${c.name}] joined ${c.room} at epoch ${c.epoch}`);
   c.onChange?.();
   c.scheduleDeviceSync();
   // Introduce myself: nobody here has seen my display name yet.
   c.scheduleProfile();
+}
+
+/**
+ * Tell the room this device is in the group (its state is saved), so the
+ * room deletes the Welcome: nobody needs it any more, and it would record
+ * which device joined when (docs/metadata.md, B).
+ */
+function ackWelcome(c: VeilClient, seq: number) {
+  try {
+    c.send({ t: "joined", seq });
+  } catch {
+    // Not connected: the room sends the Welcome again next time, and we answer then.
+  }
 }
 
 export async function handleLogItem(c: VeilClient, item: {
@@ -155,7 +174,11 @@ export async function handleLogItem(c: VeilClient, item: {
   // device sent them. Chat messages are sealed (no sender on the server):
   // we recognise our own by the random id we sent with them, and learn
   // everyone else's sender from MLS when decrypting.
-  const mine = item.kind === "commit" && (item.device ? item.device === c.device.id : item.sender === c.name);
+  // The room forgets who sent a commit after a while (docs/metadata.md, A):
+  // then only the id we sent it with can tell it is ours.
+  const mine =
+    item.kind === "commit" &&
+    (item.device ? item.device === c.device.id : item.sender ? item.sender === c.name : !!item.id && c.pending.has(item.id));
   if (mine && item.id) {
     const p = c.pending.get(item.id);
     if (p) {
@@ -167,7 +190,7 @@ export async function handleLogItem(c: VeilClient, item: {
       c.deferredWipe = [];
       c.since = item.seq;
       c.prevLeaves = { epoch: c.epoch - 1, leaves: p.before };
-      noteMembership(c, item.seq, item.sender, p.before, true);
+      noteMembership(c, item.seq, c.name, p.before, true);
       c.save();
       p.resolve({ ok: true });
       c.onChange?.();
@@ -211,16 +234,19 @@ export async function handleLogItem(c: VeilClient, item: {
   // this, a plain member could hide a removal inside the encrypted commit
   // and declare nothing to the server.
   let refused: string | null = null;
+  // Who committed, from the MLS signature (the room's copy may be gone).
+  let committer = item.sender;
   const callback: IncomingMessageCallback | undefined =
     item.kind === "commit"
       ? (incoming) => {
           if (incoming.kind !== "commit") return "reject";
-          refused = checkCommit(before, item.changes, item.device ?? null, incoming.senderLeafIndex, incoming.proposals.map((p) => p.proposal));
+          committer = before.find((l) => l.index === incoming.senderLeafIndex)?.user ?? committer;
+          refused = checkCommit(before, item.changes, item.device || null, incoming.senderLeafIndex, incoming.proposals.map((p) => p.proposal));
           return refused ? "reject" : "accept";
         }
       : undefined;
   try {
-    res = await processMessage({ context: c.device.ctx, state: c.state, message: m, callback });
+    res = await processMessage({ context: c.ctx, state: c.state, message: m, callback });
   } catch (e) {
     if (item.kind === "app") {
       // A chat message we cannot open: one of our own whose echo we
@@ -264,7 +290,7 @@ export async function handleLogItem(c: VeilClient, item: {
   } else {
     c.prevLeaves = { epoch: beforeEpoch, leaves: before };
     if (!c.leaves.some((l) => l.device === c.device.id)) c.markRemoved();
-    noteMembership(c, item.seq, item.sender, before, false);
+    noteMembership(c, item.seq, committer, before, false);
     c.onChange?.();
   }
   c.save();

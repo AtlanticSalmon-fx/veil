@@ -26,11 +26,21 @@ const scanning = ref(false);
 const video = ref<HTMLVideoElement>();
 let stop: (() => void) | undefined;
 
-function check(digits: string) {
+/** Digits came from a link, not from this dialog's camera: show the result, but let the person decide. */
+const fromLink = ref(false);
+
+/**
+ * Compare with our digits. Only a code scanned with this dialog's camera
+ * marks the person verified by itself: a #verify= link can come from anyone
+ * (an email, a group message), and whoever swapped the key can work out the
+ * digits that match the swapped key.
+ */
+function check(digits: string, auto: boolean) {
   if (!safety.value) return;
+  fromLink.value = !auto;
   if (sameDigits(digits, safety.value.digits)) {
     result.value = "match";
-    if (trust.value === "unverified") {
+    if (auto && trust.value === "unverified") {
       setVerified(props.user, true).then(() => toast($t("安全码一致，已把 {name} 标记为已验证", { name: name.value })), (e) => (failed.value = String(e?.message ?? e)));
     }
   } else result.value = "mismatch";
@@ -41,7 +51,7 @@ function onCode(text: string) {
   if (!v) return; // some other QR code in view: keep looking
   stopScan();
   if (!v.users.includes(props.user) || !v.users.includes(ui.me?.name ?? "")) result.value = "other";
-  else check(v.digits);
+  else check(v.digits, true);
 }
 
 const scan = guard(async () => {
@@ -66,7 +76,7 @@ onMounted(async () => {
   try {
     safety.value = await safetyWith(props.user);
     if (!safety.value) failed.value = $t("找不到这个人的身份密钥");
-    else if (props.scanned) check(props.scanned);
+    else if (props.scanned) check(props.scanned, false);
   } catch (e) {
     failed.value = e instanceof Error ? e.message : String(e);
   }
@@ -126,6 +136,9 @@ const toggle = guard(async () => {
         </div>
 
         <p v-if="result === 'match'" id="scanResult" class="result ok"><CircleCheck :size="16" />{{ $t('安全码一致') }}</p>
+        <p v-if="result === 'match' && fromLink && trust === 'unverified'" id="linkHint" class="muted small">
+          {{ $t('这个安全码来自打开的链接。只有当它是你当面从 {name} 的屏幕上扫到的，才点「标记为已验证」；别人发给你的链接不算。', { name }) }}
+        </p>
         <p v-else-if="result === 'mismatch'" id="scanResult" class="result bad">
           <CircleX :size="16" /><span>{{ $t('安全码不一致：你们看到的身份密钥不同，可能有人在中间替换。先别在这个群里说敏感内容，并通过别的渠道联系 TA。') }}</span>
         </p>

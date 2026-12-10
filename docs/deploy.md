@@ -192,6 +192,7 @@ A small team is unlikely to use up the free plan. The main allowances, from Clou
 - WebSocket connections are billed by Durable Object duration. Veil uses hibernatable WebSockets, so almost no duration accrues while nobody is talking.
 - How many @AI questions 10,000 neurons cover depends on the question, the context selected, the answer's length and the model. Occasional use by a small team normally fits; the Workers AI page in the dashboard shows actual usage. **The deployer pays for this.** New accounts need an admin's approval, and each person is limited to 30 uses an hour (`AI_PER_HOUR`) and 100 a day (`AI_PER_DAY`) by default. If usage worries you, set `VEIL_WORKERS_AI=off` and let members use their own keys.
 - Attachments are limited to 25 MB per file and 1 GB per person (`FILE_MAX_MB`, `FILE_QUOTA_MB`).
+- Message ciphertext is limited to 100 MB per group (`ROOM_MAX_MB`), and all groups owned by one person may take in at most 200 MB a day (`OWNER_DAY_MB`), so one account cannot fill the shared Durable Object storage. With open sign-up on the free plan, many accounts together still can: use invite-only sign-up (`REGISTRATION=invite`) if that worries you.
 
 For more headroom, upgrade to Workers Paid (from $5 a month). Every service then bills for usage beyond the allowance instead of failing.
 

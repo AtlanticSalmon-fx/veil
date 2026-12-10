@@ -20,7 +20,18 @@ const who = (u: string, fallback?: string) => (u === ui.me?.name ? $t("你") : c
 /** This device's copy of the message, if it has one. */
 const local = (p: Saved) => c.value?.messages.find((m) => m.id === p.id);
 const textOf = (p: Saved) => local(p)?.text ?? p.text;
-const line = (p: Saved) => $t("{who}：{text}", { who: p.kind === "ai" ? "AI" : who(p.sender, p.name), text: (p.kind === "file" ? $t("[附件] {text}", { text: textOf(p) }) : textOf(p)).replace(/\s+/g, " ") });
+/**
+ * Who wrote it. The copy that came with the pin says so, but whoever pinned
+ * it wrote that copy: trust it only as far as this device's own message
+ * (whose sender comes from MLS) agrees, and mark copies it cannot check.
+ */
+const authorOf = (p: Saved) => {
+  const m = local(p);
+  if (m) return m.kind === "ai" ? "AI" : who(m.sender);
+  return $t("{who}（未核实）", { who: p.kind === "ai" ? "AI" : who(p.sender, p.name) });
+};
+const kindOf = (p: Saved) => local(p)?.kind ?? p.kind;
+const line = (p: Saved) => $t("{who}：{text}", { who: authorOf(p), text: (kindOf(p) === "file" ? $t("[附件] {text}", { text: textOf(p) }) : textOf(p)).replace(/\s+/g, " ") });
 const unpin = guard(async (p: Saved) => {
   await c.value!.pin(p.id, false);
 });
@@ -41,7 +52,7 @@ function go(p: Saved) {
     <ul v-if="open" id="pinList" class="list">
       <li v-for="p in pins" :key="p.id" :data-id="p.id">
         <div class="body" :class="{ link: !!local(p) }" :title="local(p) ? $t('跳到原消息') : $t('原消息不在这台设备上（早于你加入）')" @click="local(p) && go(p)" :tabindex="local(p) ? 0 : undefined" @keydown.enter.prevent="local(p) && go(p)">
-          <div class="meta"><b>{{ p.kind === "ai" ? "AI" : who(p.sender, p.name) }}</b><span class="muted">{{ $t('{who} 置顶', { who: who(p.by) }) }}</span></div>
+          <div class="meta"><b>{{ authorOf(p) }}</b><span class="muted">{{ $t('{who} 置顶', { who: who(p.by) }) }}</span></div>
           <FileBubble v-if="p.kind === 'file' && p.file && c" :client="c" :file="p.file" @click.stop />
           <div v-else class="text"><Paperclip v-if="p.kind === 'file'" :size="13" />{{ textOf(p) }}</div>
         </div>
