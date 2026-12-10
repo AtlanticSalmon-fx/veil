@@ -60,6 +60,24 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 | `ratelimit.ts`、`lang.ts` | D1 里的限流；报错用哪种语言 |
 | `debug.ts` | 只给测试用的接口，没有 `VEIL_DEBUG=1` 时一律 404 |
 
+## 客户端各文件
+
+`VeilClient`（`src/client/veil.ts`）代表一个群：群的状态，以及界面调用的方法（发消息、回应、置顶、加人、移人等）。这些方法背后的细节放在旁边的文件里，写成以客户端为参数的函数。这些文件要用的成员标成 `@internal`，不用 `private`；界面不要碰它们。
+
+| 文件 | 做什么 |
+|---|---|
+| `veil.ts` | `VeilClient` 类：群的状态、界面调用的操作、定时消失 |
+| `socket.ts` | 群的 WebSocket：连接、补拉、退避重连、心跳 |
+| `incoming.ts` | 连接上收到的东西：成员名单、Welcome、日志里的提交和聊天消息、请求的回复 |
+| `apply.ts` | 解密后的每种负载带来什么变化（消息、置顶、待办、编辑、设置等），以及谁能做什么 |
+| `sealed.ts` | 发送负载：加密、填充、不带登录 Cookie 发出、重试 |
+| `membership.ts` | 提交：生成、让群接受；让成员的设备和目录一致 |
+| `persist.ts` | 一个群在设备上保存哪些东西，刷新后接着用（`SavedRoom`） |
+| `messages.ts`、`commit.ts` | 负载类型和清洗；核对提交没有超出群允许的范围 |
+| `device.ts`、`account.ts`、`history.ts`、`files.ts`、`store.ts`、`ai.ts` 等 | 一件事一个文件，开头有注释 |
+
+网页的状态在 `web/session.ts`，界面组件都从它导入。它本身只管登录、退出和打开聊天，其余在 `web/session/` 下：`core.ts` 是共用的 `ui` 状态、设备和群列表，另有 `rooms.ts`、`devices.ts`、`invites.ts`、`people.ts`、`views.ts`、`favorites.ts`、`ai.ts`。聊天界面 `RoomView.vue` 的标题栏在 `RoomHeader.vue`，各块逻辑在 `web/room/`。
+
 ## 一条消息怎么走
 
 1. **身份。** 每个用户有一把长期的身份密钥（由 24 词恢复密钥派生，`src/shared/recovery.ts`）。每台设备有自己的 MLS 签名密钥，由身份密钥签发证书（`src/shared/identity.ts`）。每台设备在每个 MLS 群里都是单独的成员。
@@ -67,7 +85,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 3. **排序。** 群只接受基于当前 epoch 的提交；每个 epoch 只有一个提交胜出，其余的被告知先追上再重试（`Room.onCommit`）。服务器读不了提交内容，所以由提交者声明加了谁、移了谁，群按角色和设备归属检查这份声明；成员发现提交的真实内容和声明不符就拒收（`src/client/commit.ts` 的 `checkCommit`）。
 4. **发送。** 聊天消息用 MLS 加密、填充长度（`src/shared/pad.ts`），**不带登录 Cookie** 发到 `POST /api/rooms/:room/send`，凭一个只有当前成员才能从群密钥推出来的令牌通过（匿名发送）。群保存时不记发送者，转发给在线的设备（`Room.sealed`）。
 5. **接收。** 设备解密，从 MLS 得知发送者，把明文存进加密的本地存储（`src/client/store.ts`）。离线过的设备用 `hello` 报上自己收到的最后一个序号，补拉缺的部分。不在场的设备收到一条只说明是哪个群的推送。
-6. **其他功能也都是消息。** 回复、表情回应、编辑、置顶、待办、头像密钥、群名、定时消失的时间：全是 MLS 消息里的负载（`src/shared/chat.ts`、`tasks.ts` 等），每个成员按同样的顺序应用。加一个聊天功能，通常是在 `src/client/messages.ts` 加一种负载（类型，以及 `parsePayload` 怎么清洗它），在 `src/client/veil.ts` 处理它，在 `web/` 加界面，服务端不用动。
+6. **其他功能也都是消息。** 回复、表情回应、编辑、置顶、待办、头像密钥、群名、定时消失的时间：全是 MLS 消息里的负载（`src/shared/chat.ts`、`tasks.ts` 等），每个成员按同样的顺序应用。加一个聊天功能，通常是在 `src/client/messages.ts` 加一种负载（类型，以及 `parsePayload` 怎么清洗它），在 `src/client/apply.ts` 写它带来的变化，在 `VeilClient`（`src/client/veil.ts`）加一个发送它的方法，在 `web/` 加界面，服务端不用动。
 
 ## 数据存在哪
 
@@ -91,6 +109,6 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 
 ## 已知的毛糙之处
 
-- `src/client/veil.ts`（`VeilClient` 类，约 2100 行）和 `web/session.ts`（约 1400 行）仍然偏大，大部分聊天功能都汇集在这里。不改行为就能挪出去的已经挪了：消息负载（`messages.ts`）、提交检查（`commit.ts`）、单纯的接口调用（`web/api.ts`），以及 RoomView 里的 @成员、表情回应、已读回执、滚动和日期格式（`web/room/`）。
+- `RoomView.vue`（约 850 行）里还有消息列表和输入框：两者共用回复、编辑、@成员的状态，拆开就得把这些状态来回传。`VeilClient` 约 1100 行，大多是界面调用的短方法。
 - `web/` 没有做类型检查（`tsconfig.json` 只包含 `src/`）。
 - 各功能更细的设计说明（`docs/development.md`、`chat.md`、`threads.md` 等）目前只有中文。
