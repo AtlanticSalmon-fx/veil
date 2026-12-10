@@ -72,6 +72,8 @@ scripts/startup-bench.ts   测启动耗时（慢速 4G + 4 倍 CPU 降速），�
 tests/i18n.ts              界面语言：每句话都有英文、没有漏抽取的中文（不用服务器和浏览器）
 tests/i18n-ui.ts           英文界面（Chrome）：各页面和面板没有残留中文，切换语言马上生效并记住，服务器报错跟着页面语言
 tests/latency.ts           延迟测量，VEIL_URL 指向部署地址
+tests/interop.ts           MLS 互通（差分）测试：ts-mls 和 OpenMLS 成员在同一个群里互相加人、移人、更新、收发，比对每个 epoch（要 Rust，见「MLS 互通测试」）
+tests/interop/openmls/     互通测试的 OpenMLS 一端（Rust 小程序，stdin/stdout 一行一个 JSON 命令）
 scripts/deploy.mjs         一键部署脚本：找或建 D1 / R2、生成部署配置、迁移、构建、deploy
 .github/workflows/deploy.yml  GitHub Actions：手动运行（或 push 自动）调用上面的脚本
 docs/deploy.md             部署文档（docs/development.md 是本文档）
@@ -390,6 +392,18 @@ npm run test:all -- browser --shard 1/2   # 把选中的测试分成 2 份，只
 延迟基本就是一次网络往返，DO 本身和 MLS 运算的耗时可以忽略（本地 p50 4ms）。
 
 注意：发送方还没处理到加人提交时发的消息，是按加人前的群加密的，新成员本来就解不开，会被跳过。这符合 MLS 的语义，界面上需要说明「入群前的消息不可见」。
+
+### MLS 互通测试（ts-mls ↔ OpenMLS）
+
+`npm run test:interop`（要装 Rust：https://rustup.rs；第一次会 `cargo build`，约一分钟）。不在 `test:all` 和必须通过的 `ci` 里，由单独的工作流 `.github/workflows/interop.yml` 在改到 `src/client`、`src/shared`、依赖或测试本身时跑，另外每周一跑一次，也可以手动运行。
+
+做法：同一个 MLS 群里一部分成员用 ts-mls（Veil 实际用的库），一部分用 OpenMLS 0.9.2（Rust 原生，`tests/interop/openmls`），用 Veil 的套件和设置（`device.ts` 的 clientConfig、带设备证书的 Veil 身份、commit 带 ratchet tree、PrivateMessage、保留 1 个旧 epoch）。ts-mls 一方照 Veil 的样子用 `checkLeaf` 校验每个证书、用 `checkCommit` 校验每个提交、每步把状态存取一遍（persist.ts）。每一步之后所有成员必须一致：epoch、tree hash、confirmed transcript hash、epoch authenticator、`veil send token` 导出值、成员列表。场景：两边各自建群并接收对方的 Welcome；对方加人、移人（包括移除建群者）、一个提交里同时移旧设备加新设备；路径更新；乱序消息、晚一个 epoch 到的消息、中间丢了 300 条后的消息；8 人树里挖空、截短、再填回；改坏一个字节的消息两边都拒收。
+
+2026-12-10 首次运行发现并处理：
+
+- ts-mls 默认在 `KeyPackage.extensions` 里随机放 GREASE 扩展，却不写进 `leaf_node.capabilities`，违反 RFC 9420 第 10 节（"MUST be included in the leaf_node.capabilities field"），约 79% 的 KeyPackage 会被 OpenMLS 拒收。写进 capabilities 也不行：OpenMLS 0.9.2（0.10.0-rc.2 也一样）把 KeyPackage 扩展里的 GREASE 编号解析成 Unknown、把 capabilities 里的解析成 Grease，两者对不上，仍然拒收。现在 `device.ts` 的 `keyPackageExtras()` 不往 `KeyPackage.extensions` 放 GREASE（RFC 是 SHOULD），capabilities 里的 GREASE 保留。
+- ts-mls 自己收到这种不合规的 KeyPackage 时不拒收（OpenMLS 拒收）。只影响校验严格程度，测试里只打印提示。
+- 其余（Welcome、提交、路径更新、移除、应用消息、导出值、tree hash）两边完全一致。
 
 ### 发现的问题 / 下一步
 
