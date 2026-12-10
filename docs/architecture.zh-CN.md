@@ -62,10 +62,10 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 
 1. **身份。** 每个用户有一把长期的身份密钥（由 24 词恢复密钥派生，`src/shared/recovery.ts`）。每台设备有自己的 MLS 签名密钥，由身份密钥签发证书（`src/shared/identity.ts`）。每台设备在每个 MLS 群里都是单独的成员。
 2. **进群。** 设备预先上传一次性的 KeyPackage（`keypackages.ts`）。拉人时，成员领取一个，生成 MLS 提交和 Welcome，一起通过 WebSocket 发给群。
-3. **排序。** 群只接受基于当前 epoch 的提交；每个 epoch 只有一个提交胜出，其余的被告知先追上再重试（`Room.onCommit`）。服务器读不了提交内容，所以由提交者声明加了谁、移了谁，群按角色和设备归属检查这份声明；成员发现提交的真实内容和声明不符就拒收（`src/client/veil.ts` 的 `checkCommit`）。
+3. **排序。** 群只接受基于当前 epoch 的提交；每个 epoch 只有一个提交胜出，其余的被告知先追上再重试（`Room.onCommit`）。服务器读不了提交内容，所以由提交者声明加了谁、移了谁，群按角色和设备归属检查这份声明；成员发现提交的真实内容和声明不符就拒收（`src/client/commit.ts` 的 `checkCommit`）。
 4. **发送。** 聊天消息用 MLS 加密、填充长度（`src/shared/pad.ts`），**不带登录 Cookie** 发到 `POST /api/rooms/:room/send`，凭一个只有当前成员才能从群密钥推出来的令牌通过（匿名发送）。群保存时不记发送者，转发给在线的设备（`Room.sealed`）。
 5. **接收。** 设备解密，从 MLS 得知发送者，把明文存进加密的本地存储（`src/client/store.ts`）。离线过的设备用 `hello` 报上自己收到的最后一个序号，补拉缺的部分。不在场的设备收到一条只说明是哪个群的推送。
-6. **其他功能也都是消息。** 回复、表情回应、编辑、置顶、待办、头像密钥、群名、定时消失的时间：全是 MLS 消息里的负载（`src/shared/chat.ts`、`tasks.ts` 等），每个成员按同样的顺序应用。加一个聊天功能，通常是在 `src/client/veil.ts` 加一种负载、在 `web/` 加界面，服务端不用动。
+6. **其他功能也都是消息。** 回复、表情回应、编辑、置顶、待办、头像密钥、群名、定时消失的时间：全是 MLS 消息里的负载（`src/shared/chat.ts`、`tasks.ts` 等），每个成员按同样的顺序应用。加一个聊天功能，通常是在 `src/client/messages.ts` 加一种负载（类型，以及 `parsePayload` 怎么清洗它），在 `src/client/veil.ts` 处理它，在 `web/` 加界面，服务端不用动。
 
 ## 数据存在哪
 
@@ -89,6 +89,6 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 
 ## 已知的毛糙之处
 
-- `src/client/veil.ts`（约 2500 行）、`web/session.ts`、`web/components/RoomView.vue` 太大，好几块功能挤在同一个文件里，正在按功能拆分。
+- `src/client/veil.ts`（`VeilClient` 类，约 2100 行）和 `web/session.ts`（约 1400 行）仍然偏大，大部分聊天功能都汇集在这里。不改行为就能挪出去的已经挪了：消息负载（`messages.ts`）、提交检查（`commit.ts`）、单纯的接口调用（`web/api.ts`），以及 RoomView 里的 @成员、表情回应、已读回执、滚动和日期格式（`web/room/`）。
 - `web/` 没有做类型检查（`tsconfig.json` 只包含 `src/`）。
 - 各功能更细的设计说明（`docs/development.md`、`chat.md`、`threads.md` 等）目前只有中文。
