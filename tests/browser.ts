@@ -211,6 +211,48 @@ async function main() {
   if (shots) await c.screenshot({ path: `${shots}/ai-answer.png` });
   check("群成员能看到哪条消息被发给了 AI", tagged && foot.includes("1 条消息"), foot.replace(/\s+/g, " ").trim());
 
+  // Another Anthropic-compatible endpoint: alice points her own settings at it.
+  const compatRequests: any[] = [];
+  await a.context().route("https://anthropic-compat.example/**", async (route) => {
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    compatRequests.push({ url: route.request().url(), headers: route.request().headers(), body: route.request().postDataJSON() });
+    const events = [
+      { type: "message_start", message: { id: "m2", type: "message", role: "assistant", model: "compat-model", content: [], stop_reason: null } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "兼容接口的回答" } },
+      { type: "message_delta", delta: { stop_reason: "end_turn" } },
+      { type: "message_stop" },
+    ];
+    await route.fulfill({ status: 200, headers: { ...cors, "content-type": "text/event-stream" }, body: events.map((d) => `event: ${d.type}\ndata: ${JSON.stringify(d)}\n\n`).join("") });
+  });
+  await a.click("#aiSettingsBtn");
+  const compatLabel = (await a.textContent("#aiSettings")) ?? "";
+  await a.fill("#aiAnthropicUrl", "https://anthropic-compat.example/anthropic/v1");
+  await a.fill("#aiModel", "compat-model");
+  await a.click("#aiSave");
+  await a.waitForSelector("#aiSettings", { state: "detached" });
+  await a.fill("#text", "@AI 换个服务商");
+  await a.press("#text", "Enter");
+  await a.waitForSelector("#aiWarning");
+  const compatWarn = (await a.textContent("#aiWarning")) ?? "";
+  const compatBtn = (await a.textContent("#aiSend")) ?? "";
+  await a.click("#aiSend");
+  const compatShown = await c.waitForSelector("#log li.ai:has-text('兼容接口的回答')", { timeout: 15000 }).then(() => true, () => false);
+  const cr = compatRequests[0];
+  const compatSaved = await ev<string>(a, `veilApp.device.store.get("ai:settings").then((s) => s?.anthropicBaseUrl ?? "")`);
+  check(
+    "Anthropic 兼容接口：填自己的地址后请求发到那里（不带官方专用头），确认框写明对方域名",
+    compatLabel.includes("Anthropic 兼容接口") && compatShown && cr?.url === "https://anthropic-compat.example/anthropic/v1/messages" &&
+      cr.headers["x-api-key"] === "sk-ant-browser-test" && !cr.headers["anthropic-dangerous-direct-browser-access"] &&
+      compatWarn.includes("anthropic-compat.example") && !compatBtn.includes("Claude") && compatSaved === "https://anthropic-compat.example/anthropic/v1",
+    `${cr?.url} / ${compatBtn.trim()}`,
+  );
+  // Back to Anthropic's own for the rest.
+  await a.click("#aiSettingsBtn");
+  await a.fill("#aiAnthropicUrl", "");
+  await a.fill("#aiModel", "claude-opus-5-5");
+  await a.click("#aiSave");
+  await a.waitForSelector("#aiSettings", { state: "detached" });
+
   // Shared key: alice sets it once; bob, who has no key of his own, just asks.
   await a.click("#editTeamKey");
   const teamWarn = (await a.textContent("#teamKeyWarning")) ?? "";
