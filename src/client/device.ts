@@ -34,7 +34,9 @@ import {
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
 import { safetyNumber } from "../shared/safety.js";
-import { certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, sign, verify } from "../shared/identity.js";
+import {
+  certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, linkCode, linkCommit, linkNonce, sign, verify,
+} from "../shared/identity.js";
 import { MemoryStore, type Store } from "./store.js";
 import { blobSender, checkRequest, makeRequest, openHistory, sealHistory, type HistoryPayload, type HistoryProfile } from "./history.js";
 import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
@@ -66,9 +68,27 @@ export interface DeviceLink {
   status: "open" | "claimed";
   sigKey: string | null;
   label: string | null;
+  /** The new device's commitment to its random value (missing: a page from before the code covered it). */
+  commit?: string | null;
+  /** The approving device's random value (the first one sent wins). */
+  nonceA?: string | null;
+  /** The new device's random value, revealed after nonceA. */
+  nonceB?: string | null;
   createdAt: number;
   expiresAt: number;
 }
+
+/**
+ * What the approving device can show for a waiting new device:
+ *   code       both random values are in: show it, the person compares
+ *   waiting    the new device has not revealed its value yet (a second or two)
+ *   elsewhere  another of my devices is confirming this one
+ *   outdated   the new device runs a page from before this check: reload it
+ *   bad        the new device's value does not match what it promised: refuse
+ */
+export type LinkCodeView =
+  | { state: "code"; code: string }
+  | { state: "waiting" | "elsewhere" | "outdated" | "bad" };
 
 /** A user's devices as the directory lists them, certificates checked. */
 export interface UserDevices {
@@ -378,8 +398,15 @@ export class VeilDevice {
 
   // ---- directory --------------------------------------------------------------
 
-  /** Directory lookup, pinned on first answer. */
+  /**
+   * Directory lookup, pinned on first answer. My own key is never asked
+   * for: this device knows it (from the 24 words, or from linking, where the
+   * safety code covered it), and a fresh device has nothing pinned yet, so
+   * the server could otherwise answer with a key of its own and vouch for
+   * "devices" of mine it made up (formal/README.md, finding 3).
+   */
   lookup = async (u: string): Promise<string | null> => {
+    if (u === this.name && this.ikB64) return this.ikB64;
     const p = this.pinned.get(u);
     if (p) return p;
     const res = await this.http("GET", `/api/users/${encodeURIComponent(u)}`);
@@ -687,10 +714,45 @@ export class VeilDevice {
     return (await this.json<{ links: DeviceLink[] }>("GET", "/api/devices/links")).links;
   }
 
-  /** Approve a waiting device: certify its key with the identity key. */
-  async approveLink(link: { id: string; sigKey: string }): Promise<string> {
+  /**
+   * The safety code for a waiting new device (see shared/identity.ts
+   * linkCode). Sends this device's random value the first time; it is kept
+   * here, never taken back from the server, which could otherwise pick it.
+   */
+  async linkCode(link: DeviceLink): Promise<LinkCodeView> {
+    if (!this.identityKey || link.status !== "claimed" || !link.sigKey) return { state: "waiting" };
+    if (!link.commit) return { state: "outdated" };
+    const key = `lnk:${link.id}`;
+    let mine = await this.store.get<string>(key);
+    if (!mine) {
+      mine = linkNonce();
+      await this.store.put(key, mine);
+    }
+    let nonceA = link.nonceA;
+    if (!nonceA) {
+      nonceA = (await this.json<{ nonceA: string | null }>("POST", `/api/devices/links/${encodeURIComponent(link.id)}/nonce`, { nonce: mine })).nonceA;
+    }
+    if (nonceA !== mine) return { state: "elsewhere" };
+    if (!link.nonceB) return { state: "waiting" };
+    try {
+      if (linkCommit(link.sigKey, link.nonceB) !== link.commit) return { state: "bad" };
+      return { state: "code", code: linkCode(this.ikB64, link.sigKey, mine, link.nonceB) };
+    } catch {
+      return { state: "bad" };
+    }
+  }
+
+  /** Drop the random values kept for links that are no longer waiting. */
+  async forgetLinks(waiting: string[]): Promise<void> {
+    for (const [k] of await this.store.list("lnk:")) if (!waiting.includes(k.slice(4))) await this.store.del(k);
+  }
+
+  /** Approve a waiting device: certify its key with the identity key. Only after its code was shown. */
+  async approveLink(link: DeviceLink): Promise<string> {
     if (!this.identityKey) throw new Error($t("这台设备没有身份密钥，不能批准新设备。请在输入过恢复密钥的设备上操作。"));
-    const cert = await sign(this.identityKey, certMessage(this.name, fromB64(link.sigKey)));
+    const view = await this.linkCode(link);
+    if (view.state !== "code") throw new Error($t("还没有可以核对的安全码，不能添加"));
+    const cert = await sign(this.identityKey, certMessage(this.name, fromB64(link.sigKey!)));
     return (await this.json<{ device: string }>("POST", `/api/devices/links/${encodeURIComponent(link.id)}/approve`, { cert })).device;
   }
 
@@ -823,7 +885,7 @@ export class VeilDevice {
    * it was revoked, or is being replaced by a new device in the same browser.
    */
   static async wipe(store: Store): Promise<void> {
-    for (const prefix of ["kp:", "room:", "msg:", "pin:", "ui:", "ai:", "vfy:", "kchg:"]) {
+    for (const prefix of ["kp:", "room:", "msg:", "pin:", "ui:", "ai:", "vfy:", "kchg:", "lnk:"]) {
       for (const [k] of await store.list(prefix)) await store.del(k);
     }
     await store.del("device");

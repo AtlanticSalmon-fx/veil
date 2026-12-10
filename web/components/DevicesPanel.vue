@@ -95,18 +95,24 @@ const deny = (l: DeviceLink) =>
 
       <div v-for="l in waiting" :key="l.id" class="pending" :data-link="l.id">
         <b>{{ $t('新设备请求加入：{label}', { label: l.label }) }}</b>
-        <div class="small">{{ $t('安全码') }}</div>
-        <div class="code" :data-code="l.code">{{ l.code }}</div>
-        <p class="small">{{ $t('请确认新设备上显示的安全码和这里一样。不一样就拒绝：可能有别人拿到了你的链接。') }}</p>
         <p v-if="!ui.devices.canApprove" class="small err">
           {{ $t('这台设备是由别的设备添加的，没有恢复密钥，不能批准新设备。请在输入过恢复密钥的设备上确认。') }}
         </p>
+        <template v-else>
+          <div class="small">{{ $t('安全码') }}</div>
+          <div class="code" :class="{ pending: !l.code }" :data-code="l.code" :data-view="l.view">{{ l.code || '···· ····' }}</div>
+          <p v-if="l.view === 'code'" class="small">{{ $t('请确认新设备上显示的安全码和这里一样，并在新设备上点「一致」。不一样就拒绝：可能有别人拿到了你的链接，或有人在中间做了手脚。') }}</p>
+          <p v-else-if="l.view === 'waiting'" class="small muted">{{ $t('正在等新设备…') }}</p>
+          <p v-else-if="l.view === 'elsewhere'" class="small muted">{{ $t('你的另一台设备正在确认这个请求。') }}</p>
+          <p v-else-if="l.view === 'outdated'" class="small err">{{ $t('新设备上的页面是旧版本。请在新设备上刷新页面，重新请求。') }}</p>
+          <p v-else-if="l.view === 'bad'" class="small err">{{ $t('新设备发来的数据对不上，可能有人在中间做了手脚。请拒绝。') }}</p>
+        </template>
         <label class="small opt">
           <input v-model="withHistory" type="checkbox" class="with-history" />
           {{ $t('同时把这台设备上的聊天记录发给它（在你的设备之间加密传输，服务器看不到内容）') }}
         </label>
         <div class="row">
-          <button class="primary approve" :disabled="busy || !ui.devices.canApprove" @click="approve(l)">{{ $t('安全码一致，添加') }}</button>
+          <button class="primary approve" :disabled="busy || !ui.devices.canApprove || l.view !== 'code'" @click="approve(l)">{{ $t('安全码一致，添加') }}</button>
           <button class="danger deny" :disabled="busy" @click="deny(l)">{{ $t('拒绝') }}</button>
         </div>
       </div>
@@ -179,6 +185,7 @@ const deny = (l: DeviceLink) =>
 .opt { display: flex; gap: .4rem; align-items: flex-start; margin: .2rem 0 .4rem; cursor: pointer; }
 .opt input { margin-top: .25rem; }
 .code { font-size: 26px; line-height: 1.3; }
+.code.pending { color: var(--muted); }
 .section { border-top: 1px solid var(--line); padding-top: .7rem; margin-top: .3rem; }
 .qr { width: 216px; margin: .6rem auto; }
 .qr :deep(svg) { width: 100%; height: auto; display: block; }

@@ -71,8 +71,16 @@ const en: Dict = {
   "当前服务器：{serverHost}。": "Server: {serverHost}. ",
   "更换服务器": "Change server",
   "把这个浏览器添加为新设备": "Add this browser as a new device",
-  "请回到刚才生成二维码的那台设备上确认。下面的安全码不用填，那边「我的设备」窗口里显示的应该和这里一样，一样就点「安全码一致，添加」：":
-    "Go back to the device that showed the QR code to confirm. You don't type the code below anywhere: its “My devices” window should show the same one. If it does, tap “Codes match, add” there:",
+  "请回到刚才生成二维码的那台设备上，核对两边的安全码。安全码不用填到任何地方。":
+    "Go back to the device that showed the QR code and compare the safety numbers on both screens. You don't type them anywhere.",
+  "已取消：两边的安全码不一样。可能是扫错了二维码，也可能有人在中间做了手脚。请在另一台设备上重新生成二维码再试。":
+    "Cancelled: the two safety numbers are different. You may have scanned the wrong QR code, or someone may have tampered with the connection. Make a new QR code on your other device and try again.",
+  "另一台设备打开「我的设备」窗口后，两边会同时显示安全码。": "Once your other device opens its “My devices” window, the safety number appears on both screens.",
+  "和另一台设备上显示的一样吗？一样就在两边都确认：这里点「一致」，那边点「安全码一致，添加」。":
+    "Is it the same as on your other device? If so, confirm on both: tap “They match” here and “Codes match, add” there.",
+  "一致": "They match",
+  "不一致": "They don't match",
+  "等另一台设备点「安全码一致，添加」…": "Waiting for your other device to tap “Codes match, add”…",
   "账号：{s1}。确认之后，这台设备会自动加入你所在的群。之前的聊天记录不会出现在这里：它们只加密给了当时在群里的设备。":
     "Account: {s1}. Once confirmed, this device joins your groups automatically. Earlier chat history won't appear here: it was encrypted only for the devices in the group at the time.",
   "已添加。": "Added.",
@@ -237,7 +245,12 @@ const en: Dict = {
     "Each device (each browser) has its own keys and joins your groups separately. A new device sees only messages sent after it joined: earlier ones were encrypted only for the devices in the group at the time.",
   "新设备请求加入：{label}": "A new device wants to join: {label}",
   "安全码": "Safety number",
-  "请确认新设备上显示的安全码和这里一样。不一样就拒绝：可能有别人拿到了你的链接。": "Check that the new device shows the same code as here. If not, decline: someone else may have your link.",
+  "请确认新设备上显示的安全码和这里一样，并在新设备上点「一致」。不一样就拒绝：可能有别人拿到了你的链接，或有人在中间做了手脚。":
+    "Check that the new device shows the same safety number as here, and tap “They match” on it too. If not, decline: someone else may have your link, or may have tampered with the connection.",
+  "正在等新设备…": "Waiting for the new device…",
+  "你的另一台设备正在确认这个请求。": "Another of your devices is confirming this request.",
+  "新设备上的页面是旧版本。请在新设备上刷新页面，重新请求。": "The new device is running an older version of the page. Reload it there and ask again.",
+  "新设备发来的数据对不上，可能有人在中间做了手脚。请拒绝。": "What the new device sent doesn't add up; someone may have tampered with the connection. Decline it.",
   "这台设备是由别的设备添加的，没有恢复密钥，不能批准新设备。请在输入过恢复密钥的设备上确认。":
     "This device was added by another device and doesn't hold the recovery phrase, so it can't approve new devices. Confirm on a device where you entered the recovery phrase.",
   "同时把这台设备上的聊天记录发给它（在你的设备之间加密传输，服务器看不到内容）": "Also send it this device's chat history (encrypted between your devices, unreadable to the server)",
@@ -772,12 +785,15 @@ const en: Dict = {
   "你已登录为 {s1}，但这个浏览器还不是你的设备。添加之后，它会自动加入你所在的群；之前的聊天记录不会出现在这里（它们只加密给了当时在群里的设备，在你的旧设备上仍然能看到）。":
     "You're signed in as {s1}, but this browser isn't one of your devices yet. Once added, it joins your groups automatically. Earlier chat history won't appear here (it was encrypted only for the devices in the group at the time, and is still on your older devices).",
   "用已有设备确认": "Confirm with another device",
-  "下面的安全码{s1}，只需要在你已经登录的设备（比如电脑）上核对并确认：": "The safety number below {s1}. Just check and confirm it on a device where you're already signed in (your computer, say):",
+  "下面的安全码{s1}，只需要和你已经登录的设备（比如电脑）上显示的核对：": "The safety number below {s1}. Just compare it with the one on a device where you're already signed in (your computer, say):",
   "不用填到任何地方": "doesn't need to be typed anywhere",
   "在已登录的那台设备上打开 Veil。十几秒内会自动弹出「新设备请求加入」；没弹出的话，点左下角你名字右边的设备图标（上面有数字红点）。":
     "Open Veil on the device where you're signed in. “A new device wants to join” pops up within about ten seconds. If it doesn't, tap the devices icon next to your name at the bottom left (it has a red badge).",
-  "看那边显示的安全码是不是和上面一样。": "Check that the safety number shown there is the same as above.",
-  "一样就点「安全码一致，添加」。这个页面会自动进入聊天，不用刷新。": "If it is, tap “Codes match, add”. This page goes to your chats on its own. No need to reload.",
+  "看两边的安全码是不是一样。": "Check that both screens show the same safety number.",
+  "一样就在两边都确认：这里点「一致」，那边点「安全码一致，添加」。这个页面会自动进入聊天，不用刷新。":
+    "If they do, confirm on both: tap “They match” here and “Codes match, add” there. This page goes to your chats on its own. No need to reload.",
+  "已取消：两边的安全码不一样，可能有人在中间做了手脚。可以重新请求；再不一样，请改用恢复密钥。":
+    "Cancelled: the two safety numbers are different, so someone may have tampered with the connection. You can ask again; if they differ again, use your recovery phrase instead.",
   "那台设备必须是注册时用的，或输入过恢复密钥的；否则请改用下面的「用恢复密钥」。": "That device must be the one you signed up on, or one where you entered the recovery phrase. Otherwise use “Use recovery phrase” below.",
   "请求被拒绝了。": "The request was declined.",
   "请求已过期，请重试。": "The request expired. Try again.",

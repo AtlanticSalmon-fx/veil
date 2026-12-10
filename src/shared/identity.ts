@@ -102,13 +102,51 @@ export function deviceId(mlsSigPub: Uint8Array): string {
 
 export const DEVICE_ID_RE = /^[A-Za-z0-9_-]{22}$/;
 
-/**
- * Short code both screens show while linking a new device, so the person can
- * check that the device asking is the one in their hand (and not someone who
- * got hold of the link first). 8 digits from a hash of the new device's key.
- */
-export function safetyCode(mlsSigPubB64: string): string {
-  const h = sha256(concat(te.encode("veil-link-code-v1\0"), fromB64(mlsSigPubB64)));
+// ---- linking a new device: the safety code ---------------------------------------
+//
+// Both screens show the same 8 digits, and the person confirms on both. The
+// code covers the account's identity key as the new device was told it, the
+// new device's key, and a random value from each side, exchanged in
+// commit-then-reveal order (as in ZRTP or Matrix SAS):
+//
+//   new device  -> server: its key, commit = H(key || nonceB)
+//   existing    -> server: nonceA (random, made after seeing the commit)
+//   new device  -> server: nonceB (only after it has nonceA)
+//   both show   code(identityKey, key, nonceA, nonceB)
+//
+// The server sees everything, but whatever it swaps (the key, the identity
+// key, a nonce), it has to fix its side before it learns the other side's
+// random value. So it gets one guess at the 8 digits per attempt (1 in
+// 10^8), and cannot grind a matching key offline as it could when the code
+// was a hash of the new device's key alone.
+
+const LINK_NONCE_BYTES = 32;
+
+/** A fresh random value for one side of the code. */
+export function linkNonce(): string {
+  return toB64(crypto.getRandomValues(new Uint8Array(LINK_NONCE_BYTES)));
+}
+
+/** Well-formed nonce (base64 of 32 bytes). */
+export function isLinkNonce(x: unknown): x is string {
+  if (typeof x !== "string" || x.length !== 44) return false;
+  try {
+    return fromB64(x).length === LINK_NONCE_BYTES;
+  } catch {
+    return false;
+  }
+}
+
+/** The new device's commitment to its nonce, sent with its key. */
+export function linkCommit(sigKeyB64: string, nonceB: string): string {
+  return toB64(sha256(concat(te.encode("veil-link-commit-v2\0"), fromB64(sigKeyB64), fromB64(nonceB))));
+}
+
+/** "1234 5678", the same on both screens if nobody changed anything in between. */
+export function linkCode(identityKeyB64: string, sigKeyB64: string, nonceA: string, nonceB: string): string {
+  const parts = [identityKeyB64, sigKeyB64, nonceA, nonceB].map(fromB64);
+  if (parts.some((p) => p.length !== 32)) throw new Error("bad link code input");
+  const h = sha256(concat(te.encode("veil-link-code-v2\0"), ...parts));
   const n = ((h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3]) >>> 0;
   const s = String(n % 100_000_000).padStart(8, "0");
   return `${s.slice(0, 4)} ${s.slice(4)}`;
