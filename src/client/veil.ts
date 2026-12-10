@@ -428,6 +428,11 @@ export class VeilClient {
   private wantOpen = false;
   private autoReconnect: boolean;
   private retryMs = 1000;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  /** When the server was last heard from on the current socket. */
+  private heardAt = 0;
+  private beatTimer?: ReturnType<typeof setInterval>;
+  private probeTimer?: ReturnType<typeof setTimeout>;
   private queue: Promise<unknown> = Promise.resolve();
   private pending = new Map<string, Pending>();
   private pendingApp = new Map<string, { payload: Payload; tries?: number }>();
@@ -747,30 +752,16 @@ export class VeilClient {
       ws.onerror = (e) => {
         if (!backlogSeen) reject(new Error(`cannot connect to room ${this.room}`, { cause: e }));
       };
-      ws.onclose = (ev) => {
-        if (this.ws !== ws) return;
-        this.ws = undefined;
-        this.connected = false;
-        for (const [, op] of this.pendingOps) op.reject(new Error("连接断开"));
-        this.pendingOps.clear();
-        if (ev.code === 4003) this.markRemoved();
-        // This device was revoked on another device of ours.
-        if (ev.code === 4010) {
-          this.wantOpen = false;
-          this.device.onRevoked?.();
-        }
-        this.onChange?.();
-        if (this.wantOpen && this.autoReconnect && !this.removed) {
-          setTimeout(() => this.wantOpen && !this.ws && this.connect().catch(() => {}), this.retryMs);
-          this.retryMs = Math.min(this.retryMs * 2, 30_000);
-        }
-      };
+      ws.onclose = (ev) => this.dropped(ws, ev.code);
       ws.onmessage = (ev) => {
+        this.heardAt = Date.now();
+        if (ev.data === "pong") return; // answer to a heartbeat, see probe()
         const msg = JSON.parse(typeof ev.data === "string" ? ev.data : td.decode(ev.data as ArrayBuffer));
         this.enqueue(() => this.handle(msg)).catch((e) => this.fail(e));
         if (msg.t === "backlog" && !backlogSeen) {
           backlogSeen = true;
           this.retryMs = 1000;
+          this.startBeat();
           this.enqueue(async () => {
             this.connected = true;
             this.onChange?.();
@@ -786,8 +777,99 @@ export class VeilClient {
     });
   }
 
+  /** The socket is gone (closed by either side, or given up on): tidy up and maybe retry. */
+  private dropped(ws: WebSocket, code: number) {
+    if (this.ws !== ws) return;
+    this.ws = undefined;
+    this.connected = false;
+    this.stopBeat();
+    for (const [, op] of this.pendingOps) op.reject(new Error("连接断开"));
+    this.pendingOps.clear();
+    if (code === 4003) this.markRemoved();
+    // This device was revoked on another device of ours.
+    if (code === 4010) {
+      this.wantOpen = false;
+      this.device.onRevoked?.();
+    }
+    this.onChange?.();
+    if (this.wantOpen && this.autoReconnect && !this.removed) {
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = undefined;
+        if (this.wantOpen && !this.ws) this.connect().catch(() => {});
+      }, this.retryMs);
+      this.retryMs = Math.min(this.retryMs * 2, 30_000);
+    }
+  }
+
+  // Phones freeze pages in the background and drop their sockets without a
+  // close event, so a socket can look open long after it died. A heartbeat
+  // finds that out: "ping" is answered with "pong" by Cloudflare itself (the
+  // room's auto-response), without waking the Durable Object.
+  private static readonly BEAT_MS = 25_000;
+  private static readonly PROBE_MS = 5_000;
+
+  private startBeat() {
+    this.stopBeat();
+    if (!this.autoReconnect) return;
+    this.beatTimer = setInterval(() => this.probe(), VeilClient.BEAT_MS);
+    (this.beatTimer as { unref?: () => void }).unref?.();
+  }
+
+  private stopBeat() {
+    if (this.beatTimer) clearInterval(this.beatTimer);
+    if (this.probeTimer) clearTimeout(this.probeTimer);
+    this.beatTimer = this.probeTimer = undefined;
+  }
+
+  /** Ask the server for a sign of life; with none in a few seconds, give the socket up and reconnect. */
+  private probe() {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== 1 || this.probeTimer) return;
+    const asked = Date.now();
+    try {
+      ws.send("ping");
+    } catch {}
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = undefined;
+      if (this.ws !== ws || this.heardAt >= asked) return;
+      this.log(`[${this.name}/${this.room}] no answer from the server, reconnecting`);
+      this.giveUp(ws);
+    }, VeilClient.PROBE_MS);
+    (this.probeTimer as { unref?: () => void }).unref?.();
+  }
+
+  /** Stop waiting for a socket that is not coming back; dropped() then schedules the reconnect. */
+  private giveUp(ws: WebSocket) {
+    // close() on a dead socket can take a minute to report back: move on now.
+    ws.onclose = ws.onmessage = ws.onerror = null;
+    try {
+      ws.close();
+    } catch {}
+    this.retryMs = 1000;
+    this.dropped(ws, 1006);
+  }
+
+  /**
+   * The page is in front again, or the network is back: do not wait for the
+   * retry timer or the next heartbeat. Reconnects at once if the socket is
+   * gone, and checks that it is alive if it looks open.
+   */
+  resume() {
+    if (!this.wantOpen || this.removed) return;
+    // Closing or closed, and the close event has not reached us (yet).
+    if (this.ws && this.ws.readyState > 1) this.giveUp(this.ws);
+    if (this.ws) return this.probe();
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    this.retryMs = 1000;
+    this.connect().catch(() => {});
+  }
+
   disconnect() {
     this.wantOpen = false;
+    this.stopBeat();
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
     if (this.syncTimer) clearTimeout(this.syncTimer);
     this.syncTimer = undefined;
     if (this.profileTimer) clearTimeout(this.profileTimer);

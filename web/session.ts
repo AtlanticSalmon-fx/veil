@@ -421,6 +421,21 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
     collectHistory().catch(() => {});
   }, 15_000);
   window.addEventListener("focus", () => refreshRooms().catch(() => {}));
+  // Back from the background (phones freeze the page and its sockets), or back
+  // online: reconnect now instead of waiting for a retry timer.
+  const wake = () => {
+    if (document.visibilityState !== "visible") return;
+    for (const r of rooms.values()) r.client.resume();
+    refreshRooms().catch(() => {});
+  };
+  document.addEventListener("visibilitychange", wake);
+  window.addEventListener("online", wake);
+  window.addEventListener("pageshow", (e) => e.persisted && wake());
+  // Ask the browser not to clear this site's data (the identity key and the
+  // chat history) when it tidies up: iOS Safari drops the data of sites not
+  // opened for a week, and any browser may when the disk is full. Browsers
+  // answer without asking the user; a "no" changes nothing.
+  navigator.storage?.persist?.().catch(() => {});
   await startNotifications({
     describe: describeRoom,
     open: (id) => rooms.has(id) && select(id),
