@@ -2,10 +2,11 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { renderSVG } from "uqr";
 import {
-  approveDevice, createDeviceLink, declineHistoryTo, denyDevice, guard, loadDevices, refreshLinks, requestHistoryAgain, revokeDevice, sendHistoryTo, syncLive, toast, ui,
+  approveDevice, createDeviceLink, declineHistoryTo, denyDevice, guard, listPasskeys, loadDevices, refreshLinks, removePasskey, requestHistoryAgain, revokeDevice, sendHistoryTo, syncLive, toast, ui,
 } from "../session.js";
+import type { PasskeyInfo } from "../../src/client/account.js";
 import type { DeviceLink } from "../../src/client/device.js";
-import { History, MonitorSmartphone, Plus, X } from "@lucide/vue";
+import { FingerprintPattern as Fingerprint, History, MonitorSmartphone, Plus, X } from "@lucide/vue";
 import { $t, locale } from "../i18n/index.js";
 
 defineEmits<{ close: [] }>();
@@ -41,8 +42,28 @@ function run(fn: () => Promise<unknown>) {
   })();
 }
 
+/** This account's passkeys: anyone who can use one can log in, so they are listed and can be removed. */
+const keys = ref<PasskeyInfo[]>([]);
+const confirmKey = ref("");
+const loadKeys = () => listPasskeys().then((k) => (keys.value = k), () => {});
+const dropKey = (id: string) => {
+  if (confirmKey.value !== id) {
+    confirmKey.value = id;
+    return;
+  }
+  confirmKey.value = "";
+  run(async () => {
+    await removePasskey(id);
+    await loadKeys();
+    toast($t("已删除这个 passkey"));
+  });
+};
+const keyKind = (k: PasskeyInfo) =>
+  k.transports.includes("internal") ? $t("设备内置") : k.transports.includes("usb") || k.transports.includes("nfc") ? $t("安全密钥") : $t("passkey");
+
 onMounted(() => {
   run(loadDevices);
+  loadKeys();
   // The countdown. New devices are announced by the server (session/sync.ts);
   // only without that connection does this look for them itself.
   timer = setInterval(() => {
@@ -165,6 +186,24 @@ const deny = (l: DeviceLink) =>
           {{ $t('新设备也可以直接用 passkey 登录（如果你的 passkey 在设备间同步），然后选「用已有设备确认」；或者在新设备上输入 24 个词的恢复密钥。') }}
         </p>
       </div>
+
+      <details id="passkeys" class="small" :open="keys.length > 1">
+        <summary class="muted">{{ $t('登录用的 passkey（{n}）', { n: keys.length }) }}</summary>
+        <p class="muted">{{ $t('有其中任何一个 passkey 的人都能登录你的账号。不认识的请删除；至少要留一个。') }}</p>
+        <ul class="list">
+          <li v-for="(k, i) in keys" :key="k.id" class="row" :data-passkey="k.id">
+            <span class="icon"><Fingerprint /></span>
+            <span class="grow">
+              <b>{{ $t('passkey {n}', { n: i + 1 }) }}</b> <span class="muted">{{ keyKind(k) }}</span>
+              <div class="muted">{{ $t('创建于 {when}', { when: fmt(k.createdAt) }) }}</div>
+            </span>
+            <button v-if="keys.length > 1" class="link small danger drop-passkey" :disabled="busy" @click="dropKey(k.id)">
+              {{ confirmKey === k.id ? $t('确认删除') : $t('删除') }}
+            </button>
+          </li>
+        </ul>
+        <p v-if="confirmKey" class="warn">{{ $t('需要用 passkey（指纹、面容或 PIN）确认。删除后，这个 passkey 不能再登录；还没登记成设备的登录也会被退出。') }}</p>
+      </details>
 
       <details v-if="revoked.length" class="small">
         <summary class="muted">{{ $t('已移除的设备（{n}）', { n: revoked.length }) }}</summary>

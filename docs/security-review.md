@@ -111,7 +111,13 @@ No finding let someone read messages or take over an account. The fixes below ar
 
 Client-side parsing issues found in the same pass (a malformed message stopping catch-up, bidirectional-override characters in file and group names, `{@id}` markers inside names) are fixed with the message-parsing fuzz tests in a separate change.
 
-Still open and tracked privately; they will be listed here once fixed.
+Fixed in a follow-up change:
+
+| # | Issue | Severity | Status |
+|---|---|---|---|
+| 25 | Someone holding only a session cookie could add a passkey of their own, keeping a way into the account; there was no way to see or remove passkeys | Medium | Fixed: adding a passkey must be signed with the key of the device the session belongs to; the Devices panel lists passkeys, removing one needs a passkey confirmation (and signs out sessions not yet bound to a device) |
+| 26 | iOS app: Capacitor answered native calls from any page in the window, including the team's server page (for example native HTTP requests without CORS) | Low | Fixed: only the bundled launcher's main frame may call native code |
+| 27 | Backups held the server's push keys (Web Push signing key, relay key) | Info | Fixed: left out of backups and made again after a restore; browsers renew their subscription when the key changed |
 
 ## Recommended around a public release
 

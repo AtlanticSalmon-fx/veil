@@ -139,7 +139,10 @@ export async function startNotifications(h: NotifyHooks) {
   // Keep the server in step: the browser may have changed the endpoint, or
   // permission was taken away in the browser's settings.
   if (sub && notifyUi.permission === "granted") {
-    notifyUi.push = await saveSubscription(sub).then(() => true, () => false);
+    // The server's push key can change (a restore from backup makes a new
+    // one): a subscription for the old key would get nothing, so renew it.
+    const fresh = await renewIfKeyChanged(sub).catch(() => sub);
+    notifyUi.push = await saveSubscription(fresh).then(() => true, () => false);
   } else if (sub) {
     await sub.unsubscribe().catch(() => {});
     await api("/api/push/subscription", { method: "DELETE" }).catch(() => {});
@@ -174,6 +177,17 @@ function appPushError(e: unknown): Error {
   if (m === "no-token") return new Error($t("连不上 Google 的推送服务（手机没有谷歌服务时收不到推送），App 开着时仍然会收到消息"));
   if (m === "unavailable") return new Error($t("这个版本的 App 没有推送功能"));
   return e instanceof Error ? e : new Error(String(e));
+}
+
+async function renewIfKeyChanged(sub: PushSubscription): Promise<PushSubscription> {
+  const { publicKey } = (await api("/api/push/key").then((r) => r.json())) as { publicKey?: string };
+  const old = sub.options.applicationServerKey;
+  if (!publicKey || !old) return sub;
+  const key = b64urlToBytes(publicKey);
+  if (sameBytes(new Uint8Array(old), key)) return sub;
+  await sub.unsubscribe();
+  const reg = await navigator.serviceWorker.ready;
+  return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
 }
 
 async function currentSubscription(): Promise<PushSubscription | null> {

@@ -207,8 +207,11 @@ async function main() {
     a3joined && a3got && !a3.canApprove && a3.id === res.device,
     `群 1 里 alice 有 ${B1.deviceCount(alice.name)} 台设备，群 2 里 ${C1.deviceCount(alice.name)} 台`,
   );
-  const pk = await account.addPasskey({ baseUrl: BASE, fetch: httpA3.fetch, authenticator: new SoftAuthenticator(BASE) }).then(() => "ok", (e) => String(e.status));
-  check("扫码添加的设备可以给自己建一个 passkey", pk === "ok", pk);
+  const pkApiA3 = { baseUrl: BASE, fetch: httpA3.fetch, authenticator: new SoftAuthenticator(BASE) };
+  // Only the cookie (no device key): refused. With this device's signature: works.
+  const cookieOnly = await account.addPasskey(pkApiA3, async () => "AAAA").then(() => "ok", (e) => String(e.status));
+  const pk = await account.addPasskey(pkApiA3, (ch) => VeilDevice.signAddPasskey(storeA3, alice.name, ch)).then(() => "ok", (e) => String(e.status));
+  check("扫码添加的设备可以给自己建一个 passkey；只有 cookie、没有设备签名时被拒", pk === "ok" && cookieOnly === "403", `${pk} / ${cookieOnly}`);
 
   // 4. Logged in with a synced passkey but no recovery key: ask, an existing device approves.
   const httpA4 = await loggedIn(alice);
