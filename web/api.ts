@@ -1,0 +1,73 @@
+// Plain calls to the server's JSON API (/api/...) with the session cookie,
+// for the admin pages and other screens that need no app state. Calls that
+// change app state (ui, rooms) stay in session.ts and use callApi from here.
+
+/** Call /api<path>; the server's `error` becomes the thrown message. */
+export async function callApi<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data;
+}
+
+// ---- registration invites (src/server/invites.ts) ----------------------------------
+
+export interface RegInvite {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  usedBy: string | null;
+  usedAt: number | null;
+}
+
+export const listRegInvites = () => callApi<{ invites: RegInvite[]; mode: "invite" | "open" }>("GET", "/invites");
+
+/** A new single-use registration link (the code is only in the link; the server keeps its hash). */
+export async function createRegInvite(): Promise<{ id: string; url: string; expiresAt: number }> {
+  const r = await callApi<{ id: string; code: string; expiresAt: number }>("POST", "/invites");
+  return { id: r.id, url: `${location.origin}/#join=${r.code}`, expiresAt: r.expiresAt };
+}
+
+export const revokeRegInvite = (id: string) => callApi("DELETE", `/invites/${encodeURIComponent(id)}`);
+
+// ---- admin (src/server/admin.ts) ---------------------------------------------------
+
+export interface AdminUser {
+  name: string;
+  createdAt: number;
+  admin: boolean;
+  ai: boolean;
+}
+
+const adminApi = <T>(method: string, path: string, body?: unknown) => callApi<T>(method, `/admin${path}`, body);
+
+export const adminUsers = (q = "") => adminApi<{ total: number; users: AdminUser[] }>("GET", `/users?q=${encodeURIComponent(q)}`);
+export const setUserAi = (name: string, ai: boolean) => adminApi("PUT", `/users/${encodeURIComponent(name)}`, { ai });
+
+/** Backups and alerts (src/server/ops.ts). Counts only. */
+export interface OpsBackup {
+  at: number;
+  ok: boolean;
+  key?: string;
+  bytes?: number;
+  rows?: number;
+  error?: string;
+}
+export interface OpsStatus {
+  checkedAt: number;
+  errors: { last30m: number; last24h: number; threshold: number };
+  ai: { last24h: number; threshold: number; offered: boolean };
+  backup: { enabled: boolean; keepDays: number; last: OpsBackup | null };
+  backups: { key: string; bytes: number; at: number }[];
+  backupCount: number;
+  webhook: boolean;
+  warnings: { kind: string; text: string }[];
+}
+export const opsStatus = () => adminApi<OpsStatus>("GET", "/status");
+export const opsBackupNow = () => adminApi<OpsBackup>("POST", "/backup");
+export const opsAlertTest = () => adminApi("POST", "/alert-test");

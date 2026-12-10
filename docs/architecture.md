@@ -80,7 +80,7 @@ and why it is built that way; read that comment first.
    catch up and retry (`Room.onCommit`). The server cannot read a commit, so
    the committer declares who it adds and removes, the room checks that
    against roles and device ownership, and members refuse a commit whose real
-   content differs from the declaration (`checkCommit` in `src/client/veil.ts`).
+   content differs from the declaration (`checkCommit` in `src/client/commit.ts`).
 4. **Sending.** A chat message is encrypted with MLS, padded
    (`src/shared/pad.ts`), and posted **without the login cookie** to
    `POST /api/rooms/:room/send`, authorised by a token only current members
@@ -94,8 +94,9 @@ and why it is built that way; read that comment first.
    avatars' keys, group names, disappearing-message timers: all of them are
    payloads inside MLS messages (`src/shared/chat.ts`, `tasks.ts`, ...), applied
    by every member in the same order. Adding a chat feature usually means a new
-   payload type in `src/client/veil.ts` and interface for it in `web/`; the
-   server does not change.
+   payload type in `src/client/messages.ts` (the type, and how `parsePayload`
+   cleans it), handling it in `src/client/veil.ts`, and interface for it in
+   `web/`; the server does not change.
 
 ## Where data lives
 
@@ -132,9 +133,12 @@ spelled out in [metadata.md](metadata.md).
 
 ## Known rough edges
 
-- `src/client/veil.ts` (about 2,500 lines), `web/session.ts` and
-  `web/components/RoomView.vue` are too big; several features meet in each.
-  They are being split by area.
+- `src/client/veil.ts` (the `VeilClient` class, about 2,100 lines) and
+  `web/session.ts` (about 1,400) are still big: most chat features meet in
+  them. What could move out without touching behaviour has: message payloads
+  (`messages.ts`), commit checks (`commit.ts`), plain API calls (`web/api.ts`),
+  and RoomView's mentions, reactions, receipts, scrolling and date formatting
+  (`web/room/`).
 - `web/` is not type-checked (`tsconfig.json` covers `src/` only).
 - The deeper design notes per feature (`docs/development.md`, `chat.md`,
   `threads.md`, ...) are in Chinese.

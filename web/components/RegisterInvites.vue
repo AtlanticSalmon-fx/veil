@@ -2,7 +2,8 @@
 // Registration invites: single-use links that let someone new create an
 // account on this deployment (src/server/invites.ts).
 import { onMounted, ref } from "vue";
-import { createRegInvite, guard, listRegInvites, revokeRegInvite, toast, type RegInvite } from "../session.js";
+import { guard, toast } from "../session.js";
+import { createRegInvite, listRegInvites, revokeRegInvite, type RegInvite } from "../api.js";
 import { Copy, UserPlus, X } from "@lucide/vue";
 import { $t, locale } from "../i18n/index.js";
 
