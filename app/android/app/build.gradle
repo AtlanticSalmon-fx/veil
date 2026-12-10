@@ -67,6 +67,9 @@ dependencies {
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     // App lock with fingerprint, face or the screen lock (VeilLock)
     implementation "androidx.biometric:biometric:$androidxBiometricVersion"
+    // Passkeys, including "a passkey on another device" (VeilPasskey)
+    implementation "androidx.credentials:credentials:$androidxCredentialsVersion"
+    implementation "androidx.credentials:credentials-play-services-auth:$androidxCredentialsVersion"
     implementation project(':capacitor-android')
     // Push notifications (VeilPush). Firebase is only set up when google-services.json is
     // present at build time (app.yml writes it from a secret); without it push is just off.

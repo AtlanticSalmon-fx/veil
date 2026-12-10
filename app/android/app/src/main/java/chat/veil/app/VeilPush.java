@@ -192,6 +192,20 @@ public final class VeilPush {
                     });
                     break;
                 }
+                case "passkey": {
+                    final String rid = id;
+                    VeilPasskey.run(activity, m.optString("kind"), m.optString("options"), (json, error) -> {
+                        if (error != null) fail(reply, rid, error);
+                        else {
+                            try {
+                                answer(reply, rid, new JSONObject().put("json", json));
+                            } catch (Exception e) {
+                                fail(reply, rid, String.valueOf(e.getMessage()));
+                            }
+                        }
+                    });
+                    break;
+                }
                 case "checkUpdate": {
                     final String rid = id;
                     VeilUpdate.check(activity, true, (result, error) -> {

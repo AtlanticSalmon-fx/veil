@@ -13,6 +13,7 @@ import type { VeilClient, VeilDevice } from "../../src/client/veil.js";
 import type { AvatarRef } from "../../src/shared/avatar.js";
 import { AI_DEFAULTS, type AiProvider } from "../../src/client/ai.js";
 import type { RoomInvite } from "./invites.js";
+import { appAuthenticator } from "../appPasskey.js";
 
 export type View = "loading" | "auth" | "phrase" | "unlock" | "link" | "revoked" | "chat";
 
@@ -22,7 +23,8 @@ export interface RoomEntry {
   info?: RoomInfo;
 }
 
-export const api = { baseUrl: location.origin };
+// In the Android app, passkeys go through the app (appPasskey.ts).
+export const api = { baseUrl: location.origin, authenticator: appAuthenticator };
 
 export const ui = reactive({
   view: "loading" as View,

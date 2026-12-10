@@ -27,6 +27,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
   - 通知上可以直接「回复」「标为已读」；页面在后台开着时，通知显示群名（打开预览时还有内容），和网页版一样。
   - 「App 设置」：指纹/面容/锁屏密码解锁 App、在最近任务里隐藏聊天内容、禁止截屏。
   - 每天检查一次 GitHub 上有没有新版本，有就提示下载（可以关掉）。
+  - App 里的 passkey 改走安卓的密钥管理器，「其他设备上的通行密钥」（扫码）也能登录了；修复填好服务器地址后一直显示「正在连接…」。
   群密钥始终只在网页里，App 只是把这些事交给页面做。见 [docs/app.md](docs/app.md)「安卓 App 的其他功能」。
 - **公开演示站**：运行「Deploy to Cloudflare」时勾选「Deploy a public demo」，会另外部署一个 `veil-demo` 实例：页面顶部有提示，所有数据每天清空，没有管理员和备份，附件限额更小。不影响正式实例。见 [docs/demo.md](docs/demo.zh-CN.md)。
 - **可以部署在自己的服务器上了**（Cloudflare 一键部署照旧是首选）。同一份服务端代码由 Cloudflare 开源的 workerd 在 Docker 里运行，`selfhost/` 里的 docker compose 配置带 Caddy 自动 HTTPS，也支持没有公网域名的内网（Caddy 自签证书）。设置和 Cloudflare 的仓库变量同名，写在 `.env` 里；数据全在一个卷里，`backup.sh` / `restore.sh` 备份恢复；数据库迁移在启动时自动执行。服务器端 @AI 改为接任意 OpenAI 兼容接口（`VEIL_AI_BASE_URL`、`VEIL_AI_MODEL`、`VEIL_AI_API_KEY`，内网的 Ollama 也行）。每个版本发布时推送镜像 `ghcr.io/atlanticsalmon-fx/veil`（amd64、arm64）。见 [docs/self-host.md](docs/self-host.zh-CN.md)。

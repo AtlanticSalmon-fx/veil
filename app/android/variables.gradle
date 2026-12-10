@@ -15,4 +15,5 @@ ext {
     cordovaAndroidVersion = '15.1.0'
     firebaseBomVersion = '34.0.0'
     androidxBiometricVersion = '1.4.0'
+    androidxCredentialsVersion = '1.6.0'
 }
