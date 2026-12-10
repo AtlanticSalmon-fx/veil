@@ -123,6 +123,8 @@ const showSearch = ref(false);
 const showSummary = ref(false);
 /** Phones: the strip of less-used header buttons is open. */
 const showMore = ref(false);
+// A phone has room for a short hint only in the message box.
+const narrow = window.matchMedia("(max-width: 720px)").matches;
 /** Messages that were unread when this room was opened (what the summary offers first). */
 const unreadCount = computed(() => (void ui.tick, unreadWhenOpened(props.id).filter((m) => summarizable(m) && m.sender !== ui.me?.name).length));
 const showTasks = ref(false);
@@ -666,14 +668,15 @@ function onKey(e: KeyboardEvent) {
         <button id="openTasks" class="icon-btn tasks-btn" :title="openTasks.length ? (myTasks ? $t('待办：{n} 条没完成，其中 {mine} 条交给你', { n: openTasks.length, mine: myTasks }) : $t('待办：{n} 条没完成', { n: openTasks.length })) : $t('待办')" @click="showTasks = true">
           <ListTodo /><span class="sr-only">{{ $t('待办') }}</span><span v-if="openTasks.length" class="dot" :class="{ mine: myTasks }">{{ myTasks || openTasks.length }}</span>
         </button>
-        <!-- Phones: the less-used buttons fold into a strip under this one. -->
-        <button id="moreBtn" type="button" class="icon-btn more-btn" :class="{ on: showMore }" :title="$t('更多')" @click.stop="showMore = !showMore"><Ellipsis /><span class="sr-only">{{ $t('更多') }}</span></button>
-        <div class="more" :class="{ open: showMore }" @click="showMore = false">
-          <button v-if="aiOn" id="summarize" class="icon-btn" :title="$t('AI 摘要：让 AI 总结没读的消息（会先让你确认）')" @click="showSummary = true"><Sparkles /><span class="sr-only">{{ $t('AI 摘要') }}</span></button>
-          <button id="searchRoom" class="icon-btn" :title="$t('在这个群里搜索聊天记录（只在本机搜索）')" @click="showSearch = true"><Search /></button>
-          <button id="openFiles" class="icon-btn" :title="$t('图片、文件和链接（只看本机已解密的记录）')" @click="showFiles = true"><FolderOpen /><span class="sr-only">{{ $t('图片、文件和链接') }}</span></button>
+        <!-- Phones: the less-used buttons fold into a menu under this one, each with its name. -->
+        <button id="moreBtn" type="button" class="icon-btn more-btn" :class="{ on: showMore }" :title="$t('更多')" aria-haspopup="menu" :aria-expanded="showMore" @click.stop="showMore = !showMore"><Ellipsis /><span class="sr-only">{{ $t('更多') }}</span></button>
+        <div v-if="showMore" class="more-shade" @click="showMore = false"></div>
+        <div id="moreMenu" class="more" :class="{ open: showMore }" @click="showMore = false">
+          <button v-if="aiOn" id="summarize" class="icon-btn" :title="$t('AI 摘要：让 AI 总结没读的消息（会先让你确认）')" @click="showSummary = true"><Sparkles /><span class="lbl">{{ $t('AI 摘要') }}</span></button>
+          <button id="searchRoom" class="icon-btn" :title="$t('在这个群里搜索聊天记录（只在本机搜索）')" @click="showSearch = true"><Search /><span class="lbl">{{ $t('搜索聊天记录') }}</span></button>
+          <button id="openFiles" class="icon-btn" :title="$t('图片、文件和链接（只看本机已解密的记录）')" @click="showFiles = true"><FolderOpen /><span class="lbl">{{ $t('图片、文件和链接') }}</span></button>
           <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? $t('已免打扰：这个群的新消息不通知。点一下恢复') : $t('免打扰：这个群的新消息不通知')" @click="toggleMute">
-            <BellOff v-if="muted" /><Bell v-else />
+            <BellOff v-if="muted" /><Bell v-else /><span class="lbl">{{ muted ? $t('取消免打扰') : $t('免打扰@@动作') }}</span>
           </button>
         </div>
         <button id="toggleMembers" class="icon-btn" :class="{ on: showMembers }" :title="peer ? $t('聊天设置') : $t('成员和群设置')" @click="(showMembers = !showMembers), (thread = '')"><Users /><span class="sr-only">{{ $t('成员') }}</span></button>
@@ -849,7 +852,7 @@ function onKey(e: KeyboardEvent) {
             v-model="text"
             class="grow"
             rows="1"
-            :placeholder="canSend ? (aiOn ? $t('发消息，@ 成员或 @AI') : $t('发消息，@ 提到成员')) : $t('连接中…')"
+            :placeholder="canSend ? (narrow ? $t('发消息') : aiOn ? $t('发消息，@ 成员或 @AI') : $t('发消息，@ 提到成员')) : $t('连接中…')"
             :title="aiOn ? $t('Enter 发送，Shift+Enter 换行，@ 提到成员，@AI 提问') : $t('Enter 发送，Shift+Enter 换行，@ 提到成员')"
             enterkeyhint="enter"
             :disabled="!c.state"
@@ -965,7 +968,9 @@ function onKey(e: KeyboardEvent) {
 .pick.on { background: var(--accent-soft); }
 /* 气泡和它旁边的操作（回复）排成一行；操作在悬停或点一下气泡时出现 */
 .more { display: contents; }
-.more-btn { display: none; }
+.more-btn, .more-shade { display: none; }
+/* 按钮的名字：电脑上只给读屏软件，手机的「更多」菜单里显示出来 */
+.lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .tasks-btn { position: relative; }
 .tasks-btn .dot { position: absolute; top: 2px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--muted); color: var(--surface); font-size: 10.5px; font-weight: 600; line-height: 15px; text-align: center; }
 .tasks-btn .dot.mine { background: var(--fill); color: var(--on-accent); }
@@ -1058,7 +1063,15 @@ function onKey(e: KeyboardEvent) {
   .head { position: relative; }
   .more-btn { display: inline-grid; }
   .more { display: none; }
-  .more.open { display: flex; gap: .25rem; position: absolute; z-index: 5; backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); right: .5rem; top: calc(100% + 6px); padding: 4px; background: var(--raised); border: 1px solid var(--glass-line); border-radius: 999px; box-shadow: var(--shadow-1); }
+  /* 「更多」：带文字的下拉菜单，点菜单外面收起 */
+  .more-shade { display: block; position: fixed; inset: 0; z-index: 4; }
+  .more.open { display: flex; flex-direction: column; position: absolute; z-index: 5; right: .5rem; top: calc(100% + 6px); min-width: 200px; max-width: calc(100vw - 1rem); padding: 5px; background: var(--sheet); border: 1px solid var(--glass-line); border-radius: 18px; box-shadow: var(--shadow-2); }
+  .more.open .icon-btn { display: flex; align-items: center; justify-content: flex-start; gap: .8rem; width: 100%; height: auto; min-height: 46px; padding: 0 .9rem; border-radius: 13px; color: var(--text); font-size: 15.5px; font-weight: 400; background: none; }
+  .more.open .icon-btn:active { background: var(--side-hover); }
+  .more.open .icon-btn svg { width: 20px; height: 20px; color: var(--muted); }
+  .more.open .icon-btn.on svg { color: var(--accent); }
+  .more.open .lbl { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .head { gap: 0; }
   .back { display: inline-grid; }
   .main { border-radius: 0; border: 0; }
   .head { padding-left: .75rem; }
@@ -1067,5 +1080,33 @@ function onKey(e: KeyboardEvent) {
   .bubble { max-width: 86%; }
   .room.with-members { grid-template-columns: 1fr; }
   .room.with-members .main { display: none; }
+}
+/* 触屏：聊天记录里的小东西（表情回应、话题条、已读）样子基本不变，高一点，
+   再用 ::before 上下各多出几 px 的点击范围，合起来 40px 以上。不往旁边的消息上盖。 */
+@media (pointer: coarse) {
+  .chip, .thread-chip, .receipt { position: relative; }
+  .chip::before, .thread-chip::before, .receipt::before { content: ""; position: absolute; inset: -6px -1px; }
+  .chip { height: 32px; padding: 0 .65rem; }
+  .chip .emoji { font-size: 17px; }
+  .reacts { gap: 6px; margin-top: 6px; }
+  .log li:has(.reacts) .who { bottom: 40px; }
+  .log li:has(.shared-tag):has(.reacts) .who { bottom: 60px; }
+  .thread-chip { min-height: 32px; padding: 0 .75rem; margin-top: 5px; }
+  .receipt { min-height: 32px; margin-top: 1px; }
+  .ai-foot .recall-btn { min-height: 32px; padding: 0 .5rem; }
+  .ai-foot { align-items: center; }
+  .notice-bar { min-height: 44px; }
+  .mentions li { min-height: 44px; }
+  .reply-bar .icon-btn { width: 36px; height: 36px; }
+  .send { width: 44px; height: 44px; }
+  .box textarea { min-height: 44px; padding-top: .62rem; padding-bottom: .62rem; }
+  .box textarea::placeholder { white-space: nowrap; }
+  .pill button { min-height: 40px; }
+}
+/* 手机上最小的字是 12px */
+@media (max-width: 720px), (pointer: coarse) {
+  .ts, .receipt, .shared-tag { font-size: 12px; }
+  .ai-label .model, .mentions .id { font-size: 12px; }
+  .tasks-btn .dot { font-size: 12px; min-width: 17px; height: 17px; line-height: 17px; }
 }
 </style>

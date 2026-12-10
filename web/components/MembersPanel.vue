@@ -344,6 +344,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
 .member-name { font-weight: 500; }
 .member-name.is-id { font-family: var(--mono); font-size: 12px; word-break: break-all; }
 .member-id { font-family: var(--mono); font-size: 11px; word-break: break-all; }
+@media (max-width: 720px), (pointer: coarse) { .member-id { font-size: 12px; } }
 .actions { display: flex; flex-basis: 100%; padding-left: 40px; margin-top: -.2rem; gap: .2rem; flex-wrap: wrap; }
 .ico-link { display: inline-flex; align-items: center; gap: .2rem; }
 .trust-ico { vertical-align: -2px; margin-left: .25rem; }
