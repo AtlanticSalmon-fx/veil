@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https:; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Veil</title>
+    <link rel="stylesheet" href="launcher.css" />
+  </head>
+  <body>
+    <main id="launcher">
+      <svg class="logo" width="56" height="56" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="currentColor" />
+        <path d="M7.6 9h5l5.8 14h-5z" fill="#fff" />
+        <path d="M24.4 9h-5l-5.8 14h5z" fill="#fff" fill-opacity=".55" />
+      </svg>
+      <h1>Veil</h1>
+
+      <!-- 第一次打开，或者要换服务器 -->
+      <form id="setup" class="card" hidden novalidate>
+        <label for="server">你们团队的 Veil 地址</label>
+        <input id="server" type="url" inputmode="url" autocomplete="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="chat.example.com" />
+        <p id="error" class="error" role="alert" hidden></p>
+        <button id="connect" class="primary" type="submit">连接</button>
+        <p class="hint">就是你们平时在浏览器里打开 Veil 的那个网址，由部署 Veil 的人提供。App 只连接你填的这台服务器。</p>
+      </form>
+
+      <!-- 已经填过：直接连接 -->
+      <section id="opening" class="card" hidden>
+        <p id="status" class="status" role="status"></p>
+        <div class="row">
+          <button id="retry" class="primary" type="button" hidden>重试</button>
+          <button id="change" type="button">更换服务器</button>
+        </div>
+      </section>
+    </main>
+    <script src="launcher.js"></script>
+  </body>
+</html>

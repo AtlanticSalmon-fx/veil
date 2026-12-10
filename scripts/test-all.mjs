@@ -50,6 +50,7 @@ const SUITES = [
   { name: "tasks-ui", server: true, chrome: true },
   { name: "media", server: true, chrome: true },
   { name: "device-request", server: true, chrome: true },
+  { name: "app", server: true, chrome: true },
 ];
 // Not for CI: these measure or check a real deployment.
 const MANUAL = ["latency", "live"];

@@ -1,0 +1,94 @@
+/* App 启动页。颜色取自 web/styles.css（「霜」风格：纯色蓝、磨砂面板、不用渐变填充）。 */
+:root {
+  --fill: #2f6bf6;
+  --fill-hover: #2459dc;
+  --bg: #eef0f7;
+  --panel: rgba(255, 255, 255, .6);
+  --raised: rgba(255, 255, 255, .92);
+  --glass-line: rgba(255, 255, 255, .8);
+  --glass-shadow: 0 10px 40px rgba(30, 35, 90, .08), 0 1px 2px rgba(30, 35, 90, .05);
+  --line-strong: rgba(20, 24, 50, .15);
+  --text: #171a2b;
+  --muted: #646a84;
+  --danger: #d43c4c;
+  --ring: 0 0 0 3px rgba(47, 107, 246, .22);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fill: #3d76f7;
+    --fill-hover: #5587f8;
+    --bg: #0f1220;
+    --panel: rgba(30, 34, 56, .6);
+    --raised: rgba(40, 45, 72, .92);
+    --glass-line: rgba(255, 255, 255, .08);
+    --glass-shadow: 0 10px 40px rgba(0, 0, 0, .35);
+    --line-strong: rgba(255, 255, 255, .16);
+    --text: #eceefa;
+    --muted: #9aa0bd;
+    --danger: #f0717f;
+    --ring: 0 0 0 3px rgba(61, 118, 247, .35);
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+main {
+  min-height: 100%;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 12vh) 20px calc(env(safe-area-inset-bottom) + 24px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.logo { color: var(--fill); }
+h1 { margin: 12px 0 28px; font-size: 26px; font-weight: 650; letter-spacing: .01em; }
+.card {
+  width: 100%;
+  padding: 20px;
+  border-radius: 22px;
+  background: var(--panel);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(30px) saturate(1.4);
+  backdrop-filter: blur(30px) saturate(1.4);
+}
+[hidden] { display: none !important; }
+label { display: block; margin-bottom: 8px; font-size: 14px; color: var(--muted); }
+input {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+input:focus { border-color: var(--fill); box-shadow: var(--ring); }
+button {
+  height: 48px;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+}
+button.primary { border-color: transparent; background: var(--fill); color: #fff; }
+button.primary:active { background: var(--fill-hover); }
+button:disabled { opacity: .55; }
+button:focus-visible { box-shadow: var(--ring); outline: none; }
+form button { width: 100%; margin-top: 14px; }
+.row { display: flex; gap: 10px; margin-top: 16px; }
+.row button { flex: 1; }
+.hint { margin: 14px 0 0; font-size: 13px; color: var(--muted); }
+.error { margin: 10px 0 0; font-size: 14px; color: var(--danger); }
+.status { margin: 0; overflow-wrap: anywhere; }

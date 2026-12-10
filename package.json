@@ -40,6 +40,7 @@
     "test:tasks": "tsx tests/tasks.ts",
     "test:tasks-ui": "tsx tests/tasks-ui.ts",
     "test:media": "tsx tests/media.ts",
+    "test:app": "tsx tests/app.ts",
     "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
