@@ -7,12 +7,25 @@ Runs entirely on your own Cloudflare account. No servers to manage, no phone num
 
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 
+<p align="center">
+  <a href="#deploy-to-your-cloudflare-account"><img src="https://img.shields.io/badge/Deploy_to_your_Cloudflare-about_15_minutes-2f6bf6?style=for-the-badge&logo=cloudflare&logoColor=white" alt="Deploy to your Cloudflare account, about 15 minutes"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/AtlanticSalmon-fx/veil/releases"><img src="https://img.shields.io/github/v/release/AtlanticSalmon-fx/veil?color=2f6bf6" alt="Latest release"></a>
+  <a href="https://github.com/AtlanticSalmon-fx/veil/actions/workflows/ci.yml"><img src="https://github.com/AtlanticSalmon-fx/veil/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2f6bf6" alt="AGPL-3.0"></a>
+  <a href="https://www.rfc-editor.org/rfc/rfc9420"><img src="https://img.shields.io/badge/MLS-RFC%209420-2f6bf6" alt="MLS, RFC 9420"></a>
+</p>
+
+<p align="center"><img src="docs/screenshots/demo.gif" width="880" alt="A group chat in Veil: a message arrives, someone asks @AI, confirms which messages leave the encryption, and the answer is posted to the group"></p>
+
+<p align="center"><sub>Recorded from the real app with <a href="scripts/demo-gif.ts">scripts/demo-gif.ts</a> (the AI answer is canned). Messages are MLS-encrypted in the browser; the server stores only ciphertext.<br>Asking <code>@AI</code> shows exactly what will leave the encryption, and nothing is sent until you confirm.</sub></p>
+
 > [!WARNING]
 > Veil is young software and **has not had a third-party security audit**, and neither has the MLS library it uses ([ts-mls](https://github.com/LukaJCB/ts-mls)).
 > It is a good fit for a small team that wants to own its chat. Do not rely on it where a leak could put someone in danger.
 > What it does and does not protect against is written down in the [threat model](docs/threat-model.md).
-
-![Veil group chat with an AI answer](docs/screenshots/chat.png)
 
 ## Who it is for
 
@@ -181,6 +194,8 @@ Add these under **Settings → Secrets and variables → Actions → Variables**
 | `VEIL_WORKER_NAME`, `VEIL_D1_NAME`, `VEIL_R2_BUCKET` | `veil-poc`, `veil`, `veil-files` | Resource names. Set before the first deploy; renaming later starts with empty data |
 | `VEIL_AUTO_DEPLOY` | `false` | `true` deploys on every push to `main` |
 
+**A public demo**: tick *部署成公开演示站* ("deploy as a public demo") when running the workflow to get a separate `veil-demo` instance with a notice on the page and all data wiped daily; your main instance is not touched ([docs/demo.md](docs/demo.md), in Chinese).
+
 **Upgrading**: on your fork's page click **Sync fork → Update branch**, then run the workflow again. Data is kept; only new migrations run, and the run summary lists anything in the versions you skipped that needs your attention. Releases follow semantic versioning: see [CHANGELOG.md](CHANGELOG.md) and the [upgrade guide](docs/upgrade.md) (both in Chinese; covers deploying a specific version, rolling back, and forks with local changes). To hear about new versions, click **Watch → Custom → Releases** on this repository.
 
 ### Backups and alerts
@@ -256,6 +271,10 @@ Every pull request runs type checks, the build and all Node and Chrome test suit
 Architecture, the full test list, and the design of accounts, devices, attachments and metadata protection are in [docs/development.md](docs/development.md) (Chinese).
 
 Built with Cloudflare Workers, Durable Objects (one per group, orders MLS commits and stores ciphertext), D1, R2, Workers AI, [ts-mls](https://github.com/LukaJCB/ts-mls), [Hono](https://hono.dev) and Vue 3.
+
+## Contributing
+
+Issues and pull requests are welcome, translations of the interface especially. If Veil is useful to you, a star helps other teams find it.
 
 ## License
 

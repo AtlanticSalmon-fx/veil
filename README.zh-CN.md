@@ -7,12 +7,25 @@
 
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 
+<p align="center">
+  <a href="#部署到你的-cloudflare"><img src="https://img.shields.io/badge/部署到你的_Cloudflare-大约_15_分钟-2f6bf6?style=for-the-badge&logo=cloudflare&logoColor=white" alt="部署到你的 Cloudflare，大约 15 分钟"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/AtlanticSalmon-fx/veil/releases"><img src="https://img.shields.io/github/v/release/AtlanticSalmon-fx/veil?color=2f6bf6" alt="Latest release"></a>
+  <a href="https://github.com/AtlanticSalmon-fx/veil/actions/workflows/ci.yml"><img src="https://github.com/AtlanticSalmon-fx/veil/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2f6bf6" alt="AGPL-3.0"></a>
+  <a href="https://www.rfc-editor.org/rfc/rfc9420"><img src="https://img.shields.io/badge/MLS-RFC%209420-2f6bf6" alt="MLS, RFC 9420"></a>
+</p>
+
+<p align="center"><img src="docs/screenshots/demo.zh-CN.gif" width="880" alt="Veil 群聊演示：收到新消息，有人 @AI 提问，确认哪些消息离开加密，回答发回群里"></p>
+
+<p align="center"><sub>用真实界面录制（<a href="scripts/demo-gif.ts">scripts/demo-gif.ts</a>，AI 的回答是预先写好的）。消息在浏览器里用 MLS 加密，服务器上只有密文。<br><code>@AI</code> 提问前会列出哪些内容要离开加密，你确认了才发出。</sub></p>
+
 > [!WARNING]
 > Veil 还很年轻，**没有经过第三方安全审计**，它用的 MLS 库 [ts-mls](https://github.com/LukaJCB/ts-mls) 也没有。
 > 适合想自己掌握聊天工具的小团队；一旦泄露就会危及人身安全的场合请不要用。
 > 防得住什么、防不住什么，写在[威胁模型](docs/threat-model.md)里。
-
-![Veil 群聊和 AI 回答](docs/screenshots/chat.png)
 
 ## 适合谁
 
@@ -179,6 +192,8 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 | `VEIL_WORKER_NAME`、`VEIL_D1_NAME`、`VEIL_R2_BUCKET` | `veil-poc`、`veil`、`veil-files` | 资源名字。要在第一次部署前定；之后改名等于换成空的新库 |
 | `VEIL_AUTO_DEPLOY` | `false` | `true`：每次 push 到 `main` 自动部署 |
 
+**公开演示站**：运行部署时勾选「部署成公开演示站」，会另外部署一个 `veil-demo` 实例：页面有提示，所有数据每天清空，正式实例不受影响（[docs/demo.md](docs/demo.md)）。
+
 **升级**：在你 Fork 的仓库首页点「**Sync fork → Update branch**」，再跑一次部署。数据都保留，只跑新的迁移。每个版本改了什么见 [CHANGELOG.md](CHANGELOG.md)，升级和退回旧版本的细节见 [docs/upgrade.md](docs/upgrade.md)。想在出新版本时收到通知，在本仓库点「Watch → Custom → Releases」。
 
 ### 备份和报警
@@ -251,6 +266,10 @@ npm test           # 端到端测试（另开一个终端）
 架构、全部测试命令，以及账号、设备、附件、元数据保护的设计细节见 [docs/development.md](docs/development.md)。
 
 用到了 Cloudflare Workers、Durable Objects（每个群一个，给 MLS 提交排序、存密文）、D1、R2、Workers AI、[ts-mls](https://github.com/LukaJCB/ts-mls)、[Hono](https://hono.dev) 和 Vue 3。
+
+## 参与
+
+欢迎提 issue 和 PR，尤其是界面翻译。如果 Veil 对你有用，点个 star 能让更多团队看到它。
 
 ## 许可证
 

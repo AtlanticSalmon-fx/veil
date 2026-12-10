@@ -43,6 +43,7 @@
     "test:avatar-ui": "tsx tests/avatar-ui.ts",
     "test:resume": "tsx tests/resume.ts",
     "test:app": "tsx tests/app.ts",
+    "test:demo": "tsx tests/demo.ts",
     "backup": "node scripts/backup.mjs"
   },
   "dependencies": {

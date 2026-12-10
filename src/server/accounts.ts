@@ -1,6 +1,6 @@
 // Per-account settings that auth.ts needs at registration and in /me, kept
 // apart from the admin.ts / consent.ts routers (they import auth.ts).
-import { debugHeader } from "./registration.js";
+import { debugHeader, demoOn } from "./registration.js";
 
 export interface AccountsEnv {
   DB: D1Database;
@@ -11,6 +11,8 @@ export interface AccountsEnv {
   AI_NEW_USERS?: string;
   /** Add policy of new accounts (consent.ts): "anyone", or (default) "ask". */
   ADD_POLICY?: string;
+  /** "on": a public demo (demo.ts). */
+  DEMO?: string;
 }
 
 type Ctx = { env: AccountsEnv; req: { header(name: string): string | undefined } };
@@ -32,9 +34,9 @@ export async function aiAllowed(env: AccountsEnv, user: string): Promise<boolean
   return !!r && (!!r.admin || !!r.ai_allowed);
 }
 
-/** What a new account starts with: the first one is the admin; others per AI_NEW_USERS. */
+/** What a new account starts with: the first one is the admin (not on a demo, where that would be a stranger); others per AI_NEW_USERS. */
 export function newAccountFlags(c: Ctx, first: boolean): { admin: number; ai: number } {
-  if (first) return { admin: 1, ai: 1 };
+  if (first && !demoOn(c)) return { admin: 1, ai: 1 };
   const v = (debugHeader(c, "ai-new-users") ?? c.env.AI_NEW_USERS ?? "").trim().toLowerCase();
   return { admin: 0, ai: v === "on" || v === "1" || v === "true" ? 1 : 0 };
 }

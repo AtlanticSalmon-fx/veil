@@ -13,13 +13,16 @@ import { Hono } from "hono";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { fileBucket } from "../shared/pad.js";
+import { demoOn } from "./registration.js";
 
 export interface FilesEnv extends AuthEnv {
   FILES: R2Bucket;
-  /** Largest attachment, in MB (ciphertext). Default 25. */
+  /** Largest attachment, in MB (ciphertext). Default 25 (5 on a demo). */
   FILE_MAX_MB?: string;
-  /** Total attachment bytes one user may store, in MB. Default 1024. */
+  /** Total attachment bytes one user may store, in MB. Default 1024 (20 on a demo). */
   FILE_QUOTA_MB?: string;
+  /** "on": a public demo (demo.ts). */
+  DEMO?: string;
 }
 
 const UPLOADS_PER_HOUR = { max: 200, windowMs: 3600_000 };
@@ -28,9 +31,10 @@ const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MB = 1024 * 1024;
 
 /** Largest plaintext a member may attach. */
-export const maxFileBytes = (env: FilesEnv) => (Number(env.FILE_MAX_MB) || 25) * MB;
+type Ctx = { env: FilesEnv; req: { header(name: string): string | undefined } };
+export const maxFileBytes = (c: Ctx) => (Number(c.env.FILE_MAX_MB) || (demoOn(c) ? 5 : 25)) * MB;
 /** Largest upload: the plaintext limit, padded to its size bucket (shared/pad.ts), plus the GCM tag. */
-const maxUploadBytes = (env: FilesEnv) => fileBucket(maxFileBytes(env) + 1) + 16;
+const maxUploadBytes = (c: Ctx) => fileBucket(maxFileBytes(c) + 1) + 16;
 
 async function isMember(db: D1Database, room: string, user: string) {
   return !!(await db.prepare("SELECT 1 FROM room_members WHERE room=? AND user=?").bind(room, user).first());
@@ -49,15 +53,15 @@ files.post("/:room/files", sameOrigin, requireUser, async (c) => {
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);
   if (!(await isMember(c.env.DB, room, c.var.user))) return c.json({ error: "你不是这个群的成员" }, 403);
 
-  const max = maxUploadBytes(c.env);
+  const max = maxUploadBytes(c);
   const declared = Number(c.req.header("content-length"));
   if (!Number.isFinite(declared) || declared <= 0) return c.json({ error: "需要 Content-Length" }, 411);
-  if (declared > max) return c.json({ error: `文件太大（上限 ${maxFileBytes(c.env) / MB} MB）` }, 413);
+  if (declared > max) return c.json({ error: `文件太大（上限 ${maxFileBytes(c) / MB} MB）` }, 413);
 
   const wait = await hit(c.env.DB, `upload:${c.var.user}`, UPLOADS_PER_HOUR);
   if (wait !== null) return tooMany(wait);
 
-  const quota = (Number(c.env.FILE_QUOTA_MB) || 1024) * MB;
+  const quota = (Number(c.env.FILE_QUOTA_MB) || (demoOn(c) ? 20 : 1024)) * MB;
   const used = (await c.env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE uploader=?").bind(c.var.user).first<number>("n")) ?? 0;
   if (used + declared > quota) return c.json({ error: `附件空间用完了（每人 ${quota / MB} MB）` }, 413);
 
