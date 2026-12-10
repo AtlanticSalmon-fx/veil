@@ -21,6 +21,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 ### 改进
 
+- **MLS 互通测试**：新增 ts-mls 与 OpenMLS 的互通（差分）测试，两边成员在同一个群里互相加人、移人、更新密钥、收发消息，每一步比对密钥和成员列表，结果一致。顺带修正：新生成的 KeyPackage 不再在扩展里放 RFC 9420 不允许的随机 GREASE 值（以前约八成会被 OpenMLS 等严格实现拒收）。已有群和已上传的 KeyPackage 不受影响。见 [docs/development.md](docs/development.md)「MLS 互通测试」。
 - 维护：服务端入口 `src/server/worker.ts` 拆成几个按职责分开的文件（`room.ts` 是每个群的 Durable Object），新增架构说明 [docs/architecture.md](docs/architecture.zh-CN.md)，依赖每周由 Dependabot 自动提更新。部署和行为不变。
 - 维护：客户端 `VeilClient`、网页状态 `web/session.ts` 和聊天界面 `RoomView.vue` 按职责拆成几个文件（见 [docs/architecture.md](docs/architecture.zh-CN.md)），方便多人同时改。部署和行为不变。
 - **部署文档有英文版了**：部署、升级、演示站、备份与恢复、故障报警、威胁模型、元数据、安全审查、通知、消息定时消失这十篇，英文是 `docs/<名字>.md`，中文改名为 `docs/<名字>.zh-CN.md`（和 README 的做法一致），每篇顶部可以切换语言。`SECURITY.md` 改为英文在前、中文在后。更新记录暂时仍是中文。
