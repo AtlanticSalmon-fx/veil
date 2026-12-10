@@ -1,232 +1,236 @@
-# 部署 Veil 到 Cloudflare（一键部署）
+# Deploying Veil to Cloudflare
 
-只需要一个 Cloudflare 账号和一个 GitHub 账号，不用在自己电脑上装任何东西。整个过程大约 10 分钟，之后升级只要点一下。
+English · [简体中文](deploy.zh-CN.md)
 
-> **注意：**Veil 还在 MVP 阶段，用的 MLS 库 ts-mls 没有经过安全审计。适合自己和朋友小范围试用，别拿来传真正敏感的东西。
+All you need is a Cloudflare account and a GitHub account. Nothing has to be installed on your computer. The first deployment takes about 10 minutes; upgrades after that are one click.
 
-## 你会得到什么
+> **Note:** Veil is at the MVP stage, and the MLS library it uses, ts-mls, has not been audited. It is fine for trying out with a small group you trust. Do not use it for anything truly sensitive yet.
 
-部署完成后，你的 Cloudflare 账号里会有：
+The GitHub workflows and the deployment summary are currently written in Chinese. This guide gives each name as it appears on screen, followed by its meaning.
 
-| 资源 | 默认名字 | 用来做什么 |
+## What you get
+
+After deploying, your Cloudflare account contains:
+
+| Resource | Default name | What it is for |
 |---|---|---|
-| Worker | `veil-poc` | 网页和接口，网址是 `https://<Worker 名>.<你的子域>.workers.dev` |
-| Durable Object（随 Worker 创建） | `Room` | 每个群一个，给消息排序、存**密文**、WebSocket 推送 |
-| D1 数据库 | `veil` | 账号、passkey、公钥目录、群成员名单、限流计数 |
-| R2 桶 | `veil-files` | 加密附件的**密文**；`.backup/` 目录下是 D1 的每日备份 |
-| Workers AI（绑定） | — | 群里 @AI 的默认模型，不需要 API Key |
+| Worker | `veil-poc` | The web app and the API, at `https://<worker-name>.<your-subdomain>.workers.dev` |
+| Durable Object (created with the Worker) | `Room` | One per group: orders messages, stores **ciphertext**, pushes over WebSocket |
+| D1 database | `veil` | Accounts, passkeys, the public key directory, group member lists, rate-limit counters |
+| R2 bucket | `veil-files` | **Ciphertext** of encrypted attachments; daily D1 backups live under `.backup/` |
+| Workers AI (binding) | n/a | The default model behind @AI in groups. No API key needed |
 
-名字都可以改，见下面「改名字」。
+All the names can be changed: see [Names and optional settings](#names-and-optional-settings).
 
-## 第 1 步：准备 Cloudflare 账号
+## Step 1: Prepare your Cloudflare account
 
-1. 注册或登录 [Cloudflare](https://dash.cloudflare.com/)。免费计划就够用。
-2. **开一次 Workers 页面**：左侧「计算（Workers）→ Workers 和 Pages」。第一次打开会让你选一个 `workers.dev` 子域（比如 `alice`），以后网址就是 `https://veil-poc.alice.workers.dev`。没有子域部署会失败。
-3. **开通 R2**：左侧「R2 对象存储」→ 开通。免费额度内不收钱，但 Cloudflare 一般要求先绑定付款方式。没开通的话部署会在「R2 桶」那一步停下并提示你。
-4. **Workers AI 不用开通**：账号自带，部署时会自动绑定。
-5. 记下**账号 ID**：登录后浏览器地址栏 `https://dash.cloudflare.com/<账户 ID>/...` 里那串 32 位字符；Workers 和 Pages 概览页右侧也有「账户 ID」。
+1. Sign up or log in at [Cloudflare](https://dash.cloudflare.com/). The free plan is enough.
+2. **Open the Workers page once**: in the sidebar, **Compute (Workers) → Workers & Pages**. The first visit asks you to pick a `workers.dev` subdomain (say `alice`); your URL will then be `https://veil-poc.alice.workers.dev`. Deployment fails without a subdomain.
+3. **Enable R2**: in the sidebar, **R2 Object Storage**, then enable it. It costs nothing within the free allowance, but Cloudflare usually asks for a payment method first. If R2 is not enabled, the deployment stops at the R2 bucket step and tells you so.
+4. **Workers AI needs no setup**: every account has it, and the deployment binds it automatically.
+5. Note your **Account ID**: after logging in, it is the 32-character string in the address bar, `https://dash.cloudflare.com/<account-id>/...`. It is also shown on the right of the Workers & Pages overview.
 
-直达链接：[Workers 和 Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages)、[R2](https://dash.cloudflare.com/?to=/:account/r2/overview)、[Turnstile](https://dash.cloudflare.com/?to=/:account/turnstile)、[API 令牌](https://dash.cloudflare.com/profile/api-tokens)。
+Direct links: [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages), [R2](https://dash.cloudflare.com/?to=/:account/r2/overview), [Turnstile](https://dash.cloudflare.com/?to=/:account/turnstile), [API Tokens](https://dash.cloudflare.com/profile/api-tokens).
 
-### 创建 API 令牌
+### Create an API token
 
-**最快的办法**：登录后打开 [这个预填好的链接](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22challenge_widgets%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22user_details%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Veil%20GitHub%20Actions)。它会打开一个叫「Veil GitHub Actions」的令牌表单，下面六项权限已经全部填好（2026 年 12 月实测）：
+**The quick way**: while logged in, open [this pre-filled link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22challenge_widgets%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22user_details%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Veil%20GitHub%20Actions). It opens the form for a token named "Veil GitHub Actions" with all six permissions below already filled in (checked in December 2026):
 
-| 策略 | 权限组（在哪个分类里） | 权限 | 用来 |
+| Policy | Permission group (category) | Access | Used for |
 |---|---|---|---|
-| 帐户 | Workers 脚本（开发人员平台） | 编辑 | 部署 Worker、设置 Worker 密钥 |
-| 帐户 | D1（开发人员平台） | 编辑 | 建数据库、跑迁移 |
-| 帐户 | Workers R2 存储（开发人员平台） | 编辑 | 建附件桶 |
-| 帐户 | 帐户设置（帐户和账单） | 读取 | 查账户信息 |
-| 帐户 | Turnstile（应用安全性） | 编辑 | 自动创建注册用的人机验证（可选，见「人机验证」） |
-| 用户 | 用户详细信息（帐户和账单） | 读取 | 部署工具检查令牌 |
+| Account | Workers Scripts (Developer Platform) | Edit | Deploying the Worker and setting its secrets |
+| Account | D1 (Developer Platform) | Edit | Creating the database and running migrations |
+| Account | Workers R2 Storage (Developer Platform) | Edit | Creating the attachment bucket |
+| Account | Account Settings (Account & Billing) | Read | Looking up the account |
+| Account | Turnstile (Application Security) | Edit | Creating the sign-up bot check automatically (optional, see [Turnstile](#turnstile)) |
+| User | User Details (Account & Billing) | Read | Lets the deploy tool check the token |
 
-然后：
+Then:
 
-- 点「帐户 策略」右边的铅笔，帐户框里把「**所有帐户**」换成**你要部署的那个账号**（不要给所有账户）；
-- 拉到最下面「继续以显示摘要 → 创建令牌」，**复制令牌**，它只显示一次。
+- Click the pencil next to the **Account** policy and, in the account box, replace **All accounts** with **the account you are deploying to**. Do not grant all accounts.
+- Scroll to the bottom, click **Continue to summary → Create Token**, and **copy the token**. It is shown only once.
 
-手动建：右上角头像 →「我的个人资料 → API 令牌 → 创建令牌」→ 自定义令牌。新版控制台是按分类列出的权限组，不是三个下拉框：在帐户策略的「搜索权限组……」里输入名字，点右边的「读取」或「编辑」；「用户详细信息」要点「添加新策略 → 用户」另加一条用户策略。
+To build it by hand: avatar in the top right → **My Profile → API Tokens → Create Token** → custom token. The current dashboard lists permission groups by category rather than in three dropdowns: type a name into **Search permission groups** in the account policy and click **Read** or **Edit** beside it. User Details needs its own policy: **Add new policy → User**.
 
-> Workers AI 不需要单独的令牌权限，部署时绑定即可。
+> Workers AI needs no token permission of its own. The binding is enough.
 >
-> 已有令牌想加 Turnstile 权限：在 API 令牌列表里点那个令牌的「编辑」，在帐户策略里搜索 Turnstile 点「编辑」，保存（令牌的值不变）。
+> To add the Turnstile permission to an existing token: click **Edit** on the token in the API Tokens list, search for Turnstile in the account policy, click **Edit**, and save. The token's value does not change.
 
-## 第 2 步：Fork 仓库并配置 secrets
+## Step 2: Fork the repository and add the secrets
 
-1. 在 GitHub 上 Fork 这个仓库（私有仓库要有访问权限才能 Fork）。
-2. 打开你的 Fork →「Settings → Secrets and variables → Actions → New repository secret」，加两个：
-   - `CLOUDFLARE_API_TOKEN`：上一步复制的令牌
-   - `CLOUDFLARE_ACCOUNT_ID`：账号 ID
-3. 打开「Actions」标签页。Fork 出来的仓库默认禁用 Actions，点「I understand my workflows, go ahead and enable them」。
+1. Fork this repository on GitHub.
+2. In your fork, open **Settings → Secrets and variables → Actions → New repository secret** and add two:
+   - `CLOUDFLARE_API_TOKEN`: the token you just copied
+   - `CLOUDFLARE_ACCOUNT_ID`: your Account ID
+3. Open the **Actions** tab. Forks have Actions turned off by default; click **I understand my workflows, go ahead and enable them**.
 
-## 第 3 步：运行部署
+## Step 3: Run the deployment
 
-「Actions」→ 左边「部署到 Cloudflare」→ 右边「Run workflow」→ 直接点绿色按钮（输入框都可以留空）。
+**Actions** → **部署到 Cloudflare** (Deploy to Cloudflare) on the left → **Run workflow** on the right → click the green button. Every input can stay empty.
 
-它会依次：
+The workflow then:
 
-1. 找名为 `veil` 的 D1 数据库，没有就创建；
-2. 找名为 `veil-files` 的 R2 桶，没有就创建；
-3. 生成一份带你自己 `database_id` 的部署配置（不会改仓库里的 `wrangler.jsonc`）；
-4. 跑 D1 迁移（建表、升级表结构）；
-5. 构建网页；
-6. 部署 Worker；
-7. 用 API 令牌自动创建 Turnstile 人机验证组件（令牌没有 Turnstile 权限就跳过，不影响部署）。
+1. looks for a D1 database named `veil` and creates it if missing;
+2. looks for an R2 bucket named `veil-files` and creates it if missing;
+3. generates a deployment config with your own `database_id` (the `wrangler.jsonc` in the repository is not modified);
+4. runs the D1 migrations (creates and upgrades tables);
+5. builds the web app;
+6. deploys the Worker;
+7. creates a Turnstile widget with the API token (skipped if the token lacks the Turnstile permission; the deployment still succeeds).
 
-大约 2 分钟。跑完后点进这次运行，摘要里有你的网址。打开它，注册第一个账号：浏览器会创建一个 passkey，并显示 **24 词恢复密钥**，一定要抄下来，服务器上没有副本。
+It takes about 2 minutes. Open the finished run: the summary shows your URL. Visit it and register the first account. Your browser creates a passkey and shows a **24-word recovery phrase**. Write it down: the server has no copy.
 
-## 第 4 步：部署后的第一件事
+## Step 4: First things to do
 
-1. **马上注册第一个账号**，它就是管理员（防止别人抢先注册）。24 词恢复密钥一定要抄下来。
-2. 你的 ID 在左下角名字下面（完整的在「个人资料」里）。想加更多管理员：仓库「Settings → Secrets and variables → Actions → **Variables**」加 `VEIL_ADMINS`（逗号分隔的 ID），再跑一次部署。
-3. 点群列表上方的 `+` 建群，在成员面板里输入对方的 ID 或邀请链接（对方要先在同一个网址注册，并接受邀请）。
-4. 新账号默认不能用本站 Workers AI：管理员点左下角的盾牌图标（「管理」，只有管理员看得到）开通；群主在成员面板里打开本群的 @AI。
-5. 想绑定自己的域名，最好在邀请别人之前做（passkey 和域名绑定，见下文）。
+1. **Register the first account right away.** It becomes the admin, so do it before anyone else can. Write down the 24-word recovery phrase.
+2. Your ID is under your name in the bottom-left corner (the full ID is in **Profile**). To add more admins, add the variable `VEIL_ADMINS` (comma-separated IDs) under **Settings → Secrets and variables → Actions → Variables** in your repository and deploy again.
+3. Click `+` above the group list to create a group, then enter someone's ID in the members panel or send them an invite link. They need to register at the same URL first and accept the invitation.
+4. New accounts cannot use the built-in Workers AI by default. An admin enables it per account from the shield icon in the bottom-left corner (**Admin**, visible to admins only); each group's owner turns on @AI for the group in the members panel.
+5. If you want your own domain, set it up before inviting anyone: passkeys are tied to the domain (see [Custom domain](#custom-domain-optional)).
 
-## 备份和报警
+## Backups and alerts
 
-部署完数据库就会每天自动备份到 R2，管理面板里能看到状态。恢复步骤见 **[backup.md](backup.md)**；怎么让出问题时主动通知你（Webhook、在线检查、Cloudflare 账单提醒）见 **[monitoring.md](monitoring.md)**。建议至少配上 Webhook 报警。
+The database is backed up to R2 every day from the moment you deploy, and the admin panel shows the status. To restore, see **[backup.md](backup.md)**. To be told when something breaks (webhook alerts, an uptime check, Cloudflare billing alerts), see **[monitoring.md](monitoring.md)**. Setting up at least the webhook is recommended.
 
-## 升级
+## Upgrading
 
-升级前建议在「管理」面板点一下「立即备份」。升级后数据不对：用「Actions → 恢复数据库」回到升级前（[backup.md](backup.md)）。
+Before upgrading, press **Back up now** in the admin panel. If the data looks wrong afterwards, use **Actions → 恢复数据库** (Restore database) to go back to the moment before the upgrade ([backup.md](backup.md)).
 
-上游有新版本时：在你的 Fork 首页点「Sync fork → Update branch」，然后再跑一次「部署到 Cloudflare」。已有的数据库、桶和数据都会保留，迁移只跑新的。运行摘要里会写明从哪一版升到了哪一版，以及中间有没有需要你留意的「升级须知」。
+When upstream has a new version: on your fork's home page click **Sync fork → Update branch**, then run **部署到 Cloudflare** again. The existing database, bucket and data are kept, and only new migrations run. The run summary states which version you upgraded from and to, and lists any upgrade notes for the versions in between.
 
-版本号怎么读、部署指定版本或退回旧版本、自己改过代码的 Fork 怎么同步，见 **[upgrade.md](upgrade.md)**；每个版本改了什么见 [CHANGELOG.md](../CHANGELOG.md)。
+How to read version numbers, deploy a specific version, roll back, or sync a fork with your own changes: **[upgrade.md](upgrade.md)**. What changed in each version: [CHANGELOG.md](../CHANGELOG.md) (in Chinese).
 
-想 push 到 main 就自动部署：在「Settings → Secrets and variables → Actions → Variables」加一个变量 `VEIL_AUTO_DEPLOY`，值是 `true`。
+To deploy automatically on every push to `main`, add the variable `VEIL_AUTO_DEPLOY` with the value `true` under **Settings → Secrets and variables → Actions → Variables**.
 
-## 改名字和可选设置
+## Names and optional settings
 
-在「Variables」标签页（不是 Secrets）加这些仓库变量：
+Add these as repository variables on the **Variables** tab (not Secrets):
 
-| 变量 | 作用 |
+| Variable | What it does |
 |---|---|
-| `VEIL_WORKER_NAME` | Worker 名，也就是网址的第一段。比如 `chat` → `https://chat.<子域>.workers.dev` |
-| `VEIL_D1_NAME` | D1 数据库名 |
-| `VEIL_R2_BUCKET` | R2 桶名 |
-| `VEIL_WORKERS_AI` | 设成 `off` 关掉内置的 Workers AI（成员仍可以用自己或群主的 API Key 来 @AI） |
-| `VEIL_AI_MODEL` | 换 Workers AI 模型，默认 `@cf/qwen/qwen3.8-27b` |
-| `VEIL_RETENTION_DAYS` | 服务器保留消息密文和附件的天数，默认 `30`，`0` 表示永久。群主可以给自己的群设更短的，不能更长。见 [metadata.md](metadata.md) |
-| `VEIL_REGISTRATION` | 设成 `invite` 改为只限邀请注册。默认开放注册，见下面「谁能注册」 |
-| `VEIL_REGISTER_PER_HOUR` | 每个 IP 每小时最多注册几个账号，默认 10，`0` 不限 |
-| `VEIL_TURNSTILE` | 设成 `off` 关掉注册时的人机验证。默认自动配置，见「人机验证（Turnstile）」 |
-| `VEIL_TURNSTILE_SITE_KEY` / `VEIL_TURNSTILE_DOMAINS` | 手动配置 Turnstile 时填站点密钥；额外的域名（逗号分隔，绑定自己域名时用） |
-| `VEIL_AI_NEW_USERS` | 设成 `on` 让新账号默认就能用本站 Workers AI。默认关，由管理员逐个开通 |
-| `VEIL_AI_PER_DAY` | 每人每天最多用几次本站 Workers AI，默认 100，`0` 不限 |
-| `VEIL_ADD_POLICY` | 设成 `anyone` 让新账号默认允许被直接拉进群。默认 `ask`（要本人同意） |
-| `VEIL_ADMINS` | 额外的管理员 ID，逗号分隔（第一个注册的账号本来就是管理员） |
-| `VEIL_BACKUP` | 设成 `off` 关掉 D1 每日备份。默认开，见 [backup.md](backup.md) |
-| `VEIL_BACKUP_KEEP_DAYS` | 备份保留几天，默认 30 |
-| `VEIL_ALERT_ERRORS` | 30 分钟内出错的请求达到多少个就报警，默认 20，`0` 不报。见 [monitoring.md](monitoring.md) |
-| `VEIL_ALERT_AI_PER_DAY` | 24 小时内本站 Workers AI 调用达到多少次就报警，默认 500，`0` 不报 |
-| `VEIL_LANG` | 报警消息用的语言：`zh`（默认）或 `en`。界面语言不受它影响：每个人的界面跟随自己的浏览器，也可以自己切换 |
-| `VEIL_URL` | 你的 Veil 网址。设了以后「在线检查」工作流每 30 分钟看一次网站是否在线 |
-| `VEIL_AUTO_DEPLOY` | `true`：push 到 main 自动部署 |
+| `VEIL_WORKER_NAME` | The Worker's name, which is the first part of the URL. `chat` gives `https://chat.<subdomain>.workers.dev` |
+| `VEIL_D1_NAME` | D1 database name |
+| `VEIL_R2_BUCKET` | R2 bucket name |
+| `VEIL_WORKERS_AI` | `off` disables the built-in Workers AI. Members can still @AI with their own API key or one shared by the group owner |
+| `VEIL_AI_MODEL` | Workers AI model. Default `@cf/qwen/qwen3.8-27b` |
+| `VEIL_RETENTION_DAYS` | Days the server keeps message ciphertext and attachments. Default `30`; `0` keeps them forever. A group owner can set a shorter period for their group, never a longer one. See [metadata.md](metadata.md) |
+| `VEIL_REGISTRATION` | `invite` makes sign-up invite-only. Open by default; see [Who can sign up](#who-can-sign-up) |
+| `VEIL_REGISTER_PER_HOUR` | Accounts one IP may register per hour. Default 10; `0` means no limit |
+| `VEIL_TURNSTILE` | `off` disables the sign-up bot check. Configured automatically by default; see [Turnstile](#turnstile) |
+| `VEIL_TURNSTILE_SITE_KEY` / `VEIL_TURNSTILE_DOMAINS` | The site key, when you set Turnstile up by hand; extra domains (comma-separated, for a custom domain) |
+| `VEIL_AI_NEW_USERS` | `on` lets new accounts use the built-in Workers AI straight away. Off by default: an admin enables accounts one by one |
+| `VEIL_AI_PER_DAY` | Built-in Workers AI uses per person per day. Default 100; `0` means no limit |
+| `VEIL_ADD_POLICY` | `anyone` lets new accounts be added to groups directly. Default `ask` (they must agree first) |
+| `VEIL_ADMINS` | Extra admin IDs, comma-separated. The first registered account is always an admin |
+| `VEIL_BACKUP` | `off` disables the daily D1 backup. On by default; see [backup.md](backup.md) |
+| `VEIL_BACKUP_KEEP_DAYS` | Days to keep backups. Default 30 |
+| `VEIL_ALERT_ERRORS` | Alert when this many requests fail within 30 minutes. Default 20; `0` never alerts. See [monitoring.md](monitoring.md) |
+| `VEIL_ALERT_AI_PER_DAY` | Alert when built-in Workers AI calls reach this number in 24 hours. Default 500; `0` never alerts |
+| `VEIL_LANG` | Language of alert messages: `zh` (default) or `en`. It does not affect the interface, which follows each person's browser and can be switched by them |
+| `VEIL_URL` | Your Veil URL. When set, the uptime workflow checks every 30 minutes that the site is up |
+| `VEIL_AUTO_DEPLOY` | `true` deploys on every push to `main` |
 
-还有一个放在 **Secrets** 标签页的：`VEIL_ALERT_WEBHOOK`，报警发到哪（飞书、企业微信、Slack、ntfy 等的 Webhook 地址），见 [monitoring.md](monitoring.md)。
+One more goes on the **Secrets** tab: `VEIL_ALERT_WEBHOOK`, the webhook URL alerts are sent to (Slack, Discord, Feishu/Lark, WeCom, ntfy and others). See [monitoring.md](monitoring.md).
 
-名字只能用小写字母、数字和连字符。手动运行时填的三个输入框优先于这些变量，方便临时部署一个测试实例。
+Names may only contain lowercase letters, digits and hyphens. The inputs you fill in when running the workflow by hand take precedence over these variables, which is handy for deploying a temporary test instance.
 
-**注意：部署过以后不要随便改 Worker 名**：群的密文存在 Worker 的 Durable Object 里，改名等于新建一个空的 Worker（旧网址的 passkey 也不能在新网址用）。D1 和 R2 改名也会换成新的空库 / 空桶。
+**Do not rename the Worker after deploying.** Each group's ciphertext lives in the Worker's Durable Objects, so a new name means a new, empty Worker (and passkeys registered at the old URL do not work at the new one). Renaming the D1 database or the R2 bucket likewise starts you on an empty one.
 
-## 谁能注册
+## Who can sign up
 
-默认**开放注册**，但有三道防线：
+Sign-up is **open** by default, with three safeguards:
 
-- **人机验证（Turnstile）**：注册前要过 Cloudflare 的人机验证，挡住脚本批量注册。配置见下一节。
-- **每个 IP 每小时最多注册 10 个账号**（`VEIL_REGISTER_PER_HOUR`）。
-- **新账号默认不能用本站的 Workers AI**：要管理员在「管理」面板里逐个开通（见「管理员」）。用自己 Key 的 @AI 不受影响。每人每天最多 100 次（`VEIL_AI_PER_DAY`）。
+- **A bot check (Turnstile)**: Cloudflare's challenge runs before registration and stops scripted mass sign-ups. Setup is described in the next section.
+- **At most 10 accounts per IP per hour** (`VEIL_REGISTER_PER_HOUR`).
+- **New accounts cannot use the built-in Workers AI**: an admin enables them one by one in the admin panel (see [Admins](#admins)). @AI with a member's own key is not affected. Each person gets at most 100 uses a day (`VEIL_AI_PER_DAY`).
 
-陌生人注册后**什么也看不到**：群是端到端加密的，只有被拉进群才能看到；而且默认**拉人进群要对方先同意**（对方会看到「X 邀请你加入一个 N 人的群」，可以加入或拒绝）。每个人可以在「个人资料 → 谁能直接把我拉进群」里改成「任何人」。
+A stranger who signs up **sees nothing**. Groups are end-to-end encrypted and visible only to people who have been added, and by default **adding someone to a group needs their consent**: they see "X invited you to a group of N" and can join or decline. Anyone can change this for themselves under **Profile → Who can add me to groups**.
 
-想只限邀请：把仓库变量 `VEIL_REGISTRATION` 设成 `invite` 再部署。这时第一个账号不需要邀请，之后的人要用已有账号在「个人资料 → 邀请新用户注册」里生成的链接（`https://…/#join=…`，单次、7 天有效，服务器只存哈希）。
+For invite-only sign-up, set the repository variable `VEIL_REGISTRATION` to `invite` and deploy. The first account needs no invitation; everyone after that needs a link generated by an existing account under **Profile → Invite new people to sign up** (`https://…/#join=…`, single use, valid for 7 days; the server stores only its hash).
 
-### 人机验证（Turnstile）
+### Turnstile
 
-一般**不用做什么**：部署脚本会用 API Token 自动在你的 Cloudflare 账户里建一个 Turnstile 组件（名字 `veil-<Worker 名>`，域名是 Worker 网址），把站点密钥和密钥存成 Worker 的密钥。前提是 Token 有 **Turnstile 编辑**权限（用上面预填链接建的令牌已经有了）：
+Normally there is **nothing to do**. The deploy script uses the API token to create a Turnstile widget in your Cloudflare account (named `veil-<worker-name>`, for the Worker's hostname) and stores its site key and secret key as Worker secrets. This requires the token to have the **Turnstile Edit** permission, which tokens created from the pre-filled link already have. To add it to an older token:
 
-1. Cloudflare 控制台右上角头像 →「我的个人资料 → API 令牌」，找到给 GitHub 用的那个 Token，点「编辑」。
-2. 在「帐户 策略」里点铅笔，在「搜索权限组……」里输入 Turnstile，点它右边的「**编辑**」，保存（Token 的值不变，不用改仓库 secret）。
-3. 重新运行「部署到 Cloudflare」。部署日志最后的表格里「人机验证」一行显示「已启用」就好了。
+1. In the Cloudflare dashboard, avatar in the top right → **My Profile → API Tokens**, find the token you gave GitHub, and click **Edit**.
+2. Click the pencil on the **Account** policy, type Turnstile into **Search permission groups**, click **Edit** beside it, and save. The token's value does not change, so the repository secret stays as it is.
+3. Run **部署到 Cloudflare** again. In the table at the end of the deployment log, the row **注册人机验证（Turnstile）** (sign-up bot check) should read **开** (on).
 
-不想给 Token 这个权限，也可以手动建：
+If you would rather not give the token this permission, create the widget by hand:
 
-1. 控制台左侧「Turnstile」→「添加组件」，名字随意，域名填 Worker 的域名（例如 `veil-poc.xxx.workers.dev`，绑了自己的域名就一起加上），模式选「托管」。
-2. 把显示的**站点密钥**填进仓库变量 `VEIL_TURNSTILE_SITE_KEY`，**密钥**填进仓库 secret `VEIL_TURNSTILE_SECRET`。
-3. 重新部署。
+1. In the dashboard sidebar, **Turnstile → Add widget**. Any name will do; for the hostname enter the Worker's (for example `veil-poc.xxx.workers.dev`, plus your own domain if you have one); choose the **Managed** mode.
+2. Put the **site key** in the repository variable `VEIL_TURNSTILE_SITE_KEY` and the **secret key** in the repository secret `VEIL_TURNSTILE_SECRET`.
+3. Deploy again.
 
-自动配置失败时部署不会失败，只是不开人机验证，日志里会写原因和上面的步骤。想关掉人机验证就设 `VEIL_TURNSTILE=off`。绑定自己的域名后要把域名加进 `VEIL_TURNSTILE_DOMAINS` 再部署一次（手动建的就在控制台里加）。
+If automatic setup fails, the deployment still succeeds, just without the bot check; the log gives the reason and the steps above. To turn the bot check off, set `VEIL_TURNSTILE=off`. After adding a custom domain, add it to `VEIL_TURNSTILE_DOMAINS` and deploy once more (for a hand-made widget, add it in the dashboard).
 
-### 管理员
+### Admins
 
-部署后**第一个注册的账号**是管理员（从旧版本升级的部署：最早注册的账号）。也可以用仓库变量 `VEIL_ADMINS`（逗号分隔的 ID）指定更多管理员。管理员在界面左下角有一个盾牌图标（「管理」），能搜索账号、给谁开 / 关本站 AI。管理员能看到所有账号的 ID 和注册时间，看不到任何聊天内容。
+The **first account registered** after deployment is the admin (on deployments upgraded from an early version: the oldest account). More admins can be named with the repository variable `VEIL_ADMINS` (comma-separated IDs). Admins have a shield icon (**Admin**) in the bottom-left corner, where they can search accounts and turn the built-in AI on or off for each. Admins can see every account's ID and registration time. They cannot see any chat content.
 
-升级时已有的账号保留本站 AI 权限，拉人进群改为「要本人同意」。
+## Custom domain (optional)
 
-## 绑定自己的域名（可选）
+Cloudflare dashboard → your Worker → **Settings → Domains & Routes** → add a custom domain. The domain must be in the same Cloudflare account.
 
-Cloudflare 控制台 → 这个 Worker →「设置 → 域和路由」→ 添加自定义域。域名要在同一个 Cloudflare 账号里。
+Passkeys are bound to the domain. A passkey registered at the `workers.dev` URL does not work on the new domain: each person has to choose **Lost your passkey? Recover with your recovery phrase** there and enter their 24 words, which attaches a new passkey to the account. Groups and chat history are stored in the browser and are tied to the URL as well. So **settle on the domain before you invite anyone**.
 
-注意：passkey 绑定在域名上。在 `workers.dev` 网址上注册的 passkey 换到新域名后不能用，需要在新域名上用「忘了 passkey」+ 24 词恢复（会给账号绑一个新 passkey），群和聊天记录在浏览器本地，也和网址绑定。所以最好**在邀请别人之前就定好域名**。
+## Costs
 
-## 费用
+A small team is unlikely to use up the free plan. The main allowances, from Cloudflare's pricing pages in December 2026 (check the official pages for current numbers):
 
-小团队在免费计划里基本用不完。主要额度（2026 年 12 月的 Cloudflare 官方价格页，以官网为准）：
-
-| 服务 | 免费额度 | 超了会怎样 |
+| Service | Free allowance | When exceeded |
 |---|---|---|
-| Workers | 每天 10 万次请求 | 免费计划：当天之后的请求报错 |
-| Durable Objects（SQLite） | 每天 10 万次请求、13,000 GB·秒；共 5 GB 存储 | 免费计划：当天之后的操作报错 |
-| D1 | 每天 500 万行读、10 万行写；5 GB | 同上 |
-| R2 | 每月 10 GB 存储、100 万次写类操作、1000 万次读类操作；**下载流量免费** | 超出部分按量计费（R2 有付款方式） |
-| Workers AI | 每天 10,000 Neurons | 免费计划：当天之后 @AI 报错；付费计划 $0.011 / 1000 Neurons |
+| Workers | 100,000 requests a day | Free plan: requests fail for the rest of the day |
+| Durable Objects (SQLite) | 100,000 requests and 13,000 GB-seconds a day; 5 GB storage in total | Free plan: operations fail for the rest of the day |
+| D1 | 5 million rows read and 100,000 rows written a day; 5 GB | Same |
+| R2 | 10 GB storage, 1 million write-class and 10 million read-class operations a month; **egress is free** | Usage beyond that is billed (R2 has your payment method) |
+| Workers AI | 10,000 neurons a day | Free plan: @AI fails for the rest of the day. Paid plan: $0.011 per 1,000 neurons |
 
-- WebSocket 连接按 Durable Object 时长计费，Veil 用的是可休眠的 WebSocket，没人说话时基本不计时长。
-- Workers AI 的 10,000 Neurons 能支撑多少次 @AI 取决于问题、勾选的上下文、回答长度和模型，小团队日常偶尔问一问一般够用，可以在控制台 Workers AI 页面看实际用量。**这部分费用由部署者承担**，新账号要管理员开通，每人每小时默认最多 30 次（`AI_PER_HOUR`）、每天 100 次（`AI_PER_DAY`）。担心用量可以设 `VEIL_WORKERS_AI=off`，让成员用自己的 Key。
-- 附件每个文件最多 25 MB、每人总共 1 GB（`FILE_MAX_MB`、`FILE_QUOTA_MB`）。
+- WebSocket connections are billed by Durable Object duration. Veil uses hibernatable WebSockets, so almost no duration accrues while nobody is talking.
+- How many @AI questions 10,000 neurons cover depends on the question, the context selected, the answer's length and the model. Occasional use by a small team normally fits; the Workers AI page in the dashboard shows actual usage. **The deployer pays for this.** New accounts need an admin's approval, and each person is limited to 30 uses an hour (`AI_PER_HOUR`) and 100 a day (`AI_PER_DAY`) by default. If usage worries you, set `VEIL_WORKERS_AI=off` and let members use their own keys.
+- Attachments are limited to 25 MB per file and 1 GB per person (`FILE_MAX_MB`, `FILE_QUOTA_MB`).
 
-想加更多额度：升级到 Workers Paid（每月 5 美元起），所有服务都会变成「超出按量计费」而不是报错。
+For more headroom, upgrade to Workers Paid (from $5 a month). Every service then bills for usage beyond the allowance instead of failing.
 
-## 隐私：部署者能看到什么
+## Privacy: what the operator can see
 
-Veil 是端到端加密的：消息、群名、附件都在浏览器里用 MLS 加密，**服务器（也就是你，部署者）只存密文**。但作为部署者，你或 Cloudflare 能看到这些**元数据**：
+Veil is end-to-end encrypted. Messages, group names and attachments are encrypted with MLS in the browser, and **the server (which means you, the deployer) stores only ciphertext**. As the deployer, though, you and Cloudflare can see this **metadata**:
 
-- 用户名、公钥、passkey 公钥；
-- 每个群的随机 id、成员名单和角色（群主 / 管理员 / 成员）；
-- 谁在什么时候发了消息、每条密文多大；谁上传、下载了附件，密文多大；
-- 用户的 IP 地址（Cloudflare 的请求日志）。
+- usernames, public keys and passkey public keys;
+- each group's random id, its member list and roles (owner, admin, member);
+- when messages were sent and how large each ciphertext is; who uploaded and downloaded attachments, and their ciphertext size;
+- users' IP addresses (in Cloudflare's request logs).
 
-看不到：消息内容、群名、文件内容和文件名、24 词恢复密钥、身份私钥。
+Not visible: message content, group names, file content and file names, the 24-word recovery phrase, identity private keys. [metadata.md](metadata.md) has the full account, including what Veil does to hide who sent each message.
 
-**@AI 是例外**，要跟成员说清楚：
+**@AI is the exception**, and your members should know it:
 
-- 默认用的是你这个部署的 Workers AI。提问和成员在确认框里勾选的消息会**以明文经过你的 Worker**，交给 Cloudflare 上的模型。Veil 的代码不保存、不记录这些内容，但从技术上说，部署者改代码就能看到。确认框会如实提示「内容会离开加密范围，经过本站的 Veil 服务器」。
-- 成员用自己或群主共享的 API Key 时，请求从浏览器直接发给 AI 服务商，不经过你的服务器。
-- @AI 每个群默认关闭，只有群主能打开。
+- By default @AI uses your deployment's Workers AI. The question, and the messages the member ticks in the confirmation dialog, pass **through your Worker in plaintext** on the way to the model on Cloudflare. Veil's code does not store or log them, but technically a deployer who changed the code could read them. The confirmation dialog says plainly that the content leaves the encryption and passes through this Veil server.
+- When a member uses their own API key, or one shared by the group owner, the request goes from the browser straight to the AI provider and never touches your server.
+- @AI is off in every group by default. Only the group owner can turn it on.
 
-部署者需要你的成员信任你不去改代码偷看 @AI 的内容、不去分析元数据；这和 Signal / WhatsApp 的「信任服务器运营方不作恶，但运营方也读不到消息」是同一类假设，只是运营方换成了你。
+Your members have to trust you not to change the code to read @AI content, and not to analyze the metadata. This is the same kind of assumption as with Signal or WhatsApp, where you trust the operator not to misbehave while the operator cannot read messages. The only difference is that the operator is you.
 
-## 本地部署（不用 GitHub Actions）
+## Deploying from your own computer (without GitHub Actions)
 
 ```bash
 npm ci
 npx wrangler login
-CLOUDFLARE_ACCOUNT_ID=<账号 ID> npm run deploy:auto
+CLOUDFLARE_ACCOUNT_ID=<account id> npm run deploy:auto
 ```
 
-和 Actions 里跑的是同一个脚本（`scripts/deploy.mjs`），同样支持上面那些 `VEIL_*` 环境变量。
+This runs the same script as the workflow (`scripts/deploy.mjs`) and accepts the same `VEIL_*` environment variables.
 
-## 出问题时
+## Troubleshooting
 
-| 现象 | 怎么办 |
+The deploy script's messages are in Chinese. The left column quotes the key part of each so you can match it against your log.
+
+| Symptom | What to do |
 |---|---|
-| 「没有设置 CLOUDFLARE_ACCOUNT_ID / API_TOKEN」 | 检查是不是加在了 **Secrets**（不是 Variables），名字是否完全一致 |
-| 「API 令牌无效或权限不够」 | 按上面的表核对权限，特别是 D1 和「账户资源」选的账号 |
-| 「这个账号还没开通 R2」 | 控制台开通 R2 后重跑 |
-| 「还没有 workers.dev 子域」 | 打开一次 Workers 和 Pages 页面选子域后重跑 |
-| 网页打开了但注册 passkey 报错 | 必须用 https 网址（workers.dev 默认就是）；浏览器要支持 passkey |
-| @AI 突然一直报错 | 多半是 Workers AI 免费额度当天用完了，UTC 0 点重置；或者升级 Workers Paid，或让成员用自己的 Key |
-| 想彻底删除 | 控制台删 Worker（连同所有群的密文）、D1 数据库、R2 桶 |
+| `没有设置 CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` (not set) | Check that both are under **Secrets** (not Variables) and that the names match exactly |
+| `API 令牌无效或权限不够` (token invalid or lacking permissions) | Compare the token's permissions with the table above, D1 in particular, and check the account chosen under **Account Resources** |
+| `这个账号还没开通 R2` (R2 is not enabled on this account) | Enable R2 in the dashboard and run again |
+| `还没有 workers.dev 子域` (no workers.dev subdomain yet) | Open the Workers & Pages page once, pick a subdomain, and run again |
+| The page loads but registering a passkey fails | The URL must be https (workers.dev always is), and the browser must support passkeys |
+| @AI suddenly fails every time | The day's free Workers AI allowance is probably used up; it resets at 00:00 UTC. Otherwise upgrade to Workers Paid or have members use their own keys |
+| You want to delete everything | In the dashboard, delete the Worker (which takes every group's ciphertext with it), the D1 database and the R2 bucket |
