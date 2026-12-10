@@ -101,6 +101,9 @@ A member can see every message in the group; that is what a chat is for. They ca
 - Sign-up is open by default but goes through Cloudflare Turnstile, with an hourly cap per IP. It can be made invite-only: see [deploy.md](deploy.md#who-can-sign-up).
 - New accounts cannot use the deployer's Workers AI by default (an admin enables it), and each person has a daily cap.
 - Adding someone to a group needs their consent by default: the server checks for it both when their KeyPackage is claimed and when a commit adds them.
+- **Tor**: Veil can be used over Tor, which hides your IP from the server and Cloudflare; an exit node sees only HTTPS, and messages are end-to-end encrypted on top of that. With a custom domain and Cloudflare's Onion Routing turned on, Tor Browser no longer goes through an exit node.
+  Tor does not hide account-level metadata (account ID, groups, online times), and a single connection to the same account without Tor ties it to that IP.
+  Tor Browser disables WebAuthn, so it cannot register or sign in; it can only be added by an existing device, and forgets everything when closed. Per-IP rate limits count Tor users by exit address (or circuit), which an attacker can change at will, so with open sign-up Turnstile remains the main defence. See [tor.md](tor.md).
 
 ### 2.6 Third-party services
 
@@ -148,6 +151,7 @@ A member can see every message in the group; that is what a chat is for. They ca
    only when the MLS group really contains just those two people.
 10. **Reactions** are ordinary MLS application messages (sealed sender, padded length). The server cannot see the emoji, the target message or who reacted,
     but like any chat message a reaction leaves the trace "this group had a message at this moment".
+11. **Passkeys do not work in Tor Browser**: it can only be an extra device of an existing account, added again after every restart (§2.5, [tor.md](tor.md)). Veil has no `.onion` address of its own; Onion Routing uses one that Cloudflare assigns, so traffic still goes through Cloudflare.
 
 ## 5. Reporting security issues
 
