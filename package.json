@@ -27,6 +27,7 @@
     "test:pwa": "tsx tests/pwa.ts",
     "test:search": "tsx tests/search.ts",
     "test:security": "tsx tests/security.ts",
+    "test:audit": "tsx tests/audit.ts",
     "test:invites": "tsx tests/invites.ts",
     "test:abuse": "tsx tests/abuse.ts",
     "test:safety": "tsx tests/safety.ts",
@@ -56,6 +57,7 @@
     "test:i18n-ui": "tsx tests/i18n-ui.ts",
     "test:interop": "tsx tests/interop.ts",
     "test:mls-vectors": "tsx tests/mls-vectors.ts",
+    "test:pq": "tsx tests/pq.ts",
     "test:fuzz": "tsx tests/fuzz.ts",
     "test:fuzz-server": "tsx tests/fuzz-server.ts",
     "backup": "node scripts/backup.mjs",
@@ -64,6 +66,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",
+    "@hpke/hybridkem-x-wing": "0.7.1",
     "@lucide/vue": "^1.89.0",
     "@noble/hashes": "^2.4.0",
     "@scure/bip39": "^2.4.0",

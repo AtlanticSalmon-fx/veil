@@ -286,6 +286,12 @@ npm test           # 端到端测试（另开一个终端）
 
 欢迎提 issue 和 PR，尤其是界面翻译。本地运行、测试和提 PR 的要求见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)。如果 Veil 对你有用，点个 star 能让更多团队看到它。
 
+### 贡献者
+
+感谢每一位参与 Veil 的人：
+
+- [@JustaSage](https://github.com/JustaSage)
+
 ## 许可证
 
 [AGPL-3.0](LICENSE)。如果你把改过的 Veil 提供给别人使用，需要向他们提供你这个版本的源代码。

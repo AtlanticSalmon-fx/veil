@@ -124,6 +124,7 @@ const en: Dict = {
   "头像不是图片": "The picture isn't an image",
   "这台设备已在你的其他设备上被移除": "This device was removed from one of your other devices",
   "这台设备还没有身份：需要恢复密钥，或由已有设备批准": "This device has no identity yet: it needs the recovery phrase, or approval from one of your devices",
+  "这台设备不支持这个群的加密方式（{suite}），请刷新页面更新": "This device does not support this group's encryption ({suite}). Reload the page to update.",
   "上传头像失败（HTTP {status}）": "Couldn't upload the picture (HTTP {status})",
   "头像已经不在了": "The picture is gone",
   "下载头像失败（HTTP {status}）": "Couldn't download the picture (HTTP {status})",
@@ -258,6 +259,11 @@ const en: Dict = {
   "只有群主能设置管理员": "Only the owner can make someone an admin",
   "不能更改群主": "The owner can't be changed",
   "这台服务器最多保留 {days} 天": "This server keeps messages for at most {days} days",
+  "这个登录已经属于另一台设备，请重新登录": "This sign-in already belongs to another device. Please sign in again",
+  "这个群的存储空间满了，请等旧消息过期，或让群主缩短消息保存时间": "This group's storage is full. Wait for old messages to expire, or ask the owner to keep messages for less time",
+  "这个群主名下的群今天收发的数据太多了，请明天再试": "Groups owned by this person have sent too much data today. Please try again tomorrow",
+  "等待传给其他设备的聊天记录太多了，请先在那些设备上打开 Veil 接收": "Too much chat history is waiting for your other devices. Open Veil on them first to receive it",
+  "你不在这个群里": "You are not in this group",
 };
 
 export default en;

@@ -3,7 +3,7 @@
 // Each device uploads a handful of single-use MLS key packages. Whoever adds
 // the user to a group claims one (it is deleted as it is handed out). Before
 // storing one, the server checks that it really belongs to the uploader:
-//   - ciphersuite is the one Veil uses,
+//   - ciphersuite is one Veil uses (the original X25519 one, or X-Wing),
 //   - the KeyPackage signature verifies under the leaf's MLS signature key,
 //   - the leaf credential names the logged-in user, its identity key matches
 //     the directory, and its device certificate is valid,
@@ -19,12 +19,19 @@ import { hit, tooMany } from "./ratelimit.js";
 import { mayAdd } from "./consent.js";
 import { tr } from "./lang.js";
 
-/** MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 */
-const CIPHERSUITE_ID = 1;
-/** Most key packages one user may have waiting on the server. */
+/** MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519: groups made before PQ (and old clients). */
+export const SUITE_CLASSIC = 1;
+/** MLS_256_XWING_AES128GCM_SHA256_Ed25519 (ts-mls private-use id; docs/pq.md). Same hash and signature as suite 1. */
+export const SUITE_PQ = 0xf013;
+const SUITES = new Set([SUITE_CLASSIC, SUITE_PQ]);
+/** Most key packages of one suite one user may have waiting on the server. */
 export const POOL_MAX = 50;
 /** Most key packages per upload request. */
 const UPLOAD_MAX = 20;
+/** Largest key package accepted, bytes (an X-Wing one is about 2 KB). */
+const KP_MAX_BYTES = 16 * 1024;
+/** Longest lifetime accepted: ts-mls makes them for 4 months at most. */
+const KP_MAX_LIFETIME_S = 130n * 86400n;
 /** Claims of one user's key packages by one claimer, and of anyone's, per hour. */
 const CLAIMS_PER_TARGET = { max: 20, windowMs: 3600_000 };
 const CLAIMS_PER_HOUR = { max: 300, windowMs: 3600_000 };
@@ -67,7 +74,7 @@ async function verifyKeyPackageSignature(encoded: Uint8Array, kp: KeyPackage): P
   }
 }
 
-type Checked = { ok: true; ref: string; expiresAt: number; device: string } | { ok: false; error: string };
+type Checked = { ok: true; ref: string; expiresAt: number; device: string; suite: number } | { ok: false; error: string };
 
 export async function checkKeyPackage(encoded: Uint8Array, user: string, lookup: (u: string) => Promise<string | null>): Promise<Checked> {
   let kp: KeyPackage | undefined;
@@ -75,7 +82,7 @@ export async function checkKeyPackage(encoded: Uint8Array, user: string, lookup:
     kp = decode(keyPackageDecoder, encoded);
   } catch {}
   if (!kp) return { ok: false, error: "bad key package" };
-  if (kp.cipherSuite !== CIPHERSUITE_ID) return { ok: false, error: "unsupported ciphersuite" };
+  if (!SUITES.has(kp.cipherSuite)) return { ok: false, error: "unsupported ciphersuite" };
   if (!(await verifyKeyPackageSignature(encoded, kp))) return { ok: false, error: "bad key package signature" };
   const leaf = kp.leafNode;
   const id = await checkLeaf((leaf.credential as { identity?: Uint8Array }).identity ?? new Uint8Array(), leaf.signaturePublicKey, lookup);
@@ -84,7 +91,8 @@ export async function checkKeyPackage(encoded: Uint8Array, user: string, lookup:
   const now = BigInt(Math.floor(Date.now() / 1000));
   const { notBefore, notAfter } = leaf.lifetime;
   if (notBefore > now + 300n || notAfter <= now) return { ok: false, error: "key package lifetime is not valid now" };
-  return { ok: true, ref: await keyPackageRef(encoded), expiresAt: Number(notAfter) * 1000, device: deviceId(leaf.signaturePublicKey) };
+  if (notAfter > now + KP_MAX_LIFETIME_S) return { ok: false, error: "key package lifetime is too long" };
+  return { ok: true, ref: await keyPackageRef(encoded), expiresAt: Number(notAfter) * 1000, device: deviceId(leaf.signaturePublicKey), suite: kp.cipherSuite };
 }
 
 export const lookupUser = (db: D1Database) => async (u: string) =>
@@ -93,49 +101,67 @@ export const lookupUser = (db: D1Database) => async (u: string) =>
 export const keypackages = new Hono<{ Bindings: AuthEnv & NotifyEnv; Variables: Vars }>();
 keypackages.use("*", sameOrigin, requireUser);
 
-const countFor = (db: D1Database, user: string) =>
-  db.prepare("SELECT COUNT(*) AS n FROM key_packages WHERE user=? AND expires_at>?").bind(user, Date.now()).first<number>("n");
-const countForDevice = (db: D1Database, user: string, device: string) =>
-  db.prepare("SELECT COUNT(*) AS n FROM key_packages WHERE user=? AND device=? AND expires_at>?").bind(user, device, Date.now()).first<number>("n");
+const countFor = (db: D1Database, user: string, suite: number) =>
+  db.prepare("SELECT COUNT(*) AS n FROM key_packages WHERE user=? AND suite=? AND expires_at>?").bind(user, suite, Date.now()).first<number>("n");
+/** This device's waiting key packages per suite: { "1": n, "61459": m }. */
+async function countsForDevice(db: D1Database, user: string, device: string): Promise<Record<string, number>> {
+  const rows = await db
+    .prepare("SELECT suite, COUNT(*) AS n FROM key_packages WHERE user=? AND device=? AND expires_at>? GROUP BY suite")
+    .bind(user, device, Date.now())
+    .all<{ suite: number; n: number }>();
+  const out: Record<string, number> = { [SUITE_CLASSIC]: 0 };
+  for (const r of rows.results) out[String(r.suite)] = r.n;
+  return out;
+}
 
 /** Key packages belong to the device that made them; a browser must register its device first. */
 const needDevice = (c: { var: Vars }) => c.var.device;
 
 // Upload a batch of my own key packages: { keyPackages: [base64, ...] }.
 keypackages.post("/", async (c) => {
-  const { keyPackages } = await c.req.json<{ keyPackages: string[] }>();
+  const { keyPackages } = await c.req.json<{ keyPackages: string[] }>().catch(() => ({ keyPackages: null as unknown as string[] }));
   if (!Array.isArray(keyPackages) || keyPackages.length === 0 || keyPackages.length > UPLOAD_MAX) {
     return c.json({ error: `send 1-${UPLOAD_MAX} key packages` }, 400);
   }
   const user = c.var.user;
   const device = needDevice(c);
   if (!device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
-  if ((await countFor(c.env.DB, user))! + keyPackages.length > POOL_MAX) {
-    return c.json({ error: `at most ${POOL_MAX} key packages may wait on the server` }, 409);
-  }
   const lookup = lookupUser(c.env.DB);
-  const rows: { ref: string; data: Uint8Array; expiresAt: number }[] = [];
+  const rows: { ref: string; data: Uint8Array; expiresAt: number; suite: number }[] = [];
   for (const b64 of keyPackages) {
-    const data = fromB64(b64);
+    if (typeof b64 !== "string" || b64.length > (KP_MAX_BYTES * 4) / 3 + 4) return c.json({ error: "key package too large" }, 413);
+    let data: Uint8Array;
+    try {
+      data = fromB64(b64);
+    } catch {
+      return c.json({ error: "bad key package" }, 400);
+    }
     const r = await checkKeyPackage(data, user, lookup);
     if (!r.ok) return c.json({ error: r.error }, 403);
     if (r.device !== device) return c.json({ error: "key package is for another device" }, 403);
-    rows.push({ ref: r.ref, data, expiresAt: r.expiresAt });
+    rows.push({ ref: r.ref, data, expiresAt: r.expiresAt, suite: r.suite });
+  }
+  for (const suite of new Set(rows.map((r) => r.suite))) {
+    if ((await countFor(c.env.DB, user, suite))! + rows.filter((r) => r.suite === suite).length > POOL_MAX) {
+      return c.json({ error: `at most ${POOL_MAX} key packages may wait on the server` }, 409);
+    }
   }
   const now = Date.now();
-  const hadNone = (await countForDevice(c.env.DB, user, device)) === 0;
+  const before = await countsForDevice(c.env.DB, user, device);
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM key_packages WHERE user=? AND expires_at<=?").bind(user, now),
     ...rows.map((r) =>
-      c.env.DB.prepare("INSERT OR IGNORE INTO key_packages (ref, user, device, data, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
-        r.ref, user, device, r.data, now, r.expiresAt,
+      c.env.DB.prepare("INSERT OR IGNORE INTO key_packages (ref, user, device, data, created_at, expires_at, suite) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(
+        r.ref, user, device, r.data, now, r.expiresAt, r.suite,
       ),
     ),
   ]);
-  // A device that had none (new, or ran out) can now be added to groups:
-  // tell the rooms this user is in, so members' clients add it.
-  if (hadNone) c.executionCtx.waitUntil(notifyRooms(c.env, user));
-  return c.json({ refs: rows.map((r) => r.ref), count: await countForDevice(c.env.DB, user, device) });
+  // A device that had none of a suite (new, or ran out) can now be added to
+  // groups of that suite: tell the rooms this user is in, so members' clients add it.
+  if (rows.some((r) => !before[String(r.suite)])) c.executionCtx.waitUntil(notifyRooms(c.env, user));
+  const counts = await countsForDevice(c.env.DB, user, device);
+  // count: suite 1 only, as before (what older clients read).
+  return c.json({ refs: rows.map((r) => r.ref), count: counts[SUITE_CLASSIC], counts });
 });
 
 // This device's key packages still waiting: count and refs (so it can drop
@@ -143,10 +169,13 @@ keypackages.post("/", async (c) => {
 keypackages.get("/", async (c) => {
   const device = needDevice(c);
   if (!device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
-  const rows = await c.env.DB.prepare("SELECT ref FROM key_packages WHERE user=? AND device=? AND expires_at>?")
+  const rows = await c.env.DB.prepare("SELECT ref, suite FROM key_packages WHERE user=? AND device=? AND expires_at>?")
     .bind(c.var.user, device, Date.now())
-    .all<{ ref: string }>();
-  return c.json({ count: rows.results.length, refs: rows.results.map((r) => r.ref) });
+    .all<{ ref: string; suite: number }>();
+  const counts: Record<string, number> = { [SUITE_CLASSIC]: 0 };
+  for (const r of rows.results) counts[String(r.suite)] = (counts[String(r.suite)] ?? 0) + 1;
+  // count: suite 1 only (what older clients top up); refs: every suite.
+  return c.json({ count: counts[SUITE_CLASSIC], counts, refs: rows.results.map((r) => r.ref) });
 });
 
 // Throw away this device's waiting key packages: all of them, or only
@@ -166,7 +195,8 @@ keypackages.delete("/", async (c) => {
   } else {
     await c.env.DB.prepare("DELETE FROM key_packages WHERE user=? AND device=?").bind(c.var.user, device).run();
   }
-  return c.json({ count: await countForDevice(c.env.DB, c.var.user, device) });
+  const counts = await countsForDevice(c.env.DB, c.var.user, device);
+  return c.json({ count: counts[SUITE_CLASSIC], counts });
 });
 
 // Claim key packages of <user> to add them to a group: one for each of their
@@ -183,10 +213,20 @@ keypackages.post("/:user/claim", async (c) => {
     const wait = await hit(c.env.DB, key, limit);
     if (wait !== null) return tooMany(wait, c);
   }
-  const body = await c.req.json<{ devices?: string[]; room?: string }>().catch(() => ({}) as { devices?: string[]; room?: string });
+  type Body = { devices?: string[]; room?: string; suite?: number };
+  const body = await c.req.json<Body>().catch(() => ({}) as Body);
+  // The group's suite: a key package of another suite cannot join it. Absent = suite 1 (older clients).
+  const suite = body.suite === undefined ? SUITE_CLASSIC : Number(body.suite);
+  if (!SUITES.has(suite)) return c.json({ error: "unsupported ciphersuite" }, 400);
   // Consent (consent.ts): someone else's key packages only for a room they
   // are in, or have accepted an invite to, unless they let anyone add them.
-  if (user !== c.var.user && !(await mayAdd(c.env.DB, typeof body.room === "string" ? body.room : "", user))) {
+  // The room named must be one the claimer is in: someone else's room
+  // proves nothing about who may add whom.
+  const forRoom = typeof body.room === "string" ? body.room : "";
+  if (user !== c.var.user && forRoom && !(await c.env.DB.prepare("SELECT 1 AS x FROM room_members WHERE room=? AND user=?").bind(forRoom, c.var.user).first("x"))) {
+    return c.json({ error: tr(c, "你不在这个群里") }, 403);
+  }
+  if (user !== c.var.user && !(await mayAdd(c.env.DB, forRoom, user))) {
     return c.json({ error: tr(c, "{user} 还没有同意加入这个群", { user }), consent: true }, 403);
   }
   let devices = (
@@ -199,9 +239,9 @@ keypackages.post("/:user/claim", async (c) => {
         devices.map((d) =>
           c.env.DB.prepare(
             `DELETE FROM key_packages WHERE ref = (
-               SELECT ref FROM key_packages WHERE user=? AND device=? AND expires_at>? ORDER BY created_at LIMIT 1
+               SELECT ref FROM key_packages WHERE user=? AND device=? AND suite=? AND expires_at>? ORDER BY created_at LIMIT 1
              ) RETURNING ref, device, data`,
-          ).bind(user, d, now),
+          ).bind(user, d, suite, now),
         ),
       )
     : [];

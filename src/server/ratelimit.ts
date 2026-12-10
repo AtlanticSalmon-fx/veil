@@ -16,28 +16,44 @@ export interface Limit {
   windowMs: number;
 }
 
-/** Adds one hit to `key`; returns ms until the window resets if over the limit. */
-export async function hit(db: D1Database, key: string, { max, windowMs }: Limit): Promise<number | null> {
+/**
+ * Adds `weight` hits (default one) to `key`; returns ms until the window
+ * resets if over the limit. Old windows are swept by the cron (tidy.ts), not
+ * here: a sweep here once deleted day-long windows after an hour, which
+ * quietly reset daily caps such as the AI one.
+ */
+export async function hit(db: D1Database, key: string, { max, windowMs }: Limit, weight = 1): Promise<number | null> {
   const now = Date.now();
   const win = now - (now % windowMs);
   const count = await db
     .prepare(
-      `INSERT INTO rate_limits (key, win, count) VALUES (?, ?, 1)
+      `INSERT INTO rate_limits (key, win, count) VALUES (?1, ?2, ?3)
        ON CONFLICT(key) DO UPDATE SET
-         count = CASE WHEN win = excluded.win THEN count + 1 ELSE 1 END,
+         count = CASE WHEN win = excluded.win THEN count + ?3 ELSE ?3 END,
          win = excluded.win
        RETURNING count`,
     )
-    .bind(key, win)
+    .bind(key, win, weight)
     .first<number>("count");
-  // Old windows are garbage; sweep now and then rather than on every hit
-  // (the cron also sweeps them every 15 minutes: tidy.ts).
-  if (Math.random() < 0.02) await db.prepare("DELETE FROM rate_limits WHERE win < ?").bind(now - 3600_000).run();
   return (count ?? 0) > max ? win + windowMs - now : null;
 }
 
 /** Client IP as Cloudflare sees it (falls back to a constant in local dev). */
 export const clientIp = (req: Request) => req.headers.get("cf-connecting-ip") ?? "local";
+
+/**
+ * What per-IP limits count by: the address for IPv4, the /64 network for
+ * IPv6. One IPv6 customer usually gets a whole /64 (or more), so counting
+ * single addresses would hand them 2^64 separate allowances.
+ */
+export function ipBucket(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  let [head, tail] = ip.toLowerCase().split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail !== undefined && tail ? tail.split(":") : [];
+  const groups = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t];
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
+}
 
 export function tooMany(retryMs: number, who: Who) {
   return new Response(JSON.stringify({ error: tr(who, "请求太频繁，请稍后再试") }), {
@@ -53,7 +69,7 @@ export function tooMany(retryMs: number, who: Who) {
  * exposure is that these rows are deleted within about an hour.
  */
 export async function ipKey(req: Request): Promise<string> {
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`veil rate limit ip\0${clientIp(req)}`));
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`veil rate limit ip\0${ipBucket(clientIp(req))}`));
   return btoa(String.fromCharCode(...new Uint8Array(d).slice(0, 12)));
 }
 

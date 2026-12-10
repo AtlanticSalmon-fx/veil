@@ -32,14 +32,14 @@ export function commit(c: VeilClient, build: (s: ClientState) => Promise<Built |
         if (!b) return { done: Promise.resolve({ ok: true } as Verdict) };
         const proposals = [...b.proposals];
         for (const a of b.adds ?? []) {
-          proposals.push(await processKeyPackage({ context: c.device.ctx, state: c.state, keyPackage: a.kp }));
+          proposals.push(await processKeyPackage({ context: c.ctx, state: c.state, keyPackage: a.kp }));
         }
         for (const r of b.removeDevices ?? []) {
           const leaf = leavesOf(c.state).find((l) => l.device === r.device);
           if (leaf) proposals.push(removeProposal(leaf.index));
         }
         const r = await createCommit({
-          context: c.device.ctx,
+          context: c.ctx,
           state: c.state,
           extraProposals: proposals,
           ratchetTreeExtension: true,
@@ -104,7 +104,7 @@ export async function syncOnce(c: VeilClient) {
   const claimed: { user: string; device: string; kp: KeyPackage }[] = [];
   for (const a of toAdd) {
     try {
-      const { kps } = await c.device.claimKeyPackages(a.user, a.devices, c.room);
+      const { kps } = await c.device.claimKeyPackages(a.user, a.devices, c.room, c.suite);
       claimed.push(...kps.map((k) => ({ user: a.user, device: k.device, kp: k.kp })));
     } catch (e) {
       if (!(e instanceof HttpError && e.status === 404)) throw e;

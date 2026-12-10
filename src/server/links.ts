@@ -81,7 +81,7 @@ links.get("/rooms/:room/links", requireUser, async (c) => {
   const room = c.req.param("room");
   if (!manages(await role(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "只有群主和管理员能看邀请链接") }, 403);
   const rows = await c.env.DB.prepare(
-    `SELECT id, created_by AS createdBy, created_at AS createdAt, expires_at AS expiresAt, max_uses AS maxUses, uses
+    `SELECT id, created_by AS createdBy, created_at AS createdAt, expires_at AS expiresAt, max_uses AS maxUses, uses, registrations
      FROM room_links WHERE room=? AND expires_at>? AND uses < max_uses ORDER BY created_at DESC`,
   )
     .bind(room, Date.now())
