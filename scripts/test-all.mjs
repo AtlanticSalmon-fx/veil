@@ -27,6 +27,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SUITES = [
   { name: "ai", server: false, chrome: false },
   { name: "i18n", server: false, chrome: false },
+  { name: "mls-vectors", server: false, chrome: false },
   { name: "e2e", server: true, chrome: false },
   { name: "devices", server: true, chrome: false },
   { name: "ids", server: true, chrome: false },
