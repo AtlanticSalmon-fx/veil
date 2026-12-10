@@ -51,6 +51,7 @@ import { links } from "./links.js";
 import { sync } from "./sync.js";
 import { demoEnv, wipeDue, wipeIfDue } from "./demo.js";
 import { ops, health, countErrors, scheduled as opsScheduled } from "./ops.js";
+import { strictJson } from "./body.js";
 import { langOf, tr } from "./lang.js";
 import { debug } from "./debug.js";
 import { android } from "./android.js";
@@ -70,6 +71,8 @@ const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 // Failed requests are counted (a bare number) for the deployer's alerts (ops.ts).
 app.use("/api/*", countErrors);
+// Bodies that are not a JSON object or array: 400, not an exception in the route (body.ts).
+app.use("/api/*", strictJson);
 
 // API responses are JSON or ciphertext: never sniffed, never framed, no referrer.
 app.use("/api/*", async (c, next) => {

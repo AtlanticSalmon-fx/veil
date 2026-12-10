@@ -1,0 +1,49 @@
+# 模糊测试加量跑：CI 里每项 300 次，这里 6000 次（约十分钟）。
+# 每周一跑一次，也可以在 Actions 里手动运行（可以填种子重现某次失败）。
+# 不需要任何 secret。说明见 docs/development.md「模糊测试」。
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "Runs per property (FUZZ_RUNS)"
+        default: "6000"
+      seed:
+        description: "Seed to repeat a failure (FUZZ_SEED); empty = random"
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  fuzz:
+    name: 模糊测试（加量）
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      # 本仓库用 SHA-256 对象格式，actions/checkout 拉不了（见 ci.yml）。
+      - name: 拉取代码
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 跑模糊测试（失败时输出里有种子）
+        run: node scripts/test-all.mjs fuzz fuzz-server
+        env:
+          FUZZ_RUNS: ${{ inputs.runs || '6000' }}
+          FUZZ_SEED: ${{ inputs.seed }}
+          VEIL_TEST_RETRIES: "0"
