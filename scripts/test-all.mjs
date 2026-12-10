@@ -48,6 +48,7 @@ const SUITES = [
   { name: "threads-ui", server: true, chrome: true },
   { name: "edit-ui", server: true, chrome: true },
   { name: "ops", server: true, chrome: true },
+  { name: "demo", server: true, chrome: true },
   { name: "tasks-ui", server: true, chrome: true },
   { name: "media", server: true, chrome: true },
   { name: "app", server: true, chrome: true },

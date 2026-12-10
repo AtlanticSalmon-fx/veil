@@ -18,6 +18,8 @@
 // then run the file: it empties each table and fills it again
 // (scripts/backup.mjs, docs/backup.md).
 
+import { demoEnv } from "./demo.js";
+
 export interface BackupEnv {
   DB: D1Database;
   FILES: R2Bucket;
@@ -25,6 +27,8 @@ export interface BackupEnv {
   BACKUP?: string;
   /** Days to keep backups. Default 30. */
   BACKUP_KEEP_DAYS?: string;
+  /** "on": a public demo, wiped daily, so never backed up (demo.ts). */
+  DEMO?: string;
 }
 
 /** "." cannot start a room id, so this never collides with attachments. */
@@ -38,7 +42,7 @@ const TRANSIENT = new Set(["rate_limits", "auth_flows", "key_packages", "device_
 /** Not copied and not touched by a restore. */
 const IGNORED = (t: string) => t === "d1_migrations" || t === "ops_counters" || t === "ops_state" || t.startsWith("_cf_") || t.startsWith("sqlite_");
 
-export const backupsOn = (env: BackupEnv) => env.BACKUP?.trim().toLowerCase() !== "off";
+export const backupsOn = (env: BackupEnv) => env.BACKUP?.trim().toLowerCase() !== "off" && !demoEnv(env);
 export function keepDays(env: BackupEnv): number {
   const n = Number(env.BACKUP_KEEP_DAYS?.trim() || 30);
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 30;
