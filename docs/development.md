@@ -112,6 +112,7 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 npm run test:all            # 全部；每套测试各起一份全新的本地服务，互不影响，约 5 分钟
 npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；也可以直接写名字：npm run test:all -- e2e links
 npm run test:all -- browser --shard 1/2   # 把选中的测试分成 2 份，只跑第 1 份（CI 用它让两台机器同时跑）
+npm run test:all -- --runtime workerd      # 用自托管的方式（workerd，scripts/selfhost.mjs）起服务再跑；要 Python 3 和 pip install pycapnp
 ```
 
 新加的测试要登记到 `scripts/test-all.mjs` 的 `SUITES` 里，CI 才会跑（`package.json` 里有、`SUITES` 里没有的，`test:all` 会直接报错提醒）。

@@ -4,3 +4,4 @@ dist/
 test-results/
 wrangler.deploy.jsonc
 backups/
+.selfhost/
