@@ -3,7 +3,7 @@
 // have the room's AI summarize it. The result shows only here; the member
 // may then post it to the group.
 import { computed, onBeforeUnmount, ref } from "vue";
-import { aiHost, SUMMARY_MAX } from "../../src/client/ai.js";
+import { aiHost, isOfficialAnthropic, SUMMARY_MAX } from "../../src/client/ai.js";
 import { timerText, type ChatMessage } from "../../src/client/veil.js";
 import { aiSourceFor, dismissUnread, guard, postSummary, room, summarizable, summarize, toast, ui, unreadWhenOpened } from "../session.js";
 import { Sparkles, Timer, TriangleAlert, X } from "@lucide/vue";
@@ -18,7 +18,7 @@ const src = computed(
   () => (void ui.tick, void ui.ai.hasKey, void ui.ai.model, void ui.ai.provider, void ui.workersAi.available, aiSourceFor(props.roomId)),
 );
 const host = computed(() => aiHost(src.value.cfg));
-const vendor = computed(() => (src.value.cfg.provider === "anthropic" ? "Anthropic" : src.value.cfg.provider === "workers" ? "Cloudflare" : host.value));
+const vendor = computed(() => (isOfficialAnthropic(src.value.cfg) ? "Anthropic" : src.value.cfg.provider === "workers" ? "Cloudflare" : host.value));
 
 const all = computed(() => props.messages.filter(summarizable));
 const unreadIds = unreadWhenOpened(props.roomId).filter(summarizable).slice(-SUMMARY_MAX).map((m) => m.id);
