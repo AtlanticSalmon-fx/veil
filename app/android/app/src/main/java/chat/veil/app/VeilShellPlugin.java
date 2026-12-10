@@ -1,0 +1,83 @@
+package chat.veil.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+/**
+ * Remembers which Veil server this app talks to, and keeps the window on it.
+ *
+ * The launcher page (app/www) asks for the team's server address and stores it
+ * here. From then on the WebView may show exactly two things: the launcher
+ * itself and that one https origin. Any other link goes to the system browser
+ * (Capacitor's default), so a link in a chat can never load inside the app.
+ *
+ * "veilapp://change-server" (the link on Veil's sign-in page inside the app)
+ * brings the launcher back so another address can be entered.
+ */
+@CapacitorPlugin(name = "VeilShell")
+public class VeilShellPlugin extends Plugin {
+
+    private static final String PREFS = "veil_shell";
+    private static final String KEY = "server";
+
+    private SharedPreferences prefs() {
+        return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** "https://host[:port]" for an https URL, otherwise null. */
+    static String origin(Uri uri) {
+        if (uri == null || uri.getScheme() == null || uri.getHost() == null) return null;
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost().isEmpty()) return null;
+        String origin = "https://" + uri.getHost().toLowerCase();
+        int port = uri.getPort();
+        return port == -1 || port == 443 ? origin : origin + ":" + port;
+    }
+
+    @PluginMethod
+    public void getServer(PluginCall call) {
+        JSObject result = new JSObject();
+        String server = prefs().getString(KEY, null);
+        if (server != null) result.put("url", server);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void setServer(PluginCall call) {
+        String raw = call.getString("url");
+        String server = raw == null ? null : origin(Uri.parse(raw));
+        if (server == null) {
+            call.reject("an https address is required");
+            return;
+        }
+        prefs().edit().putString(KEY, server).apply();
+        JSObject result = new JSObject();
+        result.put("url", server);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void clearServer(PluginCall call) {
+        prefs().edit().remove(KEY).apply();
+        call.resolve();
+    }
+
+    /** true: do not load here. false: load in the app. null: Capacitor decides (other sites open in the browser). */
+    @Override
+    public Boolean shouldOverrideLoad(Uri url) {
+        if ("veilapp".equalsIgnoreCase(url.getScheme())) {
+            String home = bridge.getAppUrl();
+            String launcher = home + (home.endsWith("/") ? "" : "/") + "?change";
+            bridge.getWebView().post(() -> bridge.getWebView().loadUrl(launcher));
+            return true;
+        }
+        String server = prefs().getString(KEY, null);
+        if (server != null && server.equals(origin(url))) return false;
+        return null;
+    }
+}

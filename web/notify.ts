@@ -11,6 +11,7 @@
 // Previews (sender and text) are off by default: they would show on the lock
 // screen. They are made on this device and never leave it.
 import { computed, reactive, watch } from "vue";
+import { inApp } from "./app.js";
 
 export const notifyUi = reactive({
   /** What this browser can do. */
@@ -66,7 +67,8 @@ function standalone() {
 /** Register the service worker and listen for the install prompt. Runs before login. */
 export function setupApp() {
   notifyUi.installed = standalone();
-  notifyUi.ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  // Inside the phone app there is nothing to add to the home screen.
+  notifyUi.ios = !inApp && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
   notifyUi.iosSafari = notifyUi.ios && !/CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|DuckDuckGo|MicroMessenger|QQ\/|Weibo|AlipayClient|DingTalk|Lark|FBAN|FBAV|Instagram|Line\/|GSA\//.test(navigator.userAgent);
   notifyUi.supported = "Notification" in window && "serviceWorker" in navigator;
   notifyUi.pushSupported = notifyUi.supported && "PushManager" in window;
