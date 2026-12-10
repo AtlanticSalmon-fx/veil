@@ -4,9 +4,12 @@
 import type { AiEnv } from "./ai.js";
 import type { AndroidEnv } from "./android.js";
 import type { Room } from "./room.js";
+import type { Sync } from "./sync.js";
 
 export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_PER_HOUR" | "AI_PER_DAY" | "AI_FAKE" | "ADMINS" | "AI_NEW_USERS">, AndroidEnv {
   ROOM: DurableObjectNamespace<Room>;
+  /** One per user: tells their devices what changed (sync.ts). */
+  SYNC: DurableObjectNamespace<Sync>;
   DB: D1Database;
   /** "1" turns on /debug routes. Set only by `npm run dev`, never in production. */
   VEIL_DEBUG?: string;

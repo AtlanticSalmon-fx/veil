@@ -9,6 +9,7 @@
 //   views.ts      derived values: titles, unread counts, search, mentions
 //   favorites.ts  favourites (a room that holds only my own devices)
 //   ai.ts         @AI and AI summaries
+//   sync.ts       hearing about changes to the group list and device requests
 // This file itself: signing in and out, opening the chat, and links opened
 // in the address bar (#u=, #join=, #g=, #verify=).
 import { markRaw } from "vue";
@@ -28,6 +29,7 @@ import { ensureRoom, queueReceipt, refreshRooms, select } from "./session/rooms.
 import { describeRoom, unread } from "./session/views.js";
 import { setDisplayName } from "./session/people.js";
 import { clearAiKey, loadAiSettings } from "./session/ai.js";
+import { resumeSync, startSync, stopSync } from "./session/sync.js";
 
 export * from "./session/core.js";
 export * from "./session/devices.js";
@@ -37,9 +39,8 @@ export * from "./session/views.js";
 export * from "./session/people.js";
 export * from "./session/invites.js";
 export * from "./session/ai.js";
+export { syncLive } from "./session/sync.js";
 
-let pollTimer: ReturnType<typeof setInterval> | undefined;
-let linkTimer: ReturnType<typeof setInterval> | undefined;
 let pendingAccount: account.Account | undefined;
 
 w.veilApp = { ui, rooms, get device() { return device; }, account, refreshRooms: () => refreshRooms(), collectHistory: () => collectHistory(), refreshLinks: () => refreshLinks(), client: (id: string) => rooms.get(id)?.client };
@@ -293,8 +294,7 @@ export async function unlock(phrase: string) {
 }
 
 export async function logout() {
-  if (pollTimer) clearInterval(pollTimer);
-  if (linkTimer) clearInterval(linkTimer);
+  stopSync();
   clearAiKey();
   await forgetPush();
   for (const r of rooms.values()) r.client.disconnect();
@@ -387,6 +387,10 @@ export async function openChat(name: string, identityKey: CryptoKeyPair | undefi
     if (e instanceof (await mls()).DeviceRevokedError) return revoked();
     throw e;
   }
+  // From here on the server says when the group list, new-device requests or
+  // history requests change (session/sync.ts), with no polling while it can.
+  // Started before the first load below, so no change falls in between.
+  startSync();
   const store = device!.store;
   ui.displayName = device!.profile.name;
   ui.avatar = device!.profile.avatar ?? null;
@@ -401,23 +405,13 @@ export async function openChat(name: string, identityKey: CryptoKeyPair | undefi
   await Promise.all([loadAiSettings(), refreshRooms(listed?.catch(() => device!.listRooms()))]);
   const fromHash = location.hash.slice(1);
   if (fromHash && rooms.has(fromHash)) select(fromHash);
-  pollTimer = setInterval(() => {
-    refreshRooms().catch(() => {});
-    refreshLinks().catch(() => {});
-    collectHistory().catch(() => {});
-  }, 15_000);
-  window.addEventListener("focus", () => refreshRooms().catch(() => {}));
-  // Coming back to this tab to approve a new device: do not wait for the next poll.
-  const linksNow = () => document.visibilityState === "visible" && refreshLinks().catch(() => {});
-  window.addEventListener("focus", linksNow);
-  document.addEventListener("visibilitychange", linksNow);
-  linkTimer = setInterval(linksNow, 5_000);
   // Back from the background (phones freeze the page and its sockets), or back
-  // online: reconnect now instead of waiting for a retry timer.
+  // online: reconnect now instead of waiting for a retry timer. A sync socket
+  // that has to reconnect refreshes everything once it is back.
   const wake = () => {
     if (document.visibilityState !== "visible") return;
     for (const r of rooms.values()) r.client.resume();
-    refreshRooms().catch(() => {});
+    resumeSync();
   };
   document.addEventListener("visibilitychange", wake);
   window.addEventListener("online", wake);
@@ -449,8 +443,7 @@ export async function openChat(name: string, identityKey: CryptoKeyPair | undefi
  */
 async function revoked() {
   if (ui.view === "revoked") return;
-  if (pollTimer) clearInterval(pollTimer);
-  if (linkTimer) clearInterval(linkTimer);
+  stopSync();
   for (const r of rooms.values()) r.client.disconnect();
   rooms.clear();
   ui.roomIds = [];

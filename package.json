@@ -10,6 +10,8 @@
     "test:all": "node scripts/test-all.mjs",
     "release:notes": "node scripts/release-notes.mjs",
     "test:devices": "tsx tests/devices.ts",
+    "test:sync": "tsx tests/sync.ts",
+    "test:sync-ui": "tsx tests/sync-ui.ts",
     "test:device-request": "tsx tests/device-request.ts",
     "test:ids": "tsx tests/ids.ts",
     "test:metadata": "tsx tests/metadata.ts",
