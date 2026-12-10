@@ -23,8 +23,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "VeilShell")
 public class VeilShellPlugin extends Plugin {
 
-    private static final String PREFS = "veil_shell";
-    private static final String KEY = "server";
+    static final String PREFS = "veil_shell";
+    static final String KEY = "server";
 
     private SharedPreferences prefs() {
         return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -55,16 +55,24 @@ public class VeilShellPlugin extends Plugin {
             call.reject("an https address is required");
             return;
         }
-        prefs().edit().putString(KEY, server).apply();
+        prefs().edit().putString(KEY, server).commit();
         JSObject result = new JSObject();
         result.put("url", server);
-        call.resolve(result);
+        // Before the launcher moves on to the server's page, which must find window.VeilNative.
+        serverChanged(() -> call.resolve(result));
     }
 
     @PluginMethod
     public void clearServer(PluginCall call) {
-        prefs().edit().remove(KEY).apply();
-        call.resolve();
+        prefs().edit().remove(KEY).commit();
+        serverChanged(call::resolve);
+    }
+
+    private void serverChanged(Runnable then) {
+        getActivity().runOnUiThread(() -> {
+            if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).serverChanged();
+            then.run();
+        });
     }
 
     /** true: do not load here. false: load in the app. null: Capacitor decides (other sites open in the browser). */

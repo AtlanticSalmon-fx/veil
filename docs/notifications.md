@@ -34,6 +34,10 @@ Other rules:
 - Only endpoints of known push services are accepted (so the server cannot be made to request arbitrary URLs).
 - Where the browser does not support push (or has no push service), the page raises notifications itself while it is open in the background, with content likewise produced on the device.
 
+## In the Android app
+
+The app's WebView has no Web Push. When notifications are turned on, the app gets a subscription from Google's FCM instead; the server encrypts the same way and sends through the push relay. See [push-relay.md](push-relay.md). Phones without Google services get no push.
+
 ## What the server and the push service additionally learn, honestly
 
 - **The Veil server**: which devices have notifications on, which groups a device has muted, and when a device is in the background. It already knew the group members and who is online.

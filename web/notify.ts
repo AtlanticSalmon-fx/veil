@@ -8,10 +8,14 @@
 //     room's name and an optional preview; otherwise it shows a generic text.
 //   - Local: without push, an open page in the background shows the
 //     notification itself.
+//   - In the Android app (appPush.ts): the app has no Web Push, so it gets
+//     its own push subscription from the app (FCM, through the push relay)
+//     and shows the notification itself; there is no local fallback.
 // Previews (sender and text) are off by default: they would show on the lock
 // screen. They are made on this device and never leave it.
 import { computed, reactive, watch } from "vue";
 import { inApp } from "./app.js";
+import { appHello, appPushPresent, appSubscribe, appUnsubscribe, onAppOpen, type AppStatus } from "./appPush.js";
 import { $t } from "./i18n/index.js";
 
 export const notifyUi = reactive({
@@ -55,6 +59,10 @@ export interface NotifyHooks {
 }
 
 let hooks: NotifyHooks | undefined;
+/** In the app: what it said at start (null: no push in this app). */
+let app: Promise<AppStatus | null> = Promise.resolve(null);
+/** A room to open once logged in (the app was started from a notification). */
+let openLater = "";
 let installEvent: (Event & { prompt(): Promise<void>; userChoice: Promise<{ outcome: string }> }) | undefined;
 const api = (path: string, init?: RequestInit) =>
   fetch(path, { credentials: "same-origin", ...init, headers: { "content-type": "application/json", ...(init?.headers ?? {}) } });
@@ -74,6 +82,18 @@ export function setupApp() {
   notifyUi.supported = "Notification" in window && "serviceWorker" in navigator;
   notifyUi.pushSupported = notifyUi.supported && "PushManager" in window;
   notifyUi.permission = "Notification" in window ? Notification.permission : "unsupported";
+  if (appPushPresent) {
+    app = appHello().then(
+      (s) => {
+        notifyUi.supported = notifyUi.pushSupported = s.available;
+        notifyUi.permission = s.permission;
+        if (s.room) openLater = s.room;
+        return s;
+      },
+      () => null,
+    );
+    onAppOpen((room) => (hooks ? hooks.open(room) : (openLater = room)));
+  }
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     installEvent = e as typeof installEvent;
@@ -114,7 +134,8 @@ export async function startNotifications(h: NotifyHooks) {
   hooks = h;
   notifyUi.preview = (await h.load().catch(() => undefined))?.preview === true;
   if ("Notification" in window) notifyUi.permission = Notification.permission;
-  const sub = await currentSubscription();
+  if (inApp) await startAppPush();
+  const sub = inApp ? null : await currentSubscription();
   // Keep the server in step: the browser may have changed the endpoint, or
   // permission was taken away in the browser's settings.
   if (sub && notifyUi.permission === "granted") {
@@ -131,14 +152,38 @@ export async function startNotifications(h: NotifyHooks) {
   away();
 }
 
+/** In the app: send the current FCM token to the server (it may have changed), and open a tapped room. */
+async function startAppPush() {
+  const s = await app;
+  if (s?.available) {
+    // This server may have turned the relay off (VEIL_PUSH_RELAY=off).
+    const key = (await api("/api/push/key").then((r) => (r.ok ? r.json() : {}), () => ({}))) as { relay?: boolean };
+    if (key.relay === false) notifyUi.supported = notifyUi.pushSupported = false;
+    else if (s.subscribed && s.permission === "granted") notifyUi.push = await appSubscribe().then(saveSubscription).then(() => true, () => false);
+  }
+  if (openLater) {
+    hooks?.open(openLater);
+    openLater = "";
+  }
+}
+
+/** Why the app could not turn push on, for people. */
+function appPushError(e: unknown): Error {
+  const m = (e as Error)?.message;
+  if (m === "denied") return new Error($t("通知权限被拒绝了，请在手机的「设置 → 应用 → Veil → 通知」里允许"));
+  if (m === "no-token") return new Error($t("连不上 Google 的推送服务（手机没有谷歌服务时收不到推送），App 开着时仍然会收到消息"));
+  if (m === "unavailable") return new Error($t("这个版本的 App 没有推送功能"));
+  return e instanceof Error ? e : new Error(String(e));
+}
+
 async function currentSubscription(): Promise<PushSubscription | null> {
   if (!notifyUi.pushSupported) return null;
   const reg = await navigator.serviceWorker.getRegistration();
   return (await reg?.pushManager.getSubscription()) ?? null;
 }
 
-async function saveSubscription(sub: PushSubscription) {
-  const r = await api("/api/push/subscription", { method: "PUT", body: JSON.stringify(sub.toJSON()) });
+async function saveSubscription(sub: PushSubscription | { endpoint: string; keys: { p256dh: string; auth: string } }) {
+  const r = await api("/api/push/subscription", { method: "PUT", body: JSON.stringify("toJSON" in sub ? sub.toJSON() : sub) });
   if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? $t("推送登记失败（{status}）", { status: r.status }));
 }
 
@@ -149,6 +194,17 @@ export async function enableNotifications(): Promise<"push" | "local"> {
   if (!notifyUi.supported) throw new Error($t("这个浏览器不支持通知"));
   notifyUi.busy = true;
   try {
+    if (inApp) {
+      const key = (await api("/api/push/key").then((r) => r.json())) as { relay?: boolean };
+      if (!key.relay) throw new Error($t("这台服务器关闭了 App 推送"));
+      const sub = await appSubscribe().catch((e) => {
+        throw appPushError(e);
+      });
+      notifyUi.permission = "granted";
+      await saveSubscription(sub);
+      notifyUi.push = true;
+      return "push";
+    }
     const perm = await Notification.requestPermission();
     notifyUi.permission = perm;
     if (perm !== "granted") throw new Error(perm === "denied" ? $t("通知权限被拒绝了，请在浏览器的网站设置里允许通知") : $t("没有获得通知权限"));
@@ -179,6 +235,7 @@ export async function enableNotifications(): Promise<"push" | "local"> {
 export async function disableNotifications() {
   notifyUi.busy = true;
   try {
+    if (inApp) await appUnsubscribe().catch(() => {});
     const sub = await currentSubscription();
     await sub?.unsubscribe().catch(() => {});
     await api("/api/push/subscription", { method: "DELETE" });
@@ -190,6 +247,7 @@ export async function disableNotifications() {
 
 /** Before logout: this browser should stop getting this account's pushes. */
 export async function forgetPush() {
+  if (inApp) await appUnsubscribe().catch(() => {});
   const sub = await currentSubscription().catch(() => null);
   await sub?.unsubscribe().catch(() => {});
   notifyUi.push = false;
@@ -214,7 +272,8 @@ export async function setMuted(room: string, muted: boolean) {
  * that mentions me is shown even if the room is muted.
  */
 export async function localNotify(room: string, mention = false) {
-  if (notifyUi.push || notifyUi.permission !== "granted" || document.visibilityState !== "hidden" || (isMuted(room) && !mention)) return;
+  // The app has no Notification API; it notifies through push only.
+  if (inApp || notifyUi.push || notifyUi.permission !== "granted" || document.visibilityState !== "hidden" || (isMuted(room) && !mention)) return;
   const note = hooks?.describe(room, notifyUi.preview);
   if (!note) return;
   const reg = await navigator.serviceWorker?.getRegistration();

@@ -34,6 +34,8 @@
 //   VEIL_ALERT_AI_PER_DAY   optional, Workers AI calls within 24 hours that raise an alert (default 500, 0 = never)
 //   VEIL_ANDROID_APPS       optional, Android apps whose passkeys this server accepts (default: the official app;
 //                           "none", or package=SHA256 entries, comma separated; src/server/android.ts)
+//   VEIL_PUSH_RELAY         optional, push relay for the Android app (default: the official app's relay;
+//                           "off", or the URL of your own relay; docs/push-relay.md)
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -187,6 +189,7 @@ const deployCfg = {
     ...(setting("VEIL_ALERT_AI_PER_DAY") ? { ALERT_AI_PER_DAY: setting("VEIL_ALERT_AI_PER_DAY") } : {}),
     ...(setting("VEIL_LANG") ? { VEIL_LANG: setting("VEIL_LANG") } : {}),
     ...(setting("VEIL_ANDROID_APPS") ? { ANDROID_APPS: setting("VEIL_ANDROID_APPS") } : {}),
+    ...(setting("VEIL_PUSH_RELAY") ? { PUSH_RELAY: setting("VEIL_PUSH_RELAY") } : {}),
     SITE_NAME: workerName,
   },
 };

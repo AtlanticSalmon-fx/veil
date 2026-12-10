@@ -108,6 +108,7 @@
   Worker 不保存、不记录内容，但这一步不是端到端加密的，界面上每次都会提示。
 - **自带 Key / 群共享 Key**：浏览器直接把问题和勾选的消息发给你选的 AI 服务商（Anthropic、OpenAI 兼容接口等），由他们的隐私政策约束。
 - **推送服务**（Google FCM、Apple、Mozilla 等）：推送内容是加密的群编号，他们只知道某台设备在某个时间收到了推送。见 [notifications.md](notifications.zh-CN.md)。
+- **安卓 App 的推送中转**（官方 App 由发布者运营，可以换成自己的）：看到哪台 Veil 服务器什么时候给哪个 FCM 令牌发了推送，内容同样是加密的群编号，不保存任何东西。见 [push-relay.md](push-relay.zh-CN.md)。
 - **安卓 App 的签名密钥持有人**：服务器默认在 `/.well-known/assetlinks.json` 里信任官方 App，于是拿着官方签名密钥的人
   能做出一个可以用本站 passkey 登录的 App（和网页版一样，App 里跑的就是服务器上的页面，但外壳本身由签名密钥决定）。
   不想信任官方 App 的部署者把 `VEIL_ANDROID_APPS` 设成 `none`，或只写自己签名的 App。见 [app.md](app.md)。
