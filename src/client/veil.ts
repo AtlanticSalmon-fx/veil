@@ -44,7 +44,7 @@ import type { HistoryProfile } from "./history.js";
 import { type Quote, QUOTE_MAX, cleanMentions, shorten } from "../shared/chat.js";
 import { type Saved, type SavedDraft, FAVS_MAX, PINS_MAX, PIN_TEXT_MAX, cut, savedKey } from "./saved.js";
 
-export { CIPHERSUITE, VeilDevice, HttpError } from "./device.js";
+export { CIPHERSUITE, VeilDevice, HttpError, DeviceRevokedError } from "./device.js";
 export type { FileRef, VoiceInfo } from "./files.js";
 export type { Quote } from "../shared/chat.js";
 export type { Saved } from "./saved.js";
