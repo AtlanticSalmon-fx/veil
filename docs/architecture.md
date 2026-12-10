@@ -75,6 +75,33 @@ and why it is built that way; read that comment first.
 | `ratelimit.ts`, `lang.ts` | Rate limits in D1; the language of error messages |
 | `debug.ts` | Test-only routes, 404 unless `VEIL_DEBUG=1` |
 
+## The client, file by file
+
+`VeilClient` (`src/client/veil.ts`) is one room: its state, and the methods the
+interface calls (send, react, pin, add, remove, ...). What happens behind those
+methods lives beside it, as functions that take the client. Members those
+files use are marked `@internal` instead of `private`; the interface should not
+touch them.
+
+| File | Job |
+|---|---|
+| `veil.ts` | The `VeilClient` class: room state, the operations the interface calls, disappearing messages |
+| `socket.ts` | The room's WebSocket: connect, backlog, reconnect with backoff, heartbeat |
+| `incoming.ts` | What the socket brings: member list, Welcome, commits and chat messages from the log, answers to our requests |
+| `apply.ts` | What each decrypted payload changes (messages, pins, to-dos, edits, settings, ...), and who may do what |
+| `sealed.ts` | Sending a payload: encrypt, pad, post without the login cookie, retry |
+| `membership.ts` | Commits: building one and getting it accepted; bringing members' devices in line |
+| `persist.ts` | What a room keeps on the device between page loads (`SavedRoom`) |
+| `messages.ts`, `commit.ts` | Payload types and their cleaning; checking a commit against what the room allowed |
+| `device.ts`, `account.ts`, `history.ts`, `files.ts`, `store.ts`, `ai.ts`, ... | One per job, each with a comment at the top |
+
+The web app's state is `web/session.ts`: the views import everything from it.
+It keeps signing in and out and opening the chat; the rest is in
+`web/session/` (`core.ts` the shared `ui` state, the device and the rooms;
+then `rooms.ts`, `devices.ts`, `invites.ts`, `people.ts`, `views.ts`,
+`favorites.ts`, `ai.ts`). The chat screen's `RoomView.vue` has its title bar
+in `RoomHeader.vue` and its pieces of logic in `web/room/`.
+
 ## How a message travels
 
 1. **Identity.** A user has one long-lived identity key (derived from the
@@ -104,7 +131,8 @@ and why it is built that way; read that comment first.
    payloads inside MLS messages (`src/shared/chat.ts`, `tasks.ts`, ...), applied
    by every member in the same order. Adding a chat feature usually means a new
    payload type in `src/client/messages.ts` (the type, and how `parsePayload`
-   cleans it), handling it in `src/client/veil.ts`, and interface for it in
+   cleans it), what it changes in `src/client/apply.ts`, a method to send it
+   on `VeilClient` (`src/client/veil.ts`), and interface for it in
    `web/`; the server does not change.
 
 ## Where data lives
@@ -142,12 +170,10 @@ spelled out in [metadata.md](metadata.md).
 
 ## Known rough edges
 
-- `src/client/veil.ts` (the `VeilClient` class, about 2,100 lines) and
-  `web/session.ts` (about 1,400) are still big: most chat features meet in
-  them. What could move out without touching behaviour has: message payloads
-  (`messages.ts`), commit checks (`commit.ts`), plain API calls (`web/api.ts`),
-  and RoomView's mentions, reactions, receipts, scrolling and date formatting
-  (`web/room/`).
+- `RoomView.vue` (about 850 lines) still holds the message list and the
+  message box: they share the reply, edit and mention state, so splitting them
+  apart would mean passing that state back and forth. `VeilClient` is about
+  1,100 lines, mostly short methods the interface calls.
 - `web/` is not type-checked (`tsconfig.json` covers `src/` only).
 - The deeper design notes per feature (`docs/development.md`, `chat.md`,
   `threads.md`, ...) are in Chinese.
