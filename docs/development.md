@@ -131,6 +131,15 @@ npm run test:all -- browser --shard 1/2   # 把选中的测试分成 2 份，只
 | 测试（browser 1/2、2/2） | 驱动 Chrome 的那些（`chrome: true`），分成两份同时跑（`--shard`），用 runner 自带的 Chrome |
 | ci | 汇总：上面任何一个没过它就不过。**分支保护只需要把这一项设为必须通过** |
 
+### 模糊测试
+
+任何群成员都能在 MLS 消息里放任意字节，服务器看不到；任何人都能往 API 和 WebSocket 发任意内容。两套模糊测试（[fast-check](https://fast-check.dev/) 属性测试）专门喂这些：
+
+- `npm run test:fuzz`（不用服务器）：`parsePayload` 收到任意字节、任意 JSON、被篡改字段的合法负载（`{"toString":1}`、`"Infinity"`、双向控制字符、`{@id}`……）不抛异常、结果在各项上限内、再编码再解析不变；`applyPayload` 把随机成员发的随机负载序列套到真的 `VeilClient` 上，每一步检查没有越权（设置只认群主，定时消失/公告/群头像只认群主和管理员，别人的消息改不了、撤回规则）、不超上限、保存再载入不变；`checkCommit` 放行的提交不超出服务器允许的范围；新设备收到的历史同步内容随便怎么写都不出错。
+- `npm run test:fuzz-server`（要本地服务）：一个普通成员 mallory 发恶意负载、对所有 API 路由发随机请求（登录和未登录）、往群的 WebSocket 发随机帧和内容是乱码的 MLS 消息；之后其他成员照常收发、客户端没有报错、成员和角色没变、服务器没有 5xx、处理帧没有出错。
+
+两套都在 CI 里跑（每项 300 次，十几秒）。`.github/workflows/fuzz.yml` 每周一和手动运行时跑 20 倍次数。失败时输出里有种子：`FUZZ_SEED=<种子> npm run test:fuzz` 重现，`FUZZ_RUNS=5000` 跑更多次。fast-check 会把失败的输入缩到最小再打印。加新负载类型时，在 `tests/fuzz.ts` 的 `validPayload` 和 `payloadProblem` 里各加一项。
+
 失败的那套测试会自动在全新的服务上再跑一次（`VEIL_TEST_RETRIES`），两次都不过才算失败；运行摘要里有每套的结果和用时。
 
 ## 发布新版本

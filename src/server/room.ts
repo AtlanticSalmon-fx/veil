@@ -67,6 +67,8 @@ function frameHeader(b64: string): { epoch: number; kind: "commit" | "app" } | n
 }
 
 type DeviceRef = { user: string; device: string };
+/** The sender's id for a frame, as stored with it ("" if it is not a string). */
+const cid = (id: unknown) => (typeof id === "string" ? id.slice(0, 64) : "");
 /** The membership changes a commit declared and the room allowed. */
 export type CommitChanges = { adds: DeviceRef[]; removes: string[]; removeDevices: DeviceRef[] };
 
@@ -515,6 +517,19 @@ export class Room extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
+    // Anyone in the room can send anything here. A frame that trips over
+    // something gets an error back, and the next frame is handled as usual.
+    try {
+      await this.onFrame(ws, raw);
+    } catch (e) {
+      console.log(`room: frame failed: ${(e as Error)?.stack ?? e}`);
+      try {
+        this.send(ws, { t: "error", error: "internal error" });
+      } catch {}
+    }
+  }
+
+  private async onFrame(ws: WebSocket, raw: string | ArrayBuffer) {
     const text = typeof raw === "string" ? raw : new TextDecoder().decode(raw);
     if (text.length > MAX_FRAME * 1.5) return this.send(ws, { t: "error", error: "frame too large" });
     let msg: ClientMsg;
@@ -523,6 +538,7 @@ export class Room extends DurableObject<Env> {
     } catch {
       return this.send(ws, { t: "error", error: "bad json" });
     }
+    if (!msg || typeof msg !== "object") return this.send(ws, { t: "error", error: "bad json" });
     const att = ws.deserializeAttachment() as Attachment;
     const user = att.user;
     const device = att.device;
@@ -587,7 +603,7 @@ export class Room extends DurableObject<Env> {
     const from =
       msg.joined === false
         ? welcomes.length ? welcomes[welcomes.length - 1].seq : Number.MAX_SAFE_INTEGER
-        : Math.max(Number(msg.since) || 0, me.joined_seq);
+        : Math.max(typeof msg.since === "number" ? msg.since || 0 : 0, me.joined_seq);
     const backlog = this.sql
       .exec("SELECT seq, kind, epoch, sender, device, data, cid AS id, at, changes FROM log WHERE seq > ? ORDER BY seq", from)
       .toArray()
@@ -615,7 +631,7 @@ export class Room extends DurableObject<Env> {
       x === undefined ? [] : Array.isArray(x) && x.every((r) => typeof r?.user === "string" && isDeviceId(r?.device)) ? x : null;
     const adds = refs(msg.adds);
     const removeDevices = refs(msg.removeDevices);
-    const removes = Array.isArray(msg.removes) ? [...new Set(msg.removes.map(String))] : [];
+    const removes = Array.isArray(msg.removes) ? [...new Set(msg.removes.filter((r): r is string => typeof r === "string"))] : [];
     if (!adds || !removeDevices) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: "bad device list" });
     if (adds.length && typeof msg.welcome !== "string") return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: "missing welcome" });
     // Device ownership lives in D1. Look it up before the ordering step
@@ -648,7 +664,7 @@ export class Room extends DurableObject<Env> {
     const seq = this.sql
       .exec<{ seq: number }>(
         "INSERT INTO log (kind, epoch, sender, device, data, cid, at, changes) VALUES ('commit', ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
-        msg.epoch, user, device, msg.data, String(msg.id).slice(0, 64), Date.now(), JSON.stringify(changes),
+        msg.epoch, user, device, msg.data, cid(msg.id), Date.now(), JSON.stringify(changes),
       )
       .one().seq;
     this.sql.exec("UPDATE meta SET v=? WHERE k='epoch'", current + 1);
@@ -674,7 +690,7 @@ export class Room extends DurableObject<Env> {
       this.sql.exec("DELETE FROM welcome WHERE user=?", r);
     }
     for (const r of removeDevices) this.sql.exec("DELETE FROM welcome WHERE device=?", r.device);
-    this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, device, data: msg.data, id: msg.id, changes });
+    this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, device, data: msg.data, id: cid(msg.id), changes });
     for (const a of adds) {
       for (const s of this.sockets((x) => x.user === a.user && x.device === a.device)) this.send(s, { t: "welcome", seq, data: msg.welcome });
     }
@@ -708,10 +724,10 @@ export class Room extends DurableObject<Env> {
     const seq = this.sql
       .exec<{ seq: number }>(
         "INSERT INTO log (kind, epoch, sender, device, data, cid, at) VALUES ('app', ?, '', NULL, ?, ?, ?) RETURNING seq",
-        msg.epoch, msg.data, String(msg.id).slice(0, 64), at,
+        msg.epoch, msg.data, cid(msg.id), at,
       )
       .one().seq;
-    this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, data: msg.data, id: msg.id, at });
+    this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, data: msg.data, id: cid(msg.id), at });
     this.queuePush();
     await this.scheduleExpiry();
   }
@@ -765,7 +781,7 @@ export class Room extends DurableObject<Env> {
 
   private async setRole(ws: WebSocket, user: string, myRole: Role, msg: { id: string; user: string; role: string }) {
     const lang = this.langOf(ws);
-    const target = this.member(msg.user);
+    const target = typeof msg.user === "string" ? this.member(msg.user) : null;
     const err =
       myRole !== "owner" ? tr(lang, "只有群主能设置管理员")
       : !target ? tr(lang, "{user} 不在群里", { user: msg.user })
