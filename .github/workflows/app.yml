@@ -1,0 +1,92 @@
+# 手机 App 外壳（app/）：改到它的 PR 和推送都把安卓和 iOS 工程真的编一遍。
+# 安卓会产出一个调试版 APK（在这次运行的 Artifacts 里），可以直接装到手机上试。
+# 不需要任何 secret：调试版用 runner 临时生成的调试签名，iOS 只编模拟器版、不签名。
+# 这不是「ci」的一部分（分支保护不要求它），只在 app/ 有改动时才跑。
+name: App
+
+on:
+  pull_request:
+    paths: ["app/**", ".github/workflows/app.yml"]
+  push:
+    branches: [main]
+    paths: ["app/**", ".github/workflows/app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: 安卓（调试版 APK）
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      # 本仓库用 SHA-256 对象格式，actions/checkout 拉不了（见 ci.yml）。
+      - name: 拉取代码
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: 安装 Capacitor
+        working-directory: app
+        run: npm ci
+      - name: 把启动页和设置同步进安卓工程
+        working-directory: app
+        run: npx cap sync android
+      - name: 构建
+        working-directory: app/android
+        run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v5
+        with:
+          name: veil-android-debug
+          path: app/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    name: iOS（模拟器版，不签名）
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: 拉取代码
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: 安装 Capacitor
+        working-directory: app
+        run: npm ci
+      - name: 把启动页和设置同步进 iOS 工程
+        working-directory: app
+        run: npx cap sync ios
+      - name: 构建
+        working-directory: app/ios/App
+        run: |
+          xcodebuild -version
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build | tail -40
