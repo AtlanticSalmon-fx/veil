@@ -26,7 +26,8 @@ export function cleanQuote(q: any): Quote | undefined {
   if (!q || typeof q !== "object" || typeof q.id !== "string" || !MSG_ID_RE.test(q.id)) return undefined;
   if (typeof q.sender !== "string" || !ID_RE.test(q.sender)) return undefined;
   const out: Quote = { id: q.id, sender: q.sender };
-  if (typeof q.text === "string" && q.text) out.text = shorten(q.text, QUOTE_MAX);
+  const text = typeof q.text === "string" ? shorten(q.text, QUOTE_MAX) : "";
+  if (text) out.text = text;
   if (q.ai === true) out.ai = true;
   return out;
 }

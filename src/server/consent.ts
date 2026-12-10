@@ -22,8 +22,9 @@ import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import type { Room } from "./room.js";
 import { tr } from "./lang.js";
+import { poke, type SyncEnv } from "./sync.js";
 
-export interface ConsentEnv extends AuthEnv {
+export interface ConsentEnv extends AuthEnv, SyncEnv {
   ROOM: DurableObjectNamespace<Room>;
   /** Add policy of new accounts: "anyone", or (default) "ask". */
   ADD_POLICY?: string;
@@ -76,13 +77,14 @@ consent.post("/rooms/:room/invite", requireUser, async (c) => {
   if (wait !== null) return tooMany(wait, c);
   const row = await c.env.DB.prepare(
     `INSERT INTO room_invites (room, user, by, status, created_at) VALUES (?, ?, ?, 'pending', ?)
-     ON CONFLICT(room, user) DO UPDATE SET by=excluded.by WHERE status='pending'
+     ON CONFLICT(room, user) DO UPDATE SET by=excluded.by, created_at=excluded.created_at WHERE status='pending'
      RETURNING status`,
   )
     .bind(room, user, c.var.user, Date.now())
     .first<string>("status");
   // Accepted already (the insert did nothing): the room's admins add them.
   if (!row) return c.json({ accepted: true });
+  await poke(c.env, [user], "rooms");
   return c.json({ pending: true });
 });
 
@@ -119,11 +121,13 @@ consent.post("/room-invites/:room/accept", requireUser, async (c) => {
   if (!ok) return c.json({ error: tr(c, "这个邀请已经不在了") }, 404);
   // Owners and admins who are online add me now; the others when they connect.
   await roomStub(c.env, room).inviteAccepted(c.var.user, ok).catch(() => {});
+  await poke(c.env, [c.var.user], "rooms", c.var.device);
   return c.json({ ok: true });
 });
 
 consent.post("/room-invites/:room/decline", requireUser, async (c) => {
   await c.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND user=?").bind(c.req.param("room"), c.var.user).run();
+  await poke(c.env, [c.var.user], "rooms", c.var.device);
   return c.json({ ok: true });
 });
 
