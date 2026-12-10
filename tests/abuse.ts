@@ -136,7 +136,7 @@ async function main() {
   // A client that skips the invite: key packages got earlier (while c let
   // anyone add them) do not help, the room refuses the commit.
   await json(c.fetch, "/api/me/add-policy", "PUT", { policy: "anyone" });
-  const { kps } = await a.device.claimKeyPackages(c.name, undefined, G);
+  const { kps } = await a.device.claimKeyPackages(c.name, undefined, G, A.suite);
   await json(c.fetch, "/api/me/add-policy", "PUT", { policy: "ask" });
   const sneaky = await err((A as any).commit(async () => ({ proposals: [], adds: kps.map((k) => ({ user: c.name, device: k.device, kp: k.kp })) })));
   check("绕过邀请直接提交加人：服务器拒绝", sneaky.includes("还没有同意"), sneaky);
