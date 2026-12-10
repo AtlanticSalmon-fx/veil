@@ -849,10 +849,12 @@ async function main() {
     const url = await a.inputValue("#linkUrl");
     await d.goto(url);
     await ready(d, "link");
-    await d.waitForSelector("#linkCode");
+    // The code shows once both sides have sent their random values.
+    await d.waitForSelector("#codeMatch", { timeout: 15000 });
     const codeD = (await d.textContent("#linkCode"))?.trim();
-    await a.waitForSelector("#devicesPanel .pending .code", { timeout: 15000 });
+    await a.waitForSelector("#devicesPanel .pending .code[data-view=code]", { timeout: 15000 });
     const codeA = (await a.textContent("#devicesPanel .pending .code"))?.trim();
+    await d.click("#codeMatch");
     await a.click("#devicesPanel .pending .approve");
     await d.waitForSelector("#linkPasskey", { timeout: 15000 });
     await d.click("#linkPasskey");

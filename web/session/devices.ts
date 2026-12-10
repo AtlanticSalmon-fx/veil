@@ -5,7 +5,6 @@
 import * as account from "../../src/client/account.js";
 import { IdbStore, MemoryStore } from "../../src/client/store.js";
 import type { DeviceLink } from "../../src/client/device.js";
-import { safetyCode } from "../../src/shared/identity.js";
 import { $t } from "../i18n/index.js";
 import { openChat } from "../session.js";
 import { api, bump, device, mls, showError, sleep, toast, ui } from "./core.js";
@@ -31,7 +30,14 @@ export async function refreshLinks() {
   if (!device) return;
   const links = await device.pendingLinks();
   const before = new Set(ui.pendingLinks.filter((l) => l.status === "claimed").map((l) => l.id));
-  ui.pendingLinks = links.map((l) => ({ ...l, code: l.sigKey ? safetyCode(l.sigKey) : "" }));
+  // The code needs a random value from each side (see shared/identity.ts);
+  // asking for it here sends this device's own.
+  const views = await Promise.all(links.map((l) => device!.linkCode(l).catch(() => ({ state: "waiting" as const }))));
+  ui.pendingLinks = links.map((l, i) => {
+    const v = views[i];
+    return { ...l, view: v.state, code: v.state === "code" ? v.code : "" };
+  });
+  device.forgetLinks(links.map((l) => l.id)).catch(() => {});
   const fresh = ui.pendingLinks.filter((l) => l.status === "claimed" && !before.has(l.id));
   // Where it can be approved, the devices panel opens by itself (ChatScreen).
   if (fresh.length && !device.canApprove) toast($t("有新设备请求加入：「{label}」。请在输入过恢复密钥的设备上确认。", { label: fresh[0].label }));
@@ -132,7 +138,7 @@ export async function createDeviceLink(): Promise<{ id: string; url: string; exp
 
 export async function approveDevice(link: DeviceLink, sendHistory = true) {
   if (!link.sigKey) throw new Error($t("新设备还没有扫码"));
-  const id = await device!.approveLink({ id: link.id, sigKey: link.sigKey });
+  const id = await device!.approveLink(link);
   // Send it our history as soon as it asks, without another question.
   if (sendHistory) await device!.store.put("ui:autoHistory", [...(await autoHistory()), id]);
   await loadDevices();
@@ -151,37 +157,73 @@ export async function denyDevice(link: DeviceLink) {
 // made from it, and waits for an existing device to approve.
 
 let linkCancelled = false;
+let current: account.NewDeviceLink | null = null;
+let confirmed: (() => void) | null = null;
 
-async function waitForApproval(linkId: string, secret?: string): Promise<account.LinkResult> {
+/**
+ * Wait until the existing device has approved AND the person said the codes
+ * match here too. The second part is what makes the identity key this
+ * device was told trustworthy: the code covers it, and only the person sees
+ * both screens.
+ */
+async function waitForApproval(l: account.NewDeviceLink): Promise<account.LinkResult> {
   linkCancelled = false;
+  let matched = false;
+  const said = new Promise<void>((ok) => (confirmed = ok)).then(() => (matched = true));
+  void said;
+  let result: account.LinkResult | null = null;
   for (;;) {
     if (linkCancelled) throw new Error($t("已取消"));
-    const r = await account.pollLink(api, linkId, secret);
-    if (r.status !== "claimed") return r;
-    await sleep(2000);
+    if (!result || result.status === "claimed") {
+      const r = await l.poll(api);
+      if (l.code && !ui.linking.code) Object.assign(ui.linking, { code: l.code, status: "compare" });
+      if (r.status !== "claimed") result = r;
+    }
+    if (result && result.status !== "approved") return result;
+    if (result && matched) return result;
+    await sleep(matched || !l.code ? 2000 : 1000);
   }
+}
+
+/** The person says the code here matches the one on the other device. */
+export function codesMatch() {
+  ui.linking.status = "confirmed";
+  confirmed?.();
+}
+
+/** The codes differ: stop, and tell the other device. */
+export async function codesDiffer() {
+  linkCancelled = true;
+  const l = current;
+  Object.assign(ui.linking, { status: "mismatch", code: "" });
+  await l?.cancel(api).catch(() => {});
+}
+
+function fail(r: account.LinkResult) {
+  ui.linking.status = r.status === "denied" ? "denied" : r.status === "expired" ? "expired" : "error";
 }
 
 export async function linkThisBrowser(linkId: string) {
   const { VeilDevice } = await mls();
-  ui.linking.status = "claiming";
+  Object.assign(ui.linking, { status: "claiming", code: "" });
   const tmp = new MemoryStore();
   const sigKey = await VeilDevice.pendingKey(tmp);
-  const { secret, user } = await account.claimLink(api, linkId, sigKey, deviceLabel()).catch((e) => {
+  const l = (current = new account.NewDeviceLink(sigKey));
+  const { secret, user, identityKey } = await account.claimLink(api, linkId, sigKey, deviceLabel(), l.commit).catch((e) => {
     ui.linking.status = "error";
     throw e;
   });
+  l.start(linkId, identityKey, secret);
   // Now we know whose device this will be: keep the key in their store.
   const store = await IdbStore.open(user);
   await VeilDevice.movePendingKey(tmp, store);
-  Object.assign(ui.linking, { code: safetyCode(sigKey), status: "waiting", user });
-  const r = await waitForApproval(linkId, secret);
-  if (r.status !== "approved") {
-    ui.linking.status = r.status === "denied" ? "denied" : r.status === "expired" ? "expired" : "error";
-    return;
-  }
-  await VeilDevice.acceptCert(store, r.user, r.identityKey, r.cert);
-  ui.me = { name: r.user, identityKey: r.identityKey };
+  Object.assign(ui.linking, { status: "waiting", user });
+  const r = await waitForApproval(l);
+  if (r.status !== "approved") return fail(r);
+  // The certificate must be from the identity key the code covered, not
+  // whatever the approval answer says.
+  await VeilDevice.acceptCert(store, user, l.identityKey, r.cert);
+  ui.me = { name: user, identityKey: l.identityKey };
   // Logged in now (the approval came with a session); offer a passkey so
   // this device can log in again after the session ends.
   ui.linking.status = "passkey";
@@ -200,19 +242,19 @@ export async function requestDeviceApproval() {
   const name = ui.me!.name;
   const store = await IdbStore.open(name);
   const sigKey = await VeilDevice.pendingKey(store);
-  const { id } = await account.requestApproval(api, sigKey, deviceLabel());
-  Object.assign(ui.linking, { code: safetyCode(sigKey), status: "waiting", user: name });
-  const r = await waitForApproval(id);
-  if (r.status !== "approved") {
-    ui.linking.status = r.status === "denied" ? "denied" : r.status === "expired" ? "expired" : "error";
-    return;
-  }
-  await VeilDevice.acceptCert(store, r.user, r.identityKey, r.cert);
+  const l = (current = new account.NewDeviceLink(sigKey));
+  const { id, identityKey } = await account.requestApproval(api, sigKey, deviceLabel(), l.commit);
+  l.start(id, identityKey);
+  Object.assign(ui.linking, { status: "waiting", code: "", user: name });
+  const r = await waitForApproval(l);
+  if (r.status !== "approved") return fail(r);
+  await VeilDevice.acceptCert(store, name, l.identityKey, r.cert);
   ui.linking.status = "approved";
   await openChat(name, undefined);
 }
 
 export function cancelLinking() {
   linkCancelled = true;
+  current?.cancel(api).catch(() => {});
   Object.assign(ui.linking, { code: "", status: "", user: "" });
 }
