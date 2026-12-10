@@ -23,12 +23,9 @@ export const demoEnv = (env: { DEMO?: string }) => ["on", "1", "true"].includes(
 
 const ROOMS_PER_STEP = 200;
 const OBJECTS_PER_STEP = 3000;
-// Everything that belongs to accounts and groups. Kept: server_keys (push
-// keys), ops_state and ops_counters (alerts), d1_migrations.
-const TABLES = [
-  "passkeys", "sessions", "auth_flows", "key_packages", "room_members", "files", "history_requests", "history_blobs",
-  "push_subs", "push_mutes", "devices", "device_links", "invites", "room_links", "room_invites", "dms", "rate_limits", "users",
-];
+// Kept: push keys, alert state and counters, the migration record. Every other
+// table belongs to accounts and groups (new tables are covered without listing them).
+const KEEP = (t: string) => ["server_keys", "ops_state", "ops_counters", "d1_migrations"].includes(t) || t.startsWith("_cf_") || t.startsWith("sqlite_");
 
 /** Mark the daily wipe as due (called from the daily run). */
 export async function wipeDue(env: DemoEnv): Promise<void> {
@@ -61,6 +58,8 @@ export async function wipeStep(env: DemoEnv): Promise<boolean> {
     if (n >= OBJECTS_PER_STEP) return false;
   }
   // 3. Accounts and everything attached to them.
-  await env.DB.batch(TABLES.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  const tables = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all<{ name: string }>();
+  const names = tables.results.map((t) => t.name).filter((t) => !KEEP(t));
+  if (names.length) await env.DB.batch(names.map((t) => env.DB.prepare(`DELETE FROM "${t.replace(/"/g, '""')}"`)));
   return true;
 }
