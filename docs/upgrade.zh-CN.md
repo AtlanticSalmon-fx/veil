@@ -43,7 +43,7 @@ git push origin main
 
 ### 2. 重新部署
 
-「Actions → 部署到 Cloudflare → Run workflow」，和第一次部署一样，输入框留空。它会：
+「Actions → Deploy to Cloudflare → Run workflow」，和第一次部署一样，输入框留空。它会：
 
 1. 查出线上现在的版本，显示这次升级跨过的升级须知；
 2. 复用已有的 D1 数据库和 R2 桶；
@@ -62,11 +62,11 @@ git push origin main
 
 - 迁移文件在 `migrations/`，按编号顺序执行，每个只执行一次，部署脚本自动处理，**不需要手动跑任何 SQL**。
 - 已发布的迁移不会再改动，只会新增（上游的 CI 会拦住改旧迁移的改动）。
-- 迁移**只前进不回退**。想在升级前留一个退路：在「管理」面板点「立即备份」，出问题时用「Actions → 恢复数据库」回到升级前（[backup.md](backup.zh-CN.md)）。另外 D1 自带 [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)，可以把数据库恢复到 30 天内（免费计划 7 天）的任意时间点。注意 D1 里只有账号、公钥和群成员名单；消息密文在 Durable Object 里，不随 D1 回退。
+- 迁移**只前进不回退**。想在升级前留一个退路：在「管理」面板点「立即备份」，出问题时用「Actions → Restore database」回到升级前（[backup.md](backup.zh-CN.md)）。另外 D1 自带 [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)，可以把数据库恢复到 30 天内（免费计划 7 天）的任意时间点。注意 D1 里只有账号、公钥和群成员名单；消息密文在 Durable Object 里，不随 D1 回退。
 
 ## 部署指定版本、退回旧版本
 
-「Run workflow」的输入框里有一项「**要部署的版本**」，填 `v0.1.0` 这样的标签，就会部署那个正式版本的代码（你的 Fork 里没有这个标签时会自动到上游取）。留空则部署当前分支最新的代码。
+「Run workflow」的输入框里有一项「**Version to deploy**」，填 `v0.1.0` 这样的标签，就会部署那个正式版本的代码（你的 Fork 里没有这个标签时会自动到上游取）。留空则部署当前分支最新的代码。
 
 退回旧版本前要知道：
 
@@ -89,5 +89,5 @@ git push origin main
 | 部署在「D1 迁移」失败 | 把日志里的报错贴到上游 issue。迁移失败时 Worker 还没更新，线上仍是旧版本在跑 |
 | 升级后页面还是旧的 | 刷新一次；已安装的应用完全关掉再开 |
 | 「Sync fork」提示有冲突 | 你改过的文件和上游冲突了，见上面「自己改过代码的 Fork」 |
-| 升级后某个功能不对 | 先用「要部署的版本」退回上一个版本，再到上游开 issue |
+| 升级后某个功能不对 | 先用「Version to deploy」退回上一个版本，再到上游开 issue |
 | 其他部署报错 | 见 [deploy.md 的「出问题时」](deploy.zh-CN.md#出问题时) |

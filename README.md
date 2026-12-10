@@ -162,7 +162,7 @@ To build it by hand instead: [API Tokens](https://dash.cloudflare.com/profile/ap
 
 ### 4. Run the deployment
 
-**Actions → 部署到 Cloudflare (Deploy to Cloudflare) → Run workflow → Run workflow** (the three inputs can stay empty).
+**Actions → Deploy to Cloudflare → Run workflow → Run workflow** (the three inputs can stay empty).
 
 In about 2 minutes it creates the D1 database and R2 bucket (or reuses them), runs the database migrations, sets up Turnstile, builds the web app and deploys the Worker. Click into the finished run: the **summary shows your chat's URL**.
 
@@ -197,7 +197,7 @@ Add these under **Settings → Secrets and variables → Actions → Variables**
 | `VEIL_WORKER_NAME`, `VEIL_D1_NAME`, `VEIL_R2_BUCKET` | `veil-poc`, `veil`, `veil-files` | Resource names. Set before the first deploy; renaming later starts with empty data |
 | `VEIL_AUTO_DEPLOY` | `false` | `true` deploys on every push to `main` |
 
-**A public demo**: tick *部署成公开演示站* ("deploy as a public demo") when running the workflow to get a separate `veil-demo` instance with a notice on the page and all data wiped daily; your main instance is not touched ([docs/demo.md](docs/demo.md)).
+**A public demo**: tick **Deploy a public demo** when running the workflow to get a separate `veil-demo` instance with a notice on the page and all data wiped daily; your main instance is not touched ([docs/demo.md](docs/demo.md)).
 
 **Upgrading**: on your fork's page click **Sync fork → Update branch**, then run the workflow again. Data is kept; only new migrations run, and the run summary lists anything in the versions you skipped that needs your attention. Releases follow semantic versioning: see [CHANGELOG.md](CHANGELOG.md) (in Chinese) and the [upgrade guide](docs/upgrade.md), which covers deploying a specific version, rolling back, and forks with local changes. To hear about new versions, click **Watch → Custom → Releases** on this repository.
 
@@ -205,7 +205,7 @@ Add these under **Settings → Secrets and variables → Actions → Variables**
 
 You get these without doing anything:
 
-- **A daily backup of the database** into your R2 bucket, kept for 30 days, on top of Cloudflare D1's own Time Travel (any minute of the last 7 days, 30 on the paid plan). Restoring is one click: **Actions → 恢复数据库** ("Restore database"). Messages are not in the database: the server only relays ciphertext, and every member's device keeps its own copy. Details in **[docs/backup.md](docs/backup.md)**.
+- **A daily backup of the database** into your R2 bucket, kept for 30 days, on top of Cloudflare D1's own Time Travel (any minute of the last 7 days, 30 on the paid plan). Restoring is one click: **Actions → Restore database** ("Restore database"). Messages are not in the database: the server only relays ciphertext, and every member's device keeps its own copy. Details in **[docs/backup.md](docs/backup.md)**.
 - **The admin panel** (shield icon) shows the last backup, recent failed requests and site AI calls, with a yellow notice when something is wrong. Before upgrading you can press *立即备份* ("Back up now") there.
 
 Worth five minutes:

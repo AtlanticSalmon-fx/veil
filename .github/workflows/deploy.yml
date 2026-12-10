@@ -1,45 +1,45 @@
-# 一键部署到 Cloudflare：Actions → 「部署到 Cloudflare」→ Run workflow。
-# 需要两个仓库 secret：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID。说明见 docs/deploy.md。
-name: 部署到 Cloudflare
+# One-click deployment to Cloudflare: Actions → "Deploy to Cloudflare" → Run workflow.
+# Needs two repository secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. See docs/deploy.md.
+name: Deploy to Cloudflare
 
 on:
   workflow_dispatch:
     inputs:
       worker_name:
-        description: "Worker 名（决定网址 https://<名字>.<子域>.workers.dev）。留空：仓库变量 VEIL_WORKER_NAME，再不然用 wrangler.jsonc 里的"
+        description: "Worker name (it sets the address https://<name>.<subdomain>.workers.dev). Empty: repository variable VEIL_WORKER_NAME, or else the name in wrangler.jsonc"
         required: false
         default: ""
       d1_name:
-        description: "D1 数据库名。留空：仓库变量 VEIL_D1_NAME，再不然用 wrangler.jsonc 里的"
+        description: "D1 database name. Empty: repository variable VEIL_D1_NAME, or else the name in wrangler.jsonc"
         required: false
         default: ""
       r2_bucket:
-        description: "R2 桶名。留空：仓库变量 VEIL_R2_BUCKET，再不然用 wrangler.jsonc 里的"
+        description: "R2 bucket name. Empty: repository variable VEIL_R2_BUCKET, or else the name in wrangler.jsonc"
         required: false
         default: ""
       demo:
-        description: "部署成公开演示站（docs/demo.md）：单独的 veil-demo 实例，所有数据每天清空。不影响你的正式实例，仓库变量里给正式实例的设置也不会用到它身上"
+        description: "Deploy a public demo (docs/demo.md): a separate veil-demo instance whose data is wiped every day. Your main instance is not touched, and the repository variables set for it are not applied to the demo"
         type: boolean
         required: false
         default: false
       version:
-        description: "要部署的版本，例如 v0.1.0（用于退回旧版本，见 docs/upgrade.md）。留空：部署当前分支最新的代码"
+        description: "Version to deploy, for example v0.1.0 (for going back to an older release, see docs/upgrade.md). Empty: the latest code on the current branch"
         required: false
         default: ""
-      # 下面三项给测试实例用（配合 tests/live.ts 的全自动检查），正式部署留空。
+      # The next three are for test instances (with the automated checks in tests/live.ts). Leave them empty for a real deployment.
       turnstile:
-        description: "注册人机验证。留空：仓库变量 VEIL_TURNSTILE（默认自动开启）；off = 关闭，只用于测试实例"
+        description: "Sign-up bot check. Empty: repository variable VEIL_TURNSTILE (on automatically by default). off = no check, for test instances only"
         required: false
         default: ""
       register_per_hour:
-        description: "每个 IP 每小时可注册几个账号。留空：仓库变量 VEIL_REGISTER_PER_HOUR（默认 10）；0 = 不限，只用于测试实例"
+        description: "Accounts one IP address may create per hour. Empty: repository variable VEIL_REGISTER_PER_HOUR (default 10). 0 = no limit, for test instances only"
         required: false
         default: ""
       admins:
-        description: "管理员账号 ID（逗号分隔）。留空：仓库变量 VEIL_ADMINS"
+        description: "Admin account IDs, comma separated. Empty: repository variable VEIL_ADMINS"
         required: false
         default: ""
-  # 推送到 main 时自动部署：只有把仓库变量 VEIL_AUTO_DEPLOY 设成 true 才会真的跑（见下面的 if）。
+  # Deploy on every push to main: runs only when the repository variable VEIL_AUTO_DEPLOY is true (see the if below).
   push:
     branches: [main]
 
@@ -56,9 +56,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      # 本仓库用 SHA-256 对象格式，actions/checkout 会先建 SHA-1 仓库再按提交号拉取，拉不到；
-      # 直接 git clone 会自动识别格式。
-      - name: 拉取代码
+      # This repository uses the SHA-256 object format. actions/checkout creates a SHA-1 repository
+      # and then fetches by commit id, which fails; a plain git clone detects the format.
+      - name: Check out the code
         env:
           TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
@@ -67,27 +67,27 @@ jobs:
           git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
           if [ -n "$VERSION" ]; then
             if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "::error::版本要写成 v主.次.修订，例如 v0.1.0（你填的是「$VERSION」）。"
+              echo "::error::The version must look like vMAJOR.MINOR.PATCH, for example v0.1.0 (you entered \"$VERSION\")."
               exit 1
             fi
-            # Fork 里点「Sync fork」不会带上 tag：自己仓库里没有就到上游仓库拿。
+            # "Sync fork" does not bring tags along: when the fork lacks the tag, fetch it from upstream.
             if ! git fetch -q --depth 1 origin "refs/tags/$VERSION:refs/tags/$VERSION" 2>/dev/null; then
               upstream=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.parent.full_name // empty' 2>/dev/null || true)
               if [ -z "$upstream" ] || ! git fetch -q --depth 1 "https://github.com/${upstream}.git" "refs/tags/$VERSION:refs/tags/$VERSION"; then
-                echo "::error::找不到版本 $VERSION（这个仓库和它的上游仓库里都没有这个 tag）。"
+                echo "::error::Version $VERSION was not found: neither this repository nor its upstream has that tag."
                 exit 1
               fi
-              echo "从上游 ${upstream} 取到 $VERSION"
+              echo "Fetched $VERSION from upstream ${upstream}"
             fi
             git checkout -q --detach "$VERSION"
           fi
-          echo "提交 $(git rev-parse HEAD)（object-format: $(git rev-parse --show-object-format)）"
+          echo "Commit $(git rev-parse HEAD) (object-format: $(git rev-parse --show-object-format))"
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: 建 D1 / R2（已有就复用）、跑迁移、构建、部署
+      - name: Create D1 and R2 (reused when they exist), migrate, build, deploy
         id: deploy
         run: node scripts/deploy.mjs
         env:
@@ -101,7 +101,7 @@ jobs:
           VEIL_RETENTION_DAYS: ${{ vars.VEIL_RETENTION_DAYS }}
           VEIL_REGISTRATION: ${{ vars.VEIL_REGISTRATION }}
           VEIL_DEMO: ${{ inputs.demo && 'on' || vars.VEIL_DEMO }}
-          # 勾了「演示站」：仓库变量是给正式实例的，演示站只用演示默认值（scripts/deploy.mjs）
+          # The demo box is ticked: repository variables describe the main instance, so the demo takes only the demo defaults (scripts/deploy.mjs)
           VEIL_DEMO_RUN: ${{ inputs.demo }}
           VEIL_REGISTER_PER_HOUR: ${{ inputs.register_per_hour || vars.VEIL_REGISTER_PER_HOUR }}
           VEIL_TURNSTILE: ${{ inputs.turnstile || vars.VEIL_TURNSTILE }}
