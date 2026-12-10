@@ -30,6 +30,10 @@
       notVeil: "这个地址上没有找到 Veil。确认一下是不是你们团队的 Veil 地址",
       opening: (host) => `正在连接 ${host}…`,
       failed: (host, why) => `${host}：${why}`,
+      openLink: "打开",
+      cancel: "取消",
+      askNew: (h) => `这个链接来自 ${h} 上的 Veil。要连接这台服务器吗？`,
+      askSwitch: (h, cur) => `这个链接来自 ${h}，App 现在连接的是 ${cur}。打开它会把 App 换到 ${h}：要在那里登录，通知也要重新打开。`,
     },
     en: {
       label: "Your team's Veil address",
@@ -46,6 +50,10 @@
       notVeil: "No Veil found at that address. Check that it's your team's Veil address",
       opening: (host) => `Connecting to ${host}…`,
       failed: (host, why) => `${host}: ${why}`,
+      openLink: "Open",
+      cancel: "Cancel",
+      askNew: (h) => `This link is from the Veil at ${h}. Connect to that server?`,
+      askSwitch: (h, cur) => `This link is from ${h}, but the app is connected to ${cur}. Opening it switches the app to ${h}: you will sign in there and turn notifications on again.`,
     },
   };
   const prefers = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""])
@@ -57,13 +65,17 @@
   for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = T[el.dataset.i18n];
   const TIMEOUT_MS = 10000;
 
+  const params = new URLSearchParams(location.search);
   const shell = native
     ? {
+        // { url: 已保存的服务器, open: 从外面点进来、要在 App 里打开的链接（veilapp://open，见 MainActivity） }
+        info: async () => (await cap.nativePromise("VeilShell", "getServer", {})) || {},
         get: async () => (await cap.nativePromise("VeilShell", "getServer", {}))?.url || "",
         set: (url) => cap.nativePromise("VeilShell", "setServer", { url }),
         clear: () => cap.nativePromise("VeilShell", "clearServer", {}),
       }
     : {
+        info: async () => ({ url: localStorage.getItem(KEY) || "", open: params.get("open") || "" }),
         get: async () => localStorage.getItem(KEY) || "",
         set: async (url) => localStorage.setItem(KEY, url),
         clear: async () => localStorage.removeItem(KEY),
@@ -130,16 +142,65 @@
 
   function showSetup(prefill, message) {
     opening.hidden = true;
+    $("switch").hidden = true;
     setup.hidden = false;
     if (prefill) input.value = host(prefill);
     error.textContent = message || "";
     error.hidden = !message;
   }
 
+  /**
+   * 从外面点进来的 Veil 链接（群邀请、个人邀请、扫码加设备……都是 https://服务器/#…）。
+   * 只认 https，只留下 # 后面的部分，所以只会打开那台服务器的首页。
+   */
+  function linkTarget(raw) {
+    if (!raw) return null;
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== "https:" || u.username || u.password) return null;
+      return { origin: u.origin, href: u.origin + "/" + u.hash.slice(0, 2000) };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 链接来自另一台服务器（或者还没填过地址）：先问，同意了才换。 */
+  function askSwitch(link, saved) {
+    setup.hidden = true;
+    opening.hidden = true;
+    const box = $("switch");
+    box.hidden = false;
+    $("switchText").textContent = saved ? T.askSwitch(host(link.origin), host(saved)) : T.askNew(host(link.origin));
+    const yes = $("switchYes"), no = $("switchNo"), err = $("switchError");
+    yes.textContent = T.openLink;
+    no.textContent = T.cancel;
+    err.hidden = true;
+    yes.onclick = async () => {
+      yes.disabled = true;
+      err.hidden = true;
+      try {
+        await probe(link.origin);
+        await shell.set(link.origin);
+        location.replace(link.href);
+      } catch (e) {
+        err.textContent = T.failed(host(link.origin), e.message);
+        err.hidden = false;
+      } finally {
+        yes.disabled = false;
+      }
+    };
+    no.onclick = () => {
+      box.hidden = true;
+      if (saved) open(saved);
+      else showSetup("");
+    };
+  }
+
   let attempt = 0;
-  async function open(origin) {
+  async function open(origin, href) {
     const mine = ++attempt;
     setup.hidden = true;
+    $("switch").hidden = true;
     opening.hidden = false;
     retry.hidden = true;
     status.textContent = T.opening(host(origin));
@@ -153,7 +214,7 @@
       return;
     }
     if (mine !== attempt) return; // 等的时候点了「更换服务器」
-    location.replace(origin + "/");
+    location.replace(href || origin + "/");
   }
 
   setup.addEventListener("submit", async (ev) => {
@@ -186,9 +247,13 @@
   });
 
   (async () => {
-    const saved = await shell.get().catch(() => "");
+    const info = await shell.info().catch(() => ({}));
+    const saved = info.url || "";
+    const link = linkTarget(info.open);
+    if (link && link.origin === saved) return open(saved, link.href);
+    if (link) return askSwitch(link, saved);
     // ?change：从 Veil 登录页点「更换服务器」回到这里。
-    if (saved && !new URLSearchParams(location.search).has("change")) open(saved);
+    if (saved && !params.has("change")) open(saved);
     else showSetup(saved);
   })();
 })();

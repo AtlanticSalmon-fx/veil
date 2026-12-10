@@ -67,6 +67,7 @@ const SUITES = [
   { name: "avatar-ui", server: true, chrome: true },
   { name: "app", server: true, chrome: true },
   { name: "app-push", server: true, chrome: true },
+  { name: "app-features", server: true, chrome: true },
   { name: "android", server: true, chrome: false },
   { name: "mobile-ui", server: true, chrome: true },
   { name: "startup", server: true, chrome: true },

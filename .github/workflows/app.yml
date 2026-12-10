@@ -180,7 +180,7 @@ jobs:
         env:
           VEIL_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.VEIL_ANDROID_KEYSTORE_PASSWORD }}
           VEIL_ANDROID_KEY_ALIAS: ${{ vars.VEIL_ANDROID_KEY_ALIAS }}
-        run: ./gradlew --no-daemon assembleRelease -PveilVersionName=${{ steps.v.outputs.version }} -PveilVersionCode=${{ steps.v.outputs.code }}
+        run: ./gradlew --no-daemon assembleRelease -PveilVersionName=${{ steps.v.outputs.version }} -PveilVersionCode=${{ steps.v.outputs.code }} -PveilUpdateRepo=${{ github.repository }}
       - name: 检查签名
         id: sig
         run: |

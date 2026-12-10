@@ -21,6 +21,7 @@ import { parseSafetyLink } from "../src/shared/safety.js";
 import { setAvatarFetcher } from "./avatars.js";
 import type { AvatarRef } from "../src/shared/avatar.js";
 import { forgetPush, startNotifications } from "./notify.js";
+import { startAppFeatures } from "./appFeatures.js";
 import { loadOnboarding, markBackedUp } from "./onboarding.js";
 import { $t } from "./i18n/index.js";
 import { LAST_USER, api, bump, device, mls, preloadChat, rooms, setDevice, setReady, showError, sleep, toast, ui, w } from "./session/core.js";
@@ -429,6 +430,8 @@ export async function openChat(name: string, identityKey: CryptoKeyPair | undefi
     load: () => store.get<{ preview?: boolean }>("ui:notify"),
     save: (v) => store.put("ui:notify", v),
   }).catch((e) => console.warn("notifications", e));
+  // In the Android app: notification buttons, things shared into the app.
+  startAppFeatures().catch((e) => console.warn("app", e));
   refreshLinks().catch(() => {});
   collectHistory().catch(() => {});
   takeVerifyFromHash();

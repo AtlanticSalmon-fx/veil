@@ -8,6 +8,7 @@ import ChatSkeleton from "./components/ChatSkeleton.vue";
 import LinkScreen from "./components/LinkScreen.vue";
 import VeilLogo from "./components/VeilLogo.vue";
 import LangSwitch from "./components/LangSwitch.vue";
+import OpenInApp from "./components/OpenInApp.vue";
 import { $t } from "./i18n/index.js";
 
 // The chat screen and everything in it is a separate file, fetched once
@@ -21,6 +22,7 @@ watchEffect(() => document.documentElement.classList.toggle("demo", !!ui.registr
 
 <template>
   <p v-if="ui.registration.demo" id="demoBanner" class="demo-banner">{{ $t('演示站：所有数据每天清空，请不要存放真实内容') }}</p>
+  <OpenInApp />
   <ChatScreen v-if="ui.view === 'chat'" />
   <main v-else class="center">
     <div class="brand">

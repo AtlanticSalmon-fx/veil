@@ -6,4 +6,16 @@
     <string name="custom_url_scheme">chat.veil.app</string>
     <string name="push_channel">Messages</string>
     <string name="push_new_message">You have a new message</string>
+    <string name="push_reply">Reply</string>
+    <string name="push_mark_read">Mark as read</string>
+    <string name="push_reply_failed">Reply not sent</string>
+    <string name="push_reply_failed_body">Tap to open the chat and send it from there.</string>
+    <string name="lock_title">Unlock Veil</string>
+    <string name="lock_locked">Veil is locked</string>
+    <string name="lock_unlock">Unlock</string>
+    <string name="update_title">Veil %1$s is available</string>
+    <string name="update_body">You have %1$s. Download the new APK and open it to update: your chats and sign-in stay as they are.</string>
+    <string name="update_download">Download</string>
+    <string name="update_later">Later</string>
+    <string name="update_skip">Skip this version</string>
 </resources>
