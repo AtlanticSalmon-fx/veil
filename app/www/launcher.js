@@ -99,6 +99,12 @@
     return u.origin;
   }
 
+  /**
+   * 保存地址：原生那边先写好地址再回答。万一回答迟迟不来（曾在真机上卡在「正在连接…」），
+   * 几秒后照样往下走；地址没存上的话，下次打开 App 会再问。
+   */
+  const settle = (p) => Promise.race([p, new Promise((ok) => setTimeout(ok, 4000))]);
+
   const withTimeout = (p) =>
     Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), TIMEOUT_MS))]);
 
@@ -180,7 +186,7 @@
       err.hidden = true;
       try {
         await probe(link.origin);
-        await shell.set(link.origin);
+        await settle(shell.set(link.origin));
         location.replace(link.href);
       } catch (e) {
         err.textContent = T.failed(host(link.origin), e.message);
@@ -230,7 +236,7 @@
     connect.textContent = T.connecting;
     try {
       await probe(origin);
-      await shell.set(origin);
+      await settle(shell.set(origin));
       location.replace(origin + "/");
     } catch (e) {
       showSetup("", e.message);

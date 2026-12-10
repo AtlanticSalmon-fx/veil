@@ -69,20 +69,29 @@ public class VeilShellPlugin extends Plugin {
         prefs().edit().putString(KEY, server).commit();
         JSObject result = new JSObject();
         result.put("url", server);
-        // Before the launcher moves on to the server's page, which must find window.VeilNative.
-        serverChanged(() -> call.resolve(result));
+        // Queued on the UI thread before the launcher's navigation to the server (which also
+        // goes through the UI thread), so the server's page finds window.VeilNative. The answer
+        // does not wait for it: if that step ever stalls, the launcher still moves on.
+        serverChanged();
+        call.resolve(result);
     }
 
     @PluginMethod
     public void clearServer(PluginCall call) {
         prefs().edit().remove(KEY).commit();
-        serverChanged(call::resolve);
+        serverChanged();
+        call.resolve();
     }
 
-    private void serverChanged(Runnable then) {
-        getActivity().runOnUiThread(() -> {
-            if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).serverChanged();
-            then.run();
+    private void serverChanged() {
+        android.app.Activity a = getActivity();
+        if (!(a instanceof MainActivity)) return;
+        a.runOnUiThread(() -> {
+            try {
+                ((MainActivity) a).serverChanged();
+            } catch (RuntimeException e) {
+                android.util.Log.w("VeilShell", "serverChanged", e);
+            }
         });
     }
 

@@ -126,7 +126,9 @@ public final class VeilPush {
         if (origin != null) {
             WebViewCompat.removeWebMessageListener(web, "VeilNative");
             // Another server: the old one's pushes must not be readable any more.
-            forget(activity);
+            // (Off the UI thread: Firebase may do disk work.)
+            Context app = activity.getApplicationContext();
+            new Thread(() -> forget(app)).start();
             page = null;
         }
         origin = server;
