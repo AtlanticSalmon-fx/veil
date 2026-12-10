@@ -33,7 +33,8 @@ For example: the D1, R2 or Durable Object data is copied, or the operator is com
 - Session tokens and the one-time secrets used to link devices are stored only as SHA-256 hashes.
 
 **Not protected**
-- Metadata: who is in which groups, how many people a group has, who is its owner or an admin, how many devices each person has, when they come online, how large attachments are, who added or removed whom and when. The full list is in [metadata.md](metadata.md).
+- Metadata: who is in which groups, how many people a group has, who is its owner or an admin, how many devices each person has, when they come online, how large attachments are, who added or removed whom and when. The full list, table by table, with how long each item is kept, is in [metadata.md §4](metadata.md#4-what-the-server-stores-item-by-item).
+- Deleted data is not gone at once for whoever holds the Cloudflare account: D1 Time Travel keeps up to 30 days, and Veil's own D1 backups 30 days. Cloudflare sees every request's IP.
 - Commits (adding and removing members, key updates) are never deleted. They contain only key material, but they reveal the history of changes to a group.
 
 ### 2.2 An actively malicious server (the operator, or a compromised Cloudflare account)
@@ -101,6 +102,9 @@ A member can see every message in the group; that is what a chat is for. They ca
 - Sign-up is open by default but goes through Cloudflare Turnstile, with an hourly cap per IP. It can be made invite-only: see [deploy.md](deploy.md#who-can-sign-up).
 - New accounts cannot use the deployer's Workers AI by default (an admin enables it), and each person has a daily cap.
 - Adding someone to a group needs their consent by default: the server checks for it both when their KeyPackage is claimed and when a commit adds them.
+- **Tor**: Veil can be used over Tor, which hides your IP from the server and Cloudflare; an exit node sees only HTTPS, and messages are end-to-end encrypted on top of that. With a custom domain and Cloudflare's Onion Routing turned on, Tor Browser no longer goes through an exit node.
+  Tor does not hide account-level metadata (account ID, groups, online times), and a single connection to the same account without Tor ties it to that IP.
+  Tor Browser disables WebAuthn, so it cannot register or sign in; it can only be added by an existing device, and forgets everything when closed. Per-IP rate limits count Tor users by exit address (or circuit), which an attacker can change at will, so with open sign-up Turnstile remains the main defence. See [tor.md](tor.md).
 
 ### 2.6 Third-party services
 
@@ -134,7 +138,7 @@ A member can see every message in the group; that is what a chat is for. They ca
 1. **No third-party audit**, of Veil or of ts-mls.
 2. **The code is served by the web server**: see §2.2.
 3. **Safety numbers have to be compared by people**: contacts you have not checked rely on TOFU alone, and a key swapped at first contact goes undetected.
-4. **The server knows the metadata**, and also the disappearing-message duration (so that it can delete its ciphertext early).
+4. **The server knows the metadata**, and also the disappearing-message duration (so that it can delete its ciphertext early). What it keeps and for how long: [metadata.md §4](metadata.md#4-what-the-server-stores-item-by-item). Request logs (Workers Logs) are off by default.
 5. **A malicious member can get a group stuck** (§2.3).
 6. **Sign-up is open by default**: anyone can register. Turnstile and the per-IP cap stop mass registration, not real people. A stranger who registers sees no groups
    and by default cannot be added to one directly, but can send group invitations to others by ID (which they may decline). New accounts cannot use your Workers AI by default.
@@ -149,6 +153,7 @@ A member can see every message in the group; that is what a chat is for. They ca
    only when the MLS group really contains just those two people.
 10. **Reactions** are ordinary MLS application messages (sealed sender, padded length). The server cannot see the emoji, the target message or who reacted,
     but like any chat message a reaction leaves the trace "this group had a message at this moment".
+11. **Passkeys do not work in Tor Browser**: it can only be an extra device of an existing account, added again after every restart (§2.5, [tor.md](tor.md)). Veil has no `.onion` address of its own; Onion Routing uses one that Cloudflare assigns, so traffic still goes through Cloudflare.
 
 ## 5. Reporting security issues
 

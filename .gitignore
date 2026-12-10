@@ -5,3 +5,4 @@ test-results/
 wrangler.deploy.jsonc
 backups/
 .selfhost/
+tests/interop/openmls/target/

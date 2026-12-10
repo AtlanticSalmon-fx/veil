@@ -51,6 +51,7 @@ import { langOf, tr } from "./lang.js";
 import { debug } from "./debug.js";
 import { android } from "./android.js";
 import { expireFiles } from "./retention.js";
+import { sweepRateLimits, tidyMetadata } from "./tidy.js";
 import { MAX_FRAME, ROOM_RE, roomStub as room, type SealedResult } from "./room.js";
 import type { Env } from "./env.js";
 
@@ -167,16 +168,22 @@ app.get("/api/rooms/:room/ws", sameOrigin, requireUser, async (c) => {
   return room(c.env, c.req.param("room")).fetch(req);
 });
 
+async function expireAll(env: Env, now: number) {
+  return { ...(await expireFiles(env, now)), ...(await tidyMetadata(env.DB, now)) };
+}
+
 export default {
   fetch: app.fetch,
-  // Daily: delete attachments older than their room's retention, and
-  // history packages nobody collected.
+  // Daily: delete attachments older than their room's retention, history
+  // packages nobody collected, and expired bookkeeping rows (tidy.ts).
   // Every 15 minutes: alert checks. Once a day: expiry and the D1 backup (ops.ts).
   async scheduled(ev: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(
       (async () => {
         // A demo is wiped once a day instead of expiring things one by one (demo.ts).
-        await opsScheduled(env, () => (demoEnv(env) ? wipeDue(env) : expireFiles(env)), ev.scheduledTime);
+        await opsScheduled(env, () => (demoEnv(env) ? wipeDue(env) : expireAll(env, ev.scheduledTime)), ev.scheduledTime);
+        // Rate-limit counters (some keyed by a hash of the IP) live about an hour (tidy.ts).
+        await sweepRateLimits(env.DB, ev.scheduledTime).catch((e) => console.log(`rate limit sweep failed: ${(e as Error)?.message ?? e}`));
         if (demoEnv(env)) await wipeIfDue(env).catch((e) => console.log(`demo wipe failed: ${(e as Error)?.message ?? e}`));
       })(),
     );

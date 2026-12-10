@@ -7,6 +7,9 @@
 //   - retention: owner sets it (shorter than the server's only); old
 //     messages and attachments are deleted; a device that was offline gets
 //     a note and keeps working
+//   - cleanup: rate-limit counters keep a hash of the IP and are deleted
+//     within the hour; expired sessions are deleted by the daily job;
+//     unanswered group invites expire after 30 days; "last opened" by day
 // Run: npm run dev  (in another shell), then npm run test:metadata
 import { createApplicationMessage, encode, mlsMessageEncoder } from "ts-mls";
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
@@ -158,6 +161,51 @@ async function main() {
 
   await A.setRetention(null);
   check("恢复服务器默认", await waitFor(() => A.retention?.days === 30 && A.retention.room === null));
+
+  // 5. Bookkeeping rows are deleted on a clock (src/server/tidy.ts).
+  const tidy = (now = Date.now()) =>
+    fetch(`${BASE}/api/debug/tidy?now=${now}`, { method: "POST" }).then((r) => r.json() as Promise<{ deleted: Record<string, number>; rateLimitKeys: string[] }>);
+  let t = await tidy();
+  const ipKeys = t.rateLimitKeys.filter((k) => k.includes(":ip:"));
+  check(
+    "限流计数：按 IP 的键存的是哈希，看不到 IP 本身",
+    ipKeys.length > 0 && ipKeys.every((k) => !/(127\.0\.0\.1|::1|:local$)/.test(k) && /:ip:[A-Za-z0-9+/]{16}$/.test(k)),
+    ipKeys.join(", "),
+  );
+  const d = await person();
+  await d.http.fetch(`${BASE}/api/debug/session-age?days=31`, { method: "POST" });
+  t = await tidy();
+  const expiredS = (await fetch(`${BASE}/api/rooms`, { headers: d.http.wsHeaders() })).status;
+  const kept = (await fetch(`${BASE}/api/rooms`, { headers: a.http.wsHeaders() })).status;
+  check("每日清理：删掉过期的会话，还在用的不动", t.deleted.sessions >= 1 && expiredS === 401 && kept === 200, `${JSON.stringify(t.deleted)} ${expiredS} ${kept}`);
+  t = await tidy(Date.now() + 2 * 3600_000);
+  check(
+    "按 IP 的限流计数一小时后删掉",
+    !t.rateLimitKeys.some((k) => k.includes(":ip:")) && t.deleted.rateLimits >= ipKeys.length,
+    t.rateLimitKeys.join(", "),
+  );
+
+  const devs = (await (await a.http.fetch(`${BASE}/api/devices`)).json()) as { devices: { lastSeen: number | null }[] };
+  check(
+    "设备「最近打开」只记到日期",
+    devs.devices.length > 0 && devs.devices.every((x) => x.lastSeen !== null && x.lastSeen % 86400_000 === 0),
+    JSON.stringify(devs.devices.map((x) => x.lastSeen)),
+  );
+  const e = await person();
+  await e.http.fetch(`${BASE}/api/me/add-policy`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ policy: "ask" }) });
+  const inv = await a.http.fetch(`${BASE}/api/rooms/${ROOM}/invite`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ user: e.name }),
+  });
+  const pendingNow = (await (await e.http.fetch(`${BASE}/api/room-invites`)).json()) as { invites: unknown[] };
+  const t29 = await tidy(Date.now() + 29 * 86400_000);
+  const t31 = await tidy(Date.now() + 31 * 86400_000);
+  check(
+    "群邀请没人理：29 天还在，30 天后作废",
+    inv.ok && pendingNow.invites.length === 1 && t29.deleted.roomInvites === 0 && t31.deleted.roomInvites >= 1,
+    `${inv.status} ${pendingNow.invites.length} ${t29.deleted.roomInvites} ${t31.deleted.roomInvites}`,
+  );
 
   const errs = [A, B].flatMap((x) => x.errors);
   check("客户端无异常", errs.length === 0, errs.map(String).join("; "));
