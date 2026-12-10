@@ -16,7 +16,12 @@ export async function sweepRateLimits(db: D1Database, now = Date.now()): Promise
   return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0);
 }
 
-/** Once a day: expired sessions, login challenges, device links, group links, history requests, unused invites, passkey last-use times. */
+/**
+ * Once a day: expired sessions, login challenges, device links, group links,
+ * history requests, invite codes (unused and expired, or used 30 days ago),
+ * unanswered group invites after 30 days; rounds device "last opened" to the
+ * day and clears passkey last-use times.
+ */
 export async function tidyMetadata(db: D1Database, now = Date.now()): Promise<Record<string, number>> {
   const steps: [string, D1PreparedStatement][] = [
     ["sessions", db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now)],
@@ -27,6 +32,12 @@ export async function tidyMetadata(db: D1Database, now = Date.now()): Promise<Re
     ["historyRequests", db.prepare("DELETE FROM history_requests WHERE created_at < ?").bind(now - HISTORY_KEEP_MS)],
     // Expired invite codes nobody used are already hidden from the admin's list.
     ["invites", db.prepare("DELETE FROM invites WHERE used_by IS NULL AND expires_at < ?").bind(now)],
+    // Who used which sign-up code: kept 30 days, then the code is gone.
+    ["usedInvites", db.prepare("DELETE FROM invites WHERE used_at IS NOT NULL AND used_at < ?").bind(now - 30 * DAY)],
+    // Group invites nobody answered expire after 30 days (they can be sent again).
+    ["roomInvites", db.prepare("DELETE FROM room_invites WHERE status = 'pending' AND created_at < ?").bind(now - 30 * DAY)],
+    // "Last opened" is kept by day (devices.ts); rounds down what older versions stored.
+    ["deviceLastSeen", db.prepare("UPDATE devices SET last_seen = last_seen - (last_seen % 86400000) WHERE last_seen % 86400000 != 0")],
     // No longer written (auth.ts); clears what older versions stored.
     ["passkeyLastUsed", db.prepare("UPDATE passkeys SET last_used_at = NULL WHERE last_used_at IS NOT NULL")],
   ];
