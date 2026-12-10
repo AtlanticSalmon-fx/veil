@@ -52,7 +52,7 @@ jobs:
           git checkout -q --detach FETCH_HEAD
       - name: Cache ProVerif
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/proverif
           key: proverif-${{ env.PROVERIF_VERSION }}-${{ runner.os }}

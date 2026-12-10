@@ -44,7 +44,7 @@ jobs:
           else
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         if: steps.v.outputs.new == 'true'
         with:
           node-version: 22
