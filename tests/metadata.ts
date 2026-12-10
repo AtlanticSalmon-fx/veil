@@ -7,6 +7,8 @@
 //   - retention: owner sets it (shorter than the server's only); old
 //     messages and attachments are deleted; a device that was offline gets
 //     a note and keeps working
+//   - cleanup: rate-limit counters keep a hash of the IP and are deleted
+//     within the hour; expired sessions are deleted by the daily job
 // Run: npm run dev  (in another shell), then npm run test:metadata
 import { createApplicationMessage, encode, mlsMessageEncoder } from "ts-mls";
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
@@ -158,6 +160,29 @@ async function main() {
 
   await A.setRetention(null);
   check("恢复服务器默认", await waitFor(() => A.retention?.days === 30 && A.retention.room === null));
+
+  // 5. Bookkeeping rows are deleted on a clock (src/server/tidy.ts).
+  const tidy = (now = Date.now()) =>
+    fetch(`${BASE}/api/debug/tidy?now=${now}`, { method: "POST" }).then((r) => r.json() as Promise<{ deleted: Record<string, number>; rateLimitKeys: string[] }>);
+  let t = await tidy();
+  const ipKeys = t.rateLimitKeys.filter((k) => k.includes(":ip:"));
+  check(
+    "限流计数：按 IP 的键存的是哈希，看不到 IP 本身",
+    ipKeys.length > 0 && ipKeys.every((k) => !/(127\.0\.0\.1|::1|:local$)/.test(k) && /:ip:[A-Za-z0-9+/]{16}$/.test(k)),
+    ipKeys.join(", "),
+  );
+  const d = await person();
+  await d.http.fetch(`${BASE}/api/debug/session-age?days=31`, { method: "POST" });
+  t = await tidy();
+  const expiredS = (await fetch(`${BASE}/api/rooms`, { headers: d.http.wsHeaders() })).status;
+  const kept = (await fetch(`${BASE}/api/rooms`, { headers: a.http.wsHeaders() })).status;
+  check("每日清理：删掉过期的会话，还在用的不动", t.deleted.sessions >= 1 && expiredS === 401 && kept === 200, `${JSON.stringify(t.deleted)} ${expiredS} ${kept}`);
+  t = await tidy(Date.now() + 2 * 3600_000);
+  check(
+    "按 IP 的限流计数一小时后删掉",
+    !t.rateLimitKeys.some((k) => k.includes(":ip:")) && t.deleted.rateLimits >= ipKeys.length,
+    t.rateLimitKeys.join(", "),
+  );
 
   const errs = [A, B].flatMap((x) => x.errors);
   check("客户端无异常", errs.length === 0, errs.map(String).join("; "));

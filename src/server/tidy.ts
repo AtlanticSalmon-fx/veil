@@ -1,0 +1,38 @@
+// Delete bookkeeping rows the server no longer needs (docs/metadata.md §4).
+// Each table here used to be cleaned only when someone happened to use the
+// same feature again, so on a quiet server rows (with names, IPs and
+// timestamps) could stay for months. The cron now removes them on a clock.
+import { DAY } from "./retention.js";
+import { HISTORY_KEEP_MS } from "./history.js";
+
+const HOUR = 3600_000;
+
+/** Rate-limit counters: the longest window is a day (AI per day); IP keys use windows of an hour at most. */
+export async function sweepRateLimits(db: D1Database, now = Date.now()): Promise<number> {
+  const r = await db.batch([
+    db.prepare("DELETE FROM rate_limits WHERE key LIKE '%:ip:%' AND win < ?").bind(now - HOUR),
+    db.prepare("DELETE FROM rate_limits WHERE win < ?").bind(now - DAY),
+  ]);
+  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0);
+}
+
+/** Once a day: expired sessions, login challenges, device links, group links, history requests, unused invites, passkey last-use times. */
+export async function tidyMetadata(db: D1Database, now = Date.now()): Promise<Record<string, number>> {
+  const steps: [string, D1PreparedStatement][] = [
+    ["sessions", db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now)],
+    ["authFlows", db.prepare("DELETE FROM auth_flows WHERE expires_at < ?").bind(now)],
+    ["deviceLinks", db.prepare("DELETE FROM device_links WHERE expires_at < ?").bind(now - HOUR)],
+    ["roomLinks", db.prepare("DELETE FROM room_links WHERE expires_at < ?").bind(now)],
+    // Requests older than this are no longer offered to other devices (history.ts).
+    ["historyRequests", db.prepare("DELETE FROM history_requests WHERE created_at < ?").bind(now - HISTORY_KEEP_MS)],
+    // Expired invite codes nobody used are already hidden from the admin's list.
+    ["invites", db.prepare("DELETE FROM invites WHERE used_by IS NULL AND expires_at < ?").bind(now)],
+    // No longer written (auth.ts); clears what older versions stored.
+    ["passkeyLastUsed", db.prepare("UPDATE passkeys SET last_used_at = NULL WHERE last_used_at IS NOT NULL")],
+  ];
+  const res = await db.batch(steps.map(([, s]) => s));
+  const out: Record<string, number> = {};
+  steps.forEach(([k], i) => (out[k] = res[i].meta.changes ?? 0));
+  out.rateLimits = await sweepRateLimits(db, now);
+  return out;
+}
