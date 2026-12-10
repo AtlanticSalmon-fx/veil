@@ -31,6 +31,7 @@ const SUITES = [
   { name: "fuzz", server: false, chrome: false },
   { name: "e2e", server: true, chrome: false },
   { name: "devices", server: true, chrome: false },
+  { name: "pq", server: true, chrome: false },
   { name: "sync", server: true, chrome: false },
   { name: "ids", server: true, chrome: false },
   { name: "metadata", server: true, chrome: false },
