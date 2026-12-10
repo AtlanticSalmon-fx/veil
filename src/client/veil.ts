@@ -19,16 +19,16 @@
 // (what each payload changes), sealed.ts (sending), membership.ts (commits,
 // devices) and persist.ts (what is saved). Members those files use are not
 // `private` but marked @internal: they are not for the interface.
-import { type ClientState, createGroup, decode, encode, clientStateEncoder, clientStateDecoder, zeroOutUint8Array } from "ts-mls";
+import { type ClientState, type MlsContext, createGroup, decode, encode, clientStateEncoder, clientStateDecoder, zeroOutUint8Array } from "ts-mls";
 import { toB64 } from "../shared/b64.js";
-import { VeilDevice, HttpError, type VeilDeviceOptions } from "./device.js";
+import { VeilDevice, HttpError, PQ_CIPHERSUITE, SUITE_ID, type VeilDeviceOptions } from "./device.js";
 import { type FileRef, type VoiceInfo, encryptFile, decryptFile } from "./files.js";
 import { type AvatarRef } from "../shared/avatar.js";
 import type { HistoryProfile } from "./history.js";
 import { type Quote, QUOTE_MAX, cleanMentions, shorten } from "../shared/chat.js";
 import { type Saved, type SavedDraft, FAVS_MAX, PINS_MAX, PIN_TEXT_MAX, cut, savedKey } from "./saved.js";
 
-export { CIPHERSUITE, VeilDevice, HttpError, DeviceRevokedError } from "./device.js";
+export { CIPHERSUITE, PQ_CIPHERSUITE, SUITE_ID, VeilDevice, HttpError, DeviceRevokedError } from "./device.js";
 export type { FileRef, VoiceInfo } from "./files.js";
 export type { Quote } from "../shared/chat.js";
 export type { Saved } from "./saved.js";
@@ -222,6 +222,21 @@ export class VeilClient {
 
   get epoch(): number {
     return this.state ? Number(this.state.groupContext.epoch) : -1;
+  }
+
+  /** The group's MLS cipher suite id (SUITE_ID), or undefined before joining. */
+  get suite(): number | undefined {
+    return this.state?.groupContext.cipherSuite;
+  }
+
+  /** Whether the group's key exchange is post-quantum (X-Wing). */
+  get postQuantum(): boolean {
+    return this.suite === SUITE_ID[PQ_CIPHERSUITE];
+  }
+
+  /** MLS context for this group's suite. */
+  get ctx(): MlsContext {
+    return this.device.ctxFor(this.suite);
   }
 
   /** Hash that all members must agree on after each commit. */
@@ -557,9 +572,11 @@ export class VeilClient {
   createGroup(groupName: string) {
     return this.enqueue(async () => {
       if (this.state) throw new Error("already in a group");
-      const kp = await this.device.newKeyPackage(); // our own leaf; never uploaded
+      // Our own leaf, never uploaded. The suite is fixed for the group's life.
+      const suite = this.device.groupSuite;
+      const kp = await this.device.newKeyPackage(suite);
       this.state = await createGroup({
-        context: this.device.ctx,
+        context: this.device.ctxFor(SUITE_ID[suite]),
         groupId: te.encode(this.room),
         keyPackage: kp.publicPackage,
         privateKeyPackage: kp.privatePackage,
@@ -907,7 +924,7 @@ export class VeilClient {
    */
   async add(user: string): Promise<{ devices: number; missing: number }> {
     if (this.members.includes(user)) throw new Error($t("{user} 已经在群里", { user }));
-    const { kps, missing } = await this.device.claimKeyPackages(user, undefined, this.room);
+    const { kps, missing } = await this.device.claimKeyPackages(user, undefined, this.room, this.suite);
     let added = 0;
     await this.commit(async (state) => {
       // Someone else (another admin) may have added them meanwhile.

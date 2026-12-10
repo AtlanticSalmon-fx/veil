@@ -12,6 +12,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 合并到 `main`、还没归入某个版本的改动写在这里。
 
 ### 新增
+- **抗量子加密，第一步：设备支持 X-Wing 套件**。为防「现在截获、将来用量子计算机解密」，MLS 增加 X-Wing 套件（X25519 + ML-KEM-768 混合，`MLS_256_XWING_AES128GCM_SHA256_Ed25519`）。本版每台设备同时备好两种套件的 KeyPackage，能加入、读写两种套件的群；新设备的聊天记录同步改用 X-Wing 加密（对方还是旧版本时照旧用 X25519）。**新群仍用原来的套件**，等所有设备都更新后，在后续版本里新群改用 X-Wing、老群自动升级。签名（Ed25519）、设备证书、安全码都不变。见 [docs/pq.md](docs/pq.md)。
 
 - **界面语言：中文和英文**。默认跟随浏览器语言（中文浏览器显示中文，其他语言显示英文），在「个人资料」和登录页可以手动切换，选择记在这个浏览器里。界面、出错提示（包括服务器返回的）、通知、新手引导、管理面板、演示站提示条和手机 App 的服务器地址页都有英文。报警消息默认仍是中文，仓库变量 `VEIL_LANG` 设成 `en` 改成英文。聊天里的系统提示按收到时的语言写入本机记录，切换语言后旧的提示不会变；英文界面下 `@所有人` 写作 `@all`，两种写法都有效。
 - **头像**：成员可以上传自己的头像（在浏览器里裁剪、缩小），群主和管理员可以设群头像。和显示名一样加密发给群成员；服务器上只有大小全都一样的密文，下载时也不带登录信息。没设的沿用自动生成的头像。见 [docs/avatar.md](docs/avatar.md)。
@@ -20,6 +21,8 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 - **公开演示站**：运行「Deploy to Cloudflare」时勾选「Deploy a public demo」，会另外部署一个 `veil-demo` 实例：页面顶部有提示，所有数据每天清空，没有管理员和备份，附件限额更小。不影响正式实例。见 [docs/demo.md](docs/demo.zh-CN.md)。
 
 ### 改进
+- **服务器少存两项元数据**（[docs/metadata.md](docs/metadata.zh-CN.md) §4.5 的 A、B）：设备入群后，服务器马上删掉给它的 Welcome（以前一直留到被移出）；提交的提交人（账号、设备）过了群的保留期就清空（消息永久保留的服务器按 30 天），之后客户端从 MLS 签名读出是谁提交的。一个提交加几台设备时 Welcome 只存一份。
+- 群提交（加人、换密钥）的大小上限从 256 KB 提到 1 MB，给 X-Wing 和大群留出余量；聊天消息上限不变。
 
 - **MLS 互通测试**：新增 ts-mls 与 OpenMLS 的互通（差分）测试，两边成员在同一个群里互相加人、移人、更新密钥、收发消息，每一步比对密钥和成员列表，结果一致。顺带修正：新生成的 KeyPackage 不再在扩展里放 RFC 9420 不允许的随机 GREASE 值（以前约八成会被 OpenMLS 等严格实现拒收）。已有群和已上传的 KeyPackage 不受影响。见 [docs/development.md](docs/development.md)「MLS 互通测试」。
 - 测试：每次 CI 都用 IETF 官方的 MLS 测试向量（[mls-implementations](https://github.com/mlswg/mls-implementations)，固定到某个提交并校验 SHA-256）检查 Veil 实际安装的 ts-mls，覆盖 Veil 用的密码套件（套件 1）和与套件无关的部分，共 395 个；另外按 Veil 的方式在每条消息后保存、重新载入 MLS 状态，确认结果不变。升级 ts-mls 时这些测试会一起跑。`npm run test:mls-vectors`，说明见 [tests/mls-vectors/README.md](tests/mls-vectors/README.md)。部署和行为不变。
@@ -52,6 +55,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 - 有一个新的数据库迁移（`0016_avatars`，只新建一张表），随部署自动执行，不用动手。可以退回 0.2.0：退回后这张表留着不用，头像不显示，其他数据不受影响。
 - 升级后请成员刷新一次页面；还开着旧版本页面的人看不到头像。
+- 新迁移 `0018_pq_suite`（KeyPackage 表加套件列、历史请求表加两列），随部署自动执行。退回旧版本时这几列留着不用；本版还不会建 X-Wing 群，所以退回不影响已有的群。
 - 新增一个 Durable Object 类 `Sync`（每个用户一个，见上面「同步」连接），`wrangler.jsonc` 里多了绑定 `SYNC` 和迁移 `v2`。用「Deploy to Cloudflare」部署的不用动手；自己维护 wrangler 配置的，请照 `wrangler.jsonc` 加上这个绑定和 `{ "tag": "v2", "new_sqlite_classes": ["Sync"] }`，旧的 `v1` 不要改。部署后再退回更早的版本，Cloudflare 可能因为少了这个类而拒绝部署（未实测）。
 - 升级后请成员刷新页面：旧页面照常能用，只是仍然每几秒轮询一次，直到刷新。
 - Workers Logs 现在在 `wrangler.jsonc` 里明确关闭。如果你在 Cloudflare 面板里打开过它，部署后会被关掉；需要排查问题时用 `npx wrangler tail` 实时查看，确实需要存日志的请改 `wrangler.jsonc` 里的 `observability`。
