@@ -66,8 +66,9 @@ const SUITES = [
   { name: "mobile-ui", server: true, chrome: true },
   { name: "startup", server: true, chrome: true },
 ];
-// Not for CI: these measure or check a real deployment.
-const MANUAL = ["latency", "live"];
+// Not in test:all: latency and live measure or check a real deployment;
+// interop needs Rust and has its own workflow (.github/workflows/interop.yml).
+const MANUAL = ["latency", "live", "interop"];
 // Same settings as `npm run dev`.
 const DEV_VARS = ["VEIL_DEBUG:1", "AI_FAKE:1", "REGISTER_PER_HOUR:0", "AI_NEW_USERS:on", "ADD_POLICY:anyone"];
 

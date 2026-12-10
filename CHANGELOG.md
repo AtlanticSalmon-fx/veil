@@ -21,6 +21,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 ### 改进
 
+- **MLS 互通测试**：新增 ts-mls 与 OpenMLS 的互通（差分）测试，两边成员在同一个群里互相加人、移人、更新密钥、收发消息，每一步比对密钥和成员列表，结果一致。顺带修正：新生成的 KeyPackage 不再在扩展里放 RFC 9420 不允许的随机 GREASE 值（以前约八成会被 OpenMLS 等严格实现拒收）。已有群和已上传的 KeyPackage 不受影响。见 [docs/development.md](docs/development.md)「MLS 互通测试」。
 - 测试：每次 CI 都用 IETF 官方的 MLS 测试向量（[mls-implementations](https://github.com/mlswg/mls-implementations)，固定到某个提交并校验 SHA-256）检查 Veil 实际安装的 ts-mls，覆盖 Veil 用的密码套件（套件 1）和与套件无关的部分，共 395 个；另外按 Veil 的方式在每条消息后保存、重新载入 MLS 状态，确认结果不变。升级 ts-mls 时这些测试会一起跑。`npm run test:mls-vectors`，说明见 [tests/mls-vectors/README.md](tests/mls-vectors/README.md)。部署和行为不变。
 - **@AI 设置里的「Claude」改为「Anthropic 兼容接口」**，可以填接口地址：留空仍是 Anthropic 官方；也可以填 DeepSeek、Kimi、智谱、OpenRouter 等提供 Anthropic 格式（Messages API）的接口，和「OpenAI 兼容接口」对称。群主共享的 Key 同样可以带地址。已保存的设置不受影响（照旧用官方接口）。第三方接口要允许浏览器直接访问（CORS），有些服务商不支持，设置里有说明。
 - 维护：服务端入口 `src/server/worker.ts` 拆成几个按职责分开的文件（`room.ts` 是每个群的 Durable Object），新增架构说明 [docs/architecture.md](docs/architecture.zh-CN.md)，依赖每周由 Dependabot 自动提更新。部署和行为不变。
