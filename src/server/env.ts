@@ -38,6 +38,8 @@ export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_
   /** Storage caps per room and per room owner per day, MB (room.ts). */
   ROOM_MAX_MB?: string;
   OWNER_DAY_MB?: string;
+  /** "off": new groups keep the original suite and old groups are not upgraded to post-quantum (docs/pq.md). Default on. */
+  PQ?: string;
   /** Push relay for the Android app (push.ts): a URL, or "off". Default: the official app's relay. */
   PUSH_RELAY?: string;
 }

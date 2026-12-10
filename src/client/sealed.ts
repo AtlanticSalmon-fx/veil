@@ -9,6 +9,7 @@ import { toB64 } from "../shared/b64.js";
 import { $t } from "../shared/i18n/index.js";
 import type { VeilClient } from "./veil.js";
 import { type Payload, notifies } from "./messages.js";
+import { suspended } from "./upgrade.js";
 
 const te = new TextEncoder();
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -22,6 +23,15 @@ export async function sendAppNow(c: VeilClient, payload: Payload, tries = 0) {
     payload = { ...payload, exp: c.timer };
   }
   if (payload.type === "task" && payload.op === "add" && payload.exp === undefined && c.timer) payload = { ...payload, exp: c.timer };
+  if (suspended(c)) {
+    // The group is being upgraded (upgrade.ts): this goes out from the new one.
+    const id = crypto.randomUUID();
+    c.pendingApp.set(id, { payload, tries });
+    c.parked.push(id);
+    c.save();
+    c.onChange?.();
+    return;
+  }
   const res = await createApplicationMessage({
     context: c.ctx,
     state: c.state,
@@ -46,7 +56,7 @@ export async function sendAppNow(c: VeilClient, payload: Payload, tries = 0) {
 export async function sendToken(c: VeilClient, state = c.state!): Promise<{ token: string; hash: string }> {
   const epoch = Number(state.groupContext.epoch);
   if (state === c.state && c.tokenCache?.epoch === epoch) return c.tokenCache;
-  const raw = await mlsExporter(state.keySchedule.exporterSecret, "veil send token", new Uint8Array(), 32, c.ctx.cipherSuite);
+  const raw = await mlsExporter(state.keySchedule.exporterSecret, "veil send token", new Uint8Array(), 32, c.device.ctxFor(state.groupContext.cipherSuite).cipherSuite);
   const t = { epoch, token: toB64(raw), hash: hex(sha256(raw)) };
   if (state === c.state) c.tokenCache = t;
   return t;

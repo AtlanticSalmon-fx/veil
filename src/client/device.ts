@@ -158,11 +158,17 @@ export interface VeilDeviceOptions {
   /** Where group state, key packages and history live. Default: memory only. */
   store?: Store;
   /**
-   * Cipher suite for groups this device creates. Default CIPHERSUITE; the
-   * web app passes PQ_CIPHERSUITE once the server says every device can
-   * join such groups.
+   * Cipher suite for groups this device creates. Default: PQ_CIPHERSUITE
+   * if the server says so (it does unless its PQ setting is "off"), else
+   * CIPHERSUITE.
    */
   groupSuite?: SuiteName;
+  /**
+   * Upgrade groups of the original suite to PQ_CIPHERSUITE (ReInit) when
+   * this device may (owner or admin) and every device can join. Default:
+   * what the server says, as for groupSuite.
+   */
+  upgradeGroups?: boolean;
   /** Key packages to keep waiting on the server. */
   keyPackagePool?: number;
   /** Node only: a fetch that carries the session cookie. Browsers use cookies. */
@@ -200,6 +206,10 @@ export class VeilDevice {
   suites: SuiteName[] = [CIPHERSUITE];
   /** Suite of groups this device creates. */
   groupSuite: SuiteName;
+  /** Whether this device upgrades old groups to the post-quantum suite (upgrade.ts). */
+  upgradeGroups = false;
+  private groupSuiteSet: boolean;
+  private upgradeSet?: boolean;
   /** Our key packages, by KeyPackageRef (base64). */
   readonly kps = new Map<string, KP>();
   private kpTimes = new Map<string, number>();
@@ -248,6 +258,8 @@ export class VeilDevice {
     this.label = o.label ?? "";
     this.poolSize = o.keyPackagePool ?? 5;
     this.groupSuite = o.groupSuite ?? CIPHERSUITE;
+    this.groupSuiteSet = o.groupSuite !== undefined;
+    this.upgradeSet = o.upgradeGroups;
     this.store = o.store ?? new MemoryStore();
     this.fetch = o.fetch ?? ((...a) => fetch(...a));
     this.wsHeaders = o.wsHeaders;
@@ -287,7 +299,6 @@ export class VeilDevice {
       this.log(`[${this.name}] post-quantum suite unavailable: ${e}`);
       this.suites = [CIPHERSUITE];
     }
-    if (!this.suites.includes(this.groupSuite)) this.groupSuite = CIPHERSUITE;
 
     const saved = await this.store.get<SavedDevice>("device");
     this.ikB64 = this.identityKey ? await exportPublic(this.identityKey) : saved?.ik ?? "";
@@ -336,7 +347,11 @@ export class VeilDevice {
 
     // Key packages on the server that this device cannot open (another
     // browser, or cleared data) would produce Welcomes nobody can read.
-    const { refs, counts } = await this.json<{ refs: string[]; counts?: Record<string, number> }>("GET", "/api/keypackages");
+    const { refs, counts, pq } = await this.json<{ refs: string[]; counts?: Record<string, number>; pq?: boolean }>("GET", "/api/keypackages");
+    // Post-quantum groups, unless the server turned them off (or this device cannot).
+    if (!this.groupSuiteSet && pq) this.groupSuite = PQ_CIPHERSUITE;
+    if (!this.suites.includes(this.groupSuite)) this.groupSuite = CIPHERSUITE;
+    this.upgradeGroups = (this.upgradeSet ?? !!pq) && this.suites.includes(PQ_CIPHERSUITE);
     const foreign = refs.filter((r) => !this.kps.has(r));
     if (foreign.length) await this.http("DELETE", "/api/keypackages", { refs: foreign });
     // Ours that are no longer on the server were claimed (a Welcome may still
@@ -685,6 +700,15 @@ export class VeilDevice {
         this.topping = undefined;
       }
     })());
+  }
+
+  /**
+   * Of a group's devices, the ones that could not be added to a
+   * post-quantum group yet: no key package of that suite (their app is
+   * older). Devices quiet for a month do not count.
+   */
+  async pqMissing(room: string, devices: { user: string; device: string }[]): Promise<{ user: string; device: string }[]> {
+    return (await this.json<{ missing: { user: string; device: string }[] }>("POST", "/api/keypackages/pq-ready", { room, devices })).missing;
   }
 
   /** Number of key packages this device holds private keys for. */

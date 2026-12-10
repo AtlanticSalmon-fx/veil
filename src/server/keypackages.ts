@@ -98,7 +98,7 @@ export async function checkKeyPackage(encoded: Uint8Array, user: string, lookup:
 export const lookupUser = (db: D1Database) => async (u: string) =>
   (await db.prepare("SELECT identity_key FROM users WHERE name=?").bind(u).first<string>("identity_key")) ?? null;
 
-export const keypackages = new Hono<{ Bindings: AuthEnv & NotifyEnv; Variables: Vars }>();
+export const keypackages = new Hono<{ Bindings: AuthEnv & NotifyEnv & { PQ?: string }; Variables: Vars }>();
 keypackages.use("*", sameOrigin, requireUser);
 
 const countFor = (db: D1Database, user: string, suite: number) =>
@@ -175,7 +175,8 @@ keypackages.get("/", async (c) => {
   const counts: Record<string, number> = { [SUITE_CLASSIC]: 0 };
   for (const r of rows.results) counts[String(r.suite)] = (counts[String(r.suite)] ?? 0) + 1;
   // count: suite 1 only (what older clients top up); refs: every suite.
-  return c.json({ count: counts[SUITE_CLASSIC], counts, refs: rows.results.map((r) => r.ref) });
+  // pq: new groups use the post-quantum suite, and old ones are upgraded (docs/pq.md).
+  return c.json({ count: counts[SUITE_CLASSIC], counts, refs: rows.results.map((r) => r.ref), pq: c.env.PQ !== "off" });
 });
 
 // Throw away this device's waiting key packages: all of them, or only
@@ -197,6 +198,45 @@ keypackages.delete("/", async (c) => {
   }
   const counts = await countsForDevice(c.env.DB, c.var.user, device);
   return c.json({ count: counts[SUITE_CLASSIC], counts });
+});
+
+/** Devices not seen for this long do not hold up an upgrade (they are added back when they return). */
+const PQ_STALE_MS = 30 * 86400_000;
+
+// Before upgrading a group to the post-quantum suite (docs/pq.md): which of
+// { room, devices: [{ user, device }] } (the group's devices) could not be
+// added to it yet, because they have no key package of that suite. Devices
+// gone quiet for a month, or revoked, do not count. Nothing is claimed.
+keypackages.post("/pq-ready", async (c) => {
+  type Body = { room?: unknown; devices?: unknown };
+  const body = await c.req.json<Body>().catch(() => ({}) as Body);
+  const room = typeof body.room === "string" ? body.room : "";
+  const me = await c.env.DB.prepare("SELECT 1 FROM room_members WHERE room=? AND user=?").bind(room, c.var.user).first();
+  if (!me) return c.json({ error: "not a member" }, 403);
+  const list = Array.isArray(body.devices) ? body.devices.filter((d): d is { user: string; device: string } => typeof d?.user === "string" && typeof d?.device === "string") : [];
+  if (list.length > 2000) return c.json({ error: "too many devices" }, 400);
+  const members = new Set(
+    (await c.env.DB.prepare("SELECT user FROM room_members WHERE room=?").bind(room).all<{ user: string }>()).results.map((r) => r.user),
+  );
+  const now = Date.now();
+  const missing: { user: string; device: string }[] = [];
+  for (let i = 0; i < list.length; i += 50) {
+    const part = list.slice(i, i + 50).filter((d) => members.has(d.user));
+    if (!part.length) continue;
+    const rows = await c.env.DB.prepare(
+      `SELECT d.id, d.user, d.last_seen, d.revoked_at,
+              (SELECT COUNT(*) FROM key_packages k WHERE k.device=d.id AND k.suite=? AND k.expires_at>?) AS n
+       FROM devices d WHERE d.id IN (${part.map(() => "?").join(",")})`,
+    )
+      .bind(SUITE_PQ, now, ...part.map((d) => d.device))
+      .all<{ id: string; user: string; last_seen: number | null; revoked_at: number | null; n: number }>();
+    for (const r of rows.results) {
+      if (r.revoked_at || r.n > 0) continue;
+      if (r.last_seen !== null && now - r.last_seen > PQ_STALE_MS) continue;
+      if (part.some((d) => d.device === r.id && d.user === r.user)) missing.push({ user: r.user, device: r.id });
+    }
+  }
+  return c.json({ missing });
 });
 
 // Claim key packages of <user> to add them to a group: one for each of their
@@ -246,7 +286,18 @@ keypackages.post("/:user/claim", async (c) => {
       )
     : [];
   const got = res.map((r) => r.results[0]).filter(Boolean);
-  if (!got.length) return c.json({ error: tr(c, "{user} 没有可用的 KeyPackage，需要对方上线一次", { user }) }, 404);
+  if (!got.length) {
+    // For a post-quantum group: do they have only key packages of the old suite (their app is older)?
+    const outdated =
+      suite !== SUITE_CLASSIC && devices.length &&
+      (await c.env.DB.prepare(`SELECT 1 FROM key_packages WHERE user=? AND suite=? AND expires_at>? AND device IN (${devices.map(() => "?").join(",")}) LIMIT 1`)
+        .bind(user, SUITE_CLASSIC, now, ...devices)
+        .first());
+    const error = outdated
+      ? tr(c, "{user} 的设备还在用旧版本，不支持这个群的抗量子加密，需要对方刷新一次页面或更新 App", { user })
+      : tr(c, "{user} 没有可用的 KeyPackage，需要对方上线一次", { user });
+    return c.json({ error, ...(outdated ? { outdated: true } : {}) }, 404);
+  }
   return c.json({
     // D1 may hand BLOBs back as number[] rather than ArrayBuffer.
     keyPackages: got.map((r) => ({ device: r.device, ref: r.ref, data: toB64(new Uint8Array(r.data as ArrayBuffer)) })),

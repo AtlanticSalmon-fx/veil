@@ -120,3 +120,4 @@ jobs:
           VEIL_LANG: ${{ vars.VEIL_LANG }}
           VEIL_ANDROID_APPS: ${{ vars.VEIL_ANDROID_APPS }}
           VEIL_PUSH_RELAY: ${{ vars.VEIL_PUSH_RELAY }}
+          VEIL_PQ: ${{ vars.VEIL_PQ }}

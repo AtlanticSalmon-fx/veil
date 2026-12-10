@@ -59,6 +59,7 @@
     "test:interop": "tsx tests/interop.ts",
     "test:mls-vectors": "tsx tests/mls-vectors.ts",
     "test:pq": "tsx tests/pq.ts",
+    "test:pq-upgrade": "tsx tests/pq-upgrade.ts",
     "test:fuzz": "tsx tests/fuzz.ts",
     "test:fuzz-server": "tsx tests/fuzz-server.ts",
     "backup": "node scripts/backup.mjs"

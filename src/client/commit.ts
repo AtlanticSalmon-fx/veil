@@ -3,6 +3,7 @@
 // what the committer declared. Every member checks the decrypted commit here.
 import { type ClientState, type Proposal, defaultProposalTypes, nodeTypes } from "ts-mls";
 import { decodeIdentity, deviceId } from "../shared/identity.js";
+import { toB64 } from "../shared/b64.js";
 import type { Leaf } from "./messages.js";
 
 export function userOf(identity: Uint8Array): string {
@@ -28,6 +29,9 @@ export type CommitChanges = {
   adds: { user: string; device: string }[];
   removes: string[];
   removeDevices: { user: string; device: string }[];
+  /** A ReInit to this suite and group id (base64), which only owners and admins may commit. */
+  reinit?: { suite: number; group: string };
+  newGroup?: true;
 };
 
 /**
@@ -69,7 +73,15 @@ export function checkCommit(
       }
       continue;
     }
+    if (p.proposalType === defaultProposalTypes.reinit) {
+      // Moving the group to another suite (upgrade.ts): only as the room allowed.
+      const r = (p as Extract<Proposal, { reinit: unknown }>).reinit;
+      if (!changes.reinit || r.cipherSuite !== changes.reinit.suite || toB64(r.groupId) !== changes.reinit.group) return "a ReInit the room did not allow";
+      continue;
+    }
     return `proposal type ${p.proposalType} is not used by Veil`;
   }
+  // The room thinks the group is ending: it must really be.
+  if (changes.reinit && !proposals.some((p) => p.proposalType === defaultProposalTypes.reinit)) return "the room expected a ReInit";
   return null;
 }

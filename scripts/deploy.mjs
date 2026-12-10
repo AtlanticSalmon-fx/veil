@@ -36,6 +36,8 @@
 //                           "none", or package=SHA256 entries, comma separated; src/server/android.ts)
 //   VEIL_PUSH_RELAY         optional, push relay for the Android app (default: the official app's relay;
 //                           "off", or the URL of your own relay; docs/push-relay.md)
+//   VEIL_PQ                 optional, "off": new groups keep the original MLS suite and old ones are not
+//                           upgraded to post-quantum (default on; docs/pq.md)
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -190,6 +192,7 @@ const deployCfg = {
     ...(setting("VEIL_LANG") ? { VEIL_LANG: setting("VEIL_LANG") } : {}),
     ...(setting("VEIL_ANDROID_APPS") ? { ANDROID_APPS: setting("VEIL_ANDROID_APPS") } : {}),
     ...(setting("VEIL_PUSH_RELAY") ? { PUSH_RELAY: setting("VEIL_PUSH_RELAY") } : {}),
+    ...(setting("VEIL_PQ") ? { PQ: setting("VEIL_PQ") } : {}),
     SITE_NAME: workerName,
   },
 };
