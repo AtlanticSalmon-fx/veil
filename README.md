@@ -26,7 +26,7 @@ Small, privacy-minded teams (a few people up to a few dozen) who want:
 ## Features
 
 **Encryption**
-- Group messages, group names, display names and attachments are end-to-end encrypted with [MLS (RFC 9420)](https://www.rfc-editor.org/rfc/rfc9420), the IETF standard for group messaging: forward secrecy and post-compromise security, with keys rotated whenever members change.
+- Group messages, group names, display names, avatars and attachments are end-to-end encrypted with [MLS (RFC 9420)](https://www.rfc-editor.org/rfc/rfc9420), the IETF standard for group messaging: forward secrecy and post-compromise security, with keys rotated whenever members change.
 - Sealed sender: stored messages carry no sender, the server cannot tell who wrote what. Messages are padded to size buckets.
 - Ciphertext on the server is deleted after 30 days by default (configurable). Optional disappearing messages per group.
 - Safety numbers (60 digits or a QR code) to check that nobody swapped a member's key, with alerts if a key changes.

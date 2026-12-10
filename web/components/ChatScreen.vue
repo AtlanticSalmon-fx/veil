@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watchEffect } from "vue";
-import { createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
+import { roomAvatar, createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
 import { fileLabel } from "../../src/client/veil.js";
 import ScanDialog from "./ScanDialog.vue";
 import RoomView from "./RoomView.vue";
@@ -105,8 +105,8 @@ const out = guard(logout);
           :class="{ active: r.id === ui.activeId, gone: r.client.removed || !r.info }"
           @click="select(r.id)"
         >
-          <Avatar v-if="dmPeer(r)" :id="dmPeer(r)" :name="roomTitle(r)" :size="42" />
-          <Avatar v-else :id="r.id" :name="roomTitle(r)" :size="42" square />
+          <Avatar v-if="dmPeer(r)" :id="dmPeer(r)" :name="roomTitle(r)" :img="roomAvatar(r)" :size="42" />
+          <Avatar v-else :id="r.id" :name="roomTitle(r)" :img="roomAvatar(r)" :size="42" square />
           <div class="grow">
             <div class="row line">
               <b class="grow title">{{ roomTitle(r) }}</b>
@@ -132,7 +132,7 @@ const out = guard(logout);
       </ul>
       <footer class="me row">
         <button id="profileBtn" class="grow who-btn row" title="个人资料：显示名、我的 ID、邀请链接" @click="showProfile = true">
-          <Avatar :id="ui.me?.name ?? ''" :name="ui.displayName || ui.me?.name || ''" :size="34" />
+          <Avatar :id="ui.me?.name ?? ''" :name="ui.displayName || ui.me?.name || ''" :img="ui.avatar" :size="34" />
           <span class="grow">
             <span id="who"><b>{{ ui.displayName || ui.me?.name }}</b></span>
             <span id="whoId" :class="{ id: !!ui.displayName }">{{ ui.displayName ? ui.me?.name : "端到端加密" }}</span>

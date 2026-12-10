@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { dmPeer, guard, invitedText, nameOf, recheckKeys, room, roomInvitesOf, startDm, toast, trustOf, ui } from "../session.js";
+import { anyAvatarOf, avatarOf, setRoomAvatar, dmPeer, guard, invitedText, nameOf, recheckKeys, room, roomInvitesOf, startDm, toast, trustOf, ui } from "../session.js";
 import GroupLinks from "./GroupLinks.vue";
 import { parseInvite } from "../../src/shared/ids.js";
 import { EDIT_WINDOW_CHOICES, TIMER_CHOICES, editWindowText, timerText, type Role } from "../../src/client/veil.js";
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
+import AvatarPicker from "./AvatarPicker.vue";
 import { Bot, Clock, Fingerprint, Megaphone, MessageCircle, ShieldAlert, ShieldCheck, Timer, TriangleAlert, Undo2, X } from "@lucide/vue";
 
 const props = defineProps<{ id: string }>();
@@ -20,6 +21,10 @@ const message = (u: string) =>
     // On a phone the panel covers the chat: get out of the way.
     if (window.matchMedia("(max-width: 720px)").matches) emit("close");
   });
+const saveGroupAvatar = async (picture: { bytes: Uint8Array; mime: string } | null) => {
+  await setRoomAvatar(props.id, picture);
+  toast(picture ? "群头像已更换" : "已去掉群头像");
+};
 const addName = ref("");
 const newName = ref("");
 const busy = ref(false);
@@ -169,7 +174,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
     <p v-if="c.canManage && active && !dm" class="muted small hint">对方在「个人资料」里能找到自己的 ID 和邀请链接。TA 需要至少登录过一次 Veil，所有设备会一起加入。新成员看不到入群之前的消息。除非对方设了「允许直接拉我进群」，要等 TA 同意才会加入。</p>
     <ul v-if="invited.length" id="invited" class="members">
       <li v-for="i in invited" :key="i.user" :data-user="i.user" class="row">
-        <Avatar :id="i.user" :name="i.user" :size="34" />
+        <Avatar :id="i.user" :name="i.user" :img="anyAvatarOf(i.user)" :size="34" />
         <span class="grow who muted">{{ i.user }}</span>
         <span class="muted small">{{ i.status === "accepted" ? "已同意，正在加入" : "等待对方同意" }}</span>
       </li>
@@ -182,7 +187,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
 
     <ul id="members" class="members">
       <li v-for="m in members" :key="m.user" :data-user="m.user" class="row">
-        <Avatar :id="m.user" :name="m.name" :size="34" />
+        <Avatar :id="m.user" :name="m.name" :img="avatarOf(c, m.user)" :size="34" />
         <span class="grow who">
           <span class="member-name" :class="{ 'is-id': m.name === m.user }">{{ m.name }}</span><span v-if="m.user === ui.me?.name" class="muted">（我）</span>
           <ShieldCheck v-if="m.trust === 'verified'" class="trust-ico ok" :size="14" aria-label="已核对安全码" />
@@ -211,6 +216,13 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast("已更
         </span>
       </li>
     </ul>
+
+    <div v-if="c.state && !dm && (c.groupAvatar || (c.canManage && active))" id="groupAvatarSection" class="section">
+      <div class="label">群头像<span class="muted">（加密，只有成员能看到）</span></div>
+      <AvatarPicker :id="id" :name="c.groupName || '群'" :img="c.groupAvatar" square :editable="c.canManage && active" prefix="groupAvatar" :save="saveGroupAvatar">
+        <span v-if="!(c.canManage && active)" class="muted small">群主和管理员可以更换</span>
+      </AvatarPicker>
+    </div>
 
     <div v-if="active && !dm" class="section">
       <div class="label">群名<span class="muted">（加密，只有成员能看到）</span></div>
