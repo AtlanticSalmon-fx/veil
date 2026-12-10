@@ -160,6 +160,17 @@ const sameGroup = (a: Msg | undefined, b: Msg | undefined) =>
 const groupFirst = (i: number) => !sameGroup(messages.value[i - 1], messages.value[i]);
 const groupLast = (i: number) => !sameGroup(messages.value[i], messages.value[i + 1]);
 const isMine = (m: Msg) => m.kind !== "system" && m.kind !== "ai" && m.sender === ui.me?.name;
+// Screen readers: read out a message from someone else as it arrives (not what is already there
+// when a room opens, nor older history loading above).
+const announce = ref("");
+watch(
+  () => [props.id, messages.value.at(-1)?.id] as const,
+  ([room, last], before) => {
+    const m = messages.value.at(-1);
+    if (!before || room !== before[0] || !before[1] || last === before[1] || !m || m.kind === "system" || (m.kind !== "ai" && m.sender === ui.me?.name) || !c.value) return;
+    announce.value = $t("{who}：{text}", { who: m.kind === "ai" ? "AI" : nameOf(c.value, m.sender), text: m.kind === "file" ? fileLabel(m) : m.text });
+  },
+);
 const showSender = (i: number) => {
   const m = messages.value[i];
   return m.kind !== "system" && !isMine(m) && groupFirst(i);
@@ -475,6 +486,7 @@ function onKey(e: KeyboardEvent) {
         <div v-if="!c.state && !gone" class="notice">
           <span>{{ $t('正在等待把这台设备加进群：群里任何一台设备（包括你自己的其他设备）在线时会自动完成。加入之前的消息在这台设备上看不到。') }}</span>
         </div>
+        <div id="announce" class="sr-only" aria-live="polite">{{ announce }}</div>
         <ul id="log" ref="logEl" class="log">
           <li
             v-for="(m, i) in messages"
@@ -715,7 +727,7 @@ function onKey(e: KeyboardEvent) {
 .add-react:hover { color: var(--accent); border-color: var(--line-strong); }
 .add-react svg { width: 15px; height: 15px; }
 .add-react.corner { position: absolute; right: -9px; bottom: -9px; width: 26px; height: 26px; min-height: 0; border-radius: 50%; opacity: 0; transition: opacity .12s; z-index: 1; }
-.log li:hover .add-react.corner, .add-react.corner:focus-visible { opacity: 1; }
+.log li:hover .add-react.corner, .log li:focus-within .add-react.corner, .add-react.corner:focus-visible { opacity: 1; }
 .reacts { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 4px 2px; max-width: min(78%, 620px); }
 .mine .reacts { justify-content: flex-end; }
 .chip { display: inline-flex; align-items: center; gap: .3rem; height: 26px; min-height: 0; padding: 0 .5rem; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); color: var(--text); font-size: 12.5px; font-weight: 500; line-height: 1; box-shadow: none; cursor: pointer; }
@@ -747,7 +759,7 @@ function onKey(e: KeyboardEvent) {
 .thread-chip.fresh { border-color: var(--accent); background: var(--accent-soft); }
 .thread-chip.fresh::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--fill); }
 .act svg { width: 16px; height: 16px; }
-.log li:hover .act, .log li.tapped .act, .act:focus-visible { opacity: 1; }
+.log li:hover .act, .log li.tapped .act, .log li:focus-within .act, .act:focus-visible { opacity: 1; }
 /* 手机（窄屏或触屏）：操作不放在气泡旁边，长按消息从底部升起操作表（MessageActions.vue）。
    不靠 hover 判断：有些触屏手机会说自己支持悬停。 */
 @media (max-width: 720px), (pointer: coarse) {

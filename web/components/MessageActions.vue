@@ -30,15 +30,15 @@ const dismiss = () => armed && emit("close");
 
 <template>
   <div class="overlay" @click.self="dismiss" @keydown.esc="emit('close')">
-    <section id="messageActions" class="dialog" role="menu">
-      <div class="about"><b>{{ who }}</b><span>{{ preview }}</span></div>
+    <section id="messageActions" class="dialog" role="dialog" aria-labelledby="actionsAbout">
+      <div id="actionsAbout" class="about"><b>{{ who }}</b><span>{{ preview }}</span></div>
       <div v-if="emojis?.length" class="emojis" :class="{ all: allEmojis }">
         <button v-for="e in allEmojis ? emojis : emojis.slice(0, QUICK)" :key="e" type="button" class="pick" :class="{ on: mine?.includes(e) }" :data-emoji="e" @click="emit('react', e)">{{ e }}</button>
         <button v-if="!allEmojis && emojis.length > QUICK" type="button" id="moreEmojis" class="pick more" :title="$t('更多表情')" @click="allEmojis = true"><SmilePlus /><span class="sr-only">{{ $t('更多表情') }}</span></button>
       </div>
       <ul class="list">
         <li v-for="a in actions" :key="a.key">
-          <button type="button" class="item" :class="{ danger: a.danger, on: a.on }" :data-act="a.key" role="menuitem" @click="emit('pick', a.key)"><component :is="a.icon" />{{ a.label }}</button>
+          <button type="button" class="item" :class="{ danger: a.danger, on: a.on }" :data-act="a.key" @click="emit('pick', a.key)"><component :is="a.icon" />{{ a.label }}</button>
         </li>
       </ul>
       <button type="button" id="actionsCancel" class="cancel" @click="emit('close')">{{ $t('取消') }}</button>

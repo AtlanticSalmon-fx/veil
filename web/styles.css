@@ -55,8 +55,9 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --fill: #3a72f8;
-    --fill-hover: #4c80fb;
+    /* White text on these needs 4.5:1 (WCAG AA): #3a72f8 was 4.2. */
+    --fill: #2f6bf6;
+    --fill-hover: #2a64ec;
     --bg: #0b0d18;
     --mesh:
       radial-gradient(50% 55% at 5% 0%, rgba(60, 100, 230, .26), transparent 70%),
@@ -142,7 +143,9 @@ button {
   transition: background .12s, border-color .12s, color .12s, box-shadow .12s, opacity .12s, filter .12s;
 }
 button:hover:not(:disabled) { border-color: var(--faint); }
-button:focus-visible, a:focus-visible, summary:focus-visible { outline: none; box-shadow: var(--ring); }
+button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex="0"]:focus-visible { outline: none; box-shadow: var(--ring); }
+/* Dialogs take focus themselves when they open (web/a11y.ts); the panel needs no ring for that. */
+[role="dialog"]:focus { outline: none; }
 button:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--fill); border-color: transparent; color: var(--on-accent); box-shadow: 0 4px 14px var(--accent-glow); }
 button.primary:hover:not(:disabled) { background: var(--fill-hover); border-color: transparent; }
@@ -177,7 +180,8 @@ input:not([type="checkbox"]):not([type="radio"]), textarea, select {
   transition: border-color .12s, box-shadow .12s;
 }
 input:not([type="checkbox"]):not([type="radio"]):focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: var(--ring); }
-input::placeholder, textarea::placeholder { color: var(--faint); }
+/* Placeholder text is text: it needs 4.5:1 like the rest (--faint is for borders and icons). */
+input::placeholder, textarea::placeholder { color: var(--muted); }
 textarea { width: 100%; resize: vertical; }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; flex: none; }
 select { padding-right: 1.6rem; cursor: pointer; }
