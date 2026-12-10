@@ -237,6 +237,14 @@ app.post("/api/debug/ops", async (c) => {
   return c.json({ ok: true, status: q("status") ? await opsStatus(env, now) : undefined });
 });
 
+// Debug only: pretend the caller's session was last renewed `days` days ago.
+app.post("/api/debug/session-age", requireUser, async (c) => {
+  if (c.env.VEIL_DEBUG !== "1") return c.notFound();
+  const days = Number(c.req.query("days")) || 0;
+  await c.env.DB.prepare("UPDATE sessions SET expires_at = expires_at - ? WHERE token_hash=?").bind(days * DAY, c.var.sessionHash).run();
+  return c.json({ ok: true });
+});
+
 // Debug only: dump what the server stores so tests can prove it is
 // ciphertext. Off unless VEIL_DEBUG=1 (local `npm run dev`); 404 in production.
 app.get("/api/rooms/:room/debug/dump", async (c) => {
@@ -386,6 +394,9 @@ export class Room extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    // Clients' heartbeat (see probe() in src/client/veil.ts): answered by the
+    // runtime itself, so a sleeping room is not woken (or billed) for it.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     this.sql = ctx.storage.sql;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);

@@ -35,6 +35,7 @@ const SUITES = [
   { name: "threads", server: true, chrome: false },
   { name: "tasks", server: true, chrome: false },
   { name: "edit", server: true, chrome: false },
+  { name: "resume", server: true, chrome: false },
   { name: "browser", server: true, chrome: true },
   { name: "pwa", server: true, chrome: true },
   { name: "search", server: true, chrome: true },
