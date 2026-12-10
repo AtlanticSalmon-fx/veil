@@ -237,6 +237,8 @@ async function main() {
   // iPhone in a Safari tab: push needs the home-screen app, and the page says so.
   const ios = (await user("ios", "Ivy", { iphone: true })).p;
   const hint = await ios.isVisible("#iosInstallHint");
+  const hintH = Math.round((await ios.locator("#iosInstallHint").boundingBox())?.height ?? 0);
+  check("iPhone 上「添加到主屏幕」提示只占一行", hint && hintH <= 52, `${hintH}px`);
   await ios.click("#iosInstallHow");
   await ios.waitForSelector("#iosInstall");
   const steps = await ios.locator("#iosInstall .ios-steps li").count();
