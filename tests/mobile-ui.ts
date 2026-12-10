@@ -8,6 +8,10 @@
 //   - holding a message brings its actions up in a sheet from the bottom; the
 //     bubble keeps its width (M5, M19)
 //   - an AI answer that grows while it is written stays in view
+//   - what can be tapped is at least 44px (small chips: 40px of tap area), the
+//     "more" menu and the settings list name every entry, signing out is the
+//     last line of that list, toasts show at the top, no text under 12px
+//     (M8, M9, M10, M15, M20)
 // The real on-screen keyboard cannot be emulated: it is stood in for by
 // shrinking the visible height, which is what Android Chrome does with
 // interactive-widget=resizes-content.
@@ -126,7 +130,9 @@ async function main() {
   await sleep(300);
   check("界面上的返回箭头回到列表", (await active()) === "" && (await p.isVisible("#rooms")));
   await p.tap("#profileBtn");
+  await p.tap("#menuProfile");
   await p.waitForSelector("#profilePanel");
+  check("设置列表里点一项：列表关掉，打开那一项", !(await p.isVisible("#settingsMenu")));
   await back();
   check("列表上的弹窗开着按返回：关弹窗，留在列表", !(await p.isVisible("#profilePanel")) && (await p.isVisible("#rooms")) && p.url().startsWith(`${BASE}/`) && !p.url().includes("manifest"), p.url());
   await p.reload();
@@ -295,6 +301,125 @@ async function main() {
   });
   await shot("actions-ai-answer");
   check("@AI 勾选上下文后：回答写完时聊天停在最底下，回答的结尾看得到", ai.gap <= 1 && ai.tags === 5 && ai.tall, JSON.stringify(ai));
+
+  // ---- sizes and names (M8, M9, M10, M15, M20) ----
+  /** The area that takes a tap: the element with the invisible ::before that pads it. */
+  const tapArea = async (selector: string) => {
+    const el = p.locator(selector).first();
+    if (!(await el.count()) || !(await el.isVisible())) return null;
+    return el.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const b = getComputedStyle(el, "::before");
+      const pad = b.content !== "none" && b.position === "absolute";
+      return { w: Math.round(pad ? Math.max(r.width, parseFloat(b.width)) : r.width), h: Math.round(pad ? Math.max(r.height, parseFloat(b.height)) : r.height), shown: [Math.round(r.width), Math.round(r.height)] };
+    });
+  };
+  const small = async (list: string[], min: number) => {
+    const out: string[] = [];
+    for (const sel of list) {
+      const a = await tapArea(sel);
+      if (!a || a.w < min || a.h < min) out.push(`${sel} ${a ? `${a.w}×${a.h}` : "不在"}`);
+    }
+    return out;
+  };
+  let bad = await small([".back", "#openTasks", "#moreBtn", "#toggleMembers", "#mentionAi", "#attach", "#record", "#send", "#pinBar .bar"], 44);
+  check("聊天里的图标按钮、置顶条都不小于 44px", !bad.length, bad.join("，"));
+  const shown = (await tapArea("#send"))!.shown;
+  check("发送键看上去也是 44px（不只是点击范围）", shown[0] === 44 && shown[1] === 44, shown.join("×"));
+  bad = await small([`${li(long)} .chip[data-emoji]`], 40);
+  const chipH = (await tapArea(`${li(long)} .chip[data-emoji]`))?.shown[1] ?? 0;
+  check("表情回应：点击范围 40px 以上，外观还是小标签", !bad.length && chipH <= 32, `${bad.join("，")} 高 ${chipH}`);
+  // The "more" menu: a list with names, closed by a tap outside it.
+  await p.tap("#moreBtn");
+  const more = await p.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("#moreMenu > button")].map((b) => ({ text: b.innerText.trim(), h: Math.round(b.getBoundingClientRect().height), w: Math.round(b.getBoundingClientRect().width) })),
+  );
+  check(
+    "「更多」是带文字的菜单，每项一行、不小于 44px",
+    more.map((m) => m.text).join("|") === "AI 摘要|搜索聊天记录|图片、文件和链接|免打扰" && more.every((m) => m.h >= 44 && m.w >= 180),
+    JSON.stringify(more),
+  );
+  await shot("more-menu");
+  await p.touchscreen.tap(60, 500);
+  await sleep(200);
+  check("点菜单外面收起「更多」，不会点到下面的东西", !(await p.isVisible("#moreMenu")) && !(await p.isVisible("#messageActions")) && (await active()) === room);
+  await p.tap("#moreBtn");
+  await p.tap("#muteRoom");
+  await p.tap("#moreBtn");
+  check("免打扰之后菜单里是「取消免打扰」", ((await p.innerText("#muteRoom")) ?? "").trim() === "取消免打扰");
+  await p.tap("#muteRoom");
+  // Toasts: at the top on a phone, clear of the sheet's buttons.
+  await p.evaluate(() => ((window as any).veilApp.ui.toast = "提示在顶上"));
+  await p.waitForSelector(".toast");
+  await sleep(300);
+  const toast = await p.evaluate(() => {
+    const r = document.querySelector(".toast")!.getBoundingClientRect();
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom) };
+  });
+  await shot("toast-top");
+  check("提示出现在屏幕顶部", toast.top >= 0 && toast.bottom < 120, JSON.stringify(toast));
+  await p.evaluate(() => ((window as any).veilApp.ui.toast = ""));
+  // Nothing in the chat is set smaller than 12px.
+  const tiny = await p.evaluate(() => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>(".shell *")) {
+      if (!el.getClientRects().length || el.closest(".sr-only")) continue;
+      const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim());
+      const size = parseFloat(getComputedStyle(el).fontSize);
+      if (own && size < 12) out.push(`${el.tagName.toLowerCase()}.${el.className} ${size}px`);
+    }
+    return [...new Set(out)];
+  });
+  check("聊天里没有小于 12px 的字", !tiny.length, tiny.join("，"));
+  // The room list: the avatar opens a list of settings; signing out is its last line.
+  await p.tap(".back");
+  await p.waitForSelector("#rooms", { state: "visible" });
+  await shot("room-list");
+  bad = await small(["#searchAll", "#favoritesBtn", "#scanBtn", "#newRoom", "#profileBtn"], 44);
+  check("群列表上的图标按钮不小于 44px", !bad.length, bad.join("，"));
+  const hidden: string[] = [];
+  for (const sel of ["#devicesBtn", "#notifyBtn", "#aiSettingsBtn", "#logout"]) if (await p.isVisible(sel)) hidden.push(sel);
+  check("左下角不再有一排图标（包括退出登录）", !hidden.length, hidden.join("，"));
+  const tinyList = await p.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".side *")].filter((el) => el.getClientRects().length && !el.closest(".sr-only") && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()) && parseFloat(getComputedStyle(el).fontSize) < 12).map((el) => `${el.tagName.toLowerCase()}#${el.id}.${el.className}`),
+  );
+  check("群列表里没有小于 12px 的字", !tinyList.length, tinyList.join("，"));
+  await p.tap("#profileBtn");
+  await p.waitForSelector("#settingsMenu");
+  await sleep(250);
+  const menu = await p.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("#settingsMenu .item")].map((b) => ({ text: b.innerText.replace(/\s+/g, " ").trim(), h: Math.round(b.getBoundingClientRect().height), danger: b.classList.contains("danger") })),
+  );
+  check(
+    "点头像：带文字的设置列表，退出登录在最后一行",
+    menu.map((m) => m.text).join("|") === "个人资料|我的设备|通知 没打开|AI 设置|管理|退出登录" && menu.every((m) => m.h >= 44) && menu[menu.length - 1].danger,
+    JSON.stringify(menu),
+  );
+  await shot("settings-menu");
+  await back();
+  check("设置列表开着按返回：只关列表", !(await p.isVisible("#settingsMenu")) && (await p.isVisible("#rooms")));
+  for (const [item, panel] of [["#menuDevices", "#devicesPanel"], ["#menuNotify", "#notifyPanel"], ["#menuAi", "#aiSettings"]]) {
+    await p.tap("#profileBtn");
+    await p.tap(item);
+    await p.waitForSelector(panel);
+    // Every button in the sheet, whatever it is for.
+    const low = await p.locator(`${panel} button:visible`).evaluateAll((all) =>
+      all
+        .map((b) => {
+          const r = b.getBoundingClientRect();
+          const pad = getComputedStyle(b, "::before");
+          return { name: (b.textContent || b.getAttribute("title") || "").trim().slice(0, 12), h: Math.round(Math.max(r.height, pad.position === "absolute" ? parseFloat(pad.height) : 0)) };
+        })
+        .filter((b) => b.h < 44),
+    );
+    check(`设置列表 ${item} 打开 ${panel}，里面的按钮点击范围都不小于 44px`, !low.length, JSON.stringify(low));
+    await back();
+    await p.waitForSelector(panel, { state: "detached" });
+  }
+  await p.tap("#profileBtn");
+  await p.tap("#menuLogout");
+  await ready("auth");
+  check("设置列表最后一行退出登录", await p.isVisible("#register"));
 
   await browser.close();
   console.log(failures ? `\n${failures} 项失败` : "\n全部通过");

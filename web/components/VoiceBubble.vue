@@ -118,4 +118,10 @@ onBeforeUnmount(() => {
 .wave i.done { opacity: .95; }
 .dur { font-size: 12.5px; font-variant-numeric: tabular-nums; opacity: .8; white-space: nowrap; }
 .err { margin-top: .2rem; }
+/* 触屏：播放键 40px，再往外多 2px 的点击范围 */
+@media (pointer: coarse) {
+  .play { width: 40px; height: 40px; position: relative; }
+  .play::before { content: ""; position: absolute; inset: -2px; }
+  .play svg { width: 18px; height: 18px; }
+}
 </style>

@@ -11,6 +11,7 @@ import NotifyPanel from "./NotifyPanel.vue";
 import SearchPanel from "./SearchPanel.vue";
 import AdminPanel from "./AdminPanel.vue";
 import FavoritesPanel from "./FavoritesPanel.vue";
+import SettingsMenu from "./SettingsMenu.vue";
 import RoomInvites from "./RoomInvites.vue";
 import IosInstallHint from "./IosInstallHint.vue";
 import GuideCard from "./GuideCard.vue";
@@ -21,7 +22,7 @@ import InviteDialog from "./InviteDialog.vue";
 import SafetyDialog from "./SafetyDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
 import Avatar from "./Avatar.vue";
-import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, ScanLine, Search, ShieldCheck, Star, X } from "@lucide/vue";
+import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, ScanLine, Search, Settings, ShieldCheck, Star, X } from "@lucide/vue";
 import { $t, locale } from "../i18n/index.js";
 
 const showAi = ref(false);
@@ -31,8 +32,9 @@ const showNotify = ref(false);
 const showSearch = ref(false);
 const showAdmin = ref(false);
 const showFavorites = ref(false);
+const showMenu = ref(false);
 // The back button (or back swipe) closes what is on top: a sheet, then on a phone the chat itself.
-for (const show of [showAi, showDevices, showProfile, showNotify, showSearch, showAdmin, showFavorites]) backCloses(show, () => (show.value = false));
+for (const show of [showAi, showDevices, showProfile, showNotify, showSearch, showAdmin, showFavorites, showMenu]) backCloses(show, () => (show.value = false));
 backCloses(() => ui.scanning, () => (ui.scanning = false));
 backCloses(() => ui.verify, () => (ui.verify = null));
 const phone = window.matchMedia("(max-width: 720px), (max-height: 500px) and (pointer: coarse)");
@@ -82,6 +84,14 @@ const create = guard(async () => {
   }
 });
 const out = guard(logout);
+// Phones: the avatar opens a list of settings with names (SettingsMenu) in place of the row of icons.
+const narrow = window.matchMedia("(max-width: 720px)");
+const openMe = () => (narrow.matches ? (showMenu.value = true) : (showProfile.value = true));
+function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "logout") {
+  showMenu.value = false;
+  if (key === "logout") return out();
+  ({ profile: showProfile, devices: showDevices, notify: showNotify, ai: showAi, admin: showAdmin })[key].value = true;
+}
 </script>
 
 <template>
@@ -137,12 +147,13 @@ const out = guard(logout);
         </li>
       </ul>
       <footer class="me row">
-        <button id="profileBtn" class="grow who-btn row" :title="$t('个人资料：显示名、我的 ID、邀请链接')" @click="showProfile = true">
+        <button id="profileBtn" class="grow who-btn row" :title="$t('个人资料：显示名、我的 ID、邀请链接')" @click="openMe">
           <Avatar :id="ui.me?.name ?? ''" :name="ui.displayName || ui.me?.name || ''" :img="ui.avatar" :size="34" />
           <span class="grow">
             <span id="who"><b>{{ ui.displayName || ui.me?.name }}</b></span>
             <span id="whoId" :class="{ id: !!ui.displayName }">{{ ui.displayName ? ui.me?.name : $t('端到端加密') }}</span>
           </span>
+          <span class="gear"><Settings /><span class="sr-only">{{ $t('设置') }}</span><span v-if="waitingDevices" class="count dot">{{ waitingDevices }}</span></span>
         </button>
         <button id="devicesBtn" class="icon-btn" :title="$t('我的设备：添加新设备、移除旧设备')" @click="showDevices = true">
           <MonitorSmartphone /><span v-if="waitingDevices" class="count dot">{{ waitingDevices }}</span>
@@ -168,6 +179,7 @@ const out = guard(logout);
     <SearchPanel v-if="showSearch" @close="showSearch = false" />
     <AdminPanel v-if="showAdmin" @close="showAdmin = false" />
     <FavoritesPanel v-if="showFavorites" @close="showFavorites = false" />
+    <SettingsMenu v-if="showMenu" :notify-on="notifyOn" :waiting-devices="waitingDevices" @pick="menuPick" @close="showMenu = false" />
     <InviteDialog v-if="ui.invite" />
     <ScanDialog v-if="ui.scanning" />
     <SafetyDialog v-if="ui.verify" :key="ui.verify.user + (ui.verify.scanned ?? '')" :user="ui.verify.user" :scanned="ui.verify.scanned" @close="ui.verify = null" />
@@ -206,6 +218,7 @@ const out = guard(logout);
 #who, #whoId { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
 #whoId { color: var(--muted); font-size: 12px; }
 #whoId.id { font-family: var(--mono); font-size: 11px; }
+.gear { display: none; }
 .dot { position: absolute; top: 1px; right: 0; font-size: 10.5px; line-height: 16px; min-width: 16px; padding: 0 4px; }
 .placeholder { background: var(--surface); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; }
 .placeholder .mark { color: var(--line-strong); filter: none; margin-bottom: .8rem; }
@@ -224,5 +237,22 @@ const out = guard(logout);
   .shell.has-room .side { display: none; }
   .shell:not(.has-room) .placeholder { display: none; }
   .rooms li { padding: .65rem .6rem; }
+  /* 左下角只留头像一行，点开是带文字的设置列表（SettingsMenu.vue） */
+  .me > .icon-btn { display: none; }
+  .me { padding-left: .6rem; padding-right: .6rem; }
+  .who-btn { min-height: 52px; }
+  .gear { display: grid; place-items: center; position: relative; flex: none; width: 36px; height: 36px; color: var(--muted); }
+  .gear svg { width: 20px; height: 20px; }
+  /* 提示放到顶上：底部是弹窗的按钮和输入框 */
+  .toast { bottom: auto; top: calc(.7rem + env(safe-area-inset-top)); animation-name: toast-down; }
+  /* 盖在顶栏上的那几秒，下面的按钮照样能点；报错要点一下才消失，所以它接住点击 */
+  .toast:not(.err) { pointer-events: none; }
+  html.demo .toast { top: calc(.7rem + 28px + env(safe-area-inset-top)); }
+}
+@keyframes toast-down { from { opacity: 0; transform: translate(-50%, -8px); } }
+/* 手机上最小的字是 12px */
+@media (max-width: 720px), (pointer: coarse) {
+  #whoId.id { font-size: 12px; }
+  .dot { font-size: 12px; line-height: 17px; min-width: 17px; }
 }
 </style>
