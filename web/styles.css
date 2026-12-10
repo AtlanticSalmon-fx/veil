@@ -240,6 +240,28 @@ html:has(.shell), html:has(.shell) body { overflow: hidden; }
   .overlay > .dialog { max-width: none !important; max-height: calc(var(--app-h, 100dvh) * .92); border-radius: 24px 24px 0 0; border-width: 1px 0 0; padding-bottom: calc(1.35rem + env(safe-area-inset-bottom)); }
   input:not([type="checkbox"]):not([type="radio"]), textarea, select { font-size: 16px; } /* iOS 不放大页面 */
 }
+/* 触屏（手机、平板）：手指比鼠标粗，可点的东西至少 44px。
+   普通按钮和图标按钮直接做大；故意做小的（文字链接、小标签）外观不变，
+   用一块看不见的 ::before 把点击范围撑到 44px。聊天记录里的按钮不用这一条：
+   撑出去的范围会盖到旁边的消息上，它们在 RoomView / ThreadPanel 里各自处理。 */
+@media (pointer: coarse) {
+  button { min-height: 44px; }
+  button.small { min-height: 36px; }
+  button.block { min-height: 48px; }
+  button.icon-btn { width: 44px; height: 44px; }
+  button.icon-btn svg.lucide { width: 21px; height: 21px; }
+  button:not(.log *), a[href="#"]:not(.log *) { position: relative; }
+  button:not(.log *)::before, a[href="#"]:not(.log *)::before {
+    content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: max(100%, 44px); height: max(100%, 44px);
+  }
+  a[href="#"]:not(.log *)::before { width: 100%; }
+  input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; }
+}
+/* 手机上最小的字是 12px：时间、已读、ID、未读数、状态标签 */
+@media (max-width: 720px), (pointer: coarse) {
+  .badge, .count { font-size: 12px; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

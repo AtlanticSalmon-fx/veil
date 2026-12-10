@@ -72,4 +72,9 @@ function go(p: Saved) {
 .text svg { vertical-align: -2px; margin-right: .25rem; color: var(--muted); }
 .list .icon-btn { width: 30px; height: 30px; min-height: 0; flex: none; color: var(--muted); }
 .list .icon-btn svg { width: 16px; height: 16px; }
+@media (pointer: coarse) {
+  .bar { min-height: 44px; }
+  .list .icon-btn { width: 40px; height: 40px; }
+}
+@media (max-width: 720px), (pointer: coarse) { .meta .muted { font-size: 12px; } }
 </style>

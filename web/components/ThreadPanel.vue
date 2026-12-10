@@ -196,4 +196,8 @@ function onKey(e: KeyboardEvent) {
 .box textarea { resize: none; max-height: 140px; border: 0 !important; background: none; box-shadow: none !important; padding: .4rem .6rem; min-height: 36px; line-height: 1.45; }
 .send { width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 50%; display: inline-grid; place-items: center; flex: none; }
 .send svg { width: 19px; height: 19px; stroke-width: 2.25; }
+@media (pointer: coarse) {
+  .send { width: 44px; height: 44px; }
+  .box textarea { min-height: 44px; padding-top: .62rem; padding-bottom: .62rem; }
+}
 </style>
