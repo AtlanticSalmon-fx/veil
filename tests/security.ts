@@ -8,6 +8,7 @@
 import { createCommit, defaultProposalTypes, encode, mlsMessageEncoder, type Proposal } from "ts-mls";
 import { VeilClient, VeilDevice, checkCommit } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
+import { sendToken } from "../src/client/sealed.ts";
 import * as account from "../src/client/account.ts";
 import { toB64 } from "../src/shared/b64.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
@@ -45,7 +46,7 @@ const removeProposal = (leafIndex: number) => ({ proposalType: defaultProposalTy
 /** Build a commit on X's current state and send it over X's socket, declaring `declared`. */
 async function rogueCommit(X: VeilClient, dev: VeilDevice, proposals: Proposal[], declared: Record<string, unknown> = {}) {
   const r = await createCommit({ context: dev.ctx, state: X.state!, extraProposals: proposals, ratchetTreeExtension: true });
-  const { hash } = await (X as any).sendToken(r.newState);
+  const { hash } = await sendToken(X, r.newState);
   (X as any).send({ t: "commit", id: crypto.randomUUID(), epoch: X.epoch, data: toB64(encode(mlsMessageEncoder, r.commit)), token: hash, ...declared });
 }
 

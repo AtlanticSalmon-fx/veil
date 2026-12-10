@@ -20,6 +20,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 ### 改进
 
 - 维护：服务端入口 `src/server/worker.ts` 拆成几个按职责分开的文件（`room.ts` 是每个群的 Durable Object），新增架构说明 [docs/architecture.md](docs/architecture.zh-CN.md)，依赖每周由 Dependabot 自动提更新。部署和行为不变。
+- 维护：客户端 `VeilClient`、网页状态 `web/session.ts` 和聊天界面 `RoomView.vue` 按职责拆成几个文件（见 [docs/architecture.md](docs/architecture.zh-CN.md)），方便多人同时改。部署和行为不变。
 - **部署文档有英文版了**：部署、升级、演示站、备份与恢复、故障报警、威胁模型、元数据、安全审查、通知、消息定时消失这十篇，英文是 `docs/<名字>.md`，中文改名为 `docs/<名字>.zh-CN.md`（和 README 的做法一致），每篇顶部可以切换语言。`SECURITY.md` 改为英文在前、中文在后。更新记录暂时仍是中文。
 - **部署工作流和部署摘要改成英文**：Actions 里的工作流现在叫「Deploy to Cloudflare」「Restore database」「Uptime check」，输入框说明、运行日志和部署摘要都是英文，文档里的按钮名称同步更新。部署摘要里的升级须知同时识别「### 升级须知」和「### Upgrade notes」两种标题。部署行为不变。
 - 手机上键盘弹出时，聊天界面缩到键盘上方：顶栏留在原位，输入框贴着键盘，最新消息保持可见；键盘弹出期间收起置顶条和公告条，给消息腾地方。

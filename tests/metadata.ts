@@ -11,6 +11,7 @@
 import { createApplicationMessage, encode, mlsMessageEncoder } from "ts-mls";
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
+import { sendToken } from "../src/client/sealed.ts";
 import * as account from "../src/client/account.ts";
 import { toB64 } from "../src/shared/b64.ts";
 import { messageBucket, fileBucket, pad, unpad } from "../src/shared/pad.ts";
@@ -109,7 +110,7 @@ async function main() {
   );
 
   // 5. A removed member's token stops working with the removal.
-  const old = { state: C.state!, epoch: C.epoch, tok: await (C as any).sendToken() };
+  const old = { state: C.state!, epoch: C.epoch, tok: await sendToken(C) };
   await A.remove(c.name);
   await waitFor(() => C.removed);
   const ghost = await createApplicationMessage({ context: dC.ctx, state: old.state, message: pad(te.encode(JSON.stringify({ type: "text", text: "我还在", ts: 1 }))) });
