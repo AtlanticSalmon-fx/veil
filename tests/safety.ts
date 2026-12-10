@@ -195,8 +195,14 @@ async function browserPart() {
   await b.click("#safetyDialog button:has-text('关闭')");
   await b.evaluate((h) => (location.hash = h), `verify=${[na, nb].sort().join(".")}.${da}`);
   await b.waitForSelector("#scanResult.ok", { timeout: 10000 });
+  // A link can come from anyone, so it does not mark by itself: the person
+  // presses the button once they know they scanned it in person.
+  await b.waitForSelector("#linkHint", { timeout: 5000 });
+  await new Promise((r) => setTimeout(r, 500));
+  const stillUnverified = await b.isVisible("#trustBadge.unverified");
+  await b.click("#toggleVerified");
   await b.waitForSelector("#trustBadge.verified", { timeout: 5000 });
-  check("打开对方二维码里的链接：显示一致，自动标记为已验证", true);
+  check("打开对方二维码里的链接：显示一致，但不自动标记，提示后由本人点「标记为已验证」", stillUnverified);
   await b.click("#safetyDialog button:has-text('关闭')");
   // A wrong code (e.g. a swapped key on one side) shows a mismatch.
   const bad = da.slice(0, 59) + ((Number(da[59]) + 1) % 10);
