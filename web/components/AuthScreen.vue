@@ -5,6 +5,9 @@ import { ChevronRight, KeyRound, MonitorSmartphone, Smartphone, UserPlus, UsersR
 import { mountTurnstile } from "../turnstile.js";
 import { notifyUi } from "../notify.js";
 import IosInstallSteps from "./IosInstallSteps.vue";
+import { inApp, CHANGE_SERVER_URL } from "../app.js";
+
+const serverHost = location.host;
 
 const displayName = ref("");
 const username = ref("");
@@ -67,7 +70,7 @@ const doRecover = () =>
     </div>
     <!-- iOS keeps a home-screen app's data apart from Safari's: an account made here in
          Safari would have to be set up again (as a new device) after installing. -->
-    <div v-if="notifyUi.ios && !notifyUi.installed" id="iosInstallFirst" class="card small">
+    <div v-if="notifyUi.ios && !notifyUi.installed && !inApp" id="iosInstallFirst" class="card small">
       <div class="note">
         <Smartphone :size="16" />
         <span><b>在 iPhone 或 iPad 上，建议先把 Veil 添加到主屏幕，再从主屏幕打开来登录或创建账号。</b>
@@ -115,6 +118,9 @@ const doRecover = () =>
         <button id="recover" :disabled="busy || !recPhrase.trim()" @click="doRecover">找回并绑定新 passkey</button>
       </div>
     </details>
+    <p v-if="inApp" id="appServer" class="small muted aside">
+      当前服务器：{{ serverHost }}。<a id="changeServer" :href="CHANGE_SERVER_URL">更换服务器</a>
+    </p>
   </section>
 </template>
 

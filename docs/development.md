@@ -238,6 +238,12 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 ## 通知与安装到桌面
 
 详细说明见 [docs/notifications.md](notifications.md)。Veil 可以装到手机桌面（PWA，iOS 要用 Safari「添加到主屏幕」）。
+
+## 手机 App
+
+`app/` 是 iOS / 安卓外壳（Capacitor）的骨架：填服务器地址，然后打开那台服务器上的网页版。和本仓库其余部分分开安装和构建
+（Node 24，`.github/workflows/app.yml`），启动页的测试是 `npm run test:app`。做法、passkey 和推送的方案、上架要求见
+[docs/app.md](app.md)，构建见 [app/README.md](../app/README.md)。
 通知默认关闭，在左下角的铃铛里打开：推送里只有加密的群编号，推送服务和服务器都看不到内容和群名，通知文字在设备上生成；
 预览（发送者和内容）默认关闭；单个群可以免打扰。
 
