@@ -51,7 +51,7 @@ function go(p: Saved) {
     </button>
     <ul v-if="open" id="pinList" class="list">
       <li v-for="p in pins" :key="p.id" :data-id="p.id">
-        <div class="body" :class="{ link: !!local(p) }" :title="local(p) ? $t('跳到原消息') : $t('原消息不在这台设备上（早于你加入）')" @click="local(p) && go(p)">
+        <div class="body" :class="{ link: !!local(p) }" :title="local(p) ? $t('跳到原消息') : $t('原消息不在这台设备上（早于你加入）')" @click="local(p) && go(p)" :tabindex="local(p) ? 0 : undefined" @keydown.enter.prevent="local(p) && go(p)">
           <div class="meta"><b>{{ authorOf(p) }}</b><span class="muted">{{ $t('{who} 置顶', { who: who(p.by) }) }}</span></div>
           <FileBubble v-if="p.kind === 'file' && p.file && c" :client="c" :file="p.file" @click.stop />
           <div v-else class="text"><Paperclip v-if="p.kind === 'file'" :size="13" />{{ textOf(p) }}</div>

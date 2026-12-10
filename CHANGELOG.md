@@ -24,6 +24,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 - **服务器少存两项元数据**（[docs/metadata.md](docs/metadata.zh-CN.md) §4.5 的 A、B）：设备入群后，服务器马上删掉给它的 Welcome（以前一直留到被移出）；提交的提交人（账号、设备）过了群的保留期就清空（消息永久保留的服务器按 30 天），之后客户端从 MLS 签名读出是谁提交的。一个提交加几台设备时 Welcome 只存一份。
 - 群提交（加人、换密钥）的大小上限从 256 KB 提到 1 MB，给 X-Wing 和大群留出余量；聊天消息上限不变。
 
+- **无障碍（WCAG 2.2 AA）**：所有弹窗能用键盘操作（焦点进出、Tab 不跑到后面、Esc 关闭），群列表、搜索结果、收藏、置顶能用键盘打开，读屏软件会朗读别人发来的新消息和提示，下拉框和输入框有名字；深色模式主色按钮和占位文字的对比度提高到 4.5:1 以上（颜色几乎看不出变化）。新增测试 `npm run test:a11y`，用 axe-core 扫描主要页面的 8 种组合（电脑/手机、深浅色、中英文）。见 [docs/accessibility.md](docs/accessibility.md)。部署和行为不变。
 - **MLS 互通测试**：新增 ts-mls 与 OpenMLS 的互通（差分）测试，两边成员在同一个群里互相加人、移人、更新密钥、收发消息，每一步比对密钥和成员列表，结果一致。顺带修正：新生成的 KeyPackage 不再在扩展里放 RFC 9420 不允许的随机 GREASE 值（以前约八成会被 OpenMLS 等严格实现拒收）。已有群和已上传的 KeyPackage 不受影响。见 [docs/development.md](docs/development.md)「MLS 互通测试」。
 - 测试：每次 CI 都用 IETF 官方的 MLS 测试向量（[mls-implementations](https://github.com/mlswg/mls-implementations)，固定到某个提交并校验 SHA-256）检查 Veil 实际安装的 ts-mls，覆盖 Veil 用的密码套件（套件 1）和与套件无关的部分，共 395 个；另外按 Veil 的方式在每条消息后保存、重新载入 MLS 状态，确认结果不变。升级 ts-mls 时这些测试会一起跑。`npm run test:mls-vectors`，说明见 [tests/mls-vectors/README.md](tests/mls-vectors/README.md)。部署和行为不变。
 - **@AI 设置里的「Claude」改为「Anthropic 兼容接口」**，可以填接口地址：留空仍是 Anthropic 官方；也可以填 DeepSeek、Kimi、智谱、OpenRouter 等提供 Anthropic 格式（Messages API）的接口，和「OpenAI 兼容接口」对称。群主共享的 Key 同样可以带地址。已保存的设置不受影响（照旧用官方接口）。第三方接口要允许浏览器直接访问（CORS），有些服务商不支持，设置里有说明。

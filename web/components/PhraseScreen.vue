@@ -47,7 +47,7 @@ h3 { margin-bottom: .4rem; }
   user-select: none; -webkit-user-select: none;
 }
 #phrase li { display: flex; gap: .4rem; align-items: baseline; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: .3rem .5rem; min-width: 0; }
-#phrase li::before { counter-increment: w; content: counter(w); color: var(--faint); font-size: 11px; min-width: 1.2em; text-align: right; }
+#phrase li::before { counter-increment: w; content: counter(w); color: var(--muted); font-size: 11px; min-width: 1.2em; text-align: right; }
 @media (max-width: 720px), (pointer: coarse) { #phrase li::before { font-size: 12px; } }
 .rules { list-style: none; margin: 0; padding: .55rem .75rem; display: flex; flex-direction: column; gap: .25rem; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
 .rules li { display: flex; gap: .55rem; align-items: flex-start; }
