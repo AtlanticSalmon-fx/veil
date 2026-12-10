@@ -35,6 +35,7 @@ import { auth, requireUser, sameOrigin, type Vars } from "./auth.js";
 import { keypackages, lookupUser } from "./keypackages.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { files } from "./files.js";
+import { avatars } from "./avatars.js";
 import { ai, type AiEnv } from "./ai.js";
 import { devices, isDeviceId } from "./devices.js";
 import { history, HISTORY_KEEP_MS } from "./history.js";
@@ -176,6 +177,7 @@ app.use("/api/*", async (c, next) => {
 app.route("/api/auth", auth);
 app.route("/api/keypackages", keypackages);
 app.route("/api/rooms", files);
+app.route("/api", avatars);
 app.route("/api", ai);
 app.route("/api", devices);
 app.route("/api", history);
