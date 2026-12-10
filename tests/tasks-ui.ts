@@ -225,6 +225,7 @@ async function main() {
     await shot(b, "mobile-head");
     await b.click(li("发版定在周五下午") + " .bubble");
     await shot(b, "mobile-actions");
+    await b.click("#actionsCancel");
     await b.click("#openTasks");
     await shot(b, "mobile-tasks");
     await b.click("#tasksPanel button:has-text('关闭')");

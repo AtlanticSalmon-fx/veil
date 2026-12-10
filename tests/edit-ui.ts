@@ -217,6 +217,7 @@ async function main() {
     await say(c, "收到");
     await c.click(li("收到") + " .bubble");
     await shot(c, "mobile-actions");
+    await c.click("#actionsCancel");
     await c.emulateMedia({ colorScheme: "dark" });
     await shot(c, "mobile-dark");
     await a.emulateMedia({ colorScheme: "dark" });

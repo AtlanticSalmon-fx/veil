@@ -12,7 +12,7 @@ import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
 import SummaryDialog from "./SummaryDialog.vue";
 import TasksPanel from "./TasksPanel.vue";
-import { ArrowUp, Bell, BellOff, Bot, CheckCheck, ChevronLeft, Ellipsis, FolderOpen, ListPlus, ListTodo, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, Search, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
+import { ArrowUp, Bell, Copy, BellOff, Bot, CheckCheck, ChevronLeft, Ellipsis, FolderOpen, ListPlus, ListTodo, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, Search, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
 import ThreadPanel from "./ThreadPanel.vue";
 import PinBar from "./PinBar.vue";
 import SearchPanel from "./SearchPanel.vue";
@@ -27,6 +27,8 @@ import { backCloses } from "../nav.js";
 import { enterSends } from "../viewport.js";
 import { $t, listJoin, locale } from "../i18n/index.js";
 import T from "../i18n/T.vue";
+import MessageActions, { type Action } from "./MessageActions.vue";
+import { onHold, sheetMode } from "../longpress.js";
 
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
@@ -215,14 +217,17 @@ function dayLabel(i: number) {
 /** Inside a bubble only the clock time: the date is on the day line. */
 const clock = (ts: number) => (ts ? new Date(ts).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
 
-function atBottom() {
+function atBottom(within = 80) {
   const el = scroller.value;
-  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < within;
 }
 async function scrollDown(force = false) {
   const stick = force || atBottom();
   await nextTick();
-  if (stick && scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight;
+  if (stick && scroller.value) {
+    scroller.value.scrollTop = scroller.value.scrollHeight;
+    nearBottom = true;
+  }
 }
 watch(() => allMessages.value.length + outbox.value.length, () => {
   scrollDown();
@@ -247,6 +252,21 @@ onMounted(() => {
   sizeWatch.observe(el);
 });
 onBeforeUnmount(() => sizeWatch?.disconnect());
+// What is in the chat grew without a new message arriving: an AI answer being
+// written out, the "sent to AI" marks under the messages it was given, a
+// picture that finished loading. If the newest message was in view, follow.
+let growWatch: ResizeObserver | undefined;
+onMounted(() => {
+  const el = scroller.value;
+  if (!el || !logEl.value || typeof ResizeObserver === "undefined") return;
+  growWatch = new ResizeObserver(() => {
+    if (nearBottom && !atBottom(1)) el.scrollTop = el.scrollHeight;
+  });
+  growWatch.observe(logEl.value);
+});
+onBeforeUnmount(() => growWatch?.disconnect());
+// My question to the AI went out: show the answer as it starts, wherever I was.
+watch(() => !!aiRun.value, (on) => on && scrollDown(true));
 // A search result in this room was picked.
 watch(() => ui.jump, (id) => id && jump());
 async function jump() {
@@ -352,6 +372,68 @@ function reply(m: Msg) {
   input.value?.focus();
 }
 const openQuote = (q: Quote) => goTo(q.id);
+
+// ---- actions on a phone ---------------------------------------------------------------
+
+// Holding a message brings its actions up in a sheet from the bottom
+// (MessageActions.vue). On a wide screen with a mouse they sit beside the
+// bubble instead, shown on hover.
+const logEl = ref<HTMLElement>();
+/** Id of the message whose sheet is open. */
+const sheet = ref("");
+const sheetMsg = computed(() => {
+  const m = sheet.value ? byId.value.get(sheet.value) : undefined;
+  return m && m.kind !== "system" ? m : undefined;
+});
+// Recalled or disappeared while the sheet was open.
+watch(sheetMsg, (m) => !m && (sheet.value = ""));
+onHold(logEl, "li[data-id] .bubble", (el) => {
+  input.value?.blur(); // the keyboard would cover half the sheet
+  sheet.value = el.closest<HTMLElement>("li[data-id]")?.dataset.id ?? "";
+});
+function tapBubble(m: Msg) {
+  // A narrow window with a mouse: there is nothing to hold with, a click opens the sheet.
+  if (sheetMode()) return void (!window.matchMedia("(pointer: coarse)").matches && (sheet.value = m.id));
+  tapped.value = tapped.value === m.id ? "" : m.id;
+}
+const sheetActions = computed<Action[]>(() => {
+  void ui.tick;
+  const m = sheetMsg.value;
+  if (!m) return [];
+  const out: Action[] = [];
+  const person = m.kind !== "ai"; // an AI answer can be copied, reacted to and unsent
+  if (person && canSend.value) out.push({ key: "reply", label: $t("回复"), icon: Reply });
+  if (person && (canSend.value || threadInfo(m))) out.push({ key: "thread", label: $t("话题"), icon: MessagesSquare });
+  if (m.kind !== "file" && m.text) out.push({ key: "copy", label: $t("复制"), icon: Copy });
+  if (person && canSend.value) out.push(pinned.value.has(m.id) ? { key: "pin", label: $t("取消置顶"), icon: PinOff, on: true } : { key: "pin", label: $t("置顶@@操作"), icon: Pin });
+  if (person) out.push(isFavorite(props.id, m.id) ? { key: "fav", label: $t("取消收藏"), icon: Star, on: true } : { key: "fav", label: $t("收藏@@操作"), icon: Star });
+  if (person && canSend.value) out.push({ key: "task", label: $t("转为待办"), icon: ListPlus });
+  if (person && can("edit", m)) out.push({ key: "edit", label: $t("编辑"), icon: Pencil });
+  if (can("recall", m)) out.push({ key: "recall", label: $t("撤回"), icon: MessageSquareX, danger: true });
+  return out;
+});
+function sheetPick(key: string) {
+  const m = sheetMsg.value;
+  sheet.value = "";
+  if (!m) return;
+  if (key === "reply") reply(m);
+  else if (key === "thread") openThread(threadId(m));
+  else if (key === "copy") copyText(m);
+  else if (key === "pin") togglePin(m);
+  else if (key === "fav") toggleFav(m);
+  else if (key === "task") toTask(m);
+  else if (key === "edit") startEdit(m);
+  else if (key === "recall") recall(m);
+}
+function sheetReact(emoji: string) {
+  const m = sheetMsg.value;
+  sheet.value = "";
+  if (m) react(m, emoji);
+}
+const copyText = guard(async (m: Msg) => {
+  await navigator.clipboard.writeText(m.text);
+  toast($t("已复制"));
+});
 
 // ---- @mentions ------------------------------------------------------------------------
 
@@ -481,6 +563,7 @@ for (const [isOpen, close] of [
   [showNotice, () => (showNotice.value = false)],
   [showFiles, () => (showFiles.value = false)],
   [asking, () => (asking.value = "")],
+  [sheet, () => (sheet.value = "")],
 ] as const) backCloses(isOpen, close);
 const recording = ref(false);
 function startRecording() {
@@ -620,7 +703,7 @@ function onKey(e: KeyboardEvent) {
         <div v-if="!c.state && !gone" class="notice">
           <span>{{ $t('正在等待把这台设备加进群：群里任何一台设备（包括你自己的其他设备）在线时会自动完成。加入之前的消息在这台设备上看不到。') }}</span>
         </div>
-        <ul id="log" class="log">
+        <ul id="log" ref="logEl" class="log">
           <li
             v-for="(m, i) in messages"
             :key="m.id"
@@ -649,7 +732,7 @@ function onKey(e: KeyboardEvent) {
                 <Avatar v-if="!isMine(m) && groupLast(i)" class="who" :id="m.sender" :name="nameOf(c, m.sender)" :img="avatarOf(c, m.sender)" :size="30" />
                 <div v-if="showSender(i)" class="sender" :title="$t('ID：{id}', { id: m.sender })">{{ nameOf(c, m.sender) }}</div>
                 <div class="brow">
-                  <div class="bubble" :title="time(m.ts)" @click="tapped = tapped === m.id ? '' : m.id">
+                  <div class="bubble" :title="time(m.ts)" @click="tapBubble(m)">
                     <a v-if="m.th" href="#" class="re th" :title="$t('打开话题')" @click.prevent.stop="openThread(m.th.id)">
                       <b>{{ $t('话题 · {who}', { who: whoOf(m.th.sender, m.th.ai) }) }}</b><span>{{ byId.get(m.th.id)?.recalled ? $t('消息已撤回') : m.th.text ?? $t('原消息不在这台设备上') }}</span>
                     </a>
@@ -791,6 +874,17 @@ function onKey(e: KeyboardEvent) {
     <SummaryDialog v-if="showSummary" :room-id="id" :messages="messages" @close="showSummary = false" @settings="((showSummary = false), (showAiSettings = true))" />
     <TasksPanel v-if="showTasks" :room-id="id" :from="taskFrom" @close="closeTasks" />
     <FilesPanel v-if="showFiles" :room="id" @close="showFiles = false" />
+    <MessageActions
+      v-if="sheetMsg"
+      :who="whoOf(sheetMsg.sender, sheetMsg.kind === 'ai')"
+      :preview="shorten(sheetMsg.kind === 'file' ? fileLabel(sheetMsg) : sheetMsg.text, 80)"
+      :actions="sheetActions"
+      :emojis="canSend ? REACTIONS : []"
+      :mine="reactionsOf(sheetMsg).filter((r) => r.mine).map((r) => r.emoji)"
+      @pick="sheetPick"
+      @react="sheetReact"
+      @close="sheet = ''"
+    />
   </section>
 </template>
 
@@ -869,7 +963,6 @@ function onKey(e: KeyboardEvent) {
 .pick { width: 34px; height: 34px; min-height: 0; padding: 0; border: 0; background: none; border-radius: 10px; font-size: 20px; line-height: 1; cursor: pointer; box-shadow: none; }
 .pick:hover { background: var(--side-hover); }
 .pick.on { background: var(--accent-soft); }
-@media (hover: none) { .add-react.corner { opacity: .85; } }
 /* 气泡和它旁边的操作（回复）排成一行；操作在悬停或点一下气泡时出现 */
 .more { display: contents; }
 .more-btn { display: none; }
@@ -895,7 +988,15 @@ function onKey(e: KeyboardEvent) {
 .thread-chip.fresh::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--fill); }
 .act svg { width: 16px; height: 16px; }
 .log li:hover .act, .log li.tapped .act, .act:focus-visible { opacity: 1; }
-@media (hover: none) { .log li:not(.tapped) .act { display: none; } }
+/* 手机（窄屏或触屏）：操作不放在气泡旁边，长按消息从底部升起操作表（MessageActions.vue）。
+   不靠 hover 判断：有些触屏手机会说自己支持悬停。 */
+@media (max-width: 720px), (pointer: coarse) {
+  .acts, .add-react.corner { display: none; }
+}
+/* 触屏：长按是打开操作表，不是选字或弹出系统菜单（复制在操作表里） */
+@media (pointer: coarse) {
+  .bubble { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+}
 /* 引用的原消息：点一下跳过去 */
 .re { display: flex; flex-direction: column; margin: .1rem 0 .35rem; padding: .2rem .55rem; border-left: 2px solid var(--fill); border-radius: 4px 8px 8px 4px; background: var(--accent-soft); color: inherit; text-decoration: none; font-size: 13px; line-height: 1.45; white-space: normal; }
 .re b { font-weight: 600; color: var(--accent); }
