@@ -187,7 +187,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--side-hover); }
 .tabs button { flex: 1; min-height: 0; margin: 0; padding: .35rem .5rem; border: 0; border-radius: 9px; background: none; box-shadow: none; color: var(--muted); font-weight: 500; cursor: pointer; }
 .tabs button.on { background: var(--raised); color: var(--text); box-shadow: var(--shadow-1); }
-.tabs .n { margin-left: .35rem; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.tabs .n { margin-left: .35rem; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .note { gap: .35rem; align-items: flex-start; margin: 0; }
 .note svg { margin-top: .2rem; flex: none; }
 .body { overflow-y: auto; flex: 1; min-height: 120px; }

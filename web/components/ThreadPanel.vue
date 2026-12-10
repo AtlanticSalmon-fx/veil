@@ -118,7 +118,7 @@ function onKey(e: KeyboardEvent) {
       <button class="icon-btn" :title="$t('关闭')" @click="emit('close')"><X /><span class="sr-only">{{ $t('关闭') }}</span></button>
     </header>
     <div ref="scroller" class="scroll">
-      <div v-if="rootMsg" class="root" :title="$t('在聊天里找到这条消息')" @click="emit('open', rootMsg.id)">
+      <div v-if="rootMsg" class="root" :title="$t('在聊天里找到这条消息')" tabindex="0" @click="emit('open', rootMsg.id)" @keydown.enter.prevent="emit('open', rootMsg.id)">
         <div class="by row">
           <span v-if="rootMsg.kind === 'ai'" class="ai-dot"><Bot /></span>
           <Avatar v-else :id="rootMsg.sender" :name="nameOf(c, rootMsg.sender)" :img="avatarOf(c, rootMsg.sender)" :size="26" />

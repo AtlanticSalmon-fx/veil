@@ -13,20 +13,20 @@ const emit = defineEmits<{ pick: [key: "profile" | "devices" | "notify" | "ai" |
 
 <template>
   <div class="overlay" @click.self="emit('close')" @keydown.esc="emit('close')">
-    <section id="settingsMenu" class="dialog" role="menu">
+    <section id="settingsMenu" class="dialog" role="dialog" :aria-label="$t('设置')">
       <div class="about">
         <Avatar :id="ui.me?.name ?? ''" :name="ui.displayName || ui.me?.name || ''" :img="ui.avatar" :size="40" />
         <span class="grow"><b>{{ ui.displayName || ui.me?.name }}</b><span v-if="ui.displayName" class="id">{{ ui.me?.name }}</span></span>
       </div>
       <ul class="list">
-        <li><button type="button" id="menuProfile" class="item" role="menuitem" @click="emit('pick', 'profile')"><UserRound />{{ $t('个人资料') }}</button></li>
-        <li><button type="button" id="menuDevices" class="item" role="menuitem" @click="emit('pick', 'devices')"><MonitorSmartphone /><span class="grow">{{ $t('我的设备') }}</span><span v-if="waitingDevices" class="count">{{ waitingDevices }}</span></button></li>
-        <li><button type="button" id="menuNotify" class="item" role="menuitem" @click="emit('pick', 'notify')"><Bell v-if="notifyOn" /><BellOff v-else /><span class="grow">{{ $t('通知') }}</span><span class="state">{{ notifyOn ? $t('已打开') : $t('没打开') }}</span></button></li>
-        <li><button type="button" id="menuAi" class="item" role="menuitem" @click="emit('pick', 'ai')"><Bot />{{ $t('AI 设置') }}</button></li>
-        <li v-if="ui.me?.admin"><button type="button" id="menuAdmin" class="item" role="menuitem" @click="emit('pick', 'admin')"><ShieldCheck />{{ $t('管理') }}</button></li>
+        <li><button type="button" id="menuProfile" class="item" @click="emit('pick', 'profile')"><UserRound />{{ $t('个人资料') }}</button></li>
+        <li><button type="button" id="menuDevices" class="item" @click="emit('pick', 'devices')"><MonitorSmartphone /><span class="grow">{{ $t('我的设备') }}</span><span v-if="waitingDevices" class="count">{{ waitingDevices }}</span></button></li>
+        <li><button type="button" id="menuNotify" class="item" @click="emit('pick', 'notify')"><Bell v-if="notifyOn" /><BellOff v-else /><span class="grow">{{ $t('通知') }}</span><span class="state">{{ notifyOn ? $t('已打开') : $t('没打开') }}</span></button></li>
+        <li><button type="button" id="menuAi" class="item" @click="emit('pick', 'ai')"><Bot />{{ $t('AI 设置') }}</button></li>
+        <li v-if="ui.me?.admin"><button type="button" id="menuAdmin" class="item" @click="emit('pick', 'admin')"><ShieldCheck />{{ $t('管理') }}</button></li>
       </ul>
       <ul class="list">
-        <li><button type="button" id="menuLogout" class="item danger" role="menuitem" @click="emit('pick', 'logout')"><LogOut />{{ $t('退出登录') }}</button></li>
+        <li><button type="button" id="menuLogout" class="item danger" @click="emit('pick', 'logout')"><LogOut />{{ $t('退出登录') }}</button></li>
       </ul>
       <button type="button" id="menuCancel" class="cancel" @click="emit('close')">{{ $t('取消') }}</button>
     </section>

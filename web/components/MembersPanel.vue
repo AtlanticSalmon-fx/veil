@@ -266,7 +266,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
       <p class="muted">
         <T msg="消息发出后这段时间内，发的人可以撤回或编辑（编辑过的会标「已编辑」）。{s1}撤回只是让各台设备删掉原文：对方可能已经看过，改过的客户端也可以不删。"><template #s1><template v-if="!dm">{{ $t('群主和管理员可以随时撤回成员的消息；时限由群主设置。') }}</template></template></T>
       </p>
-      <select v-if="myRole === 'owner' && active" id="editWindowSelect" :disabled="busy" :value="String(editWindow)" @change="setEditWindow">
+      <select v-if="myRole === 'owner' && active" id="editWindowSelect" :aria-label="$t('撤回和编辑')" :disabled="busy" :value="String(editWindow)" @change="setEditWindow">
         <option v-for="o in editWindowChoices" :key="o.value" :value="String(o.value)">{{ o.label }}</option>
       </select>
     </SettingSection>
@@ -292,7 +292,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
       <p class="muted">
         {{ $t('开启后，新消息（包括附件和 AI 的回答）送达后到了时间，会从所有成员的所有设备上删除，服务器上的密文和附件也同时删除；已经消失的消息不会再同步到新设备。之前的消息不受影响。群主和管理员可以设置。') }}
       </p>
-      <select v-if="c.canManage && active" id="timerSelect" :disabled="busy" :value="String(timer)" @change="setTimer">
+      <select v-if="c.canManage && active" id="timerSelect" :aria-label="$t('消息定时消失')" :disabled="busy" :value="String(timer)" @change="setTimer">
         <option v-for="o in timerChoices" :key="o.value" :value="String(o.value)">{{ o.label }}</option>
       </select>
       <p class="muted row privacy">
@@ -308,7 +308,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
       <p class="muted">
         {{ $t('服务器上只有密文，过了这个时间连同附件一起删除。已经收到的设备上的记录不受影响；离线超过这个时间的设备会缺这段消息。') }}
       </p>
-      <select v-if="myRole === 'owner' && active" id="retentionSelect" :disabled="busy" :value="retention.room === null ? '' : String(retention.room)" @change="setRetention">
+      <select v-if="myRole === 'owner' && active" id="retentionSelect" :aria-label="$t('服务器保留消息')" :disabled="busy" :value="retention.room === null ? '' : String(retention.room)" @change="setRetention">
         <option v-for="o in retentionChoices" :key="o.value" :value="o.value">{{ o.label }}</option>
       </select>
       <p class="muted row privacy"><ShieldCheck :size="14" /> {{ $t('消息匿名送达：服务器只知道发到了这个群，不记录是谁发的；长度按档位补齐。') }}</p>

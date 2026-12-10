@@ -87,7 +87,7 @@ const copy = (text: string, done: string) => navigator.clipboard?.writeText(text
         <div class="muted small row"><Link2 :size="14" />{{ $t('邀请链接') }}</div>
         <div class="qr" v-html="qr"></div>
         <div class="row">
-          <input id="inviteLink" class="grow small" :value="link" readonly @focus="($event.target as HTMLInputElement).select()" />
+          <input id="inviteLink" class="grow small" :aria-label="$t('邀请链接')" :value="link" readonly @focus="($event.target as HTMLInputElement).select()" />
           <button class="small ico" :title="$t('复制链接')" @click="copy(link, $t('邀请链接已复制'))"><Copy :size="14" /></button>
         </div>
         <p class="muted small">{{ $t('发给群主或管理员：他们登录后打开这个链接，选一个群就能把你加进去。链接里只有你的 ID，没有显示名。') }}</p>
@@ -95,7 +95,7 @@ const copy = (text: string, done: string) => navigator.clipboard?.writeText(text
 
       <div class="field">
         <div class="muted small">{{ $t('谁能把我拉进群') }}</div>
-        <select id="addPolicy" :value="policy" @change="changePolicy">
+        <select id="addPolicy" :aria-label="$t('谁能把我拉进群')" :value="policy" @change="changePolicy">
           <option value="ask">{{ $t('需要我同意（推荐）') }}</option>
           <option value="anyone">{{ $t('群主和管理员可以直接拉我') }}</option>
         </select>

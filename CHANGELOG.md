@@ -21,6 +21,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 ### 改进
 
+- **无障碍（WCAG 2.2 AA）**：所有弹窗能用键盘操作（焦点进出、Tab 不跑到后面、Esc 关闭），群列表、搜索结果、收藏、置顶能用键盘打开，读屏软件会朗读别人发来的新消息和提示，下拉框和输入框有名字；深色模式主色按钮和占位文字的对比度提高到 4.5:1 以上（颜色几乎看不出变化）。新增测试 `npm run test:a11y`，用 axe-core 扫描主要页面的 8 种组合（电脑/手机、深浅色、中英文）。见 [docs/accessibility.md](docs/accessibility.md)。部署和行为不变。
 - 测试：每次 CI 都用 IETF 官方的 MLS 测试向量（[mls-implementations](https://github.com/mlswg/mls-implementations)，固定到某个提交并校验 SHA-256）检查 Veil 实际安装的 ts-mls，覆盖 Veil 用的密码套件（套件 1）和与套件无关的部分，共 395 个；另外按 Veil 的方式在每条消息后保存、重新载入 MLS 状态，确认结果不变。升级 ts-mls 时这些测试会一起跑。`npm run test:mls-vectors`，说明见 [tests/mls-vectors/README.md](tests/mls-vectors/README.md)。部署和行为不变。
 - **@AI 设置里的「Claude」改为「Anthropic 兼容接口」**，可以填接口地址：留空仍是 Anthropic 官方；也可以填 DeepSeek、Kimi、智谱、OpenRouter 等提供 Anthropic 格式（Messages API）的接口，和「OpenAI 兼容接口」对称。群主共享的 Key 同样可以带地址。已保存的设置不受影响（照旧用官方接口）。第三方接口要允许浏览器直接访问（CORS），有些服务商不支持，设置里有说明。
 - 维护：服务端入口 `src/server/worker.ts` 拆成几个按职责分开的文件（`room.ts` 是每个群的 Durable Object），新增架构说明 [docs/architecture.md](docs/architecture.zh-CN.md)，依赖每周由 Dependabot 自动提更新。部署和行为不变。

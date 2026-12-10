@@ -65,6 +65,7 @@ const SUITES = [
   { name: "android", server: true, chrome: false },
   { name: "mobile-ui", server: true, chrome: true },
   { name: "startup", server: true, chrome: true },
+  { name: "a11y", server: true, chrome: true },
 ];
 // Not for CI: these measure or check a real deployment.
 const MANUAL = ["latency", "live"];
