@@ -43,6 +43,7 @@ tests/e2e.ts               Node 端测试：账号流程 + 3 人端到端（用�
 tests/devices.ts           多设备测试：恢复密钥新设备、扫码添加、已有设备确认、自动入群、吊销、服务端拒绝的情况
 tests/browser.ts           Chrome 端测试（Playwright + Chrome 虚拟 passkey）
 tests/ai.ts                @AI 单元测试（假的 fetch，不花钱、不联网）：提示词内容、两种接口的请求和流式解析、出错、中途停止
+tests/resume.ts            手机上保持连接和登录：会话续期、心跳、连接悄悄断掉后的重连和补消息
 tests/latency.ts           延迟测量，VEIL_URL 指向部署地址
 scripts/deploy.mjs         一键部署脚本：找或建 D1 / R2、生成部署配置、迁移、构建、deploy
 .github/workflows/deploy.yml  GitHub Actions：手动运行（或 push 自动）调用上面的脚本
