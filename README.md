@@ -256,6 +256,7 @@ More detail: [notifications and installing](docs/notifications.md), [disappearin
 
 - [Threat model](docs/threat-model.md): what Veil protects, what it does not, and against whom.
 - [Metadata](docs/metadata.md): what the server can and cannot learn.
+- [Using Veil over Tor](docs/tor.md): what works, what does not, and Cloudflare's Onion Routing.
 - [Internal security review](docs/security-review.md) (December 2026, not a third-party audit).
 - **Report vulnerabilities privately** via **Security → Report a vulnerability** on this repository. See [SECURITY.md](SECURITY.md). Please do not open public issues for security problems.
 

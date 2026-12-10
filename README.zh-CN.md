@@ -254,6 +254,7 @@ Signal 和 Session 都是成熟、用户众多的应用。Veil 不打算取代�
 
 - [威胁模型](docs/threat-model.zh-CN.md)：保护什么、不保护什么、防谁。
 - [元数据](docs/metadata.zh-CN.md)：服务器能知道和不能知道的。
+- [通过 Tor 使用](docs/tor.zh-CN.md)：哪些能用、哪些不能用，以及 Cloudflare 的 Onion Routing。
 - [内部安全审查](docs/security-review.zh-CN.md)（2026 年 12 月，不是第三方审计）。
 - **私下报告漏洞**：本仓库 **Security → Report a vulnerability**，见 [SECURITY.md](SECURITY.md)。请不要在公开 Issue 里报安全问题。
 
