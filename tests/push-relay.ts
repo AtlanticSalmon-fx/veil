@@ -111,7 +111,7 @@ async function main() {
   const blocked = await relayPost("/v1/send", msg, key);
   relayEnv.BLOCKED = "";
   const badBody = await relayPost("/v1/send", { token: "short", data: "!!" }, key);
-  check("没有密钥、伪造的密钥、被封的密钥都发不了；格式不对也拒绝", noKey.status === 401 && bad.status === 401 && blocked.status === 401 && badBody.status === 400,
+  check("没有密钥、伪造的密钥都发不了（401）；被封的密钥 403（服务器不会重领）；格式不对也拒绝", noKey.status === 401 && bad.status === 401 && blocked.status === 403 && badBody.status === 400,
     `${noKey.status} ${bad.status} ${blocked.status} ${badBody.status}`);
   const direct = await fcmAfter(() => relayPost("/v1/send", msg, key), 0);
   const m0 = direct[0]?.msg.message;

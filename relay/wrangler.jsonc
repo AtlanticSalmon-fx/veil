@@ -12,7 +12,9 @@
   // Approximate, per Cloudflare location; enough to stop a flood.
   "ratelimits": [
     { "name": "REGISTER_LIMIT", "namespace_id": "4801", "simple": { "limit": 5, "period": 60 } },
-    { "name": "SEND_LIMIT", "namespace_id": "4802", "simple": { "limit": 600, "period": 60 } }
+    { "name": "SEND_LIMIT", "namespace_id": "4802", "simple": { "limit": 600, "period": 60 } },
+    { "name": "TOKEN_LIMIT", "namespace_id": "4803", "simple": { "limit": 30, "period": 60 } },
+    { "name": "GLOBAL_LIMIT", "namespace_id": "4804", "simple": { "limit": 20000, "period": 60 } }
   ],
   "observability": { "enabled": false }
 }

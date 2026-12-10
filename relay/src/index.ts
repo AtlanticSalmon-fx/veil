@@ -17,7 +17,9 @@
 //   GET  /                         -> what this is
 //
 // Abuse: keys are free to get (rate limited per IP), each key is rate limited,
-// and a key can be blocked (BLOCKED). A pushed payload the device cannot
+// each device token is rate limited whatever key sends to it, there is a cap
+// for the whole relay, and a key can be blocked (BLOCKED: answered with 403,
+// which Veil servers do not "fix" by fetching a new key). A pushed payload the device cannot
 // decrypt is dropped by the app without showing anything, so a key holder
 // can only reach devices whose tokens a Veil server was given, and only with
 // a silent wake-up.
@@ -34,6 +36,9 @@ export interface Env {
   /** Rate limits (wrangler.jsonc "ratelimits"). */
   REGISTER_LIMIT?: RateLimit;
   SEND_LIMIT?: RateLimit;
+  /** Per device token (keyed by a hash of it), and for the whole relay. */
+  TOKEN_LIMIT?: RateLimit;
+  GLOBAL_LIMIT?: RateLimit;
   /** Tests only: send to this URL instead of Google (the OAuth exchange goes to the service account's token_uri). */
   FCM_TEST_URL?: string;
 }
@@ -79,7 +84,7 @@ async function makeKey(env: Env): Promise<string> {
   return `${id}.${b64url(sig)}`;
 }
 
-/** The key's id if the key is one of ours and not blocked. */
+/** The key's id if the key is one of ours; "blocked" if it is blocked. */
 async function checkKey(env: Env, auth: string | null): Promise<string | null> {
   const m = KEY_RE.exec((auth ?? "").replace(/^Bearer\s+/i, ""));
   if (!m) return null;
@@ -87,8 +92,10 @@ async function checkKey(env: Env, auth: string | null): Promise<string | null> {
   const ok = await crypto.subtle.verify("HMAC", hmac, fromB64(m[2]), te.encode(`key:${m[1]}`));
   if (!ok) return null;
   const blocked = (env.BLOCKED ?? "").split(",").map((s) => s.trim());
-  return blocked.includes(m[1]) ? null : m[1];
+  return blocked.includes(m[1]) ? "blocked" : m[1];
 }
+
+const tokenKey = async (token: string) => b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", te.encode(token))).slice(0, 12));
 
 // ---- Google OAuth (service account JWT, RFC 7523) -----------------------------------
 
@@ -130,12 +137,18 @@ const DATA_RE = /^[A-Za-z0-9_-]{16,1024}$/;
 async function send(req: Request, env: Env): Promise<Response> {
   const id = await checkKey(env, req.headers.get("authorization"));
   if (!id) return json({ error: "bad key" }, 401);
+  // Not 401: a server would take that as "get a new key" and carry on.
+  if (id === "blocked") return json({ error: "blocked" }, 403);
   if (env.SEND_LIMIT && !(await env.SEND_LIMIT.limit({ key: id })).success) return json({ error: "rate limited" }, 429);
   const b = (await req.json().catch(() => null)) as { token?: unknown; data?: unknown; ttl?: unknown } | null;
   const token = b?.token, data = b?.data;
   if (typeof token !== "string" || !TOKEN_RE.test(token) || typeof data !== "string" || !DATA_RE.test(data)) {
     return json({ error: "bad request" }, 400);
   }
+  // Keys are cheap, so these are what really bound use: one phone cannot be
+  // flooded through many keys, and nobody can spend the whole FCM quota.
+  if (env.TOKEN_LIMIT && !(await env.TOKEN_LIMIT.limit({ key: await tokenKey(token) })).success) return json({ error: "rate limited" }, 429);
+  if (env.GLOBAL_LIMIT && !(await env.GLOBAL_LIMIT.limit({ key: "all" })).success) return json({ error: "rate limited" }, 429);
   const ttl = typeof b?.ttl === "number" && b.ttl >= 0 && b.ttl <= 28 * 86400 ? Math.floor(b.ttl) : 86400;
   const { sa } = await account(env);
   const url = env.FCM_TEST_URL || `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(sa.project_id)}/messages:send`;

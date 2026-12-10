@@ -67,6 +67,12 @@ debug.post("/debug/session-age", requireUser, async (c) => {
 
 // Debug only: dump what the server stores so tests can prove it is
 // ciphertext. Off unless VEIL_DEBUG=1 (local `npm run dev`); 404 in production.
+// Debug only: this room's storage caps (room.ts admit), MB; 0 = back to the settings.
+debug.post("/rooms/:room/debug/limits", async (c) => {
+  const q = (k: string) => Number(c.req.query(k)) || 0;
+  return c.json(await roomStub(c.env, c.req.param("room")).debugLimits(q("max"), q("day")));
+});
+
 debug.get("/rooms/:room/debug/dump", async (c) => {
   return c.json(await roomStub(c.env, c.req.param("room")).dump());
 });
