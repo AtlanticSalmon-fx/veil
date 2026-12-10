@@ -21,6 +21,7 @@ import { FAV_TEXT_MAX, type Saved } from "../src/client/saved.js";
 import { AI_DEFAULTS, SUMMARY_MAX, askAI, buildPrompt, buildSummaryPrompt, checkConfig, stripMention, type AiConfig, type AiProvider, type ContextLine } from "../src/client/ai.js";
 import { loadOnboarding, markBackedUp } from "./onboarding.js";
 import { $t } from "./i18n/index.js";
+import { callApi } from "./api.js";
 
 export type View = "loading" | "auth" | "phrase" | "unlock" | "link" | "revoked" | "chat";
 
@@ -1014,20 +1015,9 @@ export interface RoomInvite {
   memberCount: number;
 }
 
-async function consentApi<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    credentials: "same-origin",
-    headers: body === undefined ? {} : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-  return data;
-}
 
 export async function refreshRoomInvites() {
-  const r = await consentApi<{ invites: RoomInvite[]; joining?: RoomInvite[] }>("GET", "/room-invites");
+  const r = await callApi<{ invites: RoomInvite[]; joining?: RoomInvite[] }>("GET", "/room-invites");
   ui.roomInvites = r.invites;
   ui.joining = r.joining ?? [];
 }
@@ -1047,11 +1037,11 @@ const linksPath = (room: string) => `/rooms/${encodeURIComponent(room)}/links`;
 
 /** A new invite link for a group I manage. The code is only shown now: the server keeps its hash. */
 export async function createGroupLink(roomId: string, days = 7): Promise<{ id: string; url: string; expiresAt: number; maxUses: number }> {
-  const r = await consentApi<{ id: string; code: string; expiresAt: number; maxUses: number }>("POST", linksPath(roomId), { days });
+  const r = await callApi<{ id: string; code: string; expiresAt: number; maxUses: number }>("POST", linksPath(roomId), { days });
   return { id: r.id, url: groupLinkUrl(r.code, rooms.get(roomId)?.client.groupName ?? ""), expiresAt: r.expiresAt, maxUses: r.maxUses };
 }
-export const groupLinksOf = (roomId: string) => consentApi<{ links: GroupLink[] }>("GET", linksPath(roomId)).then((r) => r.links);
-export const revokeGroupLink = (roomId: string, id: string) => consentApi("DELETE", `${linksPath(roomId)}/${encodeURIComponent(id)}`);
+export const groupLinksOf = (roomId: string) => callApi<{ links: GroupLink[] }>("GET", linksPath(roomId)).then((r) => r.links);
+export const revokeGroupLink = (roomId: string, id: string) => callApi("DELETE", `${linksPath(roomId)}/${encodeURIComponent(id)}`);
 
 // ---- one-to-one chats -----------------------------------------------------------------
 //
@@ -1104,18 +1094,18 @@ export async function startDm(user: string) {
 }
 
 export async function answerRoomInvite(room: string, accept: boolean) {
-  await consentApi("POST", `/room-invites/${encodeURIComponent(room)}/${accept ? "accept" : "decline"}`);
+  await callApi("POST", `/room-invites/${encodeURIComponent(room)}/${accept ? "accept" : "decline"}`);
   ui.roomInvites = ui.roomInvites.filter((i) => i.room !== room);
   toast(accept ? $t("已同意。群主或管理员在线时会把你加进去，群会出现在列表里") : $t("已拒绝邀请"));
 }
 
 /** People invited to a group, waiting to accept (or accepted, not added yet). */
 export const roomInvitesOf = (room: string) =>
-  consentApi<{ invites: { user: string; by: string; status: "pending" | "accepted"; createdAt: number }[] }>("GET", `/rooms/${encodeURIComponent(room)}/invites`).then((r) => r.invites);
+  callApi<{ invites: { user: string; by: string; status: "pending" | "accepted"; createdAt: number }[] }>("GET", `/rooms/${encodeURIComponent(room)}/invites`).then((r) => r.invites);
 
 /** Who may add me to a group directly: "anyone", or "ask" (I accept each invitation). */
 export async function setAddPolicy(policy: "ask" | "anyone") {
-  await consentApi("PUT", "/me/add-policy", { policy });
+  await callApi("PUT", "/me/add-policy", { policy });
   if (ui.me) ui.me.addPolicy = policy;
 }
 
@@ -1384,80 +1374,6 @@ export function cancelAi(roomId: string) {
 export function dismissAiRun(roomId: string) {
   if (!aiAborts.has(roomId)) delete ui.aiRuns[roomId];
 }
-
-// ---- registration invites (src/server/invites.ts) ----------------------------------
-
-export interface RegInvite {
-  id: string;
-  createdAt: number;
-  expiresAt: number;
-  usedBy: string | null;
-  usedAt: number | null;
-}
-
-async function inviteApi<T>(method: string, path: string): Promise<T> {
-  const res = await fetch(`/api${path}`, { method, credentials: "same-origin" });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-  return data;
-}
-
-export const listRegInvites = () => inviteApi<{ invites: RegInvite[]; mode: "invite" | "open" }>("GET", "/invites");
-
-/** A new single-use registration link (the code is only in the link; the server keeps its hash). */
-export async function createRegInvite(): Promise<{ id: string; url: string; expiresAt: number }> {
-  const r = await inviteApi<{ id: string; code: string; expiresAt: number }>("POST", "/invites");
-  return { id: r.id, url: `${location.origin}/#join=${r.code}`, expiresAt: r.expiresAt };
-}
-
-export const revokeRegInvite = (id: string) => inviteApi("DELETE", `/invites/${encodeURIComponent(id)}`);
-
-// ---- admin (src/server/admin.ts) ---------------------------------------------------
-
-export interface AdminUser {
-  name: string;
-  createdAt: number;
-  admin: boolean;
-  ai: boolean;
-}
-
-async function adminApi<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api/admin${path}`, {
-    method,
-    credentials: "same-origin",
-    headers: body === undefined ? {} : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-  return data;
-}
-
-export const adminUsers = (q = "") => adminApi<{ total: number; users: AdminUser[] }>("GET", `/users?q=${encodeURIComponent(q)}`);
-export const setUserAi = (name: string, ai: boolean) => adminApi("PUT", `/users/${encodeURIComponent(name)}`, { ai });
-
-/** Backups and alerts (src/server/ops.ts). Counts only. */
-export interface OpsBackup {
-  at: number;
-  ok: boolean;
-  key?: string;
-  bytes?: number;
-  rows?: number;
-  error?: string;
-}
-export interface OpsStatus {
-  checkedAt: number;
-  errors: { last30m: number; last24h: number; threshold: number };
-  ai: { last24h: number; threshold: number; offered: boolean };
-  backup: { enabled: boolean; keepDays: number; last: OpsBackup | null };
-  backups: { key: string; bytes: number; at: number }[];
-  backupCount: number;
-  webhook: boolean;
-  warnings: { kind: string; text: string }[];
-}
-export const opsStatus = () => adminApi<OpsStatus>("GET", "/status");
-export const opsBackupNow = () => adminApi<OpsBackup>("POST", "/backup");
-export const opsAlertTest = () => adminApi("POST", "/alert-test");
 
 // ---- safety numbers -------------------------------------------------------------
 

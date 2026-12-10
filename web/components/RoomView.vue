@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import NoticeDialog from "./NoticeDialog.vue";
-import { avatarOf, roomAvatar, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, readersOf, room, roomTitle, select, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
-import { mentionParts, mentionQuery, shorten, type Quote } from "../../src/shared/chat.js";
+import { avatarOf, roomAvatar, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, room, roomTitle, select, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
+import { shorten, type Quote } from "../../src/shared/chat.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
@@ -22,13 +22,19 @@ import VoiceRecorder from "./VoiceRecorder.vue";
 import { isVoice } from "../../src/client/files.js";
 import { canRecord, voiceFileName, type Recording } from "../voice.js";
 import { notifyUi, setMuted } from "../notify.js";
-import { ALL_TAGS, allTag, hasAllTag, fileLabel, timerText } from "../../src/client/veil.js";
+import { hasAllTag, fileLabel, timerText } from "../../src/client/veil.js";
 import { backCloses } from "../nav.js";
 import { enterSends } from "../viewport.js";
-import { $t, listJoin, locale } from "../i18n/index.js";
+import { $t, listJoin } from "../i18n/index.js";
 import T from "../i18n/T.vue";
 import MessageActions, { type Action } from "./MessageActions.vue";
 import { onHold, sheetMode } from "../longpress.js";
+import { clock, dayLabel as dayLine, time, until } from "../room/format.js";
+import { EVERYONE, useMentions } from "../room/mentions.js";
+import { REACTIONS, useReactions } from "../room/reactions.js";
+import { useReceipts } from "../room/receipts.js";
+import { useStickyBottom } from "../room/scroll.js";
+import type { Msg } from "../room/types.js";
 
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
@@ -72,6 +78,9 @@ function goTo(id: string) {
   showShared([id]);
 }
 const scroller = ref<HTMLElement>();
+const logEl = ref<HTMLElement>();
+// The input grows with its text, up to a few lines (watch below).
+const input = ref<HTMLTextAreaElement>();
 const picker = ref<HTMLInputElement>();
 const dragging = ref(false);
 /** Matches the server's default FILE_MAX_MB; the server has the final say. */
@@ -146,54 +155,15 @@ const toggleMute = guard(async () => setMuted(props.id, !muted.value));
 /** The other person, when this is a one-to-one chat. */
 const peer = computed(() => (void ui.tick, dmPeer(entry.value)));
 
-// Emoji reactions. The emoji are the member's own content (like the text of
-// a message); the button that opens the picker is a line icon like the rest.
-const REACTIONS = ["👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "👀", "✅", "🔥", "👏", "🤔", "😅", "🥳", "💯", "👌"];
-const picking = ref("");
-const reactionsOf = (m: Msg) =>
-  Object.entries(m.reactions ?? {}).map(([emoji, users]) => ({
-    emoji,
-    n: users.length,
-    mine: users.includes(ui.me?.name ?? ""),
-    who: listJoin(users.map((u) => (u === ui.me?.name ? $t("你") : nameOf(c.value!, u)))),
-  }));
-const react = guard(async (m: Msg, emoji: string) => {
-  picking.value = "";
-  const mine = m.reactions?.[emoji]?.includes(ui.me?.name ?? "");
-  await c.value!.react(m.id, emoji, !mine);
-});
-const closePicker = (e: Event) => {
-  if (picking.value && !(e.target as HTMLElement).closest?.(".picker, .add-react")) picking.value = "";
-};
-onMounted(() => document.addEventListener("click", closePicker));
-onBeforeUnmount(() => document.removeEventListener("click", closePicker));
-async function openPicker(id: string) {
-  picking.value = picking.value === id ? "" : id;
-  await nextTick();
-  document.querySelector(`#log li[data-id="${CSS.escape(id)}"] .picker`)?.scrollIntoView({ block: "nearest" });
-}
+
+const { picking, reactionsOf, react, openPicker } = useReactions(c);
 
 const memberCount = computed(() => (void ui.tick, c.value?.members.length ?? 0));
 const timer = computed(() => (void ui.tick, c.value?.timer ?? 0));
-const until = (ts: number) => {
-  const d = new Date(ts);
-  return new Date().toDateString() === d.toDateString()
-    ? d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-};
 
-const time = (ts: number) => {
-  if (!ts) return "";
-  const d = new Date(ts);
-  const today = new Date().toDateString() === d.toDateString();
-  return today
-    ? d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-};
 
 // Consecutive messages from one sender (within a few minutes) form a group:
 // the name and avatar show once, and the bubbles sit closer together.
-type Msg = (typeof messages.value)[number];
 const sameGroup = (a: Msg | undefined, b: Msg | undefined) =>
   !!a && !!b && a.kind !== "system" && b.kind !== "system" && a.kind !== "ai" && b.kind !== "ai" && a.sender === b.sender &&
   Math.abs(b.ts - a.ts) < 5 * 60_000 && new Date(a.ts).toDateString() === new Date(b.ts).toDateString();
@@ -204,69 +174,16 @@ const showSender = (i: number) => {
   const m = messages.value[i];
   return m.kind !== "system" && !isMine(m) && groupFirst(i);
 };
-/** A date line above the first message of each day. */
-function dayLabel(i: number) {
-  const m = messages.value[i];
-  const prev = messages.value[i - 1];
-  if (!m.ts) return "";
-  const d = new Date(m.ts);
-  if (prev?.ts && new Date(prev.ts).toDateString() === d.toDateString()) return "";
-  const now = new Date();
-  if (now.toDateString() === d.toDateString()) return $t("今天");
-  if (new Date(now.getTime() - 86400_000).toDateString() === d.toDateString()) return $t("昨天");
-  return d.toLocaleDateString(locale(), now.getFullYear() === d.getFullYear() ? { month: "long", day: "numeric", weekday: "short" } : { year: "numeric", month: "long", day: "numeric" });
-}
-/** Inside a bubble only the clock time: the date is on the day line. */
-const clock = (ts: number) => (ts ? new Date(ts).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
 
-function atBottom(within = 80) {
-  const el = scroller.value;
-  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < within;
-}
-async function scrollDown(force = false) {
-  const stick = force || atBottom();
-  await nextTick();
-  if (stick && scroller.value) {
-    scroller.value.scrollTop = scroller.value.scrollHeight;
-    nearBottom = true;
-  }
-}
+/** A date line above the first message of each day. */
+const dayLabel = (i: number) => dayLine(messages.value[i].ts, messages.value[i - 1]?.ts);
+
 watch(() => allMessages.value.length + outbox.value.length, () => {
   scrollDown();
   markRead(props.id);
 });
 onMounted(() => (ui.jump ? jump() : scrollDown(true)));
-// The space for messages changed (the keyboard came up, a bar appeared): if the
-// newest message was in view, keep it in view.
-let nearBottom = !ui.jump;
-let sizeWatch: ResizeObserver | undefined;
-onMounted(() => {
-  const el = scroller.value;
-  if (!el || typeof ResizeObserver === "undefined") return;
-  let height = el.clientHeight;
-  el.addEventListener("scroll", () => (nearBottom = atBottom()), { passive: true });
-  sizeWatch = new ResizeObserver(() => {
-    // Only when the height changed: the first call, and a jump to an older message, are not that.
-    if (el.clientHeight === height) return;
-    height = el.clientHeight;
-    if (nearBottom) el.scrollTop = el.scrollHeight;
-  });
-  sizeWatch.observe(el);
-});
-onBeforeUnmount(() => sizeWatch?.disconnect());
-// What is in the chat grew without a new message arriving: an AI answer being
-// written out, the "sent to AI" marks under the messages it was given, a
-// picture that finished loading. If the newest message was in view, follow.
-let growWatch: ResizeObserver | undefined;
-onMounted(() => {
-  const el = scroller.value;
-  if (!el || !logEl.value || typeof ResizeObserver === "undefined") return;
-  growWatch = new ResizeObserver(() => {
-    if (nearBottom && !atBottom(1)) el.scrollTop = el.scrollHeight;
-  });
-  growWatch.observe(logEl.value);
-});
-onBeforeUnmount(() => growWatch?.disconnect());
+const { scrollDown } = useStickyBottom(scroller, logEl, !ui.jump);
 // My question to the AI went out: show the answer as it starts, wherever I was.
 watch(() => !!aiRun.value, (on) => on && scrollDown(true));
 // A search result in this room was picked.
@@ -287,7 +204,7 @@ const send = guard(async () => {
   if (containsRecoveryPhrase(v)) throw new Error($t("这条消息里有一整串恢复密钥，已经拦下，没有发出。恢复密钥只抄在纸上，不要发给任何人。"));
   if (editing.value) {
     const m = byId.value.get(editing.value);
-    const at = [...mentioned].filter(([, n]) => v.includes("@" + n)).map(([u]) => u);
+    const at = mentionedIn(v);
     const id = editing.value;
     cancelEdit();
     if (m && v !== m.text) await c.value.editText(id, v, at);
@@ -299,7 +216,7 @@ const send = guard(async () => {
     return;
   }
   // Members picked from the @ list whose "@name" is still in the text.
-  const at = [...mentioned].filter(([, n]) => v.includes("@" + n)).map(([u]) => u);
+  const at = mentionedIn(v);
   const re = replyTo.value;
   text.value = "";
   replyTo.value = "";
@@ -380,7 +297,6 @@ const openQuote = (q: Quote) => goTo(q.id);
 // Holding a message brings its actions up in a sheet from the bottom
 // (MessageActions.vue). On a wide screen with a mouse they sit beside the
 // bubble instead, shown on hover.
-const logEl = ref<HTMLElement>();
 /** Id of the message whose sheet is open. */
 const sheet = ref("");
 const sheetMsg = computed(() => {
@@ -439,81 +355,11 @@ const copyText = guard(async (m: Msg) => {
 
 // ---- @mentions ------------------------------------------------------------------------
 
-/** Members picked from the list for the message being typed: ID -> the name inserted. */
-const mentioned = new Map<string, string>();
-const pick = ref<{ start: number; query: string; index: number } | null>(null);
-type Cand = { user: string; name: string; ai?: boolean; all?: boolean };
-const cands = computed<Cand[]>(() => {
-  void ui.tick;
-  const p = pick.value;
-  if (!p || !c.value) return [];
-  const q = p.query.toLowerCase();
-  const out: Cand[] = [];
-  // @AI only works at the start of a message.
-  if (aiOn.value && p.start === 0 && "ai".startsWith(q)) out.push({ user: "", name: "AI", ai: true });
-  // Everyone: the owner's and admins' to use.
-  if (c.value.canManage && !peer.value && !editing.value && ("所有人".includes(q) || "all".startsWith(q) || "everyone".startsWith(q))) // i18n-ignore
-    out.push({ user: "", name: allTag().slice(1), all: true });
-  for (const u of c.value.members) {
-    if (u === ui.me?.name) continue;
-    const name = c.value.displayName(u);
-    if (name.toLowerCase().includes(q) || u.startsWith(q)) out.push({ user: u, name });
-  }
-  return out.slice(0, 30);
-});
-function updatePick() {
-  const el = input.value;
-  const found = el && document.activeElement === el ? mentionQuery(el.value, el.selectionStart ?? el.value.length) : null;
-  pick.value = found ? { ...found, index: 0 } : null;
-}
-async function choose(cand: Cand) {
-  const p = pick.value;
-  const el = input.value;
-  if (!p || !el) return;
-  const caret = el.selectionStart ?? text.value.length;
-  const insert = `@${cand.name} `;
-  text.value = text.value.slice(0, p.start) + insert + text.value.slice(caret);
-  if (!cand.ai && !cand.all) mentioned.set(cand.user, cand.name);
-  pick.value = null;
-  await nextTick();
-  el.focus();
-  el.setSelectionRange(p.start + insert.length, p.start + insert.length);
-}
-const EVERYONE = "*";
-/** A message's text cut at its mentions (most messages: one plain part). */
-function parts(m: Msg) {
-  if ((!m.at?.length && !m.all) || !c.value) return [{ text: m.text }];
-  const who = (m.at ?? []).map((u) => ({ user: u, names: [c.value!.displayName(u), u] }));
-  if (m.all) who.push({ user: EVERYONE, names: ALL_TAGS.map((tag) => tag.slice(1)) });
-  return mentionParts(m.text, who);
-}
+const { mentioned, mentionedIn, pick, cands, updatePick, choose, parts } = useMentions({ c, text, input, aiOn, peer, editing });
 
 // ---- read receipts ------------------------------------------------------------------------
 
-const others = computed(() => (void ui.tick, (c.value?.members.length ?? 1) - 1));
-const readers = (m: Msg) => (void ui.tick, c.value ? readersOf(c.value, m) : []);
-/**
- * Which of my messages show a receipt line: the newest one anyone has read,
- * and older ones only where more people have read them than the next.
- */
-const receiptAt = computed(() => {
-  void ui.tick;
-  const show = new Set<string>();
-  let later = 0; // readers of my next (newer) message
-  for (let i = messages.value.length; i-- > 0; ) {
-    const m = messages.value[i];
-    if (!isMine(m)) continue;
-    const n = readers(m).length;
-    if (n > later) show.add(m.id);
-    later = n;
-  }
-  return show;
-});
-function receiptText(m: Msg) {
-  const n = readers(m).length;
-  return others.value <= 1 ? $t("已读") : n >= others.value ? $t("全部已读") : $t("{n} 人已读", { n });
-}
-const receiptOpen = ref("");
+const { others, readers, receiptAt, receiptText, receiptOpen } = useReceipts(c, messages, isMine);
 
 const askAi = guard(async (shared: string[]) => {
   const v = asking.value;
@@ -603,7 +449,6 @@ function onDrop(e: DragEvent) {
 }
 
 // The input grows with its text, up to a few lines.
-const input = ref<HTMLTextAreaElement>();
 watch(text, async () => {
   await nextTick();
   const el = input.value;
