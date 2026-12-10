@@ -242,6 +242,7 @@ async function main() {
     await a.setViewportSize({ width: 390, height: 844 });
     await a.click(`#rooms li[data-room="${room}"]`).catch(() => {});
     await shot(a, "voice-mobile");
+    await a.click("#moreBtn"); // on a phone the folder button is under "more"
     await a.click("#openFiles");
     await a.waitForFunction(() => [...document.querySelectorAll("#filesPanel .cell img")].filter((i) => (i as HTMLImageElement).naturalWidth > 0).length === 3, null, { timeout: 15000 });
     await shot(a, "files-mobile");
