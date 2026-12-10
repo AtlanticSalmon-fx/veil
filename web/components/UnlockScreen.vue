@@ -23,8 +23,14 @@ const out = guard(logout);
     <div class="card">
       <h3>用已有设备确认</h3>
       <template v-if="ui.linking.status === 'waiting'">
-        <p class="small">请在你已有的设备上打开「设备」，确认那边显示的安全码和这里一样：</p>
+        <p class="small">下面的安全码<b>不用填到任何地方</b>，只需要在你已经登录的设备（比如电脑）上核对并确认：</p>
         <div id="requestCode" class="code">{{ ui.linking.code }}</div>
+        <ol id="requestSteps" class="small steps">
+          <li>在已登录的那台设备上打开 Veil。十几秒内会自动弹出「新设备请求加入」；没弹出的话，点左下角你名字右边的设备图标（上面有数字红点）。</li>
+          <li>看那边显示的安全码是不是和上面一样。</li>
+          <li>一样就点「安全码一致，添加」。这个页面会自动进入聊天，不用刷新。</li>
+        </ol>
+        <p class="muted small">那台设备必须是注册时用的，或输入过恢复密钥的；否则请改用下面的「用恢复密钥」。</p>
         <button class="link" @click="cancelLinking">取消</button>
       </template>
       <template v-else>
@@ -49,4 +55,6 @@ const out = guard(logout);
 
 <style scoped>
 .code { font-size: 30px; line-height: 1.3; margin: .4rem 0; }
+.steps { margin: .2rem 0 .6rem; padding-left: 1.3rem; }
+.steps li { margin: .25rem 0; }
 </style>

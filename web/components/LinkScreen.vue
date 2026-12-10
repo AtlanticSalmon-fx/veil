@@ -23,7 +23,7 @@ const restart = () => (location.href = location.pathname);
       <p class="muted">正在连接…</p>
     </template>
     <template v-else-if="ui.linking.status === 'waiting'">
-      <p>请在你的另一台设备上确认。那边显示的安全码应该和这里一样：</p>
+      <p>请回到刚才生成二维码的那台设备上确认。下面的安全码不用填，那边「我的设备」窗口里显示的应该和这里一样，一样就点「安全码一致，添加」：</p>
       <div id="linkCode" class="code">{{ ui.linking.code }}</div>
       <p class="muted small">账号：<b>{{ ui.linking.user }}</b>。确认之后，这台设备会自动加入你所在的群。之前的聊天记录不会出现在这里：它们只加密给了当时在群里的设备。</p>
     </template>
