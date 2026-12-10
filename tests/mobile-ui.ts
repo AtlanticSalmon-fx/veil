@@ -12,6 +12,9 @@
 //     "more" menu and the settings list name every entry, signing out is the
 //     last line of that list, toasts show at the top, no text under 12px
 //     (M8, M9, M10, M15, M20)
+//   - page structure: "create account" and "continue" on the first screen,
+//     the group settings one row each, a phone on its side keeps the phone
+//     layout (M12, M13, M14)
 // The real on-screen keyboard cannot be emulated: it is stood in for by
 // shrinking the visible height, which is what Android Chrome does with
 // interactive-widget=resizes-content.
@@ -68,9 +71,22 @@ async function main() {
   await p.goto(`${BASE}/manifest.webmanifest`);
   await p.goto(`${BASE}/`);
   await ready("auth");
+  // ---- page structure: sign-up and the recovery key (M14) ----
+  const bottom = (s: string) => p.evaluate((s) => Math.round(document.querySelector(s)!.getBoundingClientRect().bottom), s);
+  check("注册页：「创建账号」在首屏", (await bottom("#register")) <= 844, `底边 ${await bottom("#register")}px`);
+  await p.tap("#regDisplayName");
+  await p.setViewportSize({ width: 390, height: 844 - 336 }); // the keyboard comes up
+  await sleep(700);
+  const reg = await bottom("#register");
+  check("注册页：键盘弹出后「创建账号」整个露出来", reg <= 844 - 336, `底边 ${reg}px，可见高度 ${844 - 336}px`);
+  await p.setViewportSize({ width: 390, height: 844 });
   await p.fill("#regDisplayName", "林夏");
   await p.tap("#register");
   await ready("phrase");
+  await p.evaluate(() => scrollTo(0, 0));
+  await shot("phrase");
+  const cols = await p.evaluate(() => new Set([...document.querySelectorAll("#phrase li")].map((l) => Math.round(l.getBoundingClientRect().left))).size);
+  check("恢复密钥页：24 个词三列，「我已经抄在纸上了」和「继续」在首屏", cols === 3 && (await bottom("#phraseDone")) <= 844, `列数 ${cols}，「继续」底边 ${await bottom("#phraseDone")}px`);
   await confirmPhrase(p);
   await ready("chat");
   await p.tap("#guideSkip");
@@ -285,6 +301,22 @@ async function main() {
       : route.continue(),
   );
   await p.tap("#toggleMembers");
+  // ---- page structure: the group settings fold to one row each (M13) ----
+  await p.waitForSelector("#membersPanel");
+  const panel = await p.evaluate(() => {
+    const el = document.querySelector("#membersPanel")!;
+    const rows = [...el.querySelectorAll<HTMLElement>(".setting > button.sec-head")];
+    return { h: el.scrollHeight, rows: rows.length, low: rows.filter((r) => r.getBoundingClientRect().height < 44).length, bodies: [...el.querySelectorAll<HTMLElement>(".sec-body")].filter((b) => b.offsetParent).length, invite: !!document.querySelector<HTMLElement>("#inviteBox")?.offsetParent };
+  });
+  await shot("members");
+  check("手机上群设置每项一行、都收起；只有自己的群先展开邀请；整页不到一屏半", panel.rows >= 8 && !panel.low && !panel.bodies && panel.invite && panel.h < 844 * 1.5, JSON.stringify(panel));
+  await p.tap("#inviteToggle");
+  check("点「邀请成员」收起邀请", !(await p.isVisible("#addName")));
+  await p.tap("#aiSection .sec-head");
+  await p.waitForSelector("#toggleAi", { state: "visible" });
+  await p.tap("#timerSection .sec-head");
+  check("点一项展开说明和修改，同时只开一项", (await p.isVisible("#timerSelect")) && !(await p.isVisible("#toggleAi")));
+  await p.tap("#aiSection .sec-head");
   await p.tap("#toggleAi");
   await p.waitForFunction((id) => (window as any).veilApp.client(id)?.aiEnabled, room);
   await back();
@@ -301,6 +333,23 @@ async function main() {
   });
   await shot("actions-ai-answer");
   check("@AI 勾选上下文后：回答写完时聊天停在最底下，回答的结尾看得到", ai.gap <= 1 && ai.tags === 5 && ai.tall, JSON.stringify(ai));
+
+  // ---- page structure: a phone on its side keeps the phone layout (M12) ----
+  await p.setViewportSize({ width: 844, height: 390 });
+  await sleep(400);
+  const land = await p.evaluate(() => ({
+    side: !!document.querySelector<HTMLElement>(".side")?.offsetParent,
+    chat: Math.round(document.querySelector(".scroll")!.getBoundingClientRect().height),
+    back: !!document.querySelector<HTMLElement>(".back")?.offsetParent,
+  }));
+  await shot("landscape");
+  check("横屏（844×390）：一栏，只有聊天，有返回键，消息区比竖着时的电脑布局高", !land.side && land.back && land.chat > 200, JSON.stringify(land));
+  await back();
+  const landList = await p.evaluate(() => !!document.querySelector<HTMLElement>("#rooms")?.offsetParent);
+  check("横屏按返回回到群列表", landList);
+  await p.tap(`#rooms li[data-room="${room}"]`);
+  await p.setViewportSize({ width: 390, height: 844 });
+  await sleep(300);
 
   // ---- sizes and names (M8, M9, M10, M15, M20) ----
   /** The area that takes a tap: the element with the invisible ::before that pads it. */

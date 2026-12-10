@@ -7,8 +7,10 @@ import { EDIT_WINDOW_CHOICES, TIMER_CHOICES, editWindowText, timerText, type Rol
 import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
 import AvatarPicker from "./AvatarPicker.vue";
-import { Bot, Clock, Fingerprint, Megaphone, MessageCircle, ShieldAlert, ShieldCheck, Timer, TriangleAlert, Undo2, X } from "@lucide/vue";
+import { Bot, ChevronRight, Clock, Fingerprint, Image as ImageIcon, Megaphone, MessageCircle, PenLine, ShieldAlert, ShieldCheck, Timer, TriangleAlert, Undo2, UserPlus, X } from "@lucide/vue";
+import SettingSection from "./SettingSection.vue";
 import { $t, listJoin } from "../i18n/index.js";
+import { isPhone, phone } from "../layout.js";
 import T from "../i18n/T.vue";
 
 const props = defineProps<{ id: string }>();
@@ -21,13 +23,17 @@ const message = (u: string) =>
   busyRun(async () => {
     await startDm(u);
     // On a phone the panel covers the chat: get out of the way.
-    if (window.matchMedia("(max-width: 720px)").matches) emit("close");
+    if (isPhone()) emit("close");
   });
 const saveGroupAvatar = async (picture: { bytes: Uint8Array; mime: string } | null) => {
   await setRoomAvatar(props.id, picture);
   toast(picture ? $t("群头像已更换") : $t("已去掉群头像"));
 };
 const addName = ref("");
+// Phones: settings fold to one row each, one open at a time; the invite box too.
+const open = ref("");
+const fold = (k: string) => (open.value = open.value === k ? "" : k);
+
 const newName = ref("");
 const busy = ref(false);
 
@@ -41,6 +47,8 @@ const members = computed(() => {
     .map((u) => ({ user: u, name: nameOf(cl, u), role: (cl.roles.get(u) ?? "member") as Role, devices: cl.deviceCount(u), trust: trustOf(u) }))
     .sort((a, b) => order[a.role] - order[b.role] || a.name.localeCompare(b.name));
 });
+// A group with nobody else in it yet: inviting is what comes next.
+const inviteOpen = ref(members.value.length <= 1);
 const myRole = computed(() => (void ui.tick, c.value?.role));
 /** Invited, not in the group yet (they have to accept first). */
 const invited = ref<{ user: string; status: "pending" | "accepted" }[]>([]);
@@ -167,13 +175,20 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
       <button class="icon-btn" :title="$t('关闭')" @click="$emit('close')"><X /><span class="sr-only">{{ $t('关闭') }}</span></button>
     </header>
 
-    <GroupLinks v-if="c.canManage && active && !dm" :id="id" />
-    <div v-if="c.canManage && active && !dm" class="label by-id">{{ $t('或者按 ID 邀请') }}</div>
-    <form v-if="c.canManage && active && !dm" class="row add" @submit.prevent="add">
-      <input id="addName" v-model="addName" class="grow" :placeholder="$t('对方的 ID 或邀请链接')" autocomplete="off" />
-      <button id="add" class="primary" :disabled="busy || !addName.trim()">{{ $t('邀请') }}</button>
-    </form>
-    <p v-if="c.canManage && active && !dm" class="muted small hint">{{ $t('对方在「个人资料」里能找到自己的 ID 和邀请链接。TA 需要至少登录过一次 Veil，所有设备会一起加入。新成员看不到入群之前的消息。除非对方设了「允许直接拉我进群」，要等 TA 同意才会加入。') }}</p>
+    <template v-if="c.canManage && active && !dm">
+      <button v-if="phone" id="inviteToggle" type="button" class="row invite-head" :aria-expanded="inviteOpen" @click="inviteOpen = !inviteOpen">
+        <UserPlus :size="17" /><b class="grow">{{ $t('邀请成员') }}</b><ChevronRight class="chev" :class="{ on: inviteOpen }" :size="16" />
+      </button>
+      <div v-show="!phone || inviteOpen" id="inviteBox">
+        <GroupLinks :id="id" />
+        <div class="label by-id">{{ $t('或者按 ID 邀请') }}</div>
+        <form class="row add" @submit.prevent="add">
+          <input id="addName" v-model="addName" class="grow" :placeholder="$t('对方的 ID 或邀请链接')" autocomplete="off" />
+          <button id="add" class="primary" :disabled="busy || !addName.trim()">{{ $t('邀请') }}</button>
+        </form>
+        <p class="muted small hint">{{ $t('对方在「个人资料」里能找到自己的 ID 和邀请链接。TA 需要至少登录过一次 Veil，所有设备会一起加入。新成员看不到入群之前的消息。除非对方设了「允许直接拉我进群」，要等 TA 同意才会加入。') }}</p>
+      </div>
+    </template>
     <ul v-if="invited.length" id="invited" class="members">
       <li v-for="i in invited" :key="i.user" :data-user="i.user" class="row">
         <Avatar :id="i.user" :name="i.user" :img="anyAvatarOf(i.user)" :size="34" />
@@ -219,20 +234,23 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
       </li>
     </ul>
 
-    <div v-if="c.state && !dm && (c.groupAvatar || (c.canManage && active))" id="groupAvatarSection" class="section">
-      <div class="label">{{ $t('群头像') }}<span class="muted">{{ $t('（加密，只有成员能看到）') }}</span></div>
+    <div v-if="phone && c.state && !dm" class="settings-title muted small">{{ $t('群设置') }}</div>
+    <SettingSection v-if="c.state && !dm && (c.groupAvatar || (c.canManage && active))" id="groupAvatarSection" :icon="ImageIcon" :title="$t('群头像')" :open="open === 'avatar'" @toggle="fold('avatar')">
+      <template v-if="phone" #value><Avatar :id="id" :name="c.groupName || $t('群')" :img="c.groupAvatar" :size="24" square /></template>
+      <p class="muted">{{ $t('加密，只有成员能看到。') }}</p>
       <AvatarPicker :id="id" :name="c.groupName || $t('群')" :img="c.groupAvatar" square :editable="c.canManage && active" prefix="groupAvatar" :save="saveGroupAvatar">
         <span v-if="!(c.canManage && active)" class="muted small">{{ $t('群主和管理员可以更换') }}</span>
       </AvatarPicker>
-    </div>
+    </SettingSection>
 
-    <div v-if="active && !dm" class="section">
-      <div class="label">{{ $t('群名') }}<span class="muted">{{ $t('（加密，只有成员能看到）') }}</span></div>
+    <SettingSection v-if="active && !dm" id="renameSection" :icon="PenLine" :title="$t('群名')" :open="open === 'name'" @toggle="fold('name')">
+      <template v-if="phone" #value><span class="value">{{ c.groupName || $t('未命名') }}</span></template>
+      <p class="muted">{{ $t('加密，只有成员能看到。') }}</p>
       <form class="row" @submit.prevent="rename">
         <input id="renameInput" v-model="newName" class="grow" :placeholder="c.groupName || $t('未命名')" maxlength="100" />
         <button :disabled="busy || !newName.trim()">{{ $t('改名') }}</button>
       </form>
-    </div>
+    </SettingSection>
 
     <div v-if="c.state && !dm && (hasNotice || (c.canManage && active))" id="noticeSection" class="section small">
       <div class="row">
@@ -240,29 +258,21 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
         <b class="grow">{{ $t('群公告') }}</b>
         <button id="openNotice" class="small" @click="emit('notice')">{{ hasNotice ? $t('查看') : $t('发布') }}</button>
       </div>
-      <p class="muted">{{ $t('显示在聊天顶部，和消息一样加密，新成员进群后也能看到。群主和管理员可以发布。') }}</p>
+      <p v-if="!phone" class="muted">{{ $t('显示在聊天顶部，和消息一样加密，新成员进群后也能看到。群主和管理员可以发布。') }}</p>
     </div>
 
-    <div v-if="c.state" id="editWindowSection" class="section small">
-      <div class="row">
-        <Undo2 :size="16" class="sec-ico" />
-        <b class="grow">{{ $t('撤回和编辑') }}</b>
-        <span id="editWindowStatus" class="badge">{{ editWindow ? $t('{limit}内', { limit: editWindowText(editWindow) }) : $t('不限时') }}</span>
-      </div>
+    <SettingSection v-if="c.state" id="editWindowSection" :icon="Undo2" :title="$t('撤回和编辑')" :open="open === 'edit'" @toggle="fold('edit')">
+      <template #value><span id="editWindowStatus" class="badge">{{ editWindow ? $t('{limit}内', { limit: editWindowText(editWindow) }) : $t('不限时') }}</span></template>
       <p class="muted">
         <T msg="消息发出后这段时间内，发的人可以撤回或编辑（编辑过的会标「已编辑」）。{s1}撤回只是让各台设备删掉原文：对方可能已经看过，改过的客户端也可以不删。"><template #s1><template v-if="!dm">{{ $t('群主和管理员可以随时撤回成员的消息；时限由群主设置。') }}</template></template></T>
       </p>
       <select v-if="myRole === 'owner' && active" id="editWindowSelect" :disabled="busy" :value="String(editWindow)" @change="setEditWindow">
         <option v-for="o in editWindowChoices" :key="o.value" :value="String(o.value)">{{ o.label }}</option>
       </select>
-    </div>
+    </SettingSection>
 
-    <div v-if="c.state" id="aiSection" class="section small">
-      <div class="row">
-        <Bot :size="16" class="sec-ico" />
-        <b class="grow">@AI</b>
-        <span id="aiStatus" class="badge">{{ aiOn ? $t('已开启') : $t('已关闭') }}</span>
-      </div>
+    <SettingSection v-if="c.state" id="aiSection" :icon="Bot" title="@AI" :open="open === 'ai'" @toggle="fold('ai')">
+      <template #value><span id="aiStatus" class="badge">{{ aiOn ? $t('已开启') : $t('已关闭') }}</span></template>
       <p class="muted">
         {{ $t('开启后，成员可以 @AI 提问：提问和他们勾选的消息会离开加密范围，交给 AI 处理（每次发出前都要提问者确认）。只有群主能开关。') }}
       </p>
@@ -275,13 +285,10 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
         </p>
         <button v-if="myRole === 'owner' && active" id="editTeamKey" @click="editTeam = true">{{ team ? $t('更换 / 移除共享 Key') : $t('设置共享 Key') }}</button>
       </template>
-    </div>
-    <div v-if="c.state" id="timerSection" class="section small">
-      <div class="row">
-        <Timer :size="16" class="sec-ico" />
-        <b class="grow">{{ $t('消息定时消失') }}</b>
-        <span id="timerStatus" class="badge">{{ timerText(timer) }}</span>
-      </div>
+    </SettingSection>
+
+    <SettingSection v-if="c.state" id="timerSection" :icon="Timer" :title="$t('消息定时消失')" :open="open === 'timer'" @toggle="fold('timer')">
+      <template #value><span id="timerStatus" class="badge">{{ timerText(timer) }}</span></template>
       <p class="muted">
         {{ $t('开启后，新消息（包括附件和 AI 的回答）送达后到了时间，会从所有成员的所有设备上删除，服务器上的密文和附件也同时删除；已经消失的消息不会再同步到新设备。之前的消息不受影响。群主和管理员可以设置。') }}
       </p>
@@ -294,14 +301,10 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
           <b>{{ $t('防不住的：') }}</b>{{ $t('对方可以截图、拍照、复制文字或另存附件，改过的客户端也可以不删。这个功能是让记录不再默认留在各台设备上，不能保证对方没有留下。另外，服务器会知道这个群开了定时消失和时长（用来按时删除密文），但看不到内容。') }}
         </span>
       </p>
-    </div>
-    <div v-if="c.state && retention" id="retentionSection" class="section small">
+    </SettingSection>
 
-      <div class="row">
-        <Clock :size="16" class="sec-ico" />
-        <b class="grow">{{ $t('服务器保留消息') }}</b>
-        <span id="retentionDays" class="badge">{{ daysText(retention.days) }}</span>
-      </div>
+    <SettingSection v-if="c.state && retention" id="retentionSection" :icon="Clock" :title="$t('服务器保留消息')" :open="open === 'retention'" @toggle="fold('retention')">
+      <template #value><span id="retentionDays" class="badge">{{ daysText(retention.days) }}</span></template>
       <p class="muted">
         {{ $t('服务器上只有密文，过了这个时间连同附件一起删除。已经收到的设备上的记录不受影响；离线超过这个时间的设备会缺这段消息。') }}
       </p>
@@ -309,24 +312,22 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
         <option v-for="o in retentionChoices" :key="o.value" :value="o.value">{{ o.label }}</option>
       </select>
       <p class="muted row privacy"><ShieldCheck :size="14" /> {{ $t('消息匿名送达：服务器只知道发到了这个群，不记录是谁发的；长度按档位补齐。') }}</p>
-    </div>
+    </SettingSection>
     <AiSettings v-if="editTeam" :team-room="id" @close="editTeam = false" />
-    <div id="safetySection" class="section small">
-      <div class="row">
-        <ShieldCheck :size="16" class="sec-ico" />
-        <b class="grow">{{ $t('安全码') }}</b>
-        <span v-if="members.length > 1" class="badge">{{ unverified ? $t('{unverified} 人未验证', { unverified }) : $t('全部已验证') }}</span>
-      </div>
+
+    <SettingSection id="safetySection" :icon="ShieldCheck" :title="$t('安全码')" :open="open === 'safety'" @toggle="fold('safety')">
+      <template #value><span v-if="members.length > 1" class="badge">{{ unverified ? $t('{unverified} 人未验证', { unverified }) : $t('全部已验证') }}</span></template>
       <p class="muted">
         {{ $t('第一次和某人通信时，对方的身份密钥只能由服务器告诉你。和对方核对安全码（点成员旁边的「安全码」），可以确认这把密钥真的是 TA 的，而不是服务器替换的。核对过的人名字旁边有盾牌标记；如果之后对方的密钥出现另一个版本，这里会提醒你。') }}
       </p>
-    </div>
-    <div v-if="c.state" class="section small">
-      <div class="row"><Fingerprint :size="16" class="sec-ico" /><b class="grow">{{ $t('群指纹') }}</b><span class="muted">epoch {{ c.epoch }}</span></div>
+    </SettingSection>
+
+    <SettingSection v-if="c.state" id="fingerprintSection" :icon="Fingerprint" :title="$t('群指纹')" :open="open === 'fingerprint'" @toggle="fold('fingerprint')">
+      <template #value><span class="muted">epoch {{ c.epoch }}</span></template>
       <p class="muted">{{ $t('所有成员应看到相同的值。') }}</p>
       <code id="fingerprint">{{ c.fingerprint }}</code>
       <button v-if="active" id="rotate" class="small" :disabled="busy" @click="rotate">{{ $t('更新我的密钥') }}</button>
-    </div>
+    </SettingSection>
   </aside>
 </template>
 
@@ -365,5 +366,23 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
 .privacy { align-items: flex-start; }
 .privacy svg { flex: none; margin-top: 2px; }
 select { width: 100%; }
-@media (max-width: 720px) { .panel { border: 0; border-radius: 0; } }
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
+  .panel { border: 0; border-radius: 0; }
+  /* 设置项每项一行，点开才有说明和修改（SettingSection.vue） */
+  .setting { margin-top: 0; padding-top: .45rem; padding-bottom: .45rem; }
+  .setting.open { padding-bottom: .8rem; }
+  .settings-title { margin: 1.2rem 0 .3rem; font-weight: 600; }
+  .settings-title + .section, .settings-title + #noticeSection { border-top: 0; }
+  #noticeSection { margin-top: 0; padding: .3rem 0; }
+  #noticeSection .row { min-height: 48px; }
+  .invite-head {
+    width: 100%; min-height: 48px; margin: .2rem 0; padding: 0 .8rem; gap: .5rem; border-radius: 14px; border: 0;
+    background: var(--accent-soft); color: var(--accent); box-shadow: none; text-align: left;
+  }
+  .invite-head b { font-size: 15px; }
+  .invite-head .chev { transition: transform .15s; }
+  .invite-head .chev.on { transform: rotate(90deg); }
+  #inviteBox { padding-bottom: .4rem; }
+  #inviteBox > :deep(#groupLinks) { border-top: 0; margin-top: .2rem; }
+}
 </style>

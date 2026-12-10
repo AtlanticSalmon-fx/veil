@@ -4,7 +4,7 @@
 // same steps stay in the notifications panel).
 import { ref } from "vue";
 import { iosNeedsInstall } from "../notify.js";
-import { BellRing, X } from "@lucide/vue";
+import { BellRing, ChevronRight, X } from "@lucide/vue";
 import { $t } from "../i18n/index.js";
 
 defineEmits<{ open: [] }>();
@@ -29,21 +29,25 @@ function hide() {
 </script>
 
 <template>
-  <div v-if="iosNeedsInstall && !hidden" id="iosInstallHint" class="hint">
-    <div class="row head">
+  <!-- One line: the whole line opens the steps (in the notifications panel). -->
+  <div v-if="iosNeedsInstall && !hidden" id="iosInstallHint" class="hint row">
+    <button id="iosInstallHow" type="button" class="grow row how" :title="$t('看怎么添加')" @click="$emit('open')">
       <BellRing :size="16" />
-      <b class="grow">{{ $t('添加到主屏幕才能收到通知') }}</b>
-      <button class="icon-btn" :title="$t('不再提示')" @click="hide"><X :size="16" /><span class="sr-only">{{ $t('不再提示') }}</span></button>
-    </div>
-    <div class="muted small">{{ $t('在 iPhone 和 iPad 上，Veil 要从主屏幕打开才能推送新消息。') }}</div>
-    <button id="iosInstallHow" class="primary small" @click="$emit('open')">{{ $t('看怎么添加') }}</button>
+      <span class="grow">{{ $t('添加到主屏幕才能收到通知') }}</span>
+      <ChevronRight class="chev" :size="16" />
+    </button>
+    <button class="icon-btn" :title="$t('不再提示')" @click="hide"><X :size="16" /><span class="sr-only">{{ $t('不再提示') }}</span></button>
   </div>
 </template>
 
 <style scoped>
-.hint { margin: .4rem .6rem; border: 1px solid var(--line); border-radius: 12px; padding: .6rem .7rem; background: var(--accent-soft); }
-.head { gap: .4rem; }
-.head > svg { color: var(--accent); flex: none; }
-.head .icon-btn { margin: -.3rem -.35rem -.3rem 0; }
-.hint > button { margin-top: .5rem; }
+.hint { margin: .3rem .6rem; border-radius: 12px; background: var(--accent-soft); gap: 0; padding-right: .15rem; }
+.how {
+  min-width: 0; min-height: 40px; gap: .5rem; padding: 0 .3rem 0 .75rem; border: 0; background: none; box-shadow: none;
+  color: var(--accent); font-weight: 500; font-size: 13.5px; text-align: left;
+}
+.how span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.how svg { flex: none; }
+.chev { opacity: .7; }
+.hint .icon-btn { color: var(--muted); }
 </style>

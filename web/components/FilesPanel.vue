@@ -219,7 +219,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 .prev { left: 10px; }
 .next { right: 10px; }
 .loading { color: #fff; opacity: .7; }
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) {
   .overlay { padding-top: 0; }
   .viewer { padding: 60px 8px 16px; }
   .grid { grid-template-columns: repeat(3, 1fr); }

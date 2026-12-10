@@ -4,7 +4,7 @@
 import { onBeforeUnmount, onMounted, type Ref } from "vue";
 
 /** The same condition as the CSS that hides the row beside the bubble. */
-const SHEET = "(max-width: 720px), (pointer: coarse)";
+const SHEET = "(max-width: 720px), (pointer: coarse)"; // includes a phone on its side (web/layout.ts)
 /** Whether actions go in the bottom sheet here: a narrow window or a touch screen. */
 export const sheetMode = () => window.matchMedia(SHEET).matches;
 
