@@ -124,6 +124,7 @@ const en: Dict = {
   "头像不是图片": "The picture isn't an image",
   "这台设备已在你的其他设备上被移除": "This device was removed from one of your other devices",
   "这台设备还没有身份：需要恢复密钥，或由已有设备批准": "This device has no identity yet: it needs the recovery phrase, or approval from one of your devices",
+  "这台设备不支持这个群的加密方式（{suite}），请刷新页面更新": "This device does not support this group's encryption ({suite}). Reload the page to update.",
   "上传头像失败（HTTP {status}）": "Couldn't upload the picture (HTTP {status})",
   "头像已经不在了": "The picture is gone",
   "下载头像失败（HTTP {status}）": "Couldn't download the picture (HTTP {status})",

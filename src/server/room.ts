@@ -21,8 +21,15 @@ import type { Lang } from "../shared/i18n/index.js";
  * the forward-secrecy window small while removing most resends.
  */
 const APP_EPOCH_GRACE = 1;
-/** Largest frame a client may send (attachments will go to R2, not here). */
+/** Largest chat message a client may send, base64 (attachments go to R2, not here). */
 export const MAX_FRAME = 256 * 1024;
+/**
+ * Largest commit, and largest Welcome, base64. With X-Wing (docs/pq.md) a
+ * commit that rekeys a group of 200 devices is ~330 KB and a Welcome for it
+ * ~430 KB. Each is stored in its own SQLite row (at most 2 MB each in a
+ * Durable Object), and the WebSocket limit is 32 MiB.
+ */
+export const MAX_COMMIT_FRAME = 1024 * 1024;
 /** Most members one commit may add or remove. */
 const MAX_CHANGES = 50;
 /** Sealed sends one room accepts per minute (no user to count them against). */
@@ -92,6 +99,8 @@ type ClientMsg =
       /** SHA-256 (hex) of the send token of the epoch this commit starts. */
       token?: string;
     }
+  /** This device joined the group from the Welcome at `seq` (and saved its state): forget the Welcome. */
+  | { t: "joined"; seq: number }
   | { t: "app"; id: string; epoch: number; data: string }
   | { t: "role"; id: string; user: string; role: "admin" | "member" }
   /** Register the send token (its SHA-256) for the current epoch, if nobody has. */
@@ -175,6 +184,9 @@ export class Room extends DurableObject<Env> {
       INSERT OR IGNORE INTO meta VALUES ('sealed', 0);
       -- Push notifications: when each device was last pushed for this room.
       CREATE TABLE IF NOT EXISTS push_sent (device TEXT PRIMARY KEY, at INTEGER NOT NULL);
+      -- One MLS Welcome covers every device a commit adds: stored once, by
+      -- the commit's seq. welcome rows then say who it is for (data '').
+      CREATE TABLE IF NOT EXISTS welcome_data (seq INTEGER PRIMARY KEY, data TEXT NOT NULL);
     `);
     // Before sealed sender, chat messages were stored with their sender.
     // Forget it: nobody needs it (members read the sender from MLS).
@@ -215,8 +227,23 @@ export class Room extends DurableObject<Env> {
     return maxAgeMs(this.retentionDays(), this.vanish());
   }
 
-  /** Delete chat messages older than the retention period. Commits stay (see docs/metadata.md). */
+  /**
+   * After how long the room forgets who sent a commit (account and device;
+   * docs/metadata.md, A): the room's retention, or 30 days where messages
+   * are kept forever. Members' clients use it to recognise their own commits
+   * and to check that the device that sent a commit also signed it; after
+   * this, they read the committer from MLS only.
+   */
+  private commitIdentityAge(): number {
+    return (this.retentionDays() || 30) * DAY;
+  }
+
+  /**
+   * Delete chat messages older than the retention period. Commits stay (see
+   * docs/metadata.md), but who sent them is forgotten after commitIdentityAge().
+   */
   private prune(now = Date.now()) {
+    this.sql.exec("UPDATE log SET sender='', device=NULL WHERE kind='commit' AND sender != '' AND at < ?", now - this.commitIdentityAge());
     const age = this.maxAge();
     if (!age) return;
     const cutoff = now - age;
@@ -246,10 +273,12 @@ export class Room extends DurableObject<Env> {
   /** Make sure an alarm fires when the oldest message expires. */
   private async scheduleExpiry() {
     const age = this.maxAge();
-    if (!age) return;
-    const oldest = this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind='app'").one().a;
-    if (oldest === null) return;
-    const due = Math.max(oldest + age, Date.now() + 1000);
+    const oldest = age ? this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind='app'").one().a : null;
+    // Commits whose sender is still on record.
+    const named = this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind='commit' AND sender != ''").one().a;
+    const dues = [oldest === null ? null : oldest + age, named === null ? null : named + this.commitIdentityAge()].filter((x): x is number => x !== null);
+    if (!dues.length) return;
+    const due = Math.max(Math.min(...dues), Date.now() + 1000);
     const cur = await this.ctx.storage.getAlarm();
     if (cur === null || cur > due) await this.ctx.storage.setAlarm(due);
   }
@@ -422,7 +451,10 @@ export class Room extends DurableObject<Env> {
       tokens: this.sql.exec("SELECT epoch, hash FROM send_tokens ORDER BY epoch").toArray(),
       pruned: this.metaGet("pruned"),
       retention: this.retentionInfo(),
-      welcome: this.sql.exec("SELECT user, device, seq, data FROM welcome").toArray(),
+      welcome: this.sql
+        .exec("SELECT w.user, w.device, w.seq, CASE WHEN w.data != '' THEN w.data ELSE d.data END AS data FROM welcome w LEFT JOIN welcome_data d ON d.seq = w.seq")
+        .toArray(),
+      welcomeData: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM welcome_data").one().n,
     };
   }
 
@@ -478,6 +510,7 @@ export class Room extends DurableObject<Env> {
   async devicesChanged(user: string, revoked: string | null) {
     if (revoked) {
       this.sql.exec("DELETE FROM welcome WHERE device=?", revoked);
+      this.dropUnusedWelcomes();
       for (const s of this.ctx.getWebSockets()) {
         const a = s.deserializeAttachment() as Attachment | null;
         if (a?.device === revoked) s.close(4010, "device revoked");
@@ -495,7 +528,7 @@ export class Room extends DurableObject<Env> {
     const members = this.memberList();
     if (members.length !== 1 || members[0].user !== user) return false;
     for (const ws of this.ctx.getWebSockets()) ws.close(4011, "room closed");
-    this.sql.exec("DELETE FROM log; DELETE FROM welcome; DELETE FROM send_tokens; DELETE FROM members; UPDATE meta SET v=0 WHERE k='epoch';");
+    this.sql.exec("DELETE FROM log; DELETE FROM welcome; DELETE FROM welcome_data; DELETE FROM send_tokens; DELETE FROM members; UPDATE meta SET v=0 WHERE k='epoch';");
     await this.mirror();
     const id = this.infoGet("id");
     if (id) await this.env.DB.prepare("DELETE FROM rooms WHERE id=?").bind(id).run();
@@ -540,7 +573,7 @@ export class Room extends DurableObject<Env> {
 
   private async onFrame(ws: WebSocket, raw: string | ArrayBuffer) {
     const text = typeof raw === "string" ? raw : new TextDecoder().decode(raw);
-    if (text.length > MAX_FRAME * 1.5) return this.send(ws, { t: "error", error: "frame too large" });
+    if (text.length > MAX_COMMIT_FRAME * 2.2) return this.send(ws, { t: "error", error: "frame too large" });
     let msg: ClientMsg;
     try {
       msg = JSON.parse(text);
@@ -579,8 +612,10 @@ export class Room extends DurableObject<Env> {
       return;
     }
 
+    if (msg.t === "joined") return this.onJoined(user, device, msg);
     if (msg.t === "commit" || msg.t === "app") {
-      if (typeof msg.data !== "string" || msg.data.length > MAX_FRAME) {
+      const max = msg.t === "commit" ? MAX_COMMIT_FRAME : MAX_FRAME;
+      if (typeof msg.data !== "string" || msg.data.length > max || (msg.t === "commit" && msg.welcome !== undefined && String(msg.welcome).length > MAX_COMMIT_FRAME)) {
         return this.send(ws, { t: "error", id: msg.id, error: "frame too large" });
       }
       const h = frameHeader(msg.data);
@@ -590,6 +625,24 @@ export class Room extends DurableObject<Env> {
     }
     if (msg.t === "commit") return this.onCommit(ws, att, msg);
     if (msg.t === "app") return this.onApp(ws, msg);
+  }
+
+  /**
+   * A device joined the group from its Welcome and saved its state: the
+   * Welcome is no use any more, and it records which device joined when
+   * (docs/metadata.md, B). Only this device's own rows go.
+   */
+  private onJoined(user: string, device: string, msg: Extract<ClientMsg, { t: "joined" }>) {
+    const seq = Number(msg.seq);
+    if (!Number.isSafeInteger(seq)) return;
+    // (Rows without a device are from before multi-device: the user's only one.)
+    this.sql.exec("DELETE FROM welcome WHERE seq<=? AND (device=? OR (device IS NULL AND user=?))", seq, device, user);
+    this.dropUnusedWelcomes();
+  }
+
+  /** Welcome contents no device is waiting for. */
+  private dropUnusedWelcomes() {
+    this.sql.exec("DELETE FROM welcome_data WHERE seq NOT IN (SELECT seq FROM welcome)");
   }
 
   /** A device (re)connected: who is here, pending Welcomes, then what it missed. */
@@ -603,8 +656,14 @@ export class Room extends DurableObject<Env> {
     // Pending welcome first, so a new device knows where to start reading.
     // (Rows without a device are from before multi-device.)
     const welcomes = this.sql
-      .exec<{ seq: number; data: string }>("SELECT seq, data FROM welcome WHERE user=? AND (device=? OR device IS NULL) ORDER BY seq", user, device)
-      .toArray();
+      .exec<{ seq: number; data: string }>(
+        `SELECT w.seq, CASE WHEN w.data != '' THEN w.data ELSE d.data END AS data
+         FROM welcome w LEFT JOIN welcome_data d ON d.seq = w.seq
+         WHERE w.user=? AND (w.device=? OR w.device IS NULL) ORDER BY w.seq`,
+        user, device,
+      )
+      .toArray()
+      .filter((w) => typeof w.data === "string" && w.data);
     for (const w of welcomes) this.send(ws, { t: "welcome", seq: w.seq, data: w.data });
     // Nothing from before they joined: it was never encrypted for them. A
     // device that is not in the group yet only needs what follows its
@@ -687,8 +746,9 @@ export class Room extends DurableObject<Env> {
     this.sql.exec("DELETE FROM send_tokens WHERE epoch < ?", removing ? current + 1 : current + 1 - APP_EPOCH_GRACE);
     const now = Date.now();
     const newUsers = new Set<string>();
+    if (adds.length) this.sql.exec("INSERT INTO welcome_data VALUES (?, ?)", seq, msg.welcome!);
     for (const a of adds) {
-      this.sql.exec("INSERT INTO welcome (user, seq, data, device) VALUES (?, ?, ?, ?)", a.user, seq, msg.welcome!, a.device);
+      this.sql.exec("INSERT INTO welcome (user, seq, data, device) VALUES (?, ?, '', ?)", a.user, seq, a.device);
       if (!this.member(a.user)) {
         this.sql.exec("INSERT INTO members VALUES (?, 'member', ?, ?)", a.user, seq, now);
         newUsers.add(a.user);
@@ -699,6 +759,7 @@ export class Room extends DurableObject<Env> {
       this.sql.exec("DELETE FROM welcome WHERE user=?", r);
     }
     for (const r of removeDevices) this.sql.exec("DELETE FROM welcome WHERE device=?", r.device);
+    this.dropUnusedWelcomes();
     this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, device, data: msg.data, id: cid(msg.id), changes });
     for (const a of adds) {
       for (const s of this.sockets((x) => x.user === a.user && x.device === a.device)) this.send(s, { t: "welcome", seq, data: msg.welcome });
@@ -716,6 +777,8 @@ export class Room extends DurableObject<Env> {
     if (newUsers.size) {
       await this.env.DB.batch([...newUsers].map((u) => this.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND user=?").bind(roomId, u)));
     }
+    // So the room forgets who sent this commit in time.
+    await this.scheduleExpiry();
   }
 
   /** A chat message over the socket (older clients; current ones use sealed()). */

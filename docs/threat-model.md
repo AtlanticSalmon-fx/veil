@@ -128,11 +128,11 @@ A member can see every message in the group; that is what a chat is for. They ca
 
 | Purpose | Algorithm |
 |---|---|
-| Group encryption | MLS (RFC 9420), suite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, library ts-mls 2.0 (unaudited) |
+| Group encryption | MLS (RFC 9420), library ts-mls 2.0 (unaudited). Existing groups use suite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`; devices also support the post-quantum `MLS_256_XWING_AES128GCM_SHA256_Ed25519` (X25519 + ML-KEM-768 hybrid), which new groups switch to in a later release, see [pq.md](pq.md) (Chinese) |
 | Identity key | Ed25519, derived from the 24 words (BIP-39, 256 bits of entropy) with HKDF-SHA256 |
 | Device certificate | The identity key's Ed25519 signature over "user ID + the device's MLS signature public key" |
 | Attachments | A random AES-256-GCM key per file, carried in an MLS message |
-| History sync to a new device | HPKE (X25519, AES-128-GCM), signed by the sender's device signing key |
+| History sync to a new device | HPKE, X-Wing (X25519 + ML-KEM-768) + AES-128-GCM; X25519 when the other device runs an older version. Signed by the sender's device signing key |
 | Local storage | AES-256-GCM with a non-exportable WebCrypto key |
 | Anonymous send tokens | Derived with the MLS exporter; the server stores only the SHA-256 |
 | Push | RFC 8291 (Web Push encryption) + VAPID |

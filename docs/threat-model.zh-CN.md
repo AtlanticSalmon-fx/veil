@@ -126,11 +126,11 @@
 
 | 用途 | 算法 |
 |---|---|
-| 群加密 | MLS（RFC 9420），套件 `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`，库 ts-mls 2.0（未审计） |
+| 群加密 | MLS（RFC 9420），库 ts-mls 2.0（未审计）。现有的群用套件 `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`；设备也支持抗量子的 `MLS_256_XWING_AES128GCM_SHA256_Ed25519`（X25519 + ML-KEM-768 混合），新群改用它的开关在后续版本打开，见 [pq.md](pq.md) |
 | 身份密钥 | Ed25519，由 24 词（BIP-39，256 位熵）经 HKDF-SHA256 派生 |
 | 设备证书 | 身份密钥对「用户 ID + 设备 MLS 签名公钥」的 Ed25519 签名 |
 | 附件 | 每个文件一把随机 AES-256-GCM 密钥，密钥在 MLS 消息里 |
-| 新设备历史同步 | HPKE（X25519, AES-128-GCM），发送方用设备签名密钥签名 |
+| 新设备历史同步 | HPKE，X-Wing（X25519 + ML-KEM-768）+ AES-128-GCM；对方是旧版本时用 X25519。发送方用设备签名密钥签名 |
 | 本地存储 | AES-256-GCM，不可导出的 WebCrypto 密钥 |
 | 匿名发送令牌 | MLS exporter 派生，服务器只存 SHA-256 |
 | 推送 | RFC 8291（Web Push 加密）+ VAPID |

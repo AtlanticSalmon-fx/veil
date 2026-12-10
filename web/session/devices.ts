@@ -67,7 +67,7 @@ export async function refreshHistoryRequests() {
   if (fresh.length) toast($t("你的新设备「{label}」想要这台设备上的聊天记录。在「设备」里确认。", { label: fresh[0].label }));
 }
 
-export async function sendHistoryTo(r: { device: string; label: string; pub: string }) {
+export async function sendHistoryTo(r: { device: string; label: string; pub: string; pub2?: string }) {
   const res = await device!.sendHistory(r);
   await device!.store.put("ui:autoHistory", (await autoHistory()).filter((d) => d !== r.device));
   ui.historyRequests = ui.historyRequests.filter((x) => x.device !== r.device);
