@@ -130,6 +130,12 @@ async function main() {
   const link = await p.locator("#regInviteLink").inputValue({ timeout: 10000 }).catch(() => "");
   check("网页：个人资料里能生成注册邀请链接", /\/#join=[A-Za-z0-9_-]{22}$/.test(link), link);
   if (process.env.VEIL_SHOTS) await p.screenshot({ path: `${process.env.VEIL_SHOTS}/register-invite.png` });
+  // 7. Who used which code is kept 30 days (src/server/tidy.ts).
+  const tidy = (now: number) =>
+    fetch(`${BASE}/api/debug/tidy?now=${now}`, { method: "POST" }).then((r) => r.json() as Promise<{ deleted: Record<string, number> }>);
+  const t29 = await tidy(Date.now() + 29 * 86400_000);
+  const t31 = await tidy(Date.now() + 31 * 86400_000);
+  check("用过的邀请码：使用记录 30 天后删掉", t29.deleted.usedInvites === 0 && t31.deleted.usedInvites >= 2, JSON.stringify([t29.deleted, t31.deleted]));
   check("页面无报错", errors.length === 0, errors.join(" | ").slice(0, 300));
   await browser.close();
 

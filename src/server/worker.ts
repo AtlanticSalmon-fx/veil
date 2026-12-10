@@ -16,6 +16,9 @@
 //   7. Keeps each user's list of devices (devices.ts). Every device is its own
 //      MLS member; Welcomes go to one device, and rooms are told when a
 //      user's devices change so members can add or remove the device.
+//   8. Tells each user's devices when their group list, device requests or
+//      history requests change, over one socket per device (sync.ts), so
+//      pages do not poll for them.
 //
 // Metadata protection (docs/metadata.md):
 //   - Sealed sender: chat messages are posted without a login (POST
@@ -45,8 +48,10 @@ import { invites } from "./invites.js";
 import { admin } from "./admin.js";
 import { consent } from "./consent.js";
 import { links } from "./links.js";
+import { sync } from "./sync.js";
 import { demoEnv, wipeDue, wipeIfDue } from "./demo.js";
 import { ops, health, countErrors, scheduled as opsScheduled } from "./ops.js";
+import { strictJson } from "./body.js";
 import { langOf, tr } from "./lang.js";
 import { debug } from "./debug.js";
 import { android } from "./android.js";
@@ -57,6 +62,7 @@ import type { Env } from "./env.js";
 
 // The Durable Object class must be exported from the Worker's entry module.
 export { Room } from "./room.js";
+export { Sync } from "./sync.js";
 export type { Env } from "./env.js";
 
 const ROOMS_PER_HOUR = { max: 30, windowMs: 3600_000 };
@@ -65,6 +71,8 @@ const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 // Failed requests are counted (a bare number) for the deployer's alerts (ops.ts).
 app.use("/api/*", countErrors);
+// Bodies that are not a JSON object or array: 400, not an exception in the route (body.ts).
+app.use("/api/*", strictJson);
 
 // API responses are JSON or ciphertext: never sniffed, never framed, no referrer.
 app.use("/api/*", async (c, next) => {
@@ -97,6 +105,7 @@ app.route("/api/admin", ops);
 app.route("/api", health);
 app.route("/api", consent);
 app.route("/api", links);
+app.route("/api", sync);
 app.route("/api", debug);
 app.route("/", android); // /.well-known/assetlinks.json: passkeys in the Android app
 
