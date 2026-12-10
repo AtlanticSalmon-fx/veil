@@ -40,8 +40,9 @@ import type { Room } from "./room.js";
 import { notifyRooms } from "./notify.js";
 import { dropHistoryFor } from "./history.js";
 import { tr, type Who } from "./lang.js";
+import { poke, syncStub, type SyncEnv } from "./sync.js";
 
-export interface DevicesEnv extends AuthEnv {
+export interface DevicesEnv extends AuthEnv, SyncEnv {
   ROOM: DurableObjectNamespace<Room>;
   FILES: R2Bucket;
 }
@@ -103,16 +104,20 @@ async function revoke(env: DevicesEnv, user: string, id: string) {
     env.DB.prepare("DELETE FROM push_mutes WHERE device=?").bind(id),
   ]);
   await dropHistoryFor(env, id);
+  await syncStub(env, user).revoked(id).catch(() => {});
   await notifyRooms(env, user, id);
 }
 
 /** Insert a new device (cert already checked). Returns an error message, or null. */
+/** "Last opened" is kept to the day only (UTC midnight; docs/metadata.md §4). */
+export const today = (now: number) => now - (now % 86400_000);
+
 async function addDevice(db: D1Database, user: string, id: string, sigKeyB64: string, cert: string, label: string, who: Who): Promise<string | null> {
   const n = await db.prepare("SELECT COUNT(*) AS n FROM devices WHERE user=? AND revoked_at IS NULL").bind(user).first<number>("n");
   if ((n ?? 0) >= MAX_DEVICES) return tr(who, "最多 {max} 台设备，请先移除不用的设备", { max: MAX_DEVICES });
   const now = Date.now();
   await db.prepare("INSERT INTO devices (id, user, sig_key, cert, label, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(id, user, sigKeyB64, cert, label, now, now)
+    .bind(id, user, sigKeyB64, cert, label, now, today(now))
     .run();
   return null;
 }
@@ -137,7 +142,8 @@ devices.post("/devices", requireUser, async (c) => {
     const err = await addDevice(c.env.DB, user, id, body.sigKey, body.cert, cleanLabel(body.label, c), c);
     if (err) return c.json({ error: err }, 409);
   } else {
-    await c.env.DB.prepare("UPDATE devices SET last_seen=? WHERE id=?").bind(Date.now(), id).run();
+    const day = today(Date.now());
+    await c.env.DB.prepare("UPDATE devices SET last_seen=? WHERE id=? AND (last_seen IS NULL OR last_seen<?)").bind(day, id, day).run();
   }
   // This browser used to be another device and now shows a different key:
   // the old keys are gone (site data cleared), so that device is dead.
@@ -198,6 +204,7 @@ devices.post("/devices/links", requireUser, async (c) => {
       id, c.var.user, now, now + LINK_TTL,
     ),
   ]);
+  await poke(c.env, [c.var.user], "links", c.var.device);
   return c.json({ id, expiresAt: now + LINK_TTL });
 });
 
@@ -214,6 +221,8 @@ devices.post("/devices/links/:id/claim", limitByIp("link", 30), async (c) => {
     .bind(body.sigKey, cleanLabel(body.label, c), await sha256b64(secret), parseCommit(body.commit), c.req.param("id"), Date.now())
     .first<{ user: string }>();
   if (!row) return c.json({ error: tr(c, "链接无效、已被使用或已过期，请在已有设备上重新生成") }, 404);
+  // The devices that can approve it hear about it now (sync.ts).
+  await poke(c.env, [row.user], "links");
   // The identity key goes into the new browser's code, before any approval.
   return c.json({ secret, user: row.user, identityKey: await lookupUser(c.env.DB)(row.user) });
 });
@@ -232,6 +241,7 @@ devices.post("/devices/requests", requireUser, async (c) => {
   )
     .bind(id, c.var.user, body.sigKey, cleanLabel(body.label, c), c.var.sessionHash, parseCommit(body.commit), now, now + LINK_TTL)
     .run();
+  await poke(c.env, [c.var.user], "links", c.var.device);
   return c.json({ id, expiresAt: now + LINK_TTL, identityKey: await lookupUser(c.env.DB)(c.var.user) });
 });
 
@@ -294,6 +304,8 @@ devices.post("/devices/links/:id/approve", requireUser, async (c) => {
   if (link.kind === "request" && link.session_hash) {
     await c.env.DB.prepare("UPDATE sessions SET device=? WHERE token_hash=? AND user=?").bind(id, link.session_hash, user).run();
   }
+  // My other devices stop showing it as waiting.
+  await poke(c.env, [user], "links", c.var.device);
   return c.json({ device: id });
 });
 
@@ -301,6 +313,7 @@ devices.post("/devices/links/:id/deny", requireUser, async (c) => {
   await c.env.DB.prepare("UPDATE device_links SET status='denied' WHERE id=? AND user=? AND status IN ('open', 'claimed')")
     .bind(c.req.param("id"), c.var.user)
     .run();
+  await poke(c.env, [c.var.user], "links", c.var.device);
   return c.json({ ok: true });
 });
 
@@ -348,6 +361,8 @@ devices.post("/devices/links/:id/reveal", async (c) => {
   await c.env.DB.prepare("UPDATE device_links SET nonce_b=? WHERE id=? AND status='claimed' AND nonce_a IS NOT NULL AND nonce_b IS NULL")
     .bind(nonce, id)
     .run();
+  // The approving device can show the code now.
+  await poke(c.env, [link.user], "links");
   return c.json({ ok: true });
 });
 
@@ -358,6 +373,7 @@ devices.post("/devices/links/:id/cancel", async (c) => {
   const link = await newDevicesLink(c, id, secret);
   if (!link) return c.json({ error: tr(c, "没有这个请求") }, 404);
   await c.env.DB.prepare("UPDATE device_links SET status='denied' WHERE id=? AND status IN ('open', 'claimed')").bind(id).run();
+  await poke(c.env, [link.user], "links");
   return c.json({ ok: true });
 });
 

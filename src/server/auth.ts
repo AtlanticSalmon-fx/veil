@@ -21,7 +21,7 @@ import {
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { recoverMessage, registerMessage, verify } from "../shared/identity.js";
-import { clientIp, hit, limitByIp, tooMany } from "./ratelimit.js";
+import { clientIp, hit, ipKey, limitByIp, tooMany } from "./ratelimit.js";
 import { checkUsername, randomId } from "../shared/ids.js";
 import { isAdmin, newAccountFlags, newAccountPolicy } from "./accounts.js";
 import { checkInvite, checkTurnstile, registerPerHour, registrationInfo, releaseInvite, takeInvite } from "./registration.js";
@@ -271,7 +271,7 @@ auth.post("/register/verify", async (c) => {
   // New accounts per IP per hour: counted only when one is really made.
   const perHour = registerPerHour(c);
   if (perHour > 0) {
-    const wait = await hit(c.env.DB, `register:ip:${clientIp(c.req.raw)}`, { max: perHour, windowMs: 3600_000 });
+    const wait = await hit(c.env.DB, `register:ip:${await ipKey(c.req.raw)}`, { max: perHour, windowMs: 3600_000 });
     if (wait !== null) return tooMany(wait, c);
   }
   // Single use: whoever takes the invite first registers with it.
@@ -330,7 +330,8 @@ async function verifyAssertion(c: C, challenge: string, response: Authentication
     newCounter = v.authenticationInfo.newCounter;
   } catch {}
   if (!verified) return { error: tr(c, "passkey 验证失败") };
-  await c.env.DB.prepare("UPDATE passkeys SET counter=?, last_used_at=? WHERE id=?").bind(newCounter, Date.now(), response.id).run();
+  // last_used_at is no longer written: nothing reads it (docs/metadata.md §4).
+  await c.env.DB.prepare("UPDATE passkeys SET counter=? WHERE id=?").bind(newCounter, response.id).run();
   return { user: row.user };
 }
 

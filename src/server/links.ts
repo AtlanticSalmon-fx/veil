@@ -30,8 +30,9 @@ import { hit, tooMany } from "./ratelimit.js";
 import { goodLink, hashInvite } from "./registration.js";
 import type { Room } from "./room.js";
 import { tr } from "./lang.js";
+import { poke, type SyncEnv } from "./sync.js";
 
-export interface LinkEnv extends AuthEnv {
+export interface LinkEnv extends AuthEnv, SyncEnv {
   ROOM: DurableObjectNamespace<Room>;
 }
 
@@ -123,6 +124,8 @@ links.post("/room-links/join", requireUser, async (c) => {
   if (fresh) await c.env.DB.prepare("UPDATE room_links SET uses = uses + 1 WHERE id=?").bind(l.id).run();
   // Owners and admins who are online add me now; the others when they connect.
   await c.env.ROOM.get(c.env.ROOM.idFromName(l.room)).inviteAccepted(c.var.user, l.by).catch(() => {});
+  // My other devices show the group as "joining" too.
+  await poke(c.env, [c.var.user], "rooms", c.var.device);
   return c.json({ room: l.room, member: false });
 });
 
