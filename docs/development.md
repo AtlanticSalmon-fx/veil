@@ -25,6 +25,8 @@ src/server/accounts.ts     管理员、本站 AI 权限、谁能把我拉进群
 src/server/admin.ts        管理员接口：搜索账号、开关本站 AI
 src/server/consent.ts      进群邀请：发起 / 接受 / 拒绝，拉人前检查本人是否同意
 src/client/search.ts       本地搜索：在本机已解密的记录里搜（多关键词、全角半角、发送者），高亮
+web/viewport.ts            手机键盘：可见高度写进 --app-h，键盘弹出时 html.kb
+web/nav.ts                 返回键 / 侧滑：打开的弹窗、面板、聊天各占一条历史记录，后退关最上面一层
 web/notify.ts              通知设置、免打扰、安装到桌面、图标未读数
 web/public/sw.js           Service Worker：缓存界面（不碰 /api）、显示推送通知
 src/server/files.ts        加密附件：上传 / 下载密文（R2），只限群成员，大小和配额限制
@@ -44,6 +46,7 @@ tests/devices.ts           多设备测试：恢复密钥新设备、扫码添�
 tests/browser.ts           Chrome 端测试（Playwright + Chrome 虚拟 passkey）
 tests/ai.ts                @AI 单元测试（假的 fetch，不花钱、不联网）：提示词内容、两种接口的请求和流式解析、出错、中途停止
 tests/resume.ts            手机上保持连接和登录：会话续期、心跳、连接悄悄断掉后的重连和补消息
+tests/mobile-ui.ts         手机布局（触屏模拟）：返回键逐层关闭、回车换行、键盘弹出时的高度和贴底
 tests/latency.ts           延迟测量，VEIL_URL 指向部署地址
 scripts/deploy.mjs         一键部署脚本：找或建 D1 / R2、生成部署配置、迁移、构建、deploy
 .github/workflows/deploy.yml  GitHub Actions：手动运行（或 push 自动）调用上面的脚本

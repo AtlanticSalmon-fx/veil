@@ -15,6 +15,7 @@ import RoomInvites from "./RoomInvites.vue";
 import IosInstallHint from "./IosInstallHint.vue";
 import GuideCard from "./GuideCard.vue";
 import { onboarding } from "../onboarding.js";
+import { backCloses } from "../nav.js";
 import { notifyUi, setBadge } from "../notify.js";
 import InviteDialog from "./InviteDialog.vue";
 import SafetyDialog from "./SafetyDialog.vue";
@@ -29,6 +30,12 @@ const showNotify = ref(false);
 const showSearch = ref(false);
 const showAdmin = ref(false);
 const showFavorites = ref(false);
+// The back button (or back swipe) closes what is on top: a sheet, then on a phone the chat itself.
+for (const show of [showAi, showDevices, showProfile, showNotify, showSearch, showAdmin, showFavorites]) backCloses(show, () => (show.value = false));
+backCloses(() => ui.scanning, () => (ui.scanning = false));
+backCloses(() => ui.verify, () => (ui.verify = null));
+const phone = window.matchMedia("(max-width: 720px), (max-height: 500px) and (pointer: coarse)");
+backCloses(() => !!ui.activeId && phone.matches, () => select(""));
 const notifyOn = computed(() => notifyUi.push || (notifyUi.permission === "granted" && !notifyUi.pushSupported));
 /** "Sender: text" for the room list. */
 function preview(r: RoomEntry) {

@@ -4,6 +4,7 @@
 // (src/client/gallery.ts); pictures and files are fetched and decrypted
 // here only when looked at or saved.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { backCloses } from "../nav.js";
 import { jumpTo, nameOf, room, ui } from "../session.js";
 import { collectShared, type SharedFile } from "../../src/client/gallery.js";
 import { formatSize, safeMime } from "../../src/client/files.js";
@@ -76,6 +77,7 @@ function goto(id: string) {
 // ---- picture viewer ----
 /** Index into shared.images of the picture being looked at; -1: none. */
 const viewing = ref(-1);
+backCloses(() => viewing.value >= 0, () => (viewing.value = -1));
 const viewUrl = ref("");
 const current = computed(() => shared.value.images[viewing.value]);
 async function view(i: number) {
