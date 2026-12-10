@@ -40,6 +40,10 @@ src/server/files.ts        加密附件：上传 / 下载密文（R2），只限
 src/server/keypackages.ts  KeyPackage 池（D1）：上传时校验签名和身份、单次领取
 src/client/device.ts       一台设备：MLS 签名密钥、KeyPackage 池、钉住的目录、群列表接口
 src/client/veil.ts         一个群的 MLS 客户端（浏览器 / Node 通用）：建群、加人、移人、换密钥、收发、断线补拉、本地持久化
+src/client/messages.ts     MLS 消息里装的东西：各种负载的类型、限制，parsePayload 清洗别人发来的内容
+src/client/commit.ts       成员核对解密后的提交没有超出群允许的增删（checkCommit）
+web/api.ts                 不涉及界面状态的接口调用（注册邀请、管理面板）
+web/room/                  聊天界面（RoomView）的分块逻辑：@成员、表情回应、已读回执、贴底滚动、日期格式
 src/client/files.ts        附件加解密（每个文件一把随机 AES-256-GCM 密钥）
 src/client/ai.ts           @AI：调用 Workers AI（经本站）、Claude（官方 SDK）或 OpenAI 兼容接口，拼提示词，流式读取
 src/server/ai.ts           @AI 默认来源：Cloudflare Workers AI（只限群成员、每人每小时限次，不保存内容）

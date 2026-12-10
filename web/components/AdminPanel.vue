@@ -2,7 +2,8 @@
 // Server admin: who may use this deployment's Workers AI (src/server/admin.ts),
 // and whether the deployment is healthy: backups, errors, AI use (src/server/ops.ts).
 import { onMounted, ref } from "vue";
-import { adminUsers, guard, opsAlertTest, opsBackupNow, opsStatus, setUserAi, toast, ui, type AdminUser, type OpsStatus } from "../session.js";
+import { guard, toast, ui } from "../session.js";
+import { adminUsers, opsAlertTest, opsBackupNow, opsStatus, setUserAi, type AdminUser, type OpsStatus } from "../api.js";
 import { BellRing, DatabaseBackup, Search, ShieldCheck, TriangleAlert, X } from "@lucide/vue";
 import { $t, locale } from "../i18n/index.js";
 

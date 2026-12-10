@@ -36,7 +36,7 @@ the owner was quietly removed from the MLS group (with a timeline entry saying t
 
 **The fix**:
 - When a room accepts a commit, it stores the changes it allowed (the declared ones that passed the permission check) alongside the commit, and includes them whenever the commit is relayed or fetched later (`log.changes`).
-- When a member processes someone else's commit, a ts-mls callback checks every proposal in it (`checkCommit`, `src/client/veil.ts`):
+- When a member processes someone else's commit, a ts-mls callback checks every proposal in it (`checkCommit`, `src/client/commit.ts`):
   every device added and every leaf removed must be in the allowed list; the commit must come from the device that submitted it; and proposal types Veil does not use (PSK, ReInit, external commits, changes to group extensions) are rejected outright.
 - A commit that fails the check is rejected. Every honest member rejects the same commit, so the group gets stuck at that point (just as with an invalid commit, see item 5), but it is not quietly altered.
 - Commits from before the upgrade have no such record and are accepted as before.

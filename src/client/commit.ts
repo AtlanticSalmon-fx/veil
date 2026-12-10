@@ -1,0 +1,75 @@
+// Checking a commit against what the room allowed. The room orders commits
+// and checks who may add or remove whom, but it cannot read a commit: only
+// what the committer declared. Every member checks the decrypted commit here.
+import { type ClientState, type Proposal, defaultProposalTypes, nodeTypes } from "ts-mls";
+import { decodeIdentity, deviceId } from "../shared/identity.js";
+import type { Leaf } from "./messages.js";
+
+export function userOf(identity: Uint8Array): string {
+  return decodeIdentity(identity)?.u ?? "?";
+}
+
+/** Every device in the group, with its MLS leaf index. */
+export function leavesOf(state: ClientState): Leaf[] {
+  const out: Leaf[] = [];
+  state.ratchetTree.forEach((n, i) => {
+    if (i % 2 !== 0 || n?.nodeType !== nodeTypes.leaf) return;
+    out.push({
+      index: i / 2,
+      user: userOf((n.leaf.credential as { identity: Uint8Array }).identity),
+      device: deviceId(n.leaf.signaturePublicKey),
+    });
+  });
+  return out;
+}
+
+/** What the room allowed a commit to change (server: room.ts CommitChanges). */
+export type CommitChanges = {
+  adds: { user: string; device: string }[];
+  removes: string[];
+  removeDevices: { user: string; device: string }[];
+};
+
+/**
+ * Does a commit's (decrypted) content stay within what the room allowed?
+ * The room checks who may add and remove people, but it cannot read the
+ * commit, only what the committer declared. Here every member checks that
+ * the commit adds no device and removes no leaf beyond that declaration.
+ * `before`: the group's leaves before the commit. `changes` absent: a commit
+ * from before the room recorded this; accepted as before. Returns why the
+ * commit is refused, or null.
+ */
+export function checkCommit(
+  before: Leaf[],
+  changes: CommitChanges | undefined,
+  senderDevice: string | null,
+  senderLeafIndex: number | undefined,
+  proposals: Proposal[],
+): string | null {
+  if (senderLeafIndex === undefined) return "commit not sent by a member";
+  const sender = before.find((l) => l.index === senderLeafIndex);
+  if (!sender) return "commit from an unknown leaf";
+  if (senderDevice && sender.device !== senderDevice) return "commit signed by another device than the one that sent it";
+  if (!changes) return null;
+  for (const p of proposals) {
+    if (p.proposalType === defaultProposalTypes.update) continue;
+    if (p.proposalType === defaultProposalTypes.add) {
+      const leaf = (p as Extract<Proposal, { add: unknown }>).add.keyPackage.leafNode;
+      const user = userOf((leaf.credential as { identity: Uint8Array }).identity);
+      const device = deviceId(leaf.signaturePublicKey);
+      if (!changes.adds.some((a) => a.user === user && a.device === device)) return `adds ${user}/${device}, which the room did not allow`;
+      continue;
+    }
+    if (p.proposalType === defaultProposalTypes.remove) {
+      const removed = (p as Extract<Proposal, { remove: unknown }>).remove.removed;
+      const leaf = before.find((l) => l.index === removed);
+      if (!leaf) return "removes an empty leaf";
+      if (!changes.removes.includes(leaf.user) && !changes.removeDevices.some((d) => d.device === leaf.device && d.user === leaf.user)) {
+        return `removes ${leaf.user}/${leaf.device}, which the room did not allow`;
+      }
+      continue;
+    }
+    return `proposal type ${p.proposalType} is not used by Veil`;
+  }
+  return null;
+}
