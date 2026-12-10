@@ -119,8 +119,8 @@ async function main() {
     headless: true,
   });
   const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "zh-CN", permissions: ["microphone", "camera"] };
-  const ctxA = await browser.newContext({ ...phone, userAgent: IOS_UA });
-  const ctxB = await browser.newContext({ ...phone, viewport: { width: 412, height: 915 }, userAgent: ANDROID_UA });
+  const ctxA = await browser.newContext({ locale: "zh-CN", ...phone, userAgent: IOS_UA });
+  const ctxB = await browser.newContext({ locale: "zh-CN", ...phone, viewport: { width: 412, height: 915 }, userAgent: ANDROID_UA });
   const ctxC = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
   // tsx wraps named inner functions in __name(); the page needs one for measure().
   for (const ctx of [ctxA, ctxB, ctxC]) await ctx.addInitScript("globalThis.__name = (f) => f");
@@ -480,7 +480,7 @@ async function main() {
     await a.waitForSelector("#log li[data-id]", { timeout: 30000 });
     numbers.warmStart = { ...(numbers.warmStart as object), openRoomMs: Date.now() - t };
     // Cold: first visit, nothing cached.
-    const ctxD = await browser.newContext({ ...phone, userAgent: IOS_UA });
+    const ctxD = await browser.newContext({ locale: "zh-CN", ...phone, userAgent: IOS_UA });
     const d = await ctxD.newPage();
     const cdpD = await ctxD.newCDPSession(d);
     await slow(cdpD);

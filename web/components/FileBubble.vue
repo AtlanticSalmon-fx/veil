@@ -7,6 +7,7 @@ import type { FileRef, VeilClient } from "../../src/client/veil.js";
 import { formatSize, isInlineImage, safeMime } from "../../src/client/files.js";
 import { FileText, Image as ImageIcon } from "@lucide/vue";
 import { cachedFile } from "../fileCache.js";
+import { $t } from "../i18n/index.js";
 
 
 const props = defineProps<{ client: VeilClient; file: FileRef }>();
@@ -53,7 +54,7 @@ onMounted(() => {
 
 <template>
   <div class="file" :data-file="file.id">
-    <a v-if="image && url" :href="url" :download="file.name" class="img-link" title="点击保存">
+    <a v-if="image && url" :href="url" :download="file.name" class="img-link" :title="$t('点击保存')">
       <img :src="url" :alt="file.name" class="img" />
     </a>
     <button v-else class="card" type="button" :disabled="busy" @click="image ? show() : download()">
@@ -62,7 +63,7 @@ onMounted(() => {
         <span class="fname">{{ file.name }}</span>
         <span class="small sub">
           {{ formatSize(file.size) }} ·
-          {{ busy ? "解密中…" : image ? "点击查看" : "点击下载" }}
+          {{ busy ? $t('解密中…') : image ? $t('点击查看') : $t('点击下载') }}
         </span>
       </span>
     </button>

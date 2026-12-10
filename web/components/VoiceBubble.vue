@@ -8,6 +8,7 @@ import { formatDuration, safeMime, waveBars } from "../../src/client/files.js";
 import { Pause, Play } from "@lucide/vue";
 import { cachedFile } from "../fileCache.js";
 import { claimPlayback, releasePlayback } from "../voice.js";
+import { $t } from "../i18n/index.js";
 
 const props = defineProps<{ client: VeilClient; file: FileRef }>();
 // Longer messages get a longer waveform: 16 bars for a second, 40 from about 25 s.
@@ -64,7 +65,7 @@ async function toggle() {
   } catch (e) {
     audio = undefined;
     const msg = e instanceof Error ? e.message : String(e);
-    error.value = e instanceof DOMException && (e.name === "NotSupportedError" || e.name === "NotAllowedError") ? "这台设备播放不了这条语音（录音格式不支持）" : msg;
+    error.value = e instanceof DOMException && (e.name === "NotSupportedError" || e.name === "NotAllowedError") ? $t("这台设备播放不了这条语音（录音格式不支持）") : msg;
   } finally {
     busy.value = false;
   }
@@ -90,13 +91,13 @@ onBeforeUnmount(() => {
 <template>
   <div class="voice" :class="{ playing }" :data-file="file.id">
     <div class="line">
-      <button type="button" class="play" :disabled="busy" :title="playing ? '暂停' : '播放语音'" @click.stop="toggle">
-        <Pause v-if="playing" /><Play v-else /><span class="sr-only">{{ playing ? "暂停" : "播放语音" }}</span>
+      <button type="button" class="play" :disabled="busy" :title="playing ? $t('暂停') : $t('播放语音')" @click.stop="toggle">
+        <Pause v-if="playing" /><Play v-else /><span class="sr-only">{{ playing ? $t('暂停') : $t('播放语音') }}</span>
       </button>
       <span class="wave" aria-hidden="true" @click.stop="seek">
         <i v-for="(h, i) in bars" :key="i" :class="{ done: progress > 0 && i / bars.length < progress }" :style="{ height: Math.max(12, h * 100) + '%' }"></i>
       </span>
-      <span class="dur">{{ busy ? "解密中…" : formatDuration(playing || progress ? progress * dur : dur) }}</span>
+      <span class="dur">{{ busy ? $t('解密中…') : formatDuration(playing || progress ? progress * dur : dur) }}</span>
     </div>
     <div v-if="error" class="small err">{{ error }}</div>
   </div>

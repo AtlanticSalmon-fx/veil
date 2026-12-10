@@ -5,6 +5,8 @@
 import { ref } from "vue";
 import { answerRoomInvite, guard, ui } from "../session.js";
 import { Check, Clock, UsersRound, X } from "@lucide/vue";
+import { $t } from "../i18n/index.js";
+import T from "../i18n/T.vue";
 
 const busy = ref("");
 const answer = (room: string, yes: boolean) =>
@@ -21,17 +23,17 @@ const answer = (room: string, yes: boolean) =>
 <template>
   <ul v-if="ui.joining.length" id="joining" class="invites">
     <li v-for="i in ui.joining" :key="i.room" :data-room="i.room">
-      <div class="row text"><Clock :size="16" /><span class="grow">正在加入一个 {{ i.memberCount }} 人的群</span></div>
-      <div class="muted small">你的设备要由群里的群主或管理员加进来（加密要求如此）。他们有人在线时会自动完成，不用再操作。</div>
+      <div class="row text"><Clock :size="16" /><span class="grow">{{ $t('正在加入一个 {n} 人的群', { n: i.memberCount }) }}</span></div>
+      <div class="muted small">{{ $t('你的设备要由群里的群主或管理员加进来（加密要求如此）。他们有人在线时会自动完成，不用再操作。') }}</div>
     </li>
   </ul>
   <ul v-if="ui.roomInvites.length" id="roomInvites" class="invites">
     <li v-for="i in ui.roomInvites" :key="i.room" :data-room="i.room">
-      <div class="row text"><UsersRound :size="16" /><span class="grow"><code>{{ i.by }}</code> 邀请你加入一个 {{ i.memberCount }} 人的群</span></div>
-      <div class="muted small">群名加入后才能看到。同意之前，你不会被加进去。</div>
+      <div class="row text"><UsersRound :size="16" /><span class="grow"><T msg="{s1} 邀请你加入一个 {n} 人的群" :p="{ n: i.memberCount }"><template #s1><code>{{ i.by }}</code></template></T></span></div>
+      <div class="muted small">{{ $t('群名加入后才能看到。同意之前，你不会被加进去。') }}</div>
       <div class="row buttons">
-        <button class="primary small accept" :disabled="busy === i.room" @click="answer(i.room, true)"><Check :size="14" />加入</button>
-        <button class="small decline" :disabled="busy === i.room" @click="answer(i.room, false)"><X :size="14" />拒绝</button>
+        <button class="primary small accept" :disabled="busy === i.room" @click="answer(i.room, true)"><Check :size="14" />{{ $t('加入') }}</button>
+        <button class="small decline" :disabled="busy === i.room" @click="answer(i.room, false)"><X :size="14" />{{ $t('拒绝') }}</button>
       </div>
     </li>
   </ul>

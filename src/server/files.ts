@@ -14,6 +14,7 @@ import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { fileBucket } from "../shared/pad.js";
 import { demoOn } from "./registration.js";
+import { tr } from "./lang.js";
 
 export interface FilesEnv extends AuthEnv {
   FILES: R2Bucket;
@@ -51,19 +52,19 @@ export const files = new Hono<{ Bindings: FilesEnv; Variables: Vars }>();
 files.post("/:room/files", sameOrigin, requireUser, async (c) => {
   const room = c.req.param("room");
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);
-  if (!(await isMember(c.env.DB, room, c.var.user))) return c.json({ error: "你不是这个群的成员" }, 403);
+  if (!(await isMember(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "你不是这个群的成员") }, 403);
 
   const max = maxUploadBytes(c);
   const declared = Number(c.req.header("content-length"));
-  if (!Number.isFinite(declared) || declared <= 0) return c.json({ error: "需要 Content-Length" }, 411);
-  if (declared > max) return c.json({ error: `文件太大（上限 ${maxFileBytes(c) / MB} MB）` }, 413);
+  if (!Number.isFinite(declared) || declared <= 0) return c.json({ error: tr(c, "需要 Content-Length") }, 411);
+  if (declared > max) return c.json({ error: tr(c, "文件太大（上限 {mb} MB）", { mb: maxFileBytes(c) / MB }) }, 413);
 
   const wait = await hit(c.env.DB, `upload:${c.var.user}`, UPLOADS_PER_HOUR);
-  if (wait !== null) return tooMany(wait);
+  if (wait !== null) return tooMany(wait, c);
 
   const quota = (Number(c.env.FILE_QUOTA_MB) || (demoOn(c) ? 20 : 1024)) * MB;
   const used = (await c.env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE uploader=?").bind(c.var.user).first<number>("n")) ?? 0;
-  if (used + declared > quota) return c.json({ error: `附件空间用完了（每人 ${quota / MB} MB）` }, 413);
+  if (used + declared > quota) return c.json({ error: tr(c, "附件空间用完了（每人 {mb} MB）", { mb: quota / MB }) }, 413);
 
   // Bounded by the Content-Length check above (Workers enforce it on the body).
   const body = new Uint8Array(await c.req.arrayBuffer());
@@ -85,7 +86,7 @@ files.post("/:room/files", sameOrigin, requireUser, async (c) => {
 files.get("/:room/files/:id", requireUser, async (c) => {
   const { room, id } = c.req.param();
   if (!ROOM_RE.test(room) || !ID_RE.test(id)) return c.json({ error: "not found" }, 404);
-  if (!(await isMember(c.env.DB, room, c.var.user))) return c.json({ error: "你不是这个群的成员" }, 403);
+  if (!(await isMember(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "你不是这个群的成员") }, 403);
   const obj = await c.env.FILES.get(`${room}/${id}`);
   if (!obj) return c.json({ error: "not found" }, 404);
   return new Response(obj.body, {

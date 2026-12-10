@@ -10,6 +10,7 @@ import { isAiMention } from "../../src/client/ai.js";
 import Avatar from "./Avatar.vue";
 import FileBubble from "./FileBubble.vue";
 import { ArrowUp, Bot, CornerUpLeft, MessageSquareX, MessagesSquare, X } from "@lucide/vue";
+import { $t, locale } from "../i18n/index.js";
 
 const props = defineProps<{ id: string; root: string }>();
 const emit = defineEmits<{ close: []; open: [id: string] }>();
@@ -23,12 +24,12 @@ const recalled = computed(() => !!all.value.find((m) => m.id === props.root)?.re
 /** What the thread is about when the message itself is not here (I joined later). */
 const stub = computed(() => replies.value[0]?.th);
 const canSend = computed(() => (void ui.tick, !!c.value?.state && !c.value.removed && c.value.connected && !!room(props.id)?.info));
-const who = (u: string) => (u === ui.me?.name ? "你" : nameOf(c.value!, u));
+const who = (u: string) => (u === ui.me?.name ? $t("你") : nameOf(c.value!, u));
 const time = (ts: number) => {
   const d = new Date(ts);
   return new Date().toDateString() === d.toDateString()
-    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
-    : d.toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+    ? d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", hour12: false })
+    : d.toLocaleString(locale(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 };
 
 const text = ref("");
@@ -63,8 +64,8 @@ const recall = guard(async (id: string) => {
 const send = guard(async () => {
   const v = text.value.trim();
   if (!v || !c.value) return;
-  if (containsRecoveryPhrase(v)) throw new Error("这条消息里有一整串恢复密钥，已经拦下，没有发出。恢复密钥只抄在纸上，不要发给任何人。");
-  if (isAiMention(v)) throw new Error("@AI 请在主聊天里问：话题里还不支持");
+  if (containsRecoveryPhrase(v)) throw new Error($t("这条消息里有一整串恢复密钥，已经拦下，没有发出。恢复密钥只抄在纸上，不要发给任何人。"));
+  if (isAiMention(v)) throw new Error($t("@AI 请在主聊天里问：话题里还不支持"));
   text.value = "";
   await c.value.sendText(v, { th: props.root });
 });
@@ -80,11 +81,11 @@ function onKey(e: KeyboardEvent) {
 <template>
   <aside v-if="c" id="threadPanel" class="panel glass">
     <header class="row">
-      <b class="grow heading row"><MessagesSquare :size="17" />话题<span class="muted n">{{ count }} 条回复</span></b>
-      <button class="icon-btn" title="关闭" @click="emit('close')"><X /><span class="sr-only">关闭</span></button>
+      <b class="grow heading row"><MessagesSquare :size="17" />{{ $t('话题') }}<span class="muted n">{{ $t('{count} 条回复', { count }) }}</span></b>
+      <button class="icon-btn" :title="$t('关闭')" @click="emit('close')"><X /><span class="sr-only">{{ $t('关闭') }}</span></button>
     </header>
     <div ref="scroller" class="scroll">
-      <div v-if="rootMsg" class="root" title="在聊天里找到这条消息" @click="emit('open', rootMsg.id)">
+      <div v-if="rootMsg" class="root" :title="$t('在聊天里找到这条消息')" @click="emit('open', rootMsg.id)">
         <div class="by row">
           <span v-if="rootMsg.kind === 'ai'" class="ai-dot"><Bot /></span>
           <Avatar v-else :id="rootMsg.sender" :name="nameOf(c, rootMsg.sender)" :img="avatarOf(c, rootMsg.sender)" :size="26" />
@@ -93,13 +94,13 @@ function onKey(e: KeyboardEvent) {
         <FileBubble v-if="rootMsg.kind === 'file' && rootMsg.file" :client="c" :file="rootMsg.file" @click.stop />
         <div v-else class="text">{{ rootMsg.text }}</div>
       </div>
-      <div v-else-if="recalled" class="root missing"><div class="muted small">原消息已撤回。</div></div>
+      <div v-else-if="recalled" class="root missing"><div class="muted small">{{ $t('原消息已撤回。') }}</div></div>
       <div v-else-if="stub" class="root missing">
         <div class="by row"><b>{{ stub.ai ? "AI" : who(stub.sender) }}</b></div>
-        <div class="text">{{ stub.text ?? "原消息不在这台设备上" }}</div>
-        <div class="muted small">这条消息早于你加入，这里只有它的开头。</div>
+        <div class="text">{{ stub.text ?? $t('原消息不在这台设备上') }}</div>
+        <div class="muted small">{{ $t('这条消息早于你加入，这里只有它的开头。') }}</div>
       </div>
-      <div v-else class="root missing"><div class="muted small">原消息已经不在这台设备上。</div></div>
+      <div v-else class="root missing"><div class="muted small">{{ $t('原消息已经不在这台设备上。') }}</div></div>
 
       <ul id="threadLog" class="replies">
         <li v-for="m in replies" :key="m.id" :data-id="m.id" :class="{ mine: m.sender === ui.me?.name, note: m.kind === 'system' }">
@@ -109,19 +110,19 @@ function onKey(e: KeyboardEvent) {
           <div class="grow">
             <div class="by row">
               <b>{{ who(m.sender) }}</b><span class="muted small grow">{{ time(m.ts) }}</span>
-              <button v-if="canSend && c.can('recall', m)" type="button" class="icon-btn recall-btn" title="撤回" @click="recall(m.id)"><MessageSquareX /><span class="sr-only">撤回</span></button>
+              <button v-if="canSend && c.can('recall', m)" type="button" class="icon-btn recall-btn" :title="$t('撤回')" @click="recall(m.id)"><MessageSquareX /><span class="sr-only">{{ $t('撤回') }}</span></button>
             </div>
-            <div v-if="m.re && m.re.id !== root" class="re"><CornerUpLeft :size="12" />{{ m.re.text ?? "回复了一条消息" }}</div>
-            <div class="text">{{ m.text }}<span v-if="m.edited" class="muted small"> （已编辑）</span></div>
+            <div v-if="m.re && m.re.id !== root" class="re"><CornerUpLeft :size="12" />{{ m.re.text ?? $t('回复了一条消息') }}</div>
+            <div class="text">{{ m.text }}<span v-if="m.edited" class="muted small"> {{ $t('（已编辑）') }}</span></div>
           </div>
           </template>
         </li>
       </ul>
-      <p v-if="!count" class="muted small empty">还没有回复。在这里回复不会刷屏主聊天，群里所有人都能看到并参与。</p>
+      <p v-if="!count" class="muted small empty">{{ $t('还没有回复。在这里回复不会刷屏主聊天，群里所有人都能看到并参与。') }}</p>
     </div>
     <form id="threadForm" class="box" @submit.prevent="send">
-      <textarea id="threadText" enterkeyhint="enter" ref="input" v-model="text" class="grow" rows="1" :placeholder="canSend ? '回复话题' : '连接中…'" :disabled="!canSend" title="Enter 发送，Shift+Enter 换行" @keydown="onKey"></textarea>
-      <button id="threadSend" class="primary send" title="发送（Enter）" :disabled="!canSend || !text.trim()"><ArrowUp /><span class="sr-only">发送</span></button>
+      <textarea id="threadText" enterkeyhint="enter" ref="input" v-model="text" class="grow" rows="1" :placeholder="canSend ? $t('回复话题') : $t('连接中…')" :disabled="!canSend" :title="$t('Enter 发送，Shift+Enter 换行')" @keydown="onKey"></textarea>
+      <button id="threadSend" class="primary send" :title="$t('发送（Enter）')" :disabled="!canSend || !text.trim()"><ArrowUp /><span class="sr-only">{{ $t('发送') }}</span></button>
     </form>
   </aside>
 </template>

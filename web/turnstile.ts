@@ -1,3 +1,4 @@
+import { $t } from "./i18n/index.js";
 // Cloudflare Turnstile on the register page (only where the deployment set
 // it up: registrationInfo().turnstile is its site key). The script is loaded
 // on demand from Cloudflare, so a deployment without Turnstile never fetches it.
@@ -21,7 +22,7 @@ function load(): Promise<void> {
     s.src = SRC;
     s.async = true;
     s.onload = () => resolve();
-    s.onerror = () => ((loading = undefined), reject(new Error("人机验证加载失败，请检查网络后刷新")));
+    s.onerror = () => ((loading = undefined), reject(new Error($t("人机验证加载失败，请检查网络后刷新"))));
     document.head.appendChild(s);
   }));
 }

@@ -16,6 +16,7 @@ import { hit, tooMany } from "./ratelimit.js";
 import { aiAllowed, type AdminEnv } from "./admin.js";
 import { debugHeader } from "./registration.js";
 import { bump } from "./ops.js";
+import { tr } from "./lang.js";
 
 export interface AiEnv extends AuthEnv, AdminEnv {
   /** Workers AI binding. Absent = this feature is off. */
@@ -53,24 +54,24 @@ ai.get("/ai", requireUser, async (c) => {
 });
 
 ai.post("/rooms/:room/ai", sameOrigin, requireUser, async (c) => {
-  if (!enabled(c.env)) return c.json({ error: "这个部署没有开启 Workers AI" }, 404);
+  if (!enabled(c.env)) return c.json({ error: tr(c, "这个部署没有开启 Workers AI") }, 404);
   const room = c.req.param("room");
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);
   const member = await c.env.DB.prepare("SELECT 1 FROM room_members WHERE room=? AND user=?").bind(room, c.var.user).first();
-  if (!member) return c.json({ error: "你不是这个群的成员" }, 403);
-  if (!(await aiAllowed(c.env, c.var.user))) return c.json({ error: "管理员还没有给你开通本站自带的 AI。可以在 AI 设置里填自己的 API Key。", notAllowed: true }, 403);
+  if (!member) return c.json({ error: tr(c, "你不是这个群的成员") }, 403);
+  if (!(await aiAllowed(c.env, c.var.user))) return c.json({ error: tr(c, "管理员还没有给你开通本站自带的 AI。可以在 AI 设置里填自己的 API Key。"), notAllowed: true }, 403);
 
   const body = (await c.req.json().catch(() => null)) as { system?: unknown; user?: unknown } | null;
   const system = typeof body?.system === "string" ? body.system : "";
   const user = typeof body?.user === "string" ? body.user : "";
-  if (!user) return c.json({ error: "没有问题" }, 400);
-  if (system.length + user.length > MAX_CHARS) return c.json({ error: "内容太长" }, 413);
+  if (!user) return c.json({ error: tr(c, "没有问题") }, 400);
+  if (system.length + user.length > MAX_CHARS) return c.json({ error: tr(c, "内容太长") }, 413);
 
   const wait = await hit(c.env.DB, `ai:${c.var.user}`, { max: Number(c.env.AI_PER_HOUR) || 30, windowMs: 3600_000 });
-  if (wait !== null) return tooMany(wait);
+  if (wait !== null) return tooMany(wait, c);
   const perDay = Number(debugHeader(c, "ai-per-day") ?? c.env.AI_PER_DAY) || 100;
   const day = await hit(c.env.DB, `ai-day:${c.var.user}`, { max: perDay, windowMs: 86400_000 });
-  if (day !== null) return c.json({ error: "今天用本站自带 AI 的次数用完了，明天再试，或者在 AI 设置里填自己的 API Key" }, 429);
+  if (day !== null) return c.json({ error: tr(c, "今天用本站自带 AI 的次数用完了，明天再试，或者在 AI 设置里填自己的 API Key") }, 429);
 
   // A bare count, for the deployer's "Workers AI use jumped" alert.
   c.executionCtx.waitUntil(bump(c.env.DB, "ai"));
@@ -92,7 +93,7 @@ ai.post("/rooms/:room/ai", sameOrigin, requireUser, async (c) => {
     } catch (e) {
       // Not the content: only that it failed.
       console.log(`workers ai error: ${(e as Error)?.message ?? e}`);
-      return c.json({ error: "Workers AI 调用失败，稍后再试" }, 502);
+      return c.json({ error: tr(c, "Workers AI 调用失败，稍后再试") }, 502);
     }
   }
   return new Response(normalize(upstream), {
@@ -142,7 +143,7 @@ function normalize(src: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> 
 function fakeStream(user: string): ReadableStream<Uint8Array> {
   const te = new TextEncoder();
   const q = user.split("asks:\n").pop()?.slice(0, 50) ?? "";
-  const parts = ["Workers AI ", "模拟回答：", `收到「${q}」`];
+  const parts = ["Workers AI ", "模拟回答：", `收到「${q}」`]; // i18n-ignore: AI_FAKE is for tests
   return new ReadableStream({
     start(ctl) {
       parts.forEach((p, i) => ctl.enqueue(te.encode(`data: ${JSON.stringify(i % 2 ? { choices: [{ delta: { content: p } }] } : { response: p })}\n\n`)));

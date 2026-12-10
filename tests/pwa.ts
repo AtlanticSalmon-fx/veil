@@ -61,11 +61,12 @@ async function main() {
   const ready = (p: Page, v: string) => p.waitForFunction((v) => (window as any).veilReady === v || (window as any).veilError, v, { timeout: 20000 });
 
   async function user(label: string, displayName: string, opts: { fakePush?: boolean; iphone?: boolean } = {}) {
-    const ctx = await browser.newContext(
-      opts.iphone
+    const ctx = await browser.newContext({
+      locale: "zh-CN",
+      ...(opts.iphone
         ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1" }
-        : SHOTS ? { viewport: { width: 1100, height: 720 }, deviceScaleFactor: 2 } : {},
-    );
+        : SHOTS ? { viewport: { width: 1100, height: 720 }, deviceScaleFactor: 2 } : {}),
+    });
     // Safari on iOS has no push in a browser tab, only in the home-screen app.
     if (opts.iphone) await ctx.addInitScript(`delete window.PushManager;`);
     const p = await ctx.newPage();

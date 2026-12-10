@@ -13,6 +13,7 @@ import { Hono } from "hono";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { AVATAR_BLOB_BYTES } from "../shared/avatar.js";
+import { tr, type Who } from "./lang.js";
 
 export interface AvatarsEnv extends AuthEnv {
   FILES: R2Bucket;
@@ -29,11 +30,11 @@ function randomId() {
 }
 
 /** Whose avatar this request is about: mine, or (owner and admins only) a group's. */
-async function scopeOf(db: D1Database, user: string, room: string | undefined): Promise<string | Response> {
+async function scopeOf(db: D1Database, user: string, room: string | undefined, who: Who): Promise<string | Response> {
   if (!room) return `u:${user}`;
   if (!ROOM_RE.test(room)) return Response.json({ error: "bad room" }, { status: 400 });
   const role = await db.prepare("SELECT role FROM room_members WHERE room=? AND user=?").bind(room, user).first<string>("role");
-  if (role !== "owner" && role !== "admin") return Response.json({ error: "只有群主和管理员能换群头像" }, { status: 403 });
+  if (role !== "owner" && role !== "admin") return Response.json({ error: tr(who, "只有群主和管理员能换群头像") }, { status: 403 });
   return `r:${room}`;
 }
 
@@ -50,13 +51,13 @@ export const avatars = new Hono<{ Bindings: AvatarsEnv; Variables: Vars }>();
 // Upload: the body is the ciphertext. ?room=<id> for a group's avatar. The
 // new one replaces the one before it.
 avatars.post("/avatars", sameOrigin, requireUser, async (c) => {
-  const scope = await scopeOf(c.env.DB, c.var.user, c.req.query("room"));
+  const scope = await scopeOf(c.env.DB, c.var.user, c.req.query("room"), c);
   if (typeof scope !== "string") return scope;
-  if (Number(c.req.header("content-length")) !== AVATAR_BLOB_BYTES) return c.json({ error: "头像大小不对" }, 400);
+  if (Number(c.req.header("content-length")) !== AVATAR_BLOB_BYTES) return c.json({ error: tr(c, "头像大小不对") }, 400);
   const wait = await hit(c.env.DB, `avatar:${c.var.user}`, UPLOADS_PER_HOUR);
-  if (wait !== null) return tooMany(wait);
+  if (wait !== null) return tooMany(wait, c);
   const body = new Uint8Array(await c.req.arrayBuffer());
-  if (body.byteLength !== AVATAR_BLOB_BYTES) return c.json({ error: "头像大小不对" }, 400);
+  if (body.byteLength !== AVATAR_BLOB_BYTES) return c.json({ error: tr(c, "头像大小不对") }, 400);
 
   const id = randomId();
   await c.env.FILES.put(key(id), body, { httpMetadata: { contentType: "application/octet-stream" } });
@@ -67,7 +68,7 @@ avatars.post("/avatars", sameOrigin, requireUser, async (c) => {
 
 // Remove my avatar (or, with ?room=<id>, the group's).
 avatars.delete("/avatars", sameOrigin, requireUser, async (c) => {
-  const scope = await scopeOf(c.env.DB, c.var.user, c.req.query("room"));
+  const scope = await scopeOf(c.env.DB, c.var.user, c.req.query("room"), c);
   if (typeof scope !== "string") return scope;
   await dropOthers(c.env, scope);
   return c.json({ ok: true });

@@ -34,6 +34,7 @@ import { lookupUser } from "./keypackages.js";
 import type { Room } from "./worker.js";
 import { notifyRooms } from "./notify.js";
 import { dropHistoryFor } from "./history.js";
+import { tr, type Who } from "./lang.js";
 
 export interface DevicesEnv extends AuthEnv {
   ROOM: DurableObjectNamespace<Room>;
@@ -55,9 +56,9 @@ export interface DeviceRow {
   revokedAt: number | null;
 }
 
-function cleanLabel(x: unknown): string {
+function cleanLabel(x: unknown, who: Who): string {
   const s = typeof x === "string" ? x.replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60) : "";
-  return s || "未命名设备";
+  return s || tr(who, "未命名设备");
 }
 
 function parseSigKey(x: unknown): Uint8Array | null {
@@ -91,9 +92,9 @@ async function revoke(env: DevicesEnv, user: string, id: string) {
 }
 
 /** Insert a new device (cert already checked). Returns an error message, or null. */
-async function addDevice(db: D1Database, user: string, id: string, sigKeyB64: string, cert: string, label: string): Promise<string | null> {
+async function addDevice(db: D1Database, user: string, id: string, sigKeyB64: string, cert: string, label: string, who: Who): Promise<string | null> {
   const n = await db.prepare("SELECT COUNT(*) AS n FROM devices WHERE user=? AND revoked_at IS NULL").bind(user).first<number>("n");
-  if ((n ?? 0) >= MAX_DEVICES) return `最多 ${MAX_DEVICES} 台设备，请先移除不用的设备`;
+  if ((n ?? 0) >= MAX_DEVICES) return tr(who, "最多 {max} 台设备，请先移除不用的设备", { max: MAX_DEVICES });
   const now = Date.now();
   await db.prepare("INSERT INTO devices (id, user, sig_key, cert, label, created_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .bind(id, user, sigKeyB64, cert, label, now, now)
@@ -112,13 +113,13 @@ devices.post("/devices", requireUser, async (c) => {
   const user = c.var.user;
   const sig = parseSigKey(body.sigKey);
   if (!sig) return c.json({ error: "bad device key" }, 400);
-  if (!(await certOk(c.env.DB, user, sig, body.cert))) return c.json({ error: "设备证书无效" }, 403);
+  if (!(await certOk(c.env.DB, user, sig, body.cert))) return c.json({ error: tr(c, "设备证书无效") }, 403);
   const id = deviceId(sig);
   const row = await c.env.DB.prepare("SELECT user, revoked_at FROM devices WHERE id=?").bind(id).first<{ user: string; revoked_at: number | null }>();
-  if (row && row.user !== user) return c.json({ error: "这个设备属于别的账号" }, 409);
-  if (row?.revoked_at) return c.json({ error: "这台设备已被吊销", revoked: true }, 410);
+  if (row && row.user !== user) return c.json({ error: tr(c, "这个设备属于别的账号") }, 409);
+  if (row?.revoked_at) return c.json({ error: tr(c, "这台设备已被吊销"), revoked: true }, 410);
   if (!row) {
-    const err = await addDevice(c.env.DB, user, id, body.sigKey, body.cert, cleanLabel(body.label));
+    const err = await addDevice(c.env.DB, user, id, body.sigKey, body.cert, cleanLabel(body.label, c), c);
     if (err) return c.json({ error: err }, 409);
   } else {
     await c.env.DB.prepare("UPDATE devices SET last_seen=? WHERE id=?").bind(Date.now(), id).run();
@@ -143,14 +144,14 @@ devices.get("/devices", requireUser, async (c) => {
 
 devices.delete("/devices/:id", requireUser, async (c) => {
   const id = c.req.param("id");
-  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
-  if (id === c.var.device) return c.json({ error: "不能在这台设备上吊销它自己；要停用这台设备，请在别的设备上操作" }, 400);
+  if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
+  if (id === c.var.device) return c.json({ error: tr(c, "不能在这台设备上吊销它自己；要停用这台设备，请在别的设备上操作") }, 400);
   // Removing a device needs a fresh passkey confirmation, not just the cookie.
   const proof = await c.req.json<{ flowId?: string; response?: AuthenticationResponseJSON }>().catch(() => undefined);
   const denied = await checkStepUp(asC(c), proof);
   if (denied) return c.json({ error: denied, stepUp: true }, 401);
   const row = await c.env.DB.prepare("SELECT revoked_at FROM devices WHERE id=? AND user=?").bind(id, c.var.user).first<{ revoked_at: number | null }>();
-  if (!row) return c.json({ error: "没有这台设备" }, 404);
+  if (!row) return c.json({ error: tr(c, "没有这台设备") }, 404);
   if (!row.revoked_at) await revoke(c.env, c.var.user, id);
   return c.json({ ok: true });
 });
@@ -171,9 +172,9 @@ devices.get("/users/:name/devices", requireUser, async (c) => {
 // ---- linking a new device ---------------------------------------------------------
 
 devices.post("/devices/links", requireUser, async (c) => {
-  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   const wait = await hit(c.env.DB, `links:${c.var.user}`, LINKS_PER_HOUR);
-  if (wait !== null) return tooMany(wait);
+  if (wait !== null) return tooMany(wait, c);
   const id = randomB64url(16);
   const now = Date.now();
   await c.env.DB.batch([
@@ -195,9 +196,9 @@ devices.post("/devices/links/:id/claim", limitByIp("link", 30), async (c) => {
     `UPDATE device_links SET status='claimed', sig_key=?, label=?, secret_hash=?
      WHERE id=? AND kind='qr' AND status='open' AND expires_at>? RETURNING user`,
   )
-    .bind(body.sigKey, cleanLabel(body.label), await sha256b64(secret), c.req.param("id"), Date.now())
+    .bind(body.sigKey, cleanLabel(body.label, c), await sha256b64(secret), c.req.param("id"), Date.now())
     .first<{ user: string }>();
-  if (!row) return c.json({ error: "链接无效、已被使用或已过期，请在已有设备上重新生成" }, 404);
+  if (!row) return c.json({ error: tr(c, "链接无效、已被使用或已过期，请在已有设备上重新生成") }, 404);
   return c.json({ secret, user: row.user });
 });
 
@@ -206,14 +207,14 @@ devices.post("/devices/requests", requireUser, async (c) => {
   const body = await c.req.json<{ sigKey: string; label?: string }>().catch(() => ({}) as Record<string, never>);
   if (!parseSigKey(body.sigKey)) return c.json({ error: "bad device key" }, 400);
   const wait = await hit(c.env.DB, `links:${c.var.user}`, LINKS_PER_HOUR);
-  if (wait !== null) return tooMany(wait);
+  if (wait !== null) return tooMany(wait, c);
   const id = randomB64url(16);
   const now = Date.now();
   await c.env.DB.prepare(
     `INSERT INTO device_links (id, user, kind, status, sig_key, label, session_hash, created_at, expires_at)
      VALUES (?, ?, 'request', 'claimed', ?, ?, ?, ?, ?)`,
   )
-    .bind(id, c.var.user, body.sigKey, cleanLabel(body.label), c.var.sessionHash, now, now + LINK_TTL)
+    .bind(id, c.var.user, body.sigKey, cleanLabel(body.label, c), c.var.sessionHash, now, now + LINK_TTL)
     .run();
   return c.json({ id, expiresAt: now + LINK_TTL });
 });
@@ -229,7 +230,7 @@ devices.get("/devices/links", requireUser, async (c) => {
 });
 
 devices.post("/devices/links/:id/approve", requireUser, async (c) => {
-  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 403);
+  if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   const { cert } = await c.req.json<{ cert: string }>().catch(() => ({ cert: "" }));
   const user = c.var.user;
   const link = await c.env.DB.prepare(
@@ -237,18 +238,18 @@ devices.post("/devices/links/:id/approve", requireUser, async (c) => {
   )
     .bind(c.req.param("id"), user, Date.now())
     .first<{ kind: string; sig_key: string; label: string; session_hash: string | null }>();
-  if (!link) return c.json({ error: "这个请求不存在或已过期" }, 404);
+  if (!link) return c.json({ error: tr(c, "这个请求不存在或已过期") }, 404);
   const sig = parseSigKey(link.sig_key)!;
-  if (!(await certOk(c.env.DB, user, sig, cert))) return c.json({ error: "设备证书无效" }, 403);
+  if (!(await certOk(c.env.DB, user, sig, cert))) return c.json({ error: tr(c, "设备证书无效") }, 403);
   const id = deviceId(sig);
   const existing = await c.env.DB.prepare("SELECT user FROM devices WHERE id=?").bind(id).first<{ user: string }>();
-  if (existing) return c.json({ error: "这台设备已经登记过" }, 409);
+  if (existing) return c.json({ error: tr(c, "这台设备已经登记过") }, 409);
   // Claim the approval first, so two devices approving at once add it once.
   const won = await c.env.DB.prepare("UPDATE device_links SET status='approved', cert=? WHERE id=? AND status='claimed' RETURNING id")
     .bind(cert, c.req.param("id"))
     .first();
-  if (!won) return c.json({ error: "这个请求已经处理过了" }, 409);
-  const err = await addDevice(c.env.DB, user, id, link.sig_key, cert, link.label);
+  if (!won) return c.json({ error: tr(c, "这个请求已经处理过了") }, 409);
+  const err = await addDevice(c.env.DB, user, id, link.sig_key, cert, link.label, c);
   if (err) {
     await c.env.DB.prepare("UPDATE device_links SET status='denied' WHERE id=?").bind(c.req.param("id")).run();
     return c.json({ error: err }, 409);
@@ -277,12 +278,12 @@ devices.post("/devices/links/:id/poll", async (c) => {
   )
     .bind(id)
     .first<{ user: string; kind: string; status: string; sig_key: string; cert: string | null; secret_hash: string | null; session_hash: string | null; expires_at: number }>();
-  if (!link) return c.json({ error: "没有这个请求" }, 404);
+  if (!link) return c.json({ error: tr(c, "没有这个请求") }, 404);
   if (link.kind === "qr") {
-    if (!secret || link.secret_hash !== (await sha256b64(secret))) return c.json({ error: "没有这个请求" }, 404);
+    if (!secret || link.secret_hash !== (await sha256b64(secret))) return c.json({ error: tr(c, "没有这个请求") }, 404);
   } else {
     const s = await session(asC(c));
-    if (!s || s.hash !== link.session_hash) return c.json({ error: "没有这个请求" }, 404);
+    if (!s || s.hash !== link.session_hash) return c.json({ error: tr(c, "没有这个请求") }, 404);
   }
   if (link.status === "claimed" && link.expires_at <= Date.now()) return c.json({ status: "expired" });
   if (link.status !== "approved") return c.json({ status: link.status });

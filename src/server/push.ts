@@ -18,6 +18,7 @@
 // deployment needs no extra secrets.
 import { Hono } from "hono";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { tr } from "./lang.js";
 
 export interface PushEnv extends AuthEnv {
   VEIL_DEBUG?: string;
@@ -185,13 +186,13 @@ push.get("/push/key", requireUser, async (c) => {
 });
 
 push.put("/push/subscription", requireUser, async (c) => {
-  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 409);
+  if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 409);
   const b = await c.req.json<{ endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } }>().catch(() => null);
   const endpoint = b?.endpoint, p256dh = b?.keys?.p256dh, auth = b?.keys?.auth;
   if (typeof endpoint !== "string" || typeof p256dh !== "string" || typeof auth !== "string" || endpoint.length > 1024 || p256dh.length > 120 || auth.length > 40) {
     return c.json({ error: "bad subscription" }, 400);
   }
-  if (!endpointAllowed(endpoint, c.env.VEIL_DEBUG === "1")) return c.json({ error: "不支持这个推送服务" }, 400);
+  if (!endpointAllowed(endpoint, c.env.VEIL_DEBUG === "1")) return c.json({ error: tr(c, "不支持这个推送服务") }, 400);
   try {
     if (fromB64url(p256dh).length !== 65 || fromB64url(auth).length !== 16) throw 0;
   } catch {
@@ -218,14 +219,14 @@ push.get("/push/mutes", requireUser, async (c) => {
 });
 
 push.put("/push/mutes/:room", requireUser, async (c) => {
-  if (!c.var.device) return c.json({ error: "这个浏览器还没有登记成设备" }, 409);
+  if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 409);
   const room = c.req.param("room");
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);
   const b = await c.req.json<{ muted?: unknown }>().catch(() => null);
   const db = c.env.DB;
   if (b?.muted === true) {
     const member = await db.prepare("SELECT 1 AS x FROM room_members WHERE room=? AND user=?").bind(room, c.var.user).first("x");
-    if (!member) return c.json({ error: "你不是这个群的成员" }, 403);
+    if (!member) return c.json({ error: tr(c, "你不是这个群的成员") }, 403);
     await db.prepare("INSERT OR IGNORE INTO push_mutes (device, room) VALUES (?, ?)").bind(c.var.device, room).run();
   } else {
     await db.prepare("DELETE FROM push_mutes WHERE device=? AND room=?").bind(c.var.device, room).run();

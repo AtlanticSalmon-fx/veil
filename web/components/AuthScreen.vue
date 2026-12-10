@@ -6,6 +6,8 @@ import { mountTurnstile } from "../turnstile.js";
 import { notifyUi } from "../notify.js";
 import IosInstallSteps from "./IosInstallSteps.vue";
 import { inApp, CHANGE_SERVER_URL } from "../app.js";
+import { $t } from "../i18n/index.js";
+import T from "../i18n/T.vue";
 
 const serverHost = location.host;
 
@@ -61,65 +63,65 @@ const doRecover = () =>
   <section id="authView">
     <div v-if="ui.groupLink" id="groupLinkNotice" class="card small note">
       <UsersRound :size="16" />
-      <span v-if="ui.groupLink.ok === false">这个群邀请链接已经失效了（过期、用完或被撤销）。请向邀请你的人再要一个。</span>
-      <span v-else>你被邀请加入群聊<b v-if="ui.groupLink.name">「{{ ui.groupLink.name }}」</b>。创建账号（或登录）后会直接进群，不用再做别的。</span>
+      <span v-if="ui.groupLink.ok === false">{{ $t('这个群邀请链接已经失效了（过期、用完或被撤销）。请向邀请你的人再要一个。') }}</span>
+      <span v-else><T msg="你被邀请加入群聊{s1}。创建账号（或登录）后会直接进群，不用再做别的。"><template #s1><b v-if="ui.groupLink.name">{{ $t('「{name}」', { name: ui.groupLink.name }) }}</b></template></T></span>
     </div>
     <div v-if="ui.invite" id="inviteNotice" class="card small note">
       <UserPlus :size="16" />
-      <span>你打开了一个邀请链接（ID <code>{{ ui.invite }}</code>）。登录或注册之后，可以把对方加进你管理的群。</span>
+      <span><T msg="你打开了一个邀请链接（ID {s1}）。登录或注册之后，可以把对方加进你管理的群。"><template #s1><code>{{ ui.invite }}</code></template></T></span>
     </div>
     <!-- iOS keeps a home-screen app's data apart from Safari's: an account made here in
          Safari would have to be set up again (as a new device) after installing. -->
     <div v-if="notifyUi.ios && !notifyUi.installed && !inApp" id="iosInstallFirst" class="card small">
       <div class="note">
         <Smartphone :size="16" />
-        <span><b>在 iPhone 或 iPad 上，建议先把 Veil 添加到主屏幕，再从主屏幕打开来登录或创建账号。</b>
-        主屏幕上的 Veil 和浏览器里的不共用登录和聊天记录，只有主屏幕上的能收到通知，数据也不会因为一周没打开被系统清掉。</span>
+        <span><b>{{ $t('在 iPhone 或 iPad 上，建议先把 Veil 添加到主屏幕，再从主屏幕打开来登录或创建账号。') }}</b>
+        {{ $t('主屏幕上的 Veil 和浏览器里的不共用登录和聊天记录，只有主屏幕上的能收到通知，数据也不会因为一周没打开被系统清掉。') }}</span>
       </div>
       <details class="fold">
-        <summary class="muted"><ChevronRight class="chev" :size="14" />怎么添加</summary>
+        <summary class="muted"><ChevronRight class="chev" :size="14" />{{ $t('怎么添加') }}</summary>
         <IosInstallSteps />
       </details>
     </div>
     <div class="card">
-      <h3>登录</h3>
-      <button id="login" class="primary block" :disabled="busy" @click="doLogin"><KeyRound />用 passkey 登录</button>
+      <h3>{{ $t('登录') }}</h3>
+      <button id="login" class="primary block" :disabled="busy" @click="doLogin"><KeyRound />{{ $t('用 passkey 登录') }}</button>
     </div>
     <div class="card">
-      <h3>第一次用？创建账号</h3>
+      <h3>{{ $t('第一次用？创建账号') }}</h3>
       <form @submit.prevent="doRegister">
         <div v-if="ui.registration.needInvite && !(ui.groupLink && ui.groupLink.ok !== false)" id="joinBox">
-          <input id="joinCode" v-model="joinCode" class="wide" placeholder="邀请码或邀请链接" autocomplete="off" />
-          <p class="muted small">这个 Veil 只允许受邀请的人注册。请向已经在用的人要一个邀请链接（「个人资料」里可以生成）。</p>
+          <input id="joinCode" v-model="joinCode" class="wide" :placeholder="$t('邀请码或邀请链接')" autocomplete="off" />
+          <p class="muted small">{{ $t('这个 Veil 只允许受邀请的人注册。请向已经在用的人要一个邀请链接（「个人资料」里可以生成）。') }}</p>
         </div>
-        <input id="regDisplayName" v-model="displayName" class="wide" placeholder="显示名（可选，只有群成员看得到）" maxlength="40" autocomplete="off" />
+        <input id="regDisplayName" v-model="displayName" class="wide" :placeholder="$t('显示名（可选，只有群成员看得到）')" maxlength="40" autocomplete="off" />
         <details id="usernameBox" class="small fold">
-          <summary class="muted"><ChevronRight class="chev" :size="14" />改用自己起的用户名</summary>
-          <input id="regName" v-model="username" class="wide" placeholder="用户名（小写字母、数字、- _，3 到 32 位）" autocomplete="username" />
-          <p class="muted">用户名好记，但别人也能猜到、试出来；随机 ID 不会暴露你是谁。留空就用随机 ID。</p>
+          <summary class="muted"><ChevronRight class="chev" :size="14" />{{ $t('改用自己起的用户名') }}</summary>
+          <input id="regName" v-model="username" class="wide" :placeholder="$t('用户名（小写字母、数字、- _，3 到 32 位）')" autocomplete="username" />
+          <p class="muted">{{ $t('用户名好记，但别人也能猜到、试出来；随机 ID 不会暴露你是谁。留空就用随机 ID。') }}</p>
         </details>
         <div v-if="ui.registration.turnstile" id="turnstileBox" ref="tsBox" class="turnstile"></div>
-        <button id="register" class="block" :disabled="busy || (ui.registration.needInvite && !joinCode.trim()) || (!!ui.registration.turnstile && !tsToken)">创建账号</button>
+        <button id="register" class="block" :disabled="busy || (ui.registration.needInvite && !joinCode.trim()) || (!!ui.registration.turnstile && !tsToken)">{{ $t('创建账号') }}</button>
         <p class="muted small">
-          不需要用户名：系统会给你一个随机 ID，别人用它（或你的邀请链接）把你加进群。显示名只在群里加密传递，服务器看不到。
+          {{ $t('不需要用户名：系统会给你一个随机 ID，别人用它（或你的邀请链接）把你加进群。显示名只在群里加密传递，服务器看不到。') }}
         </p>
       </form>
-      <p class="muted small">会在你的设备上创建一个 passkey（指纹、面容或 PIN），并生成 24 个词的恢复密钥。</p>
+      <p class="muted small">{{ $t('会在你的设备上创建一个 passkey（指纹、面容或 PIN），并生成 24 个词的恢复密钥。') }}</p>
     </div>
     <p class="small muted note aside">
       <MonitorSmartphone :size="16" />
-      <span>已经在别的设备上用 Veil？在那台设备上点左下角的设备图标，再点「添加新设备」，用这台设备扫二维码或打开链接，就能把这里添加为你的新设备。</span>
+      <span>{{ $t('已经在别的设备上用 Veil？在那台设备上点左下角的设备图标，再点「添加新设备」，用这台设备扫二维码或打开链接，就能把这里添加为你的新设备。') }}</span>
     </p>
     <details class="card fold">
-      <summary><ChevronRight class="chev" :size="16" />passkey 丢了？用恢复密钥找回</summary>
-      <p class="muted small">只要 24 个词，不需要记住 ID：恢复密钥本身就能找到你的账号。</p>
-      <textarea id="recPhrase" v-model="recPhrase" rows="3" placeholder="24 个词，用空格隔开"></textarea>
+      <summary><ChevronRight class="chev" :size="16" />{{ $t('passkey 丢了？用恢复密钥找回') }}</summary>
+      <p class="muted small">{{ $t('只要 24 个词，不需要记住 ID：恢复密钥本身就能找到你的账号。') }}</p>
+      <textarea id="recPhrase" v-model="recPhrase" rows="3" :placeholder="$t('24 个词，用空格隔开')"></textarea>
       <div class="row" style="margin-top: .6rem">
-        <button id="recover" :disabled="busy || !recPhrase.trim()" @click="doRecover">找回并绑定新 passkey</button>
+        <button id="recover" :disabled="busy || !recPhrase.trim()" @click="doRecover">{{ $t('找回并绑定新 passkey') }}</button>
       </div>
     </details>
     <p v-if="inApp" id="appServer" class="small muted aside">
-      当前服务器：{{ serverHost }}。<a id="changeServer" :href="CHANGE_SERVER_URL">更换服务器</a>
+      {{ $t('当前服务器：{serverHost}。', { serverHost }) }}<a id="changeServer" :href="CHANGE_SERVER_URL">{{ $t('更换服务器') }}</a>
     </p>
   </section>
 </template>

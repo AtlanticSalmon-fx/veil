@@ -99,7 +99,7 @@ async function main() {
   // 6. Chrome: open a #join= link, register, make a new invite.
   const inv4 = await make();
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"], headless: true });
-  const ctx = await browser.newContext({ extraHTTPHeaders: INVITE_MODE });
+  const ctx = await browser.newContext({ locale: "zh-CN", extraHTTPHeaders: INVITE_MODE });
   const p: Page = await ctx.newPage();
   const errors: string[] = [];
   p.on("pageerror", (e) => errors.push(e.message));

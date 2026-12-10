@@ -12,6 +12,7 @@
 // screen. They are made on this device and never leave it.
 import { computed, reactive, watch } from "vue";
 import { inApp } from "./app.js";
+import { $t } from "./i18n/index.js";
 
 export const notifyUi = reactive({
   /** What this browser can do. */
@@ -138,19 +139,19 @@ async function currentSubscription(): Promise<PushSubscription | null> {
 
 async function saveSubscription(sub: PushSubscription) {
   const r = await api("/api/push/subscription", { method: "PUT", body: JSON.stringify(sub.toJSON()) });
-  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `推送登记失败（${r.status}）`);
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? $t("推送登记失败（{status}）", { status: r.status }));
 }
 
 const b64urlToBytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
 /** Turn notifications on: ask permission, then subscribe to push where possible. */
 export async function enableNotifications(): Promise<"push" | "local"> {
-  if (!notifyUi.supported) throw new Error("这个浏览器不支持通知");
+  if (!notifyUi.supported) throw new Error($t("这个浏览器不支持通知"));
   notifyUi.busy = true;
   try {
     const perm = await Notification.requestPermission();
     notifyUi.permission = perm;
-    if (perm !== "granted") throw new Error(perm === "denied" ? "通知权限被拒绝了，请在浏览器的网站设置里允许通知" : "没有获得通知权限");
+    if (perm !== "granted") throw new Error(perm === "denied" ? $t("通知权限被拒绝了，请在浏览器的网站设置里允许通知") : $t("没有获得通知权限"));
     if (!notifyUi.pushSupported) return "local";
     const reg = await navigator.serviceWorker.ready;
     const { publicKey } = (await api("/api/push/key").then((r) => r.json())) as { publicKey: string };
@@ -165,7 +166,7 @@ export async function enableNotifications(): Promise<"push" | "local"> {
     // Where that is unreachable this fails with a bare English message.
     sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch((e) => {
       console.log(`push subscribe failed: ${(e as Error)?.message ?? e}`);
-      throw new Error("这个浏览器连不上它的推送服务（Chrome 用的是 Google 的，有些网络访问不了；无痕窗口也不支持），所以关掉页面后收不到通知。页面开着、在后台时仍然会提醒。");
+      throw new Error($t("这个浏览器连不上它的推送服务（Chrome 用的是 Google 的，有些网络访问不了；无痕窗口也不支持），所以关掉页面后收不到通知。页面开着、在后台时仍然会提醒。"));
     });
     await saveSubscription(sub);
     notifyUi.push = true;
@@ -203,7 +204,7 @@ export const isMuted = (room: string) => notifyUi.muted.includes(room);
 
 export async function setMuted(room: string, muted: boolean) {
   const r = await api(`/api/push/mutes/${encodeURIComponent(room)}`, { method: "PUT", body: JSON.stringify({ muted }) });
-  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? "设置失败");
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? $t("设置失败"));
   notifyUi.muted = muted ? [...new Set([...notifyUi.muted, room])] : notifyUi.muted.filter((x) => x !== room);
 }
 

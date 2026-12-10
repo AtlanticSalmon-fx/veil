@@ -6,6 +6,8 @@ import { dropFavorite, favorites, favoritesState, guard, jumpTo, restartFavorite
 import type { Saved } from "../../src/client/saved.js";
 import FileBubble from "./FileBubble.vue";
 import { LockKeyhole, Paperclip, Star, StarOff, X } from "@lucide/vue";
+import { $t, locale } from "../i18n/index.js";
+import T from "../i18n/T.vue";
 
 const emit = defineEmits<{ close: [] }>();
 const list = computed(favorites);
@@ -18,17 +20,17 @@ const live = (f: Saved) => {
   return r && r.info && !r.client.removed ? r : undefined;
 };
 const here = (f: Saved) => !!from(f)?.client.messages.some((m) => m.id === f.id);
-const title = (f: Saved) => (from(f) ? roomTitle(from(f)!) : f.roomName || "已不在的群");
+const title = (f: Saved) => (from(f) ? roomTitle(from(f)!) : f.roomName || $t("已不在的群"));
 function who(f: Saved) {
   if (f.kind === "ai") return "AI";
-  if (f.sender === ui.me?.name) return "我";
+  if (f.sender === ui.me?.name) return $t("我");
   const c = from(f)?.client;
   const n = c?.displayName(f.sender);
   return n && n !== f.sender ? n : f.name ?? f.sender;
 }
 const when = (ts: number) => {
   const d = new Date(ts);
-  return d.toLocaleString([], { ...(new Date().getFullYear() === d.getFullYear() ? {} : { year: "numeric" }), month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+  return d.toLocaleString(locale(), { ...(new Date().getFullYear() === d.getFullYear() ? {} : { year: "numeric" }), month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 };
 function open(f: Saved) {
   if (!f.room || !here(f)) return;
@@ -45,30 +47,30 @@ const restart = guard(async () => {
   <div class="overlay" @click.self="emit('close')" @keydown.esc="emit('close')">
     <section id="favoritesPanel" class="dialog">
       <header class="row">
-        <h3 class="grow row"><Star :size="18" />收藏</h3>
-        <button class="icon-btn" title="关闭" @click="emit('close')"><X /><span class="sr-only">关闭</span></button>
+        <h3 class="grow row"><Star :size="18" />{{ $t('收藏') }}</h3>
+        <button class="icon-btn" :title="$t('关闭')" @click="emit('close')"><X /><span class="sr-only">{{ $t('关闭') }}</span></button>
       </header>
-      <p class="muted small row note"><LockKeyhole :size="14" />只加密给你自己的设备，别人和服务器都看不到。</p>
+      <p class="muted small row note"><LockKeyhole :size="14" />{{ $t('只加密给你自己的设备，别人和服务器都看不到。') }}</p>
 
       <div v-if="state === 'waiting'" id="favWaiting" class="wait small">
-        <p>这台设备还没同步到你的收藏。你的另一台设备打开 Veil 后会自动同步过来。</p>
-        <p class="muted">其他设备都不在了？<a href="#" id="favRestart" @click.prevent="restart">从空的收藏重新开始</a>（原来的收藏无法找回）</p>
+        <p>{{ $t('这台设备还没同步到你的收藏。你的另一台设备打开 Veil 后会自动同步过来。') }}</p>
+        <p class="muted"><T msg="其他设备都不在了？{s1}（原来的收藏无法找回）"><template #s1><a href="#" id="favRestart" @click.prevent="restart">{{ $t('从空的收藏重新开始') }}</a></template></T></p>
       </div>
       <ul v-else id="favList" class="favs">
         <li v-for="f in list" :key="(f.room ?? '') + f.id" :data-id="f.id">
           <div class="row meta small">
             <b>{{ who(f) }}</b>
             <span class="muted grow title">{{ title(f) }} · {{ when(f.ts) }}</span>
-            <button type="button" class="icon-btn" title="取消收藏" @click="drop(f)"><StarOff /><span class="sr-only">取消收藏</span></button>
+            <button type="button" class="icon-btn" :title="$t('取消收藏')" @click="drop(f)"><StarOff /><span class="sr-only">{{ $t('取消收藏') }}</span></button>
           </div>
           <template v-if="f.kind === 'file' && f.file">
             <FileBubble v-if="live(f)" :client="live(f)!.client" :file="f.file" />
-            <div v-else class="text muted"><Paperclip :size="13" />{{ f.file.name }}（你已不在这个群里，文件下载不了）</div>
+            <div v-else class="text muted"><Paperclip :size="13" />{{ $t('{name}（你已不在这个群里，文件下载不了）', { name: f.file.name }) }}</div>
           </template>
-          <div v-else class="text" :class="{ link: here(f) }" :title="here(f) ? '跳到原消息' : undefined" @click="open(f)">{{ f.text }}</div>
+          <div v-else class="text" :class="{ link: here(f) }" :title="here(f) ? $t('跳到原消息') : undefined" @click="open(f)">{{ f.text }}</div>
         </li>
       </ul>
-      <p v-if="state !== 'waiting' && !list.length" id="favEmpty" class="muted small">还没有收藏。把鼠标移到一条消息上（手机上点一下消息），点星标就收藏了。</p>
+      <p v-if="state !== 'waiting' && !list.length" id="favEmpty" class="muted small">{{ $t('还没有收藏。把鼠标移到一条消息上（手机上点一下消息），点星标就收藏了。') }}</p>
     </section>
   </div>
 </template>

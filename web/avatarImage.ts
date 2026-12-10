@@ -2,6 +2,7 @@
 // out of it, shrunk to AVATAR_PX, re-encoded. Re-encoding through a canvas
 // also drops everything else the file carried (EXIF: camera, GPS position).
 import { AVATAR_MAX_BYTES, AVATAR_PX } from "../src/shared/avatar.js";
+import { $t } from "./i18n/index.js";
 
 export interface Crop {
   /** Centre of the cut-out square, in picture pixels. */
@@ -26,7 +27,7 @@ export async function loadPicture(file: Blob): Promise<Picture> {
       await img.decode();
       return img;
     } catch {
-      throw new Error("这张图片打不开，换一张 JPEG 或 PNG 试试");
+      throw new Error($t("这张图片打不开，换一张 JPEG 或 PNG 试试"));
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -66,5 +67,5 @@ export async function renderAvatar(pic: Picture, c: Crop): Promise<{ bytes: Uint
       if (blob.size <= AVATAR_MAX_BYTES) return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: type };
     }
   }
-  throw new Error("这张图片处理不了，换一张试试");
+  throw new Error($t("这张图片处理不了，换一张试试"));
 }

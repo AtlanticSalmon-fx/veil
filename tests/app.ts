@@ -67,7 +67,7 @@ async function main() {
   const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: SHOTS ? 2 : 1 };
 
   // ---- 1. first run: entering the address ---------------------------------------------
-  const ctx = await browser.newContext(phone);
+  const ctx = await browser.newContext({ ...phone, locale: "zh-CN" });
   await internet(ctx);
   const page = await ctx.newPage();
   const pageErrors: string[] = [];
@@ -121,7 +121,7 @@ async function main() {
 
   // ---- 3. inside the app shell ----------------------------------------------------------
   // The native bridge is faked: it records what the launcher asks of it.
-  const app = await browser.newContext({ ...phone, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 VeilApp/0.1.0" });
+  const app = await browser.newContext({ locale: "zh-CN", ...phone, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 VeilApp/0.1.0" });
   await internet(app);
   await app.addInitScript(`
     if (location.protocol === "http:") {

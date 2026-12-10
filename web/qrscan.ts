@@ -1,3 +1,4 @@
+import { $t } from "./i18n/index.js";
 // Read a QR code from the camera, for checking safety numbers. Uses the
 // browser's BarcodeDetector where there is one (Chrome on Android and macOS),
 // and jsQR (loaded only when needed) elsewhere, e.g. Safari and Firefox.
@@ -33,12 +34,12 @@ async function makeDetector(): Promise<Detector> {
  * seen, until the returned stop function is called.
  */
 export async function startScan(video: HTMLVideoElement, onCode: (text: string) => void): Promise<() => void> {
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error("这个浏览器不能使用摄像头。可以改为逐个对比数字。");
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error($t("这个浏览器不能使用摄像头。可以改为逐个对比数字。"));
   let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
   } catch {
-    throw new Error("没有拿到摄像头权限。可以在浏览器设置里允许，或者改为逐个对比数字。");
+    throw new Error($t("没有拿到摄像头权限。可以在浏览器设置里允许，或者改为逐个对比数字。"));
   }
   video.srcObject = stream;
   video.setAttribute("playsinline", "");
