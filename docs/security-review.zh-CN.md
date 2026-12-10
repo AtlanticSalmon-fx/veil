@@ -12,7 +12,7 @@
 - 网页：`web/`（重点看 XSS：`v-html`、链接、CSP）
 - 依赖：`npm audit`（0 个已知漏洞，2026-12-09）
 
-没有覆盖：ts-mls 本身的实现、WebAuthn 库、Cloudflare 平台、浏览器。
+没有覆盖：ts-mls 本身的实现、WebAuthn 库、Cloudflare 平台、浏览器。（CI 会用 IETF 官方 MLS 测试向量检查安装的 ts-mls，见 [tests/mls-vectors](../tests/mls-vectors/README.md)；这只说明计算结果和标准一致，不等于安全审计。）
 
 ## 发现和处理
 

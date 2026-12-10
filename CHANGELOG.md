@@ -21,6 +21,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 ### 改进
 
+- 测试：每次 CI 都用 IETF 官方的 MLS 测试向量（[mls-implementations](https://github.com/mlswg/mls-implementations)，固定到某个提交并校验 SHA-256）检查 Veil 实际安装的 ts-mls，覆盖 Veil 用的密码套件（套件 1）和与套件无关的部分，共 395 个；另外按 Veil 的方式在每条消息后保存、重新载入 MLS 状态，确认结果不变。升级 ts-mls 时这些测试会一起跑。`npm run test:mls-vectors`，说明见 [tests/mls-vectors/README.md](tests/mls-vectors/README.md)。部署和行为不变。
 - 维护：服务端入口 `src/server/worker.ts` 拆成几个按职责分开的文件（`room.ts` 是每个群的 Durable Object），新增架构说明 [docs/architecture.md](docs/architecture.zh-CN.md)，依赖每周由 Dependabot 自动提更新。部署和行为不变。
 - 维护：客户端 `VeilClient`、网页状态 `web/session.ts` 和聊天界面 `RoomView.vue` 按职责拆成几个文件（见 [docs/architecture.md](docs/architecture.zh-CN.md)），方便多人同时改。部署和行为不变。
 - **部署文档有英文版了**：部署、升级、演示站、备份与恢复、故障报警、威胁模型、元数据、安全审查、通知、消息定时消失这十篇，英文是 `docs/<名字>.md`，中文改名为 `docs/<名字>.zh-CN.md`（和 README 的做法一致），每篇顶部可以切换语言。`SECURITY.md` 改为英文在前、中文在后。更新记录暂时仍是中文。

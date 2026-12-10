@@ -46,6 +46,8 @@ jobs:
       - run: npm run build
       - name: "@AI 单元测试"
         run: node scripts/test-all.mjs ai
+      - name: IETF MLS 测试向量（ts-mls）
+        run: node scripts/test-all.mjs mls-vectors
       - name: package.json 的版本在 CHANGELOG.md 里有记录
         run: node scripts/release-notes.mjs --check > /dev/null
       # 别人的部署已经跑过这些迁移：改动或删除旧文件，他们升级时不会重跑，表结构就对不上了。
