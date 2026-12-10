@@ -1,0 +1,72 @@
+// Debug routes for the test suites. All of them answer 404 unless VEIL_DEBUG=1,
+// which only `npm run dev` and scripts/test-all.mjs set; never in production.
+import { Hono } from "hono";
+import { requireUser, type Vars } from "./auth.js";
+import { wipeDue, wipeIfDue } from "./demo.js";
+import { scheduled as opsScheduled, status as opsStatus, bump, type OpsEnv } from "./ops.js";
+import { DAY, expireFiles } from "./retention.js";
+import { roomStub } from "./room.js";
+import type { Env } from "./env.js";
+
+export const debug = new Hono<{ Bindings: Env; Variables: Vars }>();
+
+// Scoped to the debug paths only: this app is mounted on /api next to everything else.
+for (const path of ["/debug/*", "/rooms/:room/debug/*"]) {
+  debug.use(path, async (c, next) => {
+    if (c.env.VEIL_DEBUG !== "1") return c.notFound();
+    await next();
+  });
+}
+
+// Debug only: pretend some requests failed / some Workers AI calls happened,
+// then run the cron as if it were `now`, with alerts going to `webhook`.
+debug.post("/debug/ops", async (c) => {
+  const q = (k: string) => c.req.query(k);
+  const now = Number(q("now")) || Date.now();
+  if (q("reset")) await c.env.DB.batch([c.env.DB.prepare("DELETE FROM ops_counters"), c.env.DB.prepare("DELETE FROM ops_state")]);
+  for (let i = 0; i < (Number(q("errors")) || 0); i++) await bump(c.env.DB, "err", now);
+  for (let i = 0; i < (Number(q("ai")) || 0); i++) await bump(c.env.DB, "ai", now);
+  if (q("boom")) throw new Error("debug failure");
+  const env: OpsEnv = { ...c.env, ALERT_WEBHOOK: q("webhook") ?? c.env.ALERT_WEBHOOK, BACKUP: q("backup") ?? c.env.BACKUP, BACKUP_KEEP_DAYS: q("keep") ?? c.env.BACKUP_KEEP_DAYS };
+  if (q("run")) await opsScheduled(env, async () => {}, now);
+  return c.json({ ok: true, status: q("status") ? await opsStatus(env, now) : undefined });
+});
+
+// Debug only: run the demo wipe (demo.ts) as the cron would.
+debug.post("/debug/demo-wipe", async (c) => {
+  await wipeDue(c.env);
+  let steps = 1;
+  while (!(await wipeIfDue(c.env))) steps++;
+  return c.json({ ok: true, steps });
+});
+
+// Debug only: pretend the caller's session was last renewed `days` days ago.
+debug.post("/debug/session-age", requireUser, async (c) => {
+  const days = Number(c.req.query("days")) || 0;
+  await c.env.DB.prepare("UPDATE sessions SET expires_at = expires_at - ? WHERE token_hash=?").bind(days * DAY, c.var.sessionHash).run();
+  return c.json({ ok: true });
+});
+
+// Debug only: dump what the server stores so tests can prove it is
+// ciphertext. Off unless VEIL_DEBUG=1 (local `npm run dev`); 404 in production.
+debug.get("/rooms/:room/debug/dump", async (c) => {
+  return c.json(await roomStub(c.env, c.req.param("room")).dump());
+});
+
+// Debug only: pretend `days` days have passed for this room (messages and
+// attachments), then run the expiry the alarm and the daily cron would run.
+debug.post("/rooms/:room/debug/age", async (c) => {
+  const id = c.req.param("room");
+  // ?ms=: an exact amount, run through the room's alarm (disappearing messages).
+  const ms = Number(c.req.query("ms")) || 0;
+  if (ms) {
+    const pruned = await roomStub(c.env, id).debugAgeMs(ms);
+    return c.json({ pruned });
+  }
+  const days = Number(c.req.query("days")) || 0;
+
+  await c.env.DB.prepare("UPDATE files SET created_at = created_at - ? WHERE room=?").bind(days * DAY, id).run();
+  const pruned = await roomStub(c.env, id).debugAge(days);
+  const expired = await expireFiles(c.env);
+  return c.json({ pruned, ...expired });
+});

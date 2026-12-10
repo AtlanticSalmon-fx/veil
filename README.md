@@ -271,7 +271,7 @@ npm run test:all   # every suite, each on its own fresh local server (what CI ru
 
 Every pull request runs type checks, the build and all Node and Chrome test suites in GitHub Actions ([ci.yml](.github/workflows/ci.yml)).
 
-Architecture, the full test list, and the design of accounts, devices, attachments and metadata protection are in [docs/development.md](docs/development.md) (Chinese).
+The architecture is in [docs/architecture.md](docs/architecture.md). The full test list and the design of accounts, devices, attachments and metadata protection are in [docs/development.md](docs/development.md) (Chinese).
 
 Built with Cloudflare Workers, Durable Objects (one per group, orders MLS commits and stores ciphertext), D1, R2, Workers AI, [ts-mls](https://github.com/LukaJCB/ts-mls), [Hono](https://hono.dev) and Vue 3.
 

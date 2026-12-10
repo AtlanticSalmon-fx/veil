@@ -13,8 +13,14 @@ Vue 3 聊天界面（群列表、建群、邀请、收发消息、成员管理�
 
 ## 结构
 
+先看 **[docs/architecture.md](architecture.zh-CN.md)**（架构总览：各部分怎么配合、一条消息怎么走、数据存在哪）。下面是逐个文件的清单。
+
 ```
-src/server/worker.ts       Hono Worker + 每房间一个 Durable Object（成员和角色、SQLite 存密文、按 epoch 排序提交、WebSocket 广播）
+src/server/worker.ts       入口：Hono 路由、安全响应头、建群和群列表、匿名发送接口、WebSocket 升级、定时任务
+src/server/room.ts         每房间一个 Durable Object（成员和角色、SQLite 存密文、按 epoch 排序提交、WebSocket 广播、到期删除）
+src/server/env.ts          Worker 拿到的全部绑定和设置
+src/server/retention.ts    密文保留多久、定时任务里的附件清理
+src/server/debug.ts        只给测试用的调试接口（没有 VEIL_DEBUG=1 时 404）
 src/server/auth.ts         Passkey 注册 / 登录 / 找回，Cookie 会话，同源检查
 src/server/ratelimit.ts    登录相关接口限流（D1 计数）
 src/server/devices.ts      设备：登记、列表、吊销；扫码 / 已有设备确认添加新设备（安全码）
@@ -90,6 +96,7 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 ```bash
 npm run test:all            # 全部；每套测试各起一份全新的本地服务，互不影响，约 5 分钟
 npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；也可以直接写名字：npm run test:all -- e2e links
+npm run test:all -- browser --shard 1/2   # 把选中的测试分成 2 份，只跑第 1 份（CI 用它让两台机器同时跑）
 ```
 
 新加的测试要登记到 `scripts/test-all.mjs` 的 `SUITES` 里，CI 才会跑（`package.json` 里有、`SUITES` 里没有的，`test:all` 会直接报错提醒）。
@@ -105,8 +112,8 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 | 任务 | 内容 |
 |---|---|
 | 类型检查、构建、版本记录 | `tsc`、`vite build`、@AI 单元测试；`package.json` 的版本在 CHANGELOG 里有记录；PR 不能改动或删除已有的迁移文件，新迁移的编号要排在最后 |
-| 测试（node） | e2e、devices、ids、metadata、vanish、push、security、chat |
-| 测试（browser） | browser、pwa、search、invites、abuse、safety、onboarding、links、chat-ui、ops（runner 自带的 Chrome） |
+| 测试（node） | 不用浏览器的那些：e2e、devices、metadata、security、chat 等（`scripts/test-all.mjs` 的 `SUITES` 里 `chrome: false` 的） |
+| 测试（browser 1/2、2/2） | 驱动 Chrome 的那些（`chrome: true`），分成两份同时跑（`--shard`），用 runner 自带的 Chrome |
 | ci | 汇总：上面任何一个没过它就不过。**分支保护只需要把这一项设为必须通过** |
 
 失败的那套测试会自动在全新的服务上再跑一次（`VEIL_TEST_RETRIES`），两次都不过才算失败；运行摘要里有每套的结果和用时。

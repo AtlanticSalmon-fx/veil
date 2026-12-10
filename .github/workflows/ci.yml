@@ -76,7 +76,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [node, browser]
+        # Chrome 端的测试分两份同时跑（scripts/test-all.mjs 的 --shard）。
+        group: [node, "browser --shard 1/2", "browser --shard 2/2"]
     steps:
       - name: 拉取代码
         env:

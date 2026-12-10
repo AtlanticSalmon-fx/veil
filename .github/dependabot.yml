@@ -1,0 +1,43 @@
+# Dependency updates, kept quiet enough for one maintainer:
+#   - once a week, minor and patch updates arrive together as ONE pull request per
+#     folder; CI runs every test on it, so a green one is safe to merge;
+#   - major versions come one at a time, because they need reading;
+#   - security fixes are opened right away, whatever the schedule says.
+# The crypto libraries (ts-mls and the passkey library) are kept out of the
+# weekly bundle and come as their own pull request, so the changelog gets read
+# before merging (docs/threat-model.md).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    ignore:
+      # ts-mls pins an exact @noble/hashes as its peer; @noble/hashes and @scure/bip39
+      # (which depends on it) can only move when ts-mls does.
+      - dependency-name: "@noble/hashes"
+      - dependency-name: "@scure/bip39"
+    groups:
+      crypto:
+        patterns: ["ts-mls", "@noble/*", "@scure/*", "@simplewebauthn/*"]
+      weekly:
+        patterns: ["*"]
+        exclude-patterns: ["ts-mls", "@noble/*", "@scure/*", "@simplewebauthn/*"]
+        update-types: [minor, patch]
+
+  # The phone app shell (Capacitor).
+  - package-ecosystem: npm
+    directory: /app
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 2
+    groups:
+      app:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions:
+        patterns: ["*"]
