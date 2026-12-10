@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability / 安全漏洞
+    url: https://github.com/AtlanticSalmon-fx/veil/security/advisories/new
+    about: Please report security problems privately here, not in a public issue. 安全问题请在这里私下报告，不要开公开 issue。
+  - name: Deployment guide / 部署文档
+    url: https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/deploy.md#troubleshooting
+    about: Setup steps and common deployment errors. 部署步骤和常见报错，提问前可以先看一眼。

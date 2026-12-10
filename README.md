@@ -73,7 +73,7 @@ Small, privacy-minded teams (a few people up to a few dozen) who want:
 - Open registration with Cloudflare Turnstile and per-IP limits, or invite-only.
 - An admin panel to control who can use the site's AI. Admins never see any chat content.
 
-> The interface comes in English and Simplified Chinese: it follows your browser's language and can be switched under Profile. More translations are welcome ([how](docs/development.md), in Chinese).
+> The interface comes in English and Simplified Chinese: it follows your browser's language and can be switched under Profile. More translations are welcome ([how](CONTRIBUTING.md#interface-text-chinese-and-english)).
 
 <table>
   <tr>
@@ -277,7 +277,7 @@ Built with Cloudflare Workers, Durable Objects (one per group, orders MLS commit
 
 ## Contributing
 
-Issues and pull requests are welcome, translations of the interface especially. If Veil is useful to you, a star helps other teams find it.
+Issues and pull requests are welcome, translations of the interface especially. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to run Veil locally, the tests, and what a pull request needs. If Veil is useful to you, a star helps other teams find it.
 
 ## License
 

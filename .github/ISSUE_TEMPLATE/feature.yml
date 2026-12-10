@@ -1,0 +1,35 @@
+name: Feature request / 功能建议
+description: Something you would like Veil to do. 你希望 Veil 能做的事。
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Chinese are both fine. 中文英文都可以。
+
+        Veil stays small and easy to deploy, and the server must never see message content. Ideas that fit those two limits have the best chance. 
+        Veil 想保持轻量、好部署，而且服务器不能看到消息内容。符合这两点的建议最容易被采纳。
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do / 你想解决什么问题
+      description: The situation you are in, not the solution yet. 先说遇到的情况，不急着说方案。
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you have in mind / 你设想的做法
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: How you manage today / 现在是怎么凑合的
+      description: Optional. 可选。
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you like to build it / 愿意自己来做吗
+      options:
+        - label: I would like to open a pull request for this. 我愿意为它提一个 PR。
