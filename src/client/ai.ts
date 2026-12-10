@@ -8,7 +8,10 @@ import { $t } from "../shared/i18n/index.js";
 // tick. The answer then goes back to the group as an ordinary MLS message.
 //
 // Two kinds of endpoint:
-//   - "anthropic": Claude through the official SDK (browser mode).
+//   - "anthropic": any Anthropic-compatible Messages endpoint. Anthropic's own
+//     (the default) goes through the official SDK (browser mode); others
+//     (DeepSeek, Kimi, Zhipu, OpenRouter, relays, …) through plain fetch with
+//     as few headers as possible, so their CORS rules are more likely to allow it.
 //   - "openai": any OpenAI-compatible Chat Completions endpoint (OpenAI,
 //     OpenRouter, DeepSeek, …), with plain fetch + server-sent events.
 //   - "workers": Cloudflare Workers AI through this Veil deployment (the
@@ -22,7 +25,10 @@ export type AiProvider = "anthropic" | "openai";
 
 export interface AiConfig {
   provider: AiProvider | "workers";
-  /** OpenAI-compatible: base URL up to and including /v1. Workers AI: this deployment's endpoint for the room. */
+  /**
+   * OpenAI-compatible: base URL up to and including /v1. Anthropic-compatible:
+   * base URL before /v1 ("" = Anthropic's own). Workers AI: this deployment's endpoint for the room.
+   */
   baseUrl: string;
   model: string;
   apiKey: string;
@@ -30,7 +36,9 @@ export interface AiConfig {
 
 export const AI_DEFAULTS: Record<AiProvider, { baseUrl: string; model: string; models: string[]; label: string; host: string }> = {
   anthropic: {
-    label: "Claude (Anthropic)",
+    get label() {
+      return $t("Anthropic 兼容接口");
+    },
     baseUrl: "https://api.anthropic.com",
     host: "api.anthropic.com",
     model: "claude-opus-5-5",
@@ -47,14 +55,33 @@ export const AI_DEFAULTS: Record<AiProvider, { baseUrl: string; model: string; m
   },
 };
 
+/**
+ * An Anthropic-compatible base URL as the SDK wants it: no trailing slash and
+ * no "/v1" or "/v1/messages" (people often paste those); "" = Anthropic's own.
+ */
+export function anthropicBase(baseUrl: string): string {
+  const u = baseUrl.trim().replace(/\/+$/, "").replace(/\/v1(\/messages)?$/i, "").replace(/\/+$/, "");
+  return u || AI_DEFAULTS.anthropic.baseUrl;
+}
+
+/** Anthropic's own API (as opposed to another Anthropic-compatible endpoint). */
+export function isOfficialAnthropic(cfg: Pick<AiConfig, "provider" | "baseUrl">): boolean {
+  if (cfg.provider !== "anthropic") return false;
+  try {
+    return new URL(anthropicBase(cfg.baseUrl)).host === AI_DEFAULTS.anthropic.host;
+  } catch {
+    return false;
+  }
+}
+
 /** Where the request will go, for the "this leaves the encryption" warning. */
 export function aiHost(cfg: AiConfig): string {
-  if (cfg.provider === "anthropic") return AI_DEFAULTS.anthropic.host;
   if (cfg.provider === "workers") return "Cloudflare Workers AI";
+  const url = cfg.provider === "anthropic" ? anthropicBase(cfg.baseUrl) : cfg.baseUrl;
   try {
-    return new URL(cfg.baseUrl).host;
+    return new URL(url).host;
   } catch {
-    return cfg.baseUrl;
+    return url;
   }
 }
 
@@ -63,10 +90,10 @@ export function checkConfig(cfg: AiConfig | undefined): asserts cfg is AiConfig 
   if (cfg?.provider === "workers") return;
   if (!cfg || !cfg.apiKey.trim()) throw new Error($t("还没有设置 AI 的 API Key"));
   if (!cfg.model.trim()) throw new Error($t("还没有选模型"));
-  if (cfg.provider === "openai") {
+  if (cfg.provider === "openai" || cfg.baseUrl.trim()) {
     let u: URL;
     try {
-      u = new URL(cfg.baseUrl);
+      u = new URL(cfg.provider === "anthropic" ? anthropicBase(cfg.baseUrl) : cfg.baseUrl);
     } catch {
       throw new Error($t("接口地址不是有效的 URL"));
     }
@@ -218,6 +245,7 @@ async function askWorkers(cfg: AiConfig, prompt: AiPrompt, onText?: (s: string) 
 const MODERN_CLAUDE = /^claude-(opus-5-5|sonnet-5-5|fable-5-[12])$/;
 
 async function askClaude(cfg: AiConfig, prompt: AiPrompt, onText?: (s: string) => void, signal?: AbortSignal): Promise<AskResult> {
+  if (!isOfficialAnthropic(cfg)) return askAnthropicCompatible(cfg, prompt, onText, signal);
   const { default: Anthropic } = await import("@anthropic-ai/sdk");
   const client = new Anthropic({
     apiKey: cfg.apiKey.trim(),
@@ -267,6 +295,81 @@ function claudeError(Anthropic: AnthropicCtor, e: unknown): Error {
   if (e instanceof Anthropic.APIConnectionError) return new Error($t("连不上 Anthropic（网络问题，或被浏览器拦截）"));
   if (e instanceof Anthropic.APIError) return new Error($t("Anthropic 出错（{status}）：{message}", { status: e.status ?? "?", message: e.message }));
   return e instanceof Error ? e : new Error(String(e));
+}
+
+/** Version header the Messages API format is pinned to. */
+const ANTHROPIC_VERSION = "2023-06-01";
+
+/**
+ * Another provider's Anthropic-compatible Messages endpoint, with plain fetch.
+ * The SDK adds headers of its own (x-stainless-*, the direct-browser-access
+ * one) that third-party CORS rules often reject, so it is only used for
+ * Anthropic itself. The key goes both as x-api-key and as a bearer token:
+ * providers differ in which one they read.
+ */
+async function askAnthropicCompatible(cfg: AiConfig, prompt: AiPrompt, onText?: (s: string) => void, signal?: AbortSignal): Promise<AskResult> {
+  const url = anthropicBase(cfg.baseUrl) + "/v1/messages";
+  const key = cfg.apiKey.trim();
+  let model = cfg.model.trim();
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": key, authorization: `Bearer ${key}`, "anthropic-version": ANTHROPIC_VERSION },
+      body: JSON.stringify({
+        model,
+        max_tokens: 8000,
+        stream: true,
+        system: prompt.system,
+        messages: [{ role: "user", content: prompt.user }],
+      }),
+      signal,
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+  } catch (e) {
+    if ((e as Error)?.name === "AbortError") throw new Error($t("已取消"));
+    throw new Error($t("连不上 {host}（网络问题，或该接口不允许浏览器直接访问）", { host: aiHost(cfg) }));
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } | string };
+    const detail = typeof body.error === "string" ? body.error : body.error?.message;
+    const hint = res.status === 401 ? $t("API Key 无效") : res.status === 404 ? $t("接口地址或模型名不对") : res.status === 429 ? $t("请求太频繁或额度用完了") : $t("请求失败");
+    throw new Error(detail ? $t("{hint}（{status}）：{detail}", { hint, status: res.status, detail: detail.slice(0, 200) }) : $t("{hint}（{status}）", { hint, status: res.status }));
+  }
+  type Msg = { model?: string; stop_reason?: string | null; content?: { type: string; text?: string }[] };
+  const refused = () => new Error($t("AI 拒绝回答这个问题"));
+  const type = res.headers.get("content-type") ?? "";
+  if (!type.includes("text/event-stream") || !res.body) {
+    // Some compatible servers ignore stream: true.
+    const j = (await res.json()) as Msg;
+    if (j.stop_reason === "refusal") throw refused();
+    return { text: (j.content ?? []).flatMap((b) => (b.type === "text" && b.text ? [b.text] : [])).join("").trim(), model: j.model ?? model };
+  }
+  let text = "";
+  try {
+    for await (const data of sseData(res.body, signal)) {
+      let j: { type?: string; message?: Msg; delta?: { type?: string; text?: string; stop_reason?: string | null }; error?: { message?: string } };
+      try {
+        j = JSON.parse(data);
+      } catch {
+        continue;
+      }
+      if (j.type === "error" || j.error) throw new Error($t("AI 出错：{message}", { message: j.error?.message ?? $t("未知错误") }));
+      if (j.type === "message_start" && j.message?.model) model = j.message.model;
+      if (j.type === "content_block_delta" && j.delta?.type === "text_delta" && j.delta.text) {
+        text += j.delta.text;
+        onText?.(text);
+      }
+      if (j.type === "message_delta" && j.delta?.stop_reason === "refusal") throw refused();
+      if (j.type === "message_stop") break;
+    }
+  } catch (e) {
+    if ((e as Error)?.name === "AbortError") throw new Error($t("已取消"));
+    throw e;
+  }
+  if (signal?.aborted) throw new Error($t("已取消"));
+  return { text: text.trim(), model };
 }
 
 // ---- OpenAI-compatible --------------------------------------------------------------

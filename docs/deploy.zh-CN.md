@@ -161,7 +161,7 @@
 2. 把显示的**站点密钥**填进仓库变量 `VEIL_TURNSTILE_SITE_KEY`，**密钥**填进仓库 secret `VEIL_TURNSTILE_SECRET`。
 3. 重新部署。
 
-自动配置失败时部署不会失败，只是不开人机验证，日志里会写原因和上面的步骤。想关掉人机验证就设 `VEIL_TURNSTILE=off`。绑定自己的域名后要把域名加进 `VEIL_TURNSTILE_DOMAINS` 再部署一次（手动建的就在控制台里加）。
+自动配置失败时部署不会失败，只是不开人机验证，日志里会写原因和上面的步骤。想关掉人机验证就设 `VEIL_TURNSTILE=off`。很多成员通过 Tor 注册、被 Turnstile 拦住的话，见 [tor.md](tor.zh-CN.md#人机验证和按-ip-的限制)。绑定自己的域名后要把域名加进 `VEIL_TURNSTILE_DOMAINS` 再部署一次（手动建的就在控制台里加）。
 
 ### 管理员
 
@@ -174,6 +174,8 @@
 Cloudflare 控制台 → 这个 Worker →「设置 → 域和路由」→ 添加自定义域。域名要在同一个 Cloudflare 账号里。
 
 注意：passkey 绑定在域名上。在 `workers.dev` 网址上注册的 passkey 换到新域名后不能用，需要在新域名上用「忘了 passkey」+ 24 词恢复（会给账号绑一个新 passkey），群和聊天记录在浏览器本地，也和网址绑定。所以最好**在邀请别人之前就定好域名**。
+
+绑定自己的域名后，还可以打开 Cloudflare 免费的 **Onion Routing**（在这个域名的「网络」页面），让 Tor 浏览器用户经过 Cloudflare 的洋葱服务访问，不经过出口节点。见 [tor.md](tor.zh-CN.md#onion-routing需要自己的域名)，里面也写了通过 Tor 使用时哪些能用、哪些不能用。
 
 ## 费用
 
