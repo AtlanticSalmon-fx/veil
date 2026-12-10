@@ -60,9 +60,12 @@
     "test:interop": "tsx tests/interop.ts",
     "test:mls-vectors": "tsx tests/mls-vectors.ts",
     "test:pq": "tsx tests/pq.ts",
+    "test:pq-upgrade": "tsx tests/pq-upgrade.ts",
     "test:fuzz": "tsx tests/fuzz.ts",
     "test:fuzz-server": "tsx tests/fuzz-server.ts",
-    "backup": "node scripts/backup.mjs"
+    "backup": "node scripts/backup.mjs",
+    "test:selfhost": "tsx tests/selfhost.ts",
+    "build:selfhost": "vite build && node scripts/selfhost.mjs build"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",
@@ -88,6 +91,7 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
+    "workerd": "1.20261209.1",
     "wrangler": "^4.172.1"
   },
   "type": "module",

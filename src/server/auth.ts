@@ -20,7 +20,7 @@ import {
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
-import { recoverMessage, registerMessage, verify } from "../shared/identity.js";
+import { addPasskeyMessage, recoverMessage, registerMessage, verify } from "../shared/identity.js";
 import { clientIp, hit, ipKey, limitByIp, tooMany } from "./ratelimit.js";
 import { checkUsername, randomId } from "../shared/ids.js";
 import { isAdmin, newAccountFlags, newAccountPolicy } from "./accounts.js";
@@ -428,8 +428,12 @@ auth.post("/recover/verify", async (c) => {
 // ---- add a passkey while logged in -------------------------------------------
 // A device added by another device (QR link) gets a session but no passkey;
 // this lets it make one, so it can log in again once the session expires.
+// The request must be signed by the device the session is bound to: someone
+// holding only the cookie could otherwise add their own passkey and keep a
+// way into the account for good.
 
 auth.post("/passkey/options", requireUser, async (c) => {
+  if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   const u = await c.env.DB.prepare("SELECT user_handle FROM users WHERE name=?").bind(c.var.user).first<{ user_handle: string | null }>();
   if (!u?.user_handle) return c.json({ error: tr(c, "这个账号不能添加 passkey") }, 400);
   const existing = await c.env.DB.prepare("SELECT id FROM passkeys WHERE user=?").bind(c.var.user).all<{ id: string }>();
@@ -439,12 +443,44 @@ auth.post("/passkey/options", requireUser, async (c) => {
 });
 
 auth.post("/passkey/verify", requireUser, async (c) => {
-  const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON }>();
+  const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON; deviceSig?: string }>();
   const flow = await takeFlow(c, body.flowId, "addpasskey");
   if (!flow?.user || flow.user !== c.var.user) return c.json({ error: tr(c, "流程已过期，请重试") }, 400);
+  const dev = c.var.device
+    ? await c.env.DB.prepare("SELECT sig_key FROM devices WHERE id=? AND user=? AND revoked_at IS NULL").bind(c.var.device, c.var.user).first<string>("sig_key")
+    : null;
+  if (!dev || typeof body.deviceSig !== "string" || !(await verify(dev, body.deviceSig, addPasskeyMessage(c.var.user, flow.challenge)))) {
+    return c.json({ error: tr(c, "需要这台设备的签名才能添加 passkey，请刷新页面后重试") }, 403);
+  }
   const cred = await verifyNewPasskey(c, flow.challenge, body.response);
   if (!cred) return c.json({ error: tr(c, "passkey 验证失败") }, 400);
   await insertPasskey(c, c.var.user, cred).run();
+  return c.json({ ok: true });
+});
+
+// ---- my passkeys: see and remove them -----------------------------------------
+
+auth.get("/passkeys", requireUser, async (c) => {
+  const rows = await c.env.DB.prepare("SELECT id, transports, created_at AS createdAt FROM passkeys WHERE user=? ORDER BY created_at")
+    .bind(c.var.user)
+    .all<{ id: string; transports: string | null; createdAt: number }>();
+  return c.json({
+    passkeys: rows.results.map((r) => ({ id: r.id, createdAt: r.createdAt, transports: (JSON.parse(r.transports || "[]") as unknown[]).filter((t) => typeof t === "string") })),
+  });
+});
+
+// Needs a fresh passkey confirmation (like removing a device). Removing one
+// also ends sessions that are not bound to a device yet (a login whose
+// browser never registered), which no device removal would reach.
+auth.delete("/passkeys/:id", requireUser, async (c) => {
+  const body = await c.req.json<{ stepUp?: { flowId?: string; response?: AuthenticationResponseJSON } }>().catch(() => ({}) as { stepUp?: undefined });
+  const err = await checkStepUp(c, body.stepUp);
+  if (err) return c.json({ error: err, stepUp: true }, 403);
+  const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM passkeys WHERE user=?").bind(c.var.user).first<number>("n");
+  if ((n ?? 0) <= 1) return c.json({ error: tr(c, "至少要留一个 passkey") }, 409);
+  const gone = await c.env.DB.prepare("DELETE FROM passkeys WHERE id=? AND user=? RETURNING id").bind(c.req.param("id"), c.var.user).first("id");
+  if (!gone) return c.json({ error: "not found" }, 404);
+  await c.env.DB.prepare("DELETE FROM sessions WHERE user=? AND device IS NULL AND token_hash != ?").bind(c.var.user, c.var.sessionHash).run();
   return c.json({ ok: true });
 });
 

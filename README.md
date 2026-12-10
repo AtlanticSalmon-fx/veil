@@ -222,6 +222,17 @@ The full guide, covering costs, a custom domain, manual Turnstile setup, what th
 
 A small team normally stays inside Cloudflare's free tier (Workers, Durable Objects, D1, R2, and 10,000 Workers AI "neurons" a day). @AI on Workers AI is paid by whoever deploys; if you are worried about it, set `VEIL_WORKERS_AI=off` and let members use their own keys. See the cost table in [docs/deploy.md](docs/deploy.md#costs).
 
+## Or run it on your own server
+
+Rather keep everything on a machine of your own, such as an office network or a server where Cloudflare is slow? The same Veil runs in Docker, on workerd (the open-source runtime behind Cloudflare Workers), with Caddy for HTTPS:
+
+```bash
+# docker-compose.yml, Caddyfile and .env from selfhost/
+docker compose up -d
+```
+
+One small server is enough. Setup, private networks without a public domain, backups and upgrades: [docs/self-host.md](docs/self-host.md).
+
 ## Using Veil
 
 Once you have deployed and registered, this is how day-to-day use works. The bottom-left corner shows your name and a row of icons (devices, notifications, AI settings, sign out; admins also get a shield). Most things below start there. The interface comes in English and Chinese: it follows your browser's language, and you can switch on the sign-in page or in your profile.

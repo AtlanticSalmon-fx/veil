@@ -2,6 +2,8 @@
 
 English · [简体中文](backup.zh-CN.md)
 
+> Running Veil on your own server with Docker? Backups work differently there: see [self-host.md](self-host.md#backups).
+
 Veil's data lives in three places, and losing each has a different cost:
 
 | Data | Where | How it is protected | If it is lost |
@@ -18,7 +20,7 @@ Every day after 03:17 UTC, the Worker exports the D1 database as SQL, compresses
 
 - Where to look: as an admin, open the shield icon in the bottom-left corner (**Admin**). The top of the panel shows the time and size of the last backup, and a **Back up now** button (worth pressing before an upgrade).
 - If no backup has succeeded for more than 36 hours, an alert is raised (see [monitoring.md](monitoring.md)).
-- What a backup contains: account IDs, passkey public keys, identity public keys, devices, group member lists and settings, push subscriptions. As in D1 itself, there is **no chat content**, and no private keys or recovery phrases. It leaves out rate-limit counters, half-finished sign-ins and one-time KeyPackages (devices upload fresh ones the next time they open Veil after a restore).
+- What a backup contains: account IDs, passkey public keys, identity public keys, devices, group member lists and settings, push subscriptions. As in D1 itself, there is **no chat content**, and no private keys or recovery phrases. It leaves out rate-limit counters, half-finished sign-ins and one-time KeyPackages (devices upload fresh ones the next time they open Veil after a restore), and the server's own push keys (the Web Push signing key and the push relay key: anyone holding a backup could otherwise send notifications as your server). After a restore the server makes new ones; browsers renew their push subscription the next time Veil is opened, and the relay key is fetched again by itself.
 - Backups share the R2 bucket with attachments, but the download endpoint that room members use cannot reach this directory.
 
 Settings (repository variables; redeploy after changing them):

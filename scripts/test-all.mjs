@@ -12,6 +12,9 @@
 //   --no-build                               skip `vite build` (dist/ is already current)
 //   --shard 1/2                              split what was selected into 2 parts, run the 1st
 //                                            (CI runs the Chrome suites on two machines at once)
+//   --runtime workerd                        run each server the self-hosted way (workerd, see
+//                                            scripts/selfhost.mjs) instead of `wrangler dev`;
+//                                            needs Python 3 with pycapnp
 //
 // Environment: CHROME_PATH (default /usr/bin/google-chrome), VEIL_TEST_PORT (default 8787),
 // VEIL_TEST_RETRIES (default 1: a failed suite is run once more on a fresh server).
@@ -24,14 +27,17 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // file: tests/<name>.ts. server: needs a local Worker. chrome: drives Chrome (needs dist/).
+// only: runs on that runtime alone ("wrangler" or "workerd"); the default is both.
 const SUITES = [
   { name: "ai", server: false, chrome: false },
   { name: "i18n", server: false, chrome: false },
   { name: "mls-vectors", server: false, chrome: false },
   { name: "fuzz", server: false, chrome: false },
   { name: "e2e", server: true, chrome: false },
+  { name: "selfhost", server: true, chrome: false, only: "workerd" },
   { name: "devices", server: true, chrome: false },
   { name: "pq", server: true, chrome: false },
+  { name: "pq-upgrade", server: true, chrome: false },
   { name: "sync", server: true, chrome: false },
   { name: "ids", server: true, chrome: false },
   { name: "metadata", server: true, chrome: false },
@@ -92,21 +98,27 @@ if (unlisted.length) {
 
 const args = process.argv.slice(2);
 const noBuild = args.includes("--no-build");
+const runtimeAt = args.indexOf("--runtime");
+const RUNTIME = runtimeAt < 0 ? "wrangler" : args[runtimeAt + 1];
+if (RUNTIME !== "wrangler" && RUNTIME !== "workerd") {
+  console.error("--runtime 只能是 wrangler 或 workerd");
+  process.exit(2);
+}
 const shardAt = args.indexOf("--shard");
 const shard = shardAt < 0 ? null : /^(\d+)\/(\d+)$/.exec(args[shardAt + 1] ?? "");
 if (shardAt >= 0 && (!shard || +shard[1] < 1 || +shard[1] > +shard[2])) {
   console.error("--shard 要写成 1/2 这样（第几份/共几份）");
   process.exit(2);
 }
-const picks = args.filter((a, i) => !a.startsWith("--") && (shardAt < 0 || i !== shardAt + 1));
+const picks = args.filter((a, i) => !a.startsWith("--") && (shardAt < 0 || i !== shardAt + 1) && (runtimeAt < 0 || i !== runtimeAt + 1));
 const unknown = picks.filter((p) => p !== "node" && p !== "browser" && !SUITES.some((s) => s.name === p));
 if (unknown.length) {
   console.error(`没有这个测试：${unknown.join(", ")}\n可选：node, browser, ${SUITES.map((s) => s.name).join(", ")}`);
   process.exit(2);
 }
-const chosen = picks.length
-  ? SUITES.filter((s) => picks.includes(s.name) || (picks.includes("node") && !s.chrome) || (picks.includes("browser") && s.chrome))
-  : SUITES;
+const chosen = (
+  picks.length ? SUITES.filter((s) => picks.includes(s.name) || (picks.includes("node") && !s.chrome) || (picks.includes("browser") && s.chrome)) : SUITES
+).filter((s) => !s.only || s.only === RUNTIME);
 // Every n-th suite, so long and short ones spread over the parts.
 const selected = shard ? chosen.filter((_, i) => i % +shard[2] === +shard[1] - 1) : chosen;
 
@@ -129,6 +141,13 @@ if (selected.some((s) => s.server) && !noBuild) {
   const r = spawnSync(bin("vite"), ["build"], { cwd: root, stdio: "inherit" });
   if (r.status !== 0) process.exit(r.status ?? 1);
 }
+// The self-hosted build, once; each server then gets a config with its own data directory.
+const SELFHOST = RUNTIME === "workerd" ? mkdtempSync(join(tmpdir(), "veil-selfhost-")) : null;
+if (SELFHOST && selected.some((s) => s.server)) {
+  console.log("▶ 构建自托管版（scripts/selfhost.mjs）");
+  const r = spawnSync("node", ["scripts/selfhost.mjs", "build", "--out", SELFHOST, "--data-dir", join(SELFHOST, "unused"), "--listen", `127.0.0.1:${PORT}`], { cwd: root, stdio: "inherit" });
+  if (r.status !== 0) process.exit(r.status ?? 1);
+}
 
 async function up() {
   try {
@@ -138,21 +157,40 @@ async function up() {
   }
 }
 
+/** workerd with the self-hosted build: migrations run inside, settings come from VEIL_* variables. */
+function spawnWorkerd(state) {
+  const cfg = join(state, "veil.bin");
+  const r = spawnSync("node", ["scripts/selfhost.mjs", "config", cfg, "--out", SELFHOST, "--data-dir", state, "--listen", `127.0.0.1:${PORT}`], { cwd: root, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`自托管配置生成失败：\n${r.stdout}${r.stderr}`);
+  const vars = Object.fromEntries(DEV_VARS.map((v) => v.split(/:(.*)/s)).map(([k, v]) => [k.startsWith("VEIL_") ? k : `VEIL_${k}`, v]));
+  return spawn(bin("workerd"), ["serve", "-b", cfg, "--experimental"], {
+    cwd: root,
+    env: { ...process.env, ...vars, VEIL_TRUST_PROXY: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+}
+
 async function startServer() {
   if (await up()) throw new Error(`端口 ${PORT} 上已经有服务在跑（先停掉 npm run dev，或用 VEIL_TEST_PORT 换端口）`);
   const state = mkdtempSync(join(tmpdir(), "veil-test-"));
+  if (SELFHOST) return watch(spawnWorkerd(state), state);
   const mig = spawnSync(bin("wrangler"), ["d1", "migrations", "apply", "veil", "--local", "--persist-to", state], {
     cwd: root,
     encoding: "utf8",
     env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" },
   });
   if (mig.status !== 0) throw new Error(`D1 迁移失败：\n${mig.stdout}${mig.stderr}`);
-  let log = "";
   const child = spawn(
     bin("wrangler"),
     ["dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", state, ...DEV_VARS.flatMap((v) => ["--var", v])],
     { cwd: root, env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
+  return watch(child, state);
+}
+
+async function watch(child, state) {
+  let log = "";
   child.stdout.on("data", (d) => (log += d));
   child.stderr.on("data", (d) => (log += d));
   let exited = false;
@@ -183,7 +221,7 @@ async function startServer() {
 function runTest(name, state) {
   return new Promise((resolve) => {
     // VEIL_PERSIST_TO: for scripts a test runs against the local server's state (scripts/backup.mjs --local).
-    const env = { ...process.env, VEIL_URL: BASE, ...(state ? { VEIL_PERSIST_TO: state } : {}) };
+    const env = { ...process.env, VEIL_URL: BASE, VEIL_RUNTIME: RUNTIME, ...(state ? { VEIL_PERSIST_TO: state } : {}) };
     const child = spawn(bin("tsx"), [`tests/${name}.ts`], { cwd: root, env, stdio: "inherit" });
     child.on("exit", (code) => resolve(code ?? 1));
   });
@@ -217,8 +255,9 @@ for (const s of selected) {
   results.push({ name: s.name, ...r, retried: Math.min(tries, RETRIES) });
 }
 
+if (SELFHOST) rmSync(SELFHOST, { recursive: true, force: true });
 const failed = results.filter((r) => !r.ok);
-console.log("\n━━━ 汇总 ━━━");
+console.log(`\n━━━ 汇总（${RUNTIME === "workerd" ? "自托管 workerd" : "wrangler"}）━━━`);
 for (const r of results) console.log(`${r.ok ? "通过" : "失败"}  ${r.name.padEnd(11)} ${r.s.toFixed(0)}s${r.retried && r.ok ? "（重试后通过）" : ""}`);
 console.log(failed.length ? `\n${failed.length} 个失败：${failed.map((r) => r.name).join(", ")}` : `\n${results.length} 个全部通过`);
 if (process.env.GITHUB_STEP_SUMMARY) {

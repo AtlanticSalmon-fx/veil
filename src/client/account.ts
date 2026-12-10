@@ -115,11 +115,40 @@ export async function me(api: AccountApi): Promise<{ name: string; identityKey: 
 }
 
 /** Add another passkey to the logged-in account (e.g. on a device linked by QR code). */
-export async function addPasskey(api: AccountApi): Promise<void> {
+/**
+ * Add a passkey to the logged-in account. `signChallenge` signs the server's
+ * challenge with this device's key (VeilDevice.signAddPasskey): the server
+ * wants proof the request comes from the device, not just from the cookie.
+ */
+export async function addPasskey(api: AccountApi, signChallenge: (challenge: string) => Promise<string>): Promise<void> {
   const auth = api.authenticator ?? browserAuthenticator;
   const { flowId, options } = await call<{ flowId: string; options: PublicKeyCredentialCreationOptionsJSON }>(api, "/passkey/options", {});
+  const deviceSig = await signChallenge(options.challenge);
   const response = await auth.create(options);
-  await call(api, "/passkey/verify", { flowId, response });
+  await call(api, "/passkey/verify", { flowId, response, deviceSig });
+}
+
+export interface PasskeyInfo {
+  id: string;
+  createdAt: number;
+  transports: string[];
+}
+
+/** This account's passkeys. */
+export async function passkeys(api: AccountApi): Promise<PasskeyInfo[]> {
+  return (await call<{ passkeys: PasskeyInfo[] }>(api, "/passkeys")).passkeys;
+}
+
+/** Remove one passkey; needs a fresh confirmation with a passkey (stepUp). */
+export async function removePasskey(api: AccountApi, id: string): Promise<void> {
+  const proof = await stepUp(api);
+  const r = await (api.fetch ?? fetch)(`${api.baseUrl.replace(/\/$/, "")}/api/auth/passkeys/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ stepUp: proof }),
+    credentials: "same-origin",
+  });
+  if (!r.ok) throw new ApiError(r.status, ((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`);
 }
 
 /**

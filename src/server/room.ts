@@ -4,10 +4,11 @@
 // overview and docs/metadata.md for what it does and does not learn.
 import { DurableObject } from "cloudflare:workers";
 import { decode, mlsMessageDecoder, wireformats, contentTypes } from "ts-mls";
-import { fromB64 } from "../shared/b64.js";
+import { fromB64, toB64 } from "../shared/b64.js";
 import { isDeviceId } from "./devices.js";
 import { sendPush, subscriptionsFor, dropSubscription } from "./push.js";
 import { mayAdd } from "./consent.js";
+import { SUITE_PQ } from "./keypackages.js";
 import { poke } from "./sync.js";
 import { langOf, tr } from "./lang.js";
 import { hit } from "./ratelimit.js";
@@ -33,6 +34,8 @@ export const MAX_FRAME = 256 * 1024;
 export const MAX_COMMIT_FRAME = 1024 * 1024;
 /** Most members one commit may add or remove. */
 const MAX_CHANGES = 50;
+/** The commit that starts a group after a ReInit adds every device back at once. */
+const MAX_NEW_GROUP = 2000;
 /** Sealed sends one room accepts per minute (no user to count them against). */
 const SEALED_PER_MINUTE = 600;
 const MB = 1024 * 1024;
@@ -74,14 +77,14 @@ export interface Member {
 // Read the cleartext MLS header (group, epoch, content type). The server
 // never has keys, but the header is enough to order commits without
 // trusting what the client claims.
-function frameHeader(b64: string): { epoch: number; kind: "commit" | "app" } | null {
+function frameHeader(b64: string): { epoch: number; kind: "commit" | "app"; group: string } | null {
   try {
     const m = decode(mlsMessageDecoder, fromB64(b64));
     if (!m || m.wireformat !== wireformats.mls_private_message) return null;
     const ct = m.privateMessage.contentType;
     const kind = ct === contentTypes.commit ? "commit" : ct === contentTypes.application ? "app" : null;
     if (!kind) return null;
-    return { epoch: Number(m.privateMessage.epoch), kind };
+    return { epoch: Number(m.privateMessage.epoch), kind, group: toB64(m.privateMessage.groupId) };
   } catch {
     return null;
   }
@@ -91,7 +94,15 @@ type DeviceRef = { user: string; device: string };
 /** The sender's id for a frame, as stored with it ("" if it is not a string). */
 const cid = (id: unknown) => (typeof id === "string" ? id.slice(0, 64) : "");
 /** The membership changes a commit declared and the room allowed. */
-export type CommitChanges = { adds: DeviceRef[]; removes: string[]; removeDevices: DeviceRef[] };
+export type CommitChanges = {
+  adds: DeviceRef[];
+  removes: string[];
+  removeDevices: DeviceRef[];
+  /** ReInit: the group moves to this cipher suite and group id (docs/pq.md). */
+  reinit?: { suite: number; group: string };
+  /** The first commit of the group a ReInit announced (it adds everyone back). */
+  newGroup?: true;
+};
 
 type ClientMsg =
   /** joined: whether this device is already in the MLS group (has state). */
@@ -111,6 +122,10 @@ type ClientMsg =
       removeDevices?: DeviceRef[];
       /** SHA-256 (hex) of the send token of the epoch this commit starts. */
       token?: string;
+      /** This commit is a ReInit to a group of this suite and id (base64): owner and admins only (docs/pq.md). */
+      reinit?: { suite: number; group: string };
+      /** This commit starts the group the pending ReInit announced. */
+      newGroup?: boolean;
     }
   /** This device joined the group from the Welcome at `seq` (and saved its state): forget the Welcome. */
   | { t: "joined"; seq: number }
@@ -345,7 +360,7 @@ export class Room extends DurableObject<Env> {
     if (full) return { status: 429, body: { error: full } };
     // No awaits from here to the insert.
     const current = this.epoch;
-    if (m.epoch > current || m.epoch < current - APP_EPOCH_GRACE) {
+    if (!this.isCurrentGroup(h.group) || m.epoch > current || m.epoch < current - APP_EPOCH_GRACE) {
       return { status: 200, body: { ok: false, reason: "stale-epoch", epoch: current } };
     }
     const want = this.sql.exec<{ hash: string }>("SELECT hash FROM send_tokens WHERE epoch=?", m.epoch).toArray()[0]?.hash;
@@ -504,6 +519,8 @@ export class Room extends DurableObject<Env> {
         .exec("SELECT w.user, w.device, w.seq, CASE WHEN w.data != '' THEN w.data ELSE d.data END AS data FROM welcome w LEFT JOIN welcome_data d ON d.seq = w.seq")
         .toArray(),
       welcomeData: this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM welcome_data").one().n,
+      reinit: this.metaGet("reinit"),
+      gid: this.infoGet("gid") ?? null,
     };
   }
 
@@ -654,7 +671,7 @@ export class Room extends DurableObject<Env> {
     if (msg.t === "token") {
       // Normally the committer registers the token with its commit; this is
       // for epoch 0 and for rooms from before sealed sender. First one wins.
-      if (msg.epoch === this.epoch && typeof msg.hash === "string" && HEX64.test(msg.hash)) {
+      if (msg.epoch === this.epoch && !this.metaGet("reinit") && typeof msg.hash === "string" && HEX64.test(msg.hash)) {
         this.sql.exec("INSERT OR IGNORE INTO send_tokens VALUES (?, ?)", msg.epoch, msg.hash);
       }
       if (msg.id) this.send(ws, { t: "ok", id: msg.id });
@@ -672,8 +689,8 @@ export class Room extends DurableObject<Env> {
         return this.send(ws, { t: "error", id: msg.id, error: "frame header does not match" });
       }
     }
-    if (msg.t === "commit") return this.onCommit(ws, att, msg);
-    if (msg.t === "app") return this.onApp(ws, att, msg);
+    if (msg.t === "commit") return this.onCommit(ws, att, msg, frameHeader(msg.data)!.group);
+    if (msg.t === "app") return this.onApp(ws, att, msg, frameHeader(msg.data)!.group);
   }
 
   /**
@@ -716,10 +733,11 @@ export class Room extends DurableObject<Env> {
     for (const w of welcomes) this.send(ws, { t: "welcome", seq: w.seq, data: w.data });
     // Nothing from before they joined: it was never encrypted for them. A
     // device that is not in the group yet only needs what follows its
-    // Welcome (none yet: nothing).
+    // (first) Welcome (none yet: nothing). A second one is for the group
+    // that replaced it after a ReInit: the device gets there through it.
     const from =
       msg.joined === false
-        ? welcomes.length ? welcomes[welcomes.length - 1].seq : Number.MAX_SAFE_INTEGER
+        ? welcomes.length ? welcomes[0].seq : Number.MAX_SAFE_INTEGER
         : Math.max(typeof msg.since === "number" ? msg.since || 0 : 0, me.joined_seq);
     const backlog = this.sql
       .exec("SELECT seq, kind, epoch, sender, device, data, cid AS id, at, changes FROM log WHERE seq > ? ORDER BY seq", from)
@@ -741,7 +759,7 @@ export class Room extends DurableObject<Env> {
    * A commit: check what it declares against the sender's rights, then accept
    * it only if it was built on the current epoch (one commit wins per epoch).
    */
-  private async onCommit(ws: WebSocket, att: Attachment, msg: Extract<ClientMsg, { t: "commit" }>) {
+  private async onCommit(ws: WebSocket, att: Attachment, msg: Extract<ClientMsg, { t: "commit" }>, group: string) {
     const { user, device } = att;
     const lang = att.lang ?? "zh";
     const refs = (x: unknown): DeviceRef[] | null =>
@@ -766,7 +784,7 @@ export class Room extends DurableObject<Env> {
     }
     const meNow = this.member(user);
     if (!meNow) return ws.close(4003, "not a member");
-    const forbidden = this.checkMembershipChange(user, meNow.role, adds, removes, removeDevices, owners, lang);
+    const forbidden = this.checkMembershipChange(user, meNow.role, adds, removes, removeDevices, owners, lang, msg.newGroup ? MAX_NEW_GROUP : MAX_CHANGES);
     if (forbidden) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: forbidden });
     // Removing people always goes through, so a room that is full or over
     // its allowance can still be cleaned up.
@@ -774,6 +792,37 @@ export class Room extends DurableObject<Env> {
     if (full) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: full });
     // admit() may have waited: check membership again.
     if (!this.member(user)) return ws.close(4003, "not a member");
+    // ReInit (docs/pq.md): a commit that ends this group, then the one that
+    // starts its successor. In between nothing else is accepted.
+    const pendingSuite = this.metaGet("reinit");
+    let reinit: { suite: number; group: string } | undefined;
+    if (msg.reinit !== undefined) {
+      const r = msg.reinit as { suite?: unknown; group?: unknown } | null;
+      const bad =
+        meNow.role === "member" ? tr(lang, "只有群主和管理员能升级群的加密方式")
+        : this.env.PQ === "off" ? "post-quantum groups are turned off on this server"
+        : pendingSuite || msg.newGroup ? "already upgrading"
+        : adds.length || removes.length || removeDevices.length ? "a ReInit commit changes nobody"
+        : r?.suite !== SUITE_PQ || typeof r.group !== "string" || !r.group || r.group.length > 200 || r.group === group ? "bad reinit"
+        : null;
+      if (bad) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: bad });
+      reinit = { suite: SUITE_PQ, group: r!.group as string };
+    }
+    if (pendingSuite && !msg.newGroup) {
+      // Built on the group that is ending: the sender catches up and waits.
+      return this.send(ws, { t: "reject", id: msg.id, reason: "stale-epoch", epoch: this.epoch });
+    }
+    if (msg.newGroup) {
+      const bad =
+        !pendingSuite ? "no ReInit to start a group for"
+        : meNow.role === "member" ? tr(lang, "只有群主和管理员能升级群的加密方式")
+        : removes.length || removeDevices.length || adds.some((a) => !this.member(a.user)) ? "the new group has the same members"
+        : group !== this.infoGet("reinit_gid") ? "not the group the ReInit announced"
+        : null;
+      if (bad) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: bad });
+    } else if (!reinit && !this.isCurrentGroup(group)) {
+      return this.send(ws, { t: "reject", id: msg.id, reason: "stale-epoch", epoch: this.epoch });
+    }
 
     // The heart of the ordering check. From here on there are no awaits
     // until the broadcast, so read-check-write is atomic.
@@ -788,6 +837,8 @@ export class Room extends DurableObject<Env> {
       adds: adds.map(({ user, device }) => ({ user, device })),
       removes,
       removeDevices: removeDevices.map(({ user, device }) => ({ user, device })),
+      ...(reinit ? { reinit } : {}),
+      ...(msg.newGroup ? { newGroup: true as const } : {}),
     };
     const seq = this.sql
       .exec<{ seq: number }>(
@@ -804,6 +855,19 @@ export class Room extends DurableObject<Env> {
     }
     const removing = removes.length > 0 || removeDevices.length > 0;
     this.sql.exec("DELETE FROM send_tokens WHERE epoch < ?", removing ? current + 1 : current + 1 - APP_EPOCH_GRACE);
+    if (reinit) {
+      // The group ends here. Its successor starts at epoch 0 (its own
+      // numbering), and nobody may post until it does.
+      this.sql.exec("UPDATE meta SET v=0 WHERE k='epoch'");
+      this.sql.exec("DELETE FROM send_tokens");
+      this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('reinit', ?)", reinit.suite);
+      this.sql.exec("INSERT OR REPLACE INTO info VALUES ('reinit_gid', ?)", reinit.group);
+    } else if (msg.newGroup) {
+      // From now on only frames of the new group count.
+      this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('reinit', 0)");
+      this.sql.exec("INSERT OR REPLACE INTO info VALUES ('gid', ?)", group);
+      this.sql.exec("DELETE FROM info WHERE k='reinit_gid'");
+    }
     const now = Date.now();
     const newUsers = new Set<string>();
     if (adds.length) this.sql.exec("INSERT INTO welcome_data VALUES (?, ?)", seq, msg.welcome!);
@@ -841,14 +905,25 @@ export class Room extends DurableObject<Env> {
     await this.scheduleExpiry();
   }
 
+  /**
+   * Whether a frame of this MLS group (base64 id) belongs to the room now.
+   * Known once a ReInit replaced the first group (before that, any); while
+   * a ReInit waits for its new group, none (nobody may post).
+   */
+  private isCurrentGroup(group: string): boolean {
+    if (this.metaGet("reinit")) return false;
+    const gid = this.infoGet("gid");
+    return !gid || gid === group;
+  }
+
   /** A chat message over the socket (older clients; current ones use sealed()). */
-  private async onApp(ws: WebSocket, att: Attachment, msg: Extract<ClientMsg, { t: "app" }>) {
+  private async onApp(ws: WebSocket, att: Attachment, msg: Extract<ClientMsg, { t: "app" }>, group: string) {
     const full = await this.admit(msg.data.length, att.lang ?? "zh");
     if (full) return this.send(ws, { t: "error", id: msg.id, error: full });
     // Application messages may lag the room by APP_EPOCH_GRACE epochs;
     // older ones are bounced so the sender re-encrypts.
     const current = this.epoch;
-    if (msg.epoch > current || msg.epoch < current - APP_EPOCH_GRACE) {
+    if (!this.isCurrentGroup(group) || msg.epoch > current || msg.epoch < current - APP_EPOCH_GRACE) {
       return this.send(ws, { t: "reject", id: msg.id, reason: "stale-epoch", epoch: current });
     }
     // Older clients still send over the socket. Store and forward these
@@ -882,9 +957,10 @@ export class Room extends DurableObject<Env> {
     removeDevices: DeviceRef[],
     owners: Map<string, { user: string; revoked: boolean }>,
     lang: Lang,
+    max = MAX_CHANGES,
   ): string | null {
     if (!adds.length && !removes.length && !removeDevices.length) return null;
-    if (adds.length + removes.length + removeDevices.length > MAX_CHANGES) return tr(lang, "一次改动的太多");
+    if (adds.length + removes.length + removeDevices.length > max) return tr(lang, "一次改动的太多");
     const newUsers = new Set(adds.map((a) => a.user).filter((u) => !this.member(u)));
     if ((newUsers.size || removes.length) && role === "member") return tr(lang, "只有群主和管理员能加人或移人");
     for (const a of adds) {

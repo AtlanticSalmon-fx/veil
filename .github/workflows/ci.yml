@@ -101,11 +101,70 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
 
+  # 自托管版（docs/self-host.md）：同一份代码在 workerd 上跑 Node 端测试，再构建 Docker 镜像、
+  # 用 docker compose 起 Veil + Caddy，经 HTTPS 跑一遍 e2e，并试一次备份和恢复。
+  # Chrome 端测试只在发版前对 workerd 跑（release.yml），省一半时间。
+  selfhost:
+    name: 自托管（workerd、Docker）
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: 拉取代码
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pycapnp==2.2.4
+      - run: npm ci
+      - name: Node 端测试对 workerd 跑（含 selfhost）
+        run: node scripts/test-all.mjs --runtime workerd node
+      - name: 构建镜像
+        run: docker build -t veil:ci .
+      - name: docker compose（Veil + Caddy 内部证书）上跑 e2e
+        working-directory: selfhost
+        env:
+          VEIL_IMAGE: veil:ci
+          VEIL_HTTP_PORT: "8080"
+          VEIL_HTTPS_PORT: "8443"
+        run: |
+          cp .env.example .env
+          sed -i 's/^VEIL_DOMAIN=$/VEIL_DOMAIN=localhost/; s/^VEIL_TLS=$/VEIL_TLS=internal/; s/^VEIL_REGISTER_PER_HOUR=$/VEIL_REGISTER_PER_HOUR=0/' .env
+          printf 'VEIL_DEBUG=1\nVEIL_AI_FAKE=1\nVEIL_AI_NEW_USERS=on\nVEIL_ADD_POLICY=anyone\n' >> .env
+          docker compose up -d
+          for i in $(seq 1 60); do curl -skf https://localhost:8443/api/health && break; sleep 1; done
+          (cd .. && NODE_TLS_REJECT_UNAUTHORIZED=0 VEIL_URL=https://localhost:8443 npx tsx tests/e2e.ts)
+      - name: 备份、恢复后服务照常
+        working-directory: selfhost
+        env:
+          VEIL_IMAGE: veil:ci
+          VEIL_HTTP_PORT: "8080"
+          VEIL_HTTPS_PORT: "8443"
+        run: |
+          ./backup.sh
+          ./restore.sh "backups/$(ls -t backups | grep '^veil-' | head -1)"
+          for i in $(seq 1 60); do curl -skf https://localhost:8443/api/health && break; sleep 1; done
+          sleep 60 # e2e ends by using up this IP's login allowance for a minute
+          (cd .. && NODE_TLS_REJECT_UNAUTHORIZED=0 VEIL_URL=https://localhost:8443 npx tsx tests/e2e.ts)
+      - name: 出错时的服务日志
+        if: failure()
+        working-directory: selfhost
+        run: docker compose logs --tail 200 || true
+
   # 分支保护只认这一项：上面任何一个没过，它就不过。
   ci:
     name: ci
     if: always()
-    needs: [check, test]
+    needs: [check, test, selfhost]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

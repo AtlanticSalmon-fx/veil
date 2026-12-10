@@ -1,0 +1,41 @@
+# Veil on your own server (docs/self-host.md).
+#
+#   1. Point a domain at this server (an A/AAAA record), open ports 80 and 443.
+#   2. Put this file, Caddyfile and .env (copied from .env.example) in one folder.
+#   3. docker compose up -d
+#
+# Upgrade: docker compose pull && docker compose up -d (migrations run on start).
+# Everything Veil keeps is in the volume veil-data; back it up (docs/self-host.md).
+services:
+  veil:
+    image: ${VEIL_IMAGE:-ghcr.io/atlanticsalmon-fx/veil:latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Caddy below is the only way in: trust its X-Forwarded-For / -Proto.
+      VEIL_TRUST_PROXY: "1"
+    volumes:
+      - veil-data:/data
+    # No ports: only Caddy reaches it.
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [veil]
+    ports:
+      - "${VEIL_HTTP_PORT:-80}:80"
+      - "${VEIL_HTTPS_PORT:-443}:443"
+      - "${VEIL_HTTPS_PORT:-443}:443/udp"
+    environment:
+      VEIL_DOMAIN: ${VEIL_DOMAIN:?set VEIL_DOMAIN in .env}
+      # VEIL_TLS=internal in .env: certificates from Caddy itself (local_certs).
+      VEIL_CADDY_GLOBAL: ${VEIL_TLS:+local_certs}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  veil-data:
+  caddy-data:
+  caddy-config:

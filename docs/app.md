@@ -41,7 +41,7 @@ Veil 的「轻量」说的是**服务器**：一个 Cloudflare Worker，点一�
   （[安卓](../app/android/app/src/main/java/chat/veil/app/VeilShellPlugin.java)、
   [iOS](../app/ios/App/App/CapacitorView.swift)）。
 - 没有用 Capacitor 的 `allowNavigation: ["*"]`（那会把原生接口开放给窗口里出现的任何网站）。安卓上服务器的页面
-  拿不到原生接口；iOS 上 Capacitor 会给窗口里的页面注入接口，而窗口里只可能是启动页和填的那台服务器。
+  拿不到原生接口；iOS 上 Capacitor 会给窗口里的页面注入接口，外壳把接收原生调用的入口换成了只认启动页主框架的版本（`LauncherOnlyBridge`），服务器的页面发来的调用直接丢掉（比如 `CapacitorHttp` 这类不受 CORS 限制的原生请求）。
 - 安卓关掉了系统云备份和换机迁移（`allowBackup=false`）：聊天密钥在 WebView 的存储里，不该进 Google 的备份。
   换手机用 Veil 自己的「添加新设备」。
 - 启动页自己有 CSP，不加载任何外部脚本。

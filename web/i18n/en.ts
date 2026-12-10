@@ -902,6 +902,17 @@ const en: Dict = {
   "在 Veil App 里打开": "Open in the Veil app",
   "装了 Veil 安卓 App？可以在 App 里打开这个链接。": "Have the Veil Android app? Open this link there.",
   "在 App 里打开": "Open in app",
+  "已删除这个 passkey": "Passkey removed",
+  "设备内置": "built into a device",
+  "安全密钥": "security key",
+  "passkey": "passkey",
+  "登录用的 passkey（{n}）": "Passkeys for signing in ({n})",
+  "有其中任何一个 passkey 的人都能登录你的账号。不认识的请删除；至少要留一个。": "Anyone with one of these passkeys can sign in to your account. Remove any you don't recognise; at least one must stay.",
+  "passkey {n}": "Passkey {n}",
+  "创建于 {when}": "Created {when}",
+  "确认删除": "Confirm removal",
+  "需要用 passkey（指纹、面容或 PIN）确认。删除后，这个 passkey 不能再登录；还没登记成设备的登录也会被退出。": "You'll confirm with a passkey (fingerprint, face or PIN). Once removed, this passkey can no longer sign in, and sign-ins not yet registered as a device are signed out.",
+  "没有完成 passkey 确认，passkey 没有删除。": "The passkey confirmation wasn't completed, so the passkey was not removed.",
 };
 
 /** "You"/"Me" in the middle of a sentence. */

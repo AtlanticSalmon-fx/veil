@@ -7,6 +7,7 @@
 //   - claiming key packages "for" a room needs the claimer to be in it
 //   - oversized key packages and non-JSON bodies are refused (400/413, not 500)
 //   - group links count registrations on invite-only deployments
+//   - passkeys: adding needs the device's signature, removing a passkey confirmation
 // Run: npm run dev  (in another shell), then npm run test:audit
 import { createCommit, encode, mlsMessageEncoder } from "ts-mls";
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
@@ -52,7 +53,7 @@ const json = async (f: typeof fetch, path: string, method = "GET", body?: unknow
 
 /** Send a real (empty) commit over X's socket with `declared` changes; resolves with the room's answer. */
 async function declare(X: VeilClient, dev: VeilDevice, declared: Record<string, unknown>): Promise<string> {
-  const r = await createCommit({ context: dev.ctx, state: X.state!, extraProposals: [], ratchetTreeExtension: true });
+  const r = await createCommit({ context: X.ctx, state: X.state!, extraProposals: [], ratchetTreeExtension: true });
   const { hash } = await sendToken(X, r.newState);
   const id = crypto.randomUUID();
   return new Promise<string>((resolve) => {
@@ -147,6 +148,21 @@ async function main() {
   const list = await json(a.http.fetch, `/api/rooms/${ROOM}/links`);
   const row = (list.body.links ?? []).find((l: any) => l.id === link.body.id);
   check("邀请制下用群链接注册：可以注册，并单独计入链接的注册次数（不再是无限次注册码）", link.status === 200 && viaLink === "ok" && row?.registrations === 1 && row?.uses === 0, `${link.status} ${viaLink} ${JSON.stringify(row ?? list.body).slice(0, 160)}`);
+
+  // 9. Passkeys: adding one needs this device's signature; listing; removing needs a passkey confirmation.
+  const api = { baseUrl: BASE, fetch: a.http.fetch, authenticator: a.authn };
+  const noSig = await account.addPasskey(api, async () => "AAAA").then(() => "ok", (e) => String(e.status));
+  await account.addPasskey(api, (ch) => VeilDevice.signAddPasskey(dA.store, a.name, ch));
+  const two = await account.passkeys(api);
+  const plain = await json(a.http.fetch, `/api/auth/passkeys/${encodeURIComponent(two[0].id)}`, "DELETE", {});
+  await account.removePasskey(api, two[0].id);
+  const one = await account.passkeys(api);
+  const last = await account.removePasskey(api, one[0].id).then(() => "ok", (e) => String(e.status));
+  check(
+    "passkey：只有 cookie 不能添加；能列出；删除要 passkey 确认；最后一个不能删",
+    noSig === "403" && two.length === 2 && plain.status === 403 && one.length === 1 && one[0].id === two[1].id && last === "409",
+    `${noSig} ${two.length} ${plain.status} ${one.length} ${last}`,
+  );
 
   for (const x of [A, B, C]) x.disconnect();
   console.log(failures ? `\n${failures} FAILED` : "\nall passed");

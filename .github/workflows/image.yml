@@ -1,0 +1,70 @@
+# Docker image of the self-hosted server (docs/self-host.md), for linux/amd64 and
+# linux/arm64, pushed to GitHub Container Registry as
+#   ghcr.io/<owner>/veil:<version>, :<major>.<minor>, :latest
+# release.yml starts this after it creates a Release; it can also be run by hand
+# for a tag that exists. Forks push to their own owner's registry.
+name: Docker image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build, e.g. v0.3.0"
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      # This repository uses SHA-256 objects, which actions/checkout cannot fetch.
+      - name: Fetch the tag
+        env:
+          TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like v1.2.3"; exit 1; }
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "refs/tags/${TAG}"
+          git checkout -q --detach FETCH_HEAD
+      - name: Image names
+        id: names
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          v="${TAG#v}"
+          echo "tags=${repo}:${v},${repo}:${v%.*},${repo}:latest" >> "$GITHUB_OUTPUT"
+          echo "repo=${repo}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.names.outputs.tags }}
+          provenance: true
+          sbom: true
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ inputs.tag }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+      - name: Summary
+        run: |
+          echo "Pushed ${{ steps.names.outputs.tags }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "The first push makes a private package: set it to public once in the package settings so servers can pull it without logging in." >> "$GITHUB_STEP_SUMMARY"

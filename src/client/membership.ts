@@ -2,7 +2,10 @@
 // and getting the room to accept it (one commit wins per epoch; the others
 // catch up and rebuild), and bringing members' devices in line with the
 // directory (new devices added, revoked ones removed).
-import { type ClientState, type KeyPackage, type Proposal, createCommit, defaultProposalTypes, encode, mlsMessageEncoder, processKeyPackage } from "ts-mls";
+import { type ClientState, type KeyPackage, type Proposal, createCommit, defaultProposalTypes, encode, mlsMessageEncoder, processKeyPackage, reinitCreateNewGroup, reinitGroup } from "ts-mls";
+import { $t } from "../shared/i18n/index.js";
+import { PQ_CIPHERSUITE, SUITE_ID } from "./device.js";
+import { suspended, waitUpgrade } from "./upgrade.js";
 import { toB64 } from "../shared/b64.js";
 import type { VeilClient } from "./veil.js";
 import { HttpError } from "./device.js";
@@ -12,9 +15,18 @@ import { sendToken } from "./sealed.js";
 
 export type Verdict = { ok: true } | { ok: false; error?: string };
 /** A commit of ours waiting for the room's answer. */
-export type Pending = { resolve: (v: Verdict) => void; newState: ClientState; consumed: Uint8Array[]; before: Leaf[] };
+export type Pending = { resolve: (v: Verdict) => void; newState: ClientState; consumed: Uint8Array[]; before: Leaf[]; newGroup?: boolean };
 /** What a commit should do: extra proposals, devices to add (with a claimed key package), users and devices to remove. */
-export type Built = { proposals: Proposal[]; adds?: { user: string; device: string; kp: KeyPackage }[]; removes?: string[]; removeDevices?: DeviceRef[] };
+export type Built = {
+  proposals: Proposal[];
+  adds?: { user: string; device: string; kp: KeyPackage }[];
+  removes?: string[];
+  removeDevices?: DeviceRef[];
+  /** End the group with a ReInit to the post-quantum suite and this group id (upgrade.ts). */
+  reinit?: { group: Uint8Array };
+  /** Start the group a ReInit announced, with `adds` in it (upgrade.ts). */
+  newGroup?: { group: Uint8Array };
+};
 
 export const removeProposal = (leafIndex: number) => ({ proposalType: defaultProposalTypes.remove, remove: { removed: leafIndex } }) as Proposal;
 
@@ -23,41 +35,70 @@ export const removeProposal = (leafIndex: number) => ({ proposalType: defaultPro
  * If someone else's commit won the epoch, catch up and rebuild. `build`
  * may return null when, on the current state, there is nothing to do.
  */
-export function commit(c: VeilClient, build: (s: ClientState) => Promise<Built | null>) {
+export function commit(c: VeilClient, build: (s: ClientState) => Promise<Built | null>, startsGroup = false) {
   const run = async () => {
     for (let attempt = 0; attempt < 50; attempt++) {
       const { done } = await c.enqueue(async () => {
         if (!c.state || c.removed) throw new Error("not in a group");
+        // Being upgraded (upgrade.ts): nothing but the new group's first commit until it is there.
+        if (suspended(c) !== startsGroup) {
+          if (startsGroup) return { done: Promise.resolve({ ok: true } as Verdict) };
+          return { done: waitUpgrade(c).then((): Verdict => {
+            if (suspended(c)) throw new Error($t("群正在升级加密方式，请稍后再试"));
+            return { ok: false };
+          }) };
+        }
         const b = await build(c.state);
         if (!b) return { done: Promise.resolve({ ok: true } as Verdict) };
-        const proposals = [...b.proposals];
-        for (const a of b.adds ?? []) {
-          proposals.push(await processKeyPackage({ context: c.ctx, state: c.state, keyPackage: a.kp }));
+        let r: Awaited<ReturnType<typeof createCommit>>;
+        if (b.newGroup) {
+          const kp = await c.device.newKeyPackage(PQ_CIPHERSUITE);
+          r = await reinitCreateNewGroup({
+            context: c.device.ctxFor(SUITE_ID[PQ_CIPHERSUITE]),
+            state: c.state,
+            keyPackage: kp.publicPackage,
+            privateKeyPackage: kp.privatePackage,
+            memberKeyPackages: (b.adds ?? []).map((a) => a.kp),
+            groupId: b.newGroup.group,
+            cipherSuite: PQ_CIPHERSUITE,
+            ratchetTreeExtension: true,
+          });
+        } else if (b.reinit) {
+          r = await reinitGroup({ context: c.ctx, state: c.state, groupId: b.reinit.group, version: "mls10", cipherSuite: PQ_CIPHERSUITE });
+        } else {
+          const proposals = [...b.proposals];
+          for (const a of b.adds ?? []) {
+            proposals.push(await processKeyPackage({ context: c.ctx, state: c.state, keyPackage: a.kp }));
+          }
+          for (const r of b.removeDevices ?? []) {
+            const leaf = leavesOf(c.state).find((l) => l.device === r.device);
+            if (leaf) proposals.push(removeProposal(leaf.index));
+          }
+          r = await createCommit({
+            context: c.ctx,
+            state: c.state,
+            extraProposals: proposals,
+            ratchetTreeExtension: true,
+          });
         }
-        for (const r of b.removeDevices ?? []) {
-          const leaf = leavesOf(c.state).find((l) => l.device === r.device);
-          if (leaf) proposals.push(removeProposal(leaf.index));
-        }
-        const r = await createCommit({
-          context: c.ctx,
-          state: c.state,
-          extraProposals: proposals,
-          ratchetTreeExtension: true,
-        });
         const id = crypto.randomUUID();
         const done = new Promise<Verdict>((resolve) =>
-          c.pending.set(id, { resolve, newState: r.newState, consumed: r.consumed, before: c.leaves }),
+          c.pending.set(id, { resolve, newState: r.newState, consumed: r.consumed, before: c.leaves, newGroup: !!b.newGroup }),
         );
         const adds = (b.adds ?? []).map(({ user, device }) => ({ user, device }));
         const welcome = adds.length && r.welcome ? toB64(encode(mlsMessageEncoder, r.welcome)) : undefined;
         // The new epoch's send token (its hash), so members can post sealed right away.
-        const { hash: token } = await sendToken(c, r.newState);
+        // (Not after a ReInit: nobody posts until the new group starts.)
+        const token = b.reinit ? undefined : (await sendToken(c, r.newState)).hash;
         c.stats.commitsSent++;
         try {
           c.send({
             t: "commit",
             id,
-            epoch: c.epoch,
+            // The new group's first commit is of its epoch 0.
+            epoch: b.newGroup ? 0 : c.epoch,
+            ...(b.reinit ? { reinit: { suite: SUITE_ID[PQ_CIPHERSUITE], group: toB64(b.reinit.group) } } : {}),
+            ...(b.newGroup ? { newGroup: true } : {}),
             data: toB64(encode(mlsMessageEncoder, r.commit)),
             welcome,
             adds,
@@ -84,7 +125,7 @@ export function commit(c: VeilClient, build: (s: ClientState) => Promise<Built |
 }
 
 export async function syncOnce(c: VeilClient) {
-  if (!c.state || c.removed || !c.connected) return;
+  if (!c.state || c.removed || !c.connected || suspended(c)) return;
   // Everyone the room lists as a member, including members whose devices
   // were all removed (they may have a new one now).
   const users = [...new Set([...c.members, ...c.roles.keys()])];

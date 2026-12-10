@@ -13,6 +13,39 @@ public struct CapacitorView: UIViewControllerRepresentable {
 class VeilViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(VeilShellPlugin())
+        // Capacitor answers native calls from whatever page is in the window.
+        // Only the launcher (bundled with the app) needs them; the team's
+        // server page must not reach CapacitorHttp and the like (native
+        // requests with no CORS could read the phone's local network).
+        if let bridge = bridge, let controller = webView?.configuration.userContentController {
+            controller.removeScriptMessageHandler(forName: LauncherOnlyBridge.name)
+            controller.add(LauncherOnlyBridge(inner: bridge.webViewDelegationHandler, launcher: bridge.config.localURL), name: LauncherOnlyBridge.name)
+        }
+    }
+}
+
+/// Passes native calls on only when they come from the launcher's main frame.
+final class LauncherOnlyBridge: NSObject, WKScriptMessageHandler {
+    static let name = "bridge"
+    private weak var inner: WebViewDelegationHandler?
+    private let scheme: String
+    private let host: String
+
+    init(inner: WebViewDelegationHandler, launcher: URL) {
+        self.inner = inner
+        self.scheme = (launcher.scheme ?? "").lowercased()
+        self.host = (launcher.host ?? "").lowercased()
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        let origin = message.frameInfo.securityOrigin
+        guard message.frameInfo.isMainFrame,
+              origin.protocol.lowercased() == scheme,
+              origin.host.lowercased() == host else {
+            CAPLog.print("Veil: ignored a native call from", origin.protocol + "://" + origin.host)
+            return
+        }
+        inner?.userContentController(userContentController, didReceive: message)
     }
 }
 

@@ -51,6 +51,7 @@ import { type SavedRoom, msgKey, restoreRoom, snapshotRoom } from "./persist.js"
 import * as socket from "./socket.js";
 import * as sealed from "./sealed.js";
 import * as membership from "./membership.js";
+import * as upgrade from "./upgrade.js";
 import { type Built, type Pending, removeProposal } from "./membership.js";
 
 export type VeilClientOptions = {
@@ -203,6 +204,14 @@ export class VeilClient {
   log: (...a: unknown[]) => void;
   /** @internal Epoch at which we joined; earlier-epoch messages were never meant for us. */
   joinEpoch = -1;
+  /** @internal A Welcome to the group that follows ours after a ReInit, kept until we get to the ReInit (upgrade.ts). */
+  stashedWelcome?: { seq: number; data: string };
+  /** @internal Called once the upgraded group is there (upgrade.ts). */
+  upgradeWaiters: (() => void)[] = [];
+  /** @internal Outbox entries written while the group was being upgraded (ids in pendingApp). */
+  parked: string[] = [];
+  /** @internal upgrade.ts */
+  takeoverTimer?: ReturnType<typeof setTimeout>;
   private ownDevice: boolean;
   private syncDelay: (user: string | undefined, me: VeilClient) => number;
   private syncTimer?: ReturnType<typeof setTimeout>;
@@ -268,7 +277,12 @@ export class VeilClient {
 
   /** We were added to an existing group (so earlier messages are not ours to read). */
   get joinedLater(): boolean {
-    return this.joinEpoch > 0;
+    return this.joinSeq > 0;
+  }
+
+  /** The group is being moved to the post-quantum suite: messages wait until it is done (upgrade.ts). */
+  get upgrading(): boolean {
+    return upgrade.suspended(this);
   }
 
   get canManage(): boolean {
@@ -475,6 +489,8 @@ export class VeilClient {
     this.retryTimer = undefined;
     if (this.syncTimer) clearTimeout(this.syncTimer);
     this.syncTimer = undefined;
+    if (this.takeoverTimer) clearTimeout(this.takeoverTimer);
+    this.takeoverTimer = undefined;
     if (this.profileTimer) clearTimeout(this.profileTimer);
     this.profileTimer = undefined;
     this.ws?.close();
@@ -1060,6 +1076,8 @@ export class VeilClient {
           this.syncAgain = false;
           await membership.syncOnce(this);
         } while (this.syncAgain);
+        // Then, if it is time, move the group to the post-quantum suite.
+        await upgrade.maybeUpgrade(this);
       } finally {
         this.syncing = undefined;
       }
@@ -1111,8 +1129,8 @@ export class VeilClient {
    * @internal Build a commit on the current epoch and get the room to accept
    * it, rebuilding if another commit won the epoch (membership.ts).
    */
-  commit(build: (s: ClientState) => Promise<Built | null>) {
-    return membership.commit(this, build);
+  commit(build: (s: ClientState) => Promise<Built | null>, startsGroup = false) {
+    return membership.commit(this, build, startsGroup);
   }
 
   // ---- raw state (tests) -----------------------------------------------------

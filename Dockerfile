@@ -1,0 +1,40 @@
+# Veil, self-hosted (docs/self-host.md): the same server as on Cloudflare, run by
+# workerd, Cloudflare's open-source Workers runtime. Everything it keeps is in /data.
+#
+#   docker build -t veil .
+#   docker run -p 8787:8787 -v veil-data:/data -e VEIL_ADMINS=<your account ID> veil
+#
+# Put it behind a reverse proxy that terminates HTTPS (passkeys need HTTPS) and set
+# VEIL_TRUST_PROXY=1; selfhost/docker-compose.yml does both with Caddy.
+
+# Stages 1 and 2 make files that are the same on every CPU, so they run on the
+# builder's own platform; only stage 3 is per platform (linux/amd64, linux/arm64).
+
+# ---- 1. the web app, the bundled Worker, and workerd's config for it ----
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS build
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY . .
+# Paths inside the config are absolute: build where the image runs it (/app).
+RUN npx vite build && node scripts/selfhost.mjs build --out /app --no-config
+
+# ---- 2. patch the config (scripts/selfhost-config.py, needs pycapnp) ----
+FROM --platform=$BUILDPLATFORM python:3.13-slim AS config
+RUN pip install --no-cache-dir pycapnp==2.2.4
+COPY --from=build /app /app
+COPY --from=build /src/node_modules/workerd/workerd.capnp /src/scripts/selfhost-config.py /build/
+RUN mkdir -p /build/imports/capnp \
+  && cp "$(python -c 'import capnp, os; print(os.path.dirname(capnp.__file__))')/c++.capnp" /build/imports/capnp/ \
+  && python /build/selfhost-config.py /app/workerd.bin /app/veil.bin --schema /build/workerd.capnp --imports /build/imports \
+       --data-dir /data --listen "0.0.0.0:8787" --vars "$(cat /app/settings.txt)"
+
+# ---- 3. run: workerd on a distroless base, as a non-root user ----
+# Keep this tag the same as the workerd version in package.json.
+FROM docker.io/cloudflare/workerd:1.20261209.1
+COPY --from=config /app/veil.bin /app/veil.bin
+COPY --from=build /app/app/dist /app/app/dist
+VOLUME /data
+EXPOSE 8787
+ENTRYPOINT ["/usr/local/bin/workerd", "serve", "-b", "/app/veil.bin", "--experimental"]
+CMD []

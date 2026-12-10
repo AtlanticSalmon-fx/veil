@@ -84,15 +84,21 @@ async function main() {
   const st1 = await alice.call("/api/admin/status", "GET", admin);
   check("status shows the backup", st1.body.backup.last?.key === b.body.key && st1.body.backupCount >= 1 && st1.body.warnings.length === 0);
 
-  const bob = await person(); // registered after the backup
-  check("bob exists before restore", (await alice.call(`/api/users/${bob.name}`)).status === 200);
-  const r = spawnSync("node", ["scripts/backup.mjs", "restore", "latest", "--local", "--yes"], { encoding: "utf8" });
-  check("restore script ran", r.status === 0, (r.stdout + r.stderr).slice(-300));
-  const refuse = spawnSync("node", ["scripts/backup.mjs", "restore", "latest", "--local"], { encoding: "utf8" });
-  check("restore refuses without --yes", refuse.status !== 0);
-  const me = await alice.call("/api/auth/me");
-  check("after restore: alice is still logged in", me.status === 200 && me.body.user?.name === alice.name, JSON.stringify(me.body).slice(0, 100));
-  check("after restore: bob (newer than the backup) is gone", (await alice.call(`/api/users/${bob.name}`)).status === 404);
+  // scripts/backup.mjs restores through wrangler: Cloudflare and `wrangler dev` only.
+  // The self-hosted server is restored from a copy of its data directory instead.
+  if (process.env.VEIL_RUNTIME === "workerd") {
+    console.log("SKIP  restore with scripts/backup.mjs (wrangler only; not for the self-hosted server)");
+  } else {
+    const bob = await person(); // registered after the backup
+    check("bob exists before restore", (await alice.call(`/api/users/${bob.name}`)).status === 200);
+    const r = spawnSync("node", ["scripts/backup.mjs", "restore", "latest", "--local", "--yes"], { encoding: "utf8" });
+    check("restore script ran", r.status === 0, (r.stdout + r.stderr).slice(-300));
+    const refuse = spawnSync("node", ["scripts/backup.mjs", "restore", "latest", "--local"], { encoding: "utf8" });
+    check("restore refuses without --yes", refuse.status !== 0);
+    const me = await alice.call("/api/auth/me");
+    check("after restore: alice is still logged in", me.status === 200 && me.body.user?.name === alice.name, JSON.stringify(me.body).slice(0, 100));
+    check("after restore: bob (newer than the backup) is gone", (await alice.call(`/api/users/${bob.name}`)).status === 404);
+  }
 
   // ---- alerts ----
   await debug(`reset=1&errors=25&run=1&backup=off&webhook=${encodeURIComponent(HOOK)}`);

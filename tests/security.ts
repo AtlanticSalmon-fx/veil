@@ -45,7 +45,7 @@ const removeProposal = (leafIndex: number) => ({ proposalType: defaultProposalTy
 
 /** Build a commit on X's current state and send it over X's socket, declaring `declared`. */
 async function rogueCommit(X: VeilClient, dev: VeilDevice, proposals: Proposal[], declared: Record<string, unknown> = {}) {
-  const r = await createCommit({ context: dev.ctx, state: X.state!, extraProposals: proposals, ratchetTreeExtension: true });
+  const r = await createCommit({ context: X.ctx, state: X.state!, extraProposals: proposals, ratchetTreeExtension: true });
   const { hash } = await sendToken(X, r.newState);
   (X as any).send({ t: "commit", id: crypto.randomUUID(), epoch: X.epoch, data: toB64(encode(mlsMessageEncoder, r.commit)), token: hash, ...declared });
 }
