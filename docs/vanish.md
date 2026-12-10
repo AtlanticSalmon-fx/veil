@@ -1,47 +1,49 @@
-# 消息定时消失（阅后即焚）
+# Disappearing messages
 
-参考 Signal 和 Session 的「消息定时消失」：群主或管理员给群设一个时长，之后的新消息送达这么久以后，从所有成员的所有设备上删除。
+English · [简体中文](vanish.zh-CN.md)
 
-## 怎么用
+Modeled on disappearing messages in Signal and Session: the group's owner or an admin sets a duration, and from then on each new message is deleted from every device of every member that long after it was delivered.
 
-「成员」面板里的「消息定时消失」：关闭 / 5 分钟 / 1 小时 / 1 天 / 1 周 / 4 周。群主和管理员能改，普通成员只能看。
-开启后，群标题下面显示「5 分钟后消失」，时间线上有一条说明，每条定时消息的时间旁边有一个计时图标（悬停显示几点消失）。
+## How to use it
 
-## 做法
+**Disappearing messages** in the **Members** panel: off, 5 minutes, 1 hour, 1 day, 1 week or 4 weeks. The owner and admins can change it; ordinary members can only see it.
+While it is on, the duration is shown under the group's title, the timeline carries a notice, and each timed message has a timer icon beside its time (hover to see when it disappears).
 
-- **设置走 MLS**：设置是一条加密的群消息（`type: "timer"`），服务器看不到内容。成员按服务器给的成员名单判断发设置的人是不是群主或管理员，
-  普通成员发的设置一律忽略（测试覆盖）。改动在每台设备的时间线上留一条提示：谁改的、改成多长。
-- **新成员**：MLS 不让新成员读到入群前的消息，所以加人的群主 / 管理员会把当前设置再发一次（标记为重复，时间线上显示为「本群开启了消息定时消失」）。
-  在这之前，新成员收到的消息照样会消失，因为下面这一条。
-- **每条消息自带计时**：发送方把当时的时长写进消息里（`exp`，在加密内容里）。接收方取「消息自带的」和「本群设置」中较短的那个，
-  所以改过的客户端不带计时、或者要一年，接收方仍按群设置删除（测试覆盖）。
-- **从哪一刻算**：从消息送达服务器的时间算（服务器随消息下发 `at`），不看发送方的时钟，免得对方时钟不准让消息提前或推迟消失。
-  设备离线、回来时消息已经过了时间：直接丢弃，不显示。
-- **到时间删除什么**：时间线里的消息、本机加密 IndexedDB 里的这条记录、还没写盘的缓存、页面里已解密的附件（释放 Object URL）。
-  页面关着的时候到期的，下次打开时在显示之前就删掉。
-- **服务器**：设置的同时客户端也告诉服务器时长（`t: "vanish"`，只有群主和管理员能设，存在房间的 Durable Object 和 D1 `rooms.vanish_s`，迁移 0009）。
-  服务器上的密文按「保留期限」和「定时消失」中较短的删除，用 Durable Object 的闹钟准时删；本群的附件也在闹钟里一起删（每天的定时任务也会按这个时长兜底）。
-  开启时比定时更旧的密文也会从服务器上删掉（设备上已经收到的不受影响）。提交照旧不删。
-- **关闭**：之后的新消息不再带计时；已经带了计时的照样到时消失。
+## How it works
 
-## 和其他功能的配合
+- **The setting travels over MLS**: it is an encrypted group message (`type: "timer"`) whose content the server cannot see. Members use the member list the server provides to decide whether the sender is the owner or an admin,
+  and ignore the setting when it comes from an ordinary member (covered by tests). Every change leaves a note in each device's timeline: who changed it, and to what.
+- **New members**: MLS keeps new members from reading messages sent before they joined, so the owner or admin who adds someone sends the current setting again (marked as a repeat, and shown in the timeline as "Disappearing messages are on").
+  Until then, the messages a new member receives still disappear, because of the next point.
+- **Every message carries its own timer**: the sender writes the current duration into the message (`exp`, inside the encrypted content). The receiver takes the shorter of the message's own and the group's setting,
+  so if a modified client sends no timer, or one of a year, receivers still delete according to the group's setting (covered by tests).
+- **When the clock starts**: at the time the message reached the server (the server sends `at` with the message), not by the sender's clock, so a wrong clock cannot make messages disappear early or late.
+  If a device was offline and the message's time has already passed when it returns, the message is dropped without being shown.
+- **What is deleted when time is up**: the message in the timeline, its record in the encrypted IndexedDB on the device, any copy not yet written to disk, and decrypted attachments in the page (their object URLs are released).
+  A message that expires while the page is closed is deleted on the next open, before anything is displayed.
+- **The server**: when the setting changes, the client also tells the server the duration (`t: "vanish"`; only the owner and admins may set it; stored in the room's Durable Object and in D1 `rooms.vanish_s`, migration 0009).
+  Ciphertext on the server is deleted after the shorter of the retention period and the timer, punctually, by a Durable Object alarm. The group's attachments are deleted in the same alarm (and the daily scheduled job applies the same duration as a backstop).
+  Turning the timer on also deletes ciphertext older than the timer from the server (what devices have already received is not affected). Commits are kept, as always.
+- **Turning it off**: new messages no longer carry a timer; those that already do still disappear on time.
 
-- **本地持久化**：消息带着 `expiresAt` 存进加密 IndexedDB，到时间删除；每次打开先清理过期的。
-- **新设备同步历史记录**：旧设备打包时跳过已经（或马上就要）消失的消息，其余的带着原来的到期时间过去，新设备到点同样删除；
-  导入时再检查一遍，已经过期的不导入（测试覆盖）。
-- **服务器密文到期删除（保留期限）**：两者取较短的。离线超过时长的设备回来时，时间线上说明「中间有消息到了定时消失的时间或保留期限」。
-- **@AI**：勾选上下文的列表里只有还没消失的消息；消息在确认框打开期间消失了，就不会被发出去。
-  开启定时消失时，确认框里额外提示：**发给 AI 的内容到时间删不掉**，它已经离开 Veil，由 AI 服务方按它的政策处理。AI 的回答发回群里后照样到时消失。
+## How it interacts with other features
 
-## 做不到的（界面上也这么写）
+- **Local persistence**: messages are stored in the encrypted IndexedDB with their `expiresAt` and deleted when it comes; every open starts by clearing out expired ones.
+- **History sync to a new device**: the old device leaves out messages that have disappeared (or are about to) when it builds the bundle; the rest travel with their original expiry and are deleted on the new device at the same moment.
+  The import checks again and skips anything already expired (covered by tests).
+- **Server-side ciphertext expiry (the retention period)**: the shorter of the two applies. When a device returns after being offline longer than that, the timeline notes that messages in between reached their timer or the retention period.
+- **@AI**: the list for choosing context contains only messages that have not disappeared, and a message that disappears while the confirmation dialog is open is not sent.
+  With disappearing messages on, the dialog adds a warning: **what is sent to the AI cannot be deleted when the time comes**. It has left Veil and is handled by the AI provider under its own policy. The AI's answer, once posted back to the group, disappears on time like any other message.
 
-- **截图、拍照、复制、另存附件**：防不住。对方看得到的东西就能留下来。
-- **改过的客户端**：可以不删。定时消失只保证正常的客户端不再默认留着记录，不保证对方没有留下。
-- **服务器知道这个群开了定时消失和时长**：这是为了让服务器也按时删除密文（Session 的存储节点同样知道消息的 TTL）。内容仍然看不到。
-- **浏览器以外的残留**：系统层面的交换分区、浏览器自身的缓存等不在 Veil 能控制的范围内；本机存储里的记录本来就是加密的。
-- **已经发给 AI 的内容**：见上。
+## What it cannot do (the interface says so too)
 
-## 测试
+- **Screenshots, photos of the screen, copying, saving attachments**: cannot be prevented. Whatever the other person can see, they can keep.
+- **Modified clients**: need not delete anything. Disappearing messages guarantee only that normal clients no longer keep history by default, not that the other side kept nothing.
+- **The server knows that a group has disappearing messages on, and the duration**: this is so that the server deletes ciphertext on time too (Session's storage nodes likewise know a message's TTL). It still cannot see content.
+- **Traces outside the browser**: the system's swap space, the browser's own caches and the like are beyond Veil's control. Records in local storage are encrypted in any case.
+- **Content already sent to an AI**: see above.
 
-`npm run test:vanish`（先 `npm run dev`）：权限、全群同步和提示、每条消息的到期时间、改过的客户端、新成员、历史同步、
-本地删除和重新打开、服务器密文与附件删除、离线设备、关闭。浏览器测试里有一项走完开启 → 发消息 → 到时消失的界面流程。
+## Tests
+
+`npm run test:vanish` (after `npm run dev`): permissions, syncing and notices across the group, each message's expiry, a modified client, new members, history sync,
+local deletion and reopening, deletion of server ciphertext and attachments, offline devices, turning it off. The browser tests include one that walks the interface through turning it on, sending a message, and watching it disappear.

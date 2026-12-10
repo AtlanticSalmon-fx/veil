@@ -8,7 +8,7 @@ Vue 3 聊天界面（群列表、建群、邀请、收发消息、成员管理�
 多设备（每台设备一个 MLS 成员，扫码或已有设备确认添加，新设备自动入群，可吊销）。
 
 > **注意：**Veil 和它使用的 MLS 库 ts-mls 都**没有经过第三方安全审计**。能防什么、防不了什么见
-> **[docs/threat-model.md](threat-model.md)**（威胁模型），内部代码审查结果见 [docs/security-review.md](security-review.md)，
+> **[docs/threat-model.md](threat-model.zh-CN.md)**（威胁模型），内部代码审查结果见 [docs/security-review.md](security-review.zh-CN.md)，
 > 报告漏洞见 [SECURITY.md](../SECURITY.md)。
 
 ## 结构
@@ -125,9 +125,9 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 ## 部署到 Cloudflare
 
 **一键部署**：Fork 仓库 → 在 Actions secrets 里加 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` → 运行「部署到 Cloudflare」workflow。
-它会自动创建 D1 和 R2（已有就复用）、跑迁移、构建并部署。详细步骤、令牌权限、Workers AI、费用和隐私说明见 **[docs/deploy.md](deploy.md)**。
+它会自动创建 D1 和 R2（已有就复用）、跑迁移、构建并部署。详细步骤、令牌权限、Workers AI、费用和隐私说明见 **[docs/deploy.md](deploy.zh-CN.md)**。
 
-**注册默认开放**，有 Turnstile 人机验证和每 IP 限额；部署完请马上注册第一个账号，它是管理员，新账号要管理员开通才能用本站 Workers AI；拉人进群要本人同意。也可以改成只限邀请。见 [docs/deploy.md](deploy.md#谁能注册)。
+**注册默认开放**，有 Turnstile 人机验证和每 IP 限额；部署完请马上注册第一个账号，它是管理员，新账号要管理员开通才能用本站 Workers AI；拉人进群要本人同意。也可以改成只限邀请。见 [docs/deploy.md](deploy.zh-CN.md#谁能注册)。
 
 本地部署：`CLOUDFLARE_ACCOUNT_ID=<账号 ID> npm run deploy:auto`（和 workflow 是同一个脚本 `scripts/deploy.mjs`）。
 
@@ -240,7 +240,7 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 
 ## 元数据保护
 
-详细说明和能做到哪一步见 [docs/metadata.md](metadata.md)。简单说：
+详细说明和能做到哪一步见 [docs/metadata.md](metadata.zh-CN.md)。简单说：
 
 - **匿名送达（密封发送者）**：聊天消息不走登录的 WebSocket，而是不带 Cookie 地 `POST /api/rooms/<群>/send`，
   凭这一 epoch 的发送令牌（从 MLS 导出，只有当前成员算得出，服务器只存它的哈希）。服务器存储和转发的消息里没有发送者，
@@ -251,13 +251,13 @@ npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；�
 
 ## 消息定时消失
 
-详细说明见 [docs/vanish.md](vanish.md)。群主或管理员在「成员」里设时长（5 分钟到 4 周），设置经 MLS 加密同步给全群，时间线上有提示；
+详细说明见 [docs/vanish.md](vanish.zh-CN.md)。群主或管理员在「成员」里设时长（5 分钟到 4 周），设置经 MLS 加密同步给全群，时间线上有提示；
 之后的新消息（含附件、AI 回答）送达这么久后，从所有设备的界面和本地存储删除，服务器上的密文和附件同时删除，已消失的不会再同步到新设备。
 每条消息自带计时，接收方取它和群设置中较短的，改过的客户端不带计时也没用。**截图、复制、改过的客户端防不住**，界面上如实说明；服务器知道时长（用来按时删密文）。
 
 ## 通知与安装到桌面
 
-详细说明见 [docs/notifications.md](notifications.md)。Veil 可以装到手机桌面（PWA，iOS 要用 Safari「添加到主屏幕」）。
+详细说明见 [docs/notifications.md](notifications.zh-CN.md)。Veil 可以装到手机桌面（PWA，iOS 要用 Safari「添加到主屏幕」）。
 
 ## 手机 App
 

@@ -1,148 +1,150 @@
-# Veil 威胁模型
+# Veil threat model
 
-这份文档写明 Veil 防得住什么、防不住什么。说得保守一点：宁可少承诺。
+English · [简体中文](threat-model.zh-CN.md)
 
-> **现状**：Veil 还没有经过第三方安全审计。它用的 MLS 库 [ts-mls](https://github.com/LukaJCB/ts-mls) 也没有经过审计。
-> 2026-12 做过一次内部代码审查，结果见 [security-review.md](security-review.md)。在第三方审计之前，请不要把 Veil
-> 用在一旦泄露就会危及人身安全的场合。
+This document states what Veil protects against and what it does not. It errs on the conservative side: better to promise less.
 
-## 1. 保护的是什么
+> **Status**: Veil has not had a third-party security audit. Neither has [ts-mls](https://github.com/LukaJCB/ts-mls), the MLS library it uses.
+> An internal code review was done in December 2026; its results are in [security-review.md](security-review.md). Until there is a third-party audit, please do not use Veil
+> where a leak would put someone's physical safety at risk.
 
-| 资产 | 在哪里 | 服务器能不能看到 |
+## 1. What is protected
+
+| Asset | Where it lives | Can the server see it |
 |---|---|---|
-| 聊天内容、附件内容、附件文件名 | 成员设备上明文；服务器上是 MLS / AES-GCM 密文 | 不能 |
-| 群名、显示名、头像（个人和群的）、@AI 设置、定时消失的设置、待办（内容、负责人、完成情况） | 都在 MLS 消息里 | 不能（定时消失的时长例外，见 §4） |
-| 聊天消息是谁发的 | MLS 里加密 | 不能（[metadata.md](metadata.md)） |
-| 24 词恢复密钥 = 身份密钥 | 只在用户手里，和输入过它的设备上 | 不能（服务器只有公钥） |
-| 设备的 MLS 签名私钥、群状态、本地聊天记录 | 浏览器 IndexedDB，AES-256-GCM 加密 | 不能 |
-| 账号 ID、Passkey 公钥、设备列表、群成员名单和角色 | D1 | **能** |
-| 谁在什么时候连接、发了多大的附件、IP | Worker / Cloudflare | **能** |
+| Message content, attachment content, attachment file names | Plaintext on members' devices; MLS / AES-GCM ciphertext on the server | No |
+| Group names, display names, avatars (personal and group), @AI settings, disappearing-message settings, tasks (content, assignee, completion) | All inside MLS messages | No (except the disappearing-message duration, see §4) |
+| Who sent a chat message | Encrypted inside MLS | No ([metadata.md](metadata.md)) |
+| The 24-word recovery phrase, which is the identity key | Only with the user, and on devices where it was typed in | No (the server has only the public key) |
+| A device's MLS signing key, group state and local chat history | Browser IndexedDB, encrypted with AES-256-GCM | No |
+| Account IDs, passkey public keys, device lists, group member lists and roles | D1 | **Yes** |
+| Who connects when, attachment sizes, IP addresses | Worker / Cloudflare | **Yes** |
 
-## 2. 谁可能是攻击者
+## 2. Who the attacker might be
 
-### 2.1 被动的服务器、数据库泄露、被调取数据
+### 2.1 A passive server, a database leak, a demand for stored data
 
-例如：D1 / R2 / Durable Object 的数据被拷走，或者运营方被要求交出存储的数据。
+For example: the D1, R2 or Durable Object data is copied, or the operator is compelled to hand over what is stored.
 
-**防得住**
-- 聊天内容、附件、群名、显示名、头像都只有密文。没有任何能解开它们的密钥在服务器上。
-- 存储的聊天消息里没有发送者。
-- 密文默认 30 天后删除（可以更短），开了定时消失的群更早删除。
-- Session token、链接设备用的一次性 secret 只存 SHA-256。
+**Protected**
+- Message content, attachments, group names, display names and avatars exist only as ciphertext. No key that could open them is on the server.
+- Stored chat messages carry no sender.
+- Ciphertext is deleted after 30 days by default (it can be less), and sooner in groups with disappearing messages on.
+- Session tokens and the one-time secrets used to link devices are stored only as SHA-256 hashes.
 
-**防不住**
-- 元数据：谁在哪些群、群里有几个人、谁是群主或管理员、每个人有几台设备、什么时候上线、附件多大、谁在什么时候加人或移人。完整列表见 [metadata.md](metadata.md)。
-- 提交（加人、移人、换密钥）不会被删除，它们里面只有密钥材料，但能看出群的变动历史。
+**Not protected**
+- Metadata: who is in which groups, how many people a group has, who is its owner or an admin, how many devices each person has, when they come online, how large attachments are, who added or removed whom and when. The full list is in [metadata.md](metadata.md).
+- Commits (adding and removing members, key updates) are never deleted. They contain only key material, but they reveal the history of changes to a group.
 
-### 2.2 主动作恶的服务器（运营方、被入侵的 Cloudflare 账号）
+### 2.2 An actively malicious server (the operator, or a compromised Cloudflare account)
 
-这是网页端端到端加密最弱的一环，要说清楚。
+This is the weakest link of end-to-end encryption on the web, and it deserves to be spelled out.
 
-**防不住**
-- **改网页代码**：Veil 的客户端代码由同一台服务器下发。运营方（或者拿到了 Cloudflare 账号 / 部署用 API Token 的人）
-  可以发一个会偷密钥、偷明文的页面，用户察觉不到。所有网页端加密聊天都有这个问题（浏览器没有给网页代码签名的机制）。
-  缓解：自己部署（自己就是运营方）；保护好 Cloudflare 账号和 `CLOUDFLARE_API_TOKEN`；以后可以考虑做桌面 / 移动端打包或可复现构建 + 哈希校验。
-- **第一次见面时换公钥（TOFU）**：客户端第一次查某个用户时，信任服务器给的身份公钥，之后钉住不变。
-  恶意服务器可以在第一次就给一个假的公钥，做中间人。**缓解：核对安全码**（成员面板里每个人旁边的「安全码」）：
-  两个人对比由双方 ID 和身份公钥算出的 60 位数字，或者扫对方屏幕上的二维码，一致才说明没被换。核对过的人标记为「已验证」，
-  只存在自己设备上（新设备同步历史记录时一起带过去，并直接钉住这些公钥，不再问服务器）。
-  身份公钥在 Veil 里永远不会变，所以只要出现另一个版本（目录再次查询的答案不同、群里某个成员的凭证带了别的公钥、
-  自己另一台设备验证过的公钥和这台记下的不同），就提醒「密钥异常」，继续用之前记下的公钥。
-  没有核对过的人仍然只有 TOFU 的保护。（群指纹只能发现群状态分叉，发现不了第一次就被换掉的公钥。）
-- **扣住或延迟消息**、只给部分人发、拒绝服务：服务器负责转发，它可以不转。
-- **伪造角色**：谁是群主 / 管理员是服务器说了算。恶意服务器可以让某个成员在别人眼里变成群主，他发的 @AI 设置、定时消失设置就会被接受。
-  （他本来就是群成员，能看到的内容不会因此变多。）
-- **新设备扫码链接时**，新设备从服务器拿自己账号的身份公钥。恶意服务器给假的，新设备会被其他成员拒绝（不能悄悄加进群），但这台设备就用不了了。
+**Not protected**
+- **Changing the web code**: Veil's client code is served by the same server. The operator (or anyone who obtains the Cloudflare account or the API token used for deployment)
+  can serve a page that steals keys and plaintext, and users would not notice. Every web-based encrypted chat has this problem, because browsers have no mechanism for signing a web page's code.
+  Mitigations: deploy it yourself, so that the operator is you; guard the Cloudflare account and `CLOUDFLARE_API_TOKEN`; desktop or mobile packaging, or reproducible builds with hash verification, may come later.
+- **Swapping a public key at first contact (TOFU)**: the first time a client looks up a user, it trusts the identity public key the server returns, and pins it from then on.
+  A malicious server can hand out a fake key that first time and sit in the middle. **Mitigation: compare safety numbers** (the **Safety number** entry beside each person in the members panel).
+  Two people compare a 60-digit number derived from both IDs and identity public keys, or scan the QR code on the other's screen; a match means no key was swapped. People you have checked are marked **Verified**,
+  a mark stored only on your own devices (it travels with the history sync to a new device, which pins those keys directly without asking the server).
+  An identity public key never changes in Veil. So whenever another version of one appears (the directory answers differently on a later lookup, a member's credential in a group carries a different key,
+  or a key verified on another of your devices differs from the one this device recorded), Veil warns **Key changed** and keeps using the key it recorded before.
+  People you have not checked are still protected by TOFU only. (The group fingerprint can only reveal a fork in group state. It cannot reveal a key that was swapped from the very start.)
+- **Withholding or delaying messages**, delivering to only some members, denial of service: the server relays, and it can choose not to.
+- **Forging roles**: who is owner or admin is whatever the server says. A malicious server can make a member appear to others as the owner, and the @AI and disappearing-message settings that member sends will then be accepted.
+  (That person is already a member of the group, so they do not get to see any more than before.)
+- **When a new device is linked by QR code**, the new device gets its own account's identity public key from the server. If a malicious server supplies a fake one, other members reject the new device (it cannot be slipped into a group), but that device is unusable.
 
-**防得住**
-- **不能读已发生的通信**：只有密文，没有密钥（前提是它没在用户用过的页面里动手脚）。
-- **不能冒充成员发消息**：MLS 消息有发送者签名，叶子身份由用户的身份密钥签发的设备证书证明，客户端对照钉住的公钥逐个检查。
-- **不能悄悄把自己的设备加进群**：设备证书必须由该用户的身份密钥签名，而身份密钥只在用户设备上。
-- **不能悄悄改群成员**：MLS 提交只有群成员能做，所有成员看到同样的成员树（成员面板里有群指纹可以比对）。
+**Protected**
+- **It cannot read past communication**: it holds ciphertext and no keys (provided it did not tamper with the page the users were running).
+- **It cannot send messages as a member**: MLS messages are signed by their sender, each leaf's identity is backed by a device certificate issued by the user's identity key, and clients check each one against the pinned public key.
+- **It cannot quietly add a device of its own to a group**: a device certificate must be signed by the user's identity key, and that key exists only on the user's devices.
+- **It cannot quietly change a group's membership**: only group members can make MLS commits, and all members see the same member tree (the group fingerprint in the members panel can be compared).
 
-### 2.3 恶意的群成员
+### 2.3 A malicious group member
 
-成员能看到群里所有消息，这是聊天的本意；他可以截图、转发，这挡不住。下面说的是超出这些的事。
+A member can see every message in the group; that is what a chat is for. They can take screenshots and forward things, and nothing prevents that. This section is about what goes beyond it.
 
-**防得住**
-- **看不到加入之前的消息**（MLS 不加密给他）；**被移出之后看不到新消息**（提交会换掉群密钥），被移出后拿旧令牌也发不进来。
-- **普通成员不能加人、移人**：服务器按角色检查；而且（2026-12 安全审查修复）每个成员都会检查加密的提交，
-  确认它没有加或移服务器允许之外的人。之前普通成员可以把「移除群主」藏在加密提交里绕过服务器检查。
-- **不能冒充别人**：发送者来自 MLS 签名，不是客户端自己说的。改显示名会在时间线上提示。
-- **不能改群设置**：@AI 开关和共享 Key 只认群主发的；定时消失只认群主和管理员发的。
+**Protected**
+- **No access to messages from before they joined** (MLS does not encrypt those to them), and **no access to new messages after removal** (the commit replaces the group key). A removed member's old token no longer lets them send, either.
+- **Ordinary members cannot add or remove people**: the server checks by role, and (fixed in the December 2026 review) every member also inspects the encrypted commit
+  to confirm that it adds and removes nobody beyond what the server allowed. Before that fix, an ordinary member could hide "remove the owner" inside an encrypted commit and get past the server's check.
+- **No impersonation**: the sender comes from the MLS signature, not from what a client claims. A change of display name is noted in the timeline.
+- **No changing group settings**: the @AI switch and the shared key are accepted only from the owner; disappearing messages only from the owner and admins.
 
-**防不住**
-- **把群搞坏（拒绝服务）**：成员可以发一个格式正确、内容无效的提交，或者被成员拒绝的提交。服务器看不懂提交内容，会按顺序收下；
-  所有人处理不了它，群就卡住了，只能重新建群。也可以抢先给某个 epoch 登记一个错误的发送令牌，让这一 epoch 的匿名发送失败。
-- **群主共享的 AI Key** 会通过 MLS 发给所有成员，任何成员都能拿到这个 Key。
-- 成员把消息勾选发给 @AI 时，这些消息会离开端到端加密（见 §2.6）。AI 摘要也一样；选「只给我看」时，其他成员不会知道哪些消息被发给了 AI（[tasks.md](tasks.md)）。
-- **待办**：任何成员都能创建、勾完成、改负责人；删除只认创建人、群主和管理员发的。
+**Not protected**
+- **Breaking the group (denial of service)**: a member can send a commit that is well-formed but invalid, or one that members will reject. The server cannot read commits and accepts it in order;
+  nobody can process it, the group is stuck, and the only way out is to create a new group. A member can also register a wrong send token for an epoch before anyone else does, so that anonymous sending fails for that epoch.
+- **An AI key shared by the owner** is sent to all members over MLS, so any member can obtain the key.
+- When a member ticks messages to send to @AI, those messages leave the end-to-end encryption (see §2.6). AI summaries are the same; with "only for me" chosen, other members do not learn which messages went to the AI ([tasks.md](tasks.md), in Chinese).
+- **Tasks**: any member can create one, mark it done, or change its assignee. Deletion is accepted only from its creator, the owner and admins.
 
-### 2.4 设备被偷、浏览器被别人用
+### 2.4 A stolen device, or someone else using the browser
 
-**防得住**
-- IndexedDB 里的数据用一把不可导出的密钥加密，磁盘镜像、备份、读浏览器配置目录的其他程序拿到的是密文。
-- 在别的设备上可以吊销丢失的设备：要求重新验证 passkey（指纹 / 面容 / PIN），只拿到 Cookie 不够。
-  吊销后它的会话失效，并被移出所有群。
+**Protected**
+- Data in IndexedDB is encrypted with a non-exportable key. A disk image, a backup, or another program reading the browser's profile directory gets ciphertext.
+- A lost device can be revoked from another device. This requires verifying the passkey again (fingerprint, face or PIN); holding the cookie is not enough.
+  Once revoked, its session ends and it is removed from every group.
 
-**防不住**
-- 有人在**已解锁、已登录的浏览器**里直接打开 Veil：页面能解密，他就能看。Veil 没有单独的应用锁。
-- 设备上的本地聊天记录会一直保存，直到开启定时消失或手动清除。设备被取证时，前向保密保护不了已经存到本地的记录。
-- **24 词恢复密钥 = 整个账号**：拿到它就能在任何浏览器上恢复账号、批准新设备。请离线保存，不要截图、不要存到云笔记里。
+**Not protected**
+- Someone opening Veil in a browser that is **already unlocked and signed in**: the page can decrypt, so they can read. Veil has no app lock of its own.
+- Local chat history on a device is kept until disappearing messages are turned on or it is cleared by hand. If the device is examined forensically, forward secrecy does not protect history that is already stored locally.
+- **The 24-word recovery phrase is the whole account**: whoever has it can restore the account in any browser and approve new devices. Keep it offline. Do not screenshot it or put it in cloud notes.
 
-### 2.5 网络上的攻击者、其他网站
+### 2.5 Network attackers and other websites
 
-- 全部走 HTTPS（Cloudflare）。会话 Cookie 是 `__Host-` 前缀、`HttpOnly`、`Secure`、`SameSite=Strict`。
-- 改数据的接口检查 `Origin`，WebSocket 也检查。
-- 网页有 CSP：只运行本站下发的脚本，不允许内联脚本和 `eval`，不允许被其他网站嵌入（防点击劫持），见 `web/public/_headers`。
-- 登录、注册、找回、链接设备、上传附件、建群、领取 KeyPackage、生成注册邀请都有频率限制。
-- 注册默认开放，但要过 Cloudflare Turnstile 人机验证，每个 IP 每小时有注册上限；可以改成只限邀请，见 [deploy.md](deploy.md#谁能注册)。
-- 新账号默认不能用部署者的 Workers AI（管理员开通），每人每天有上限。
-- 拉人进群默认要对方先同意：领取对方的 KeyPackage、提交里加人，服务器都会先检查对方是否同意过。
+- Everything goes over HTTPS (Cloudflare). The session cookie has the `__Host-` prefix and is `HttpOnly`, `Secure` and `SameSite=Strict`.
+- Endpoints that change data check `Origin`, and so does the WebSocket.
+- The pages have a CSP: only scripts served by the site run, inline scripts and `eval` are not allowed, and other sites cannot embed the pages (against clickjacking). See `web/public/_headers`.
+- Sign-in, registration, recovery, device linking, attachment upload, group creation, KeyPackage claims and sign-up invitations are all rate-limited.
+- Sign-up is open by default but goes through Cloudflare Turnstile, with an hourly cap per IP. It can be made invite-only: see [deploy.md](deploy.md#who-can-sign-up).
+- New accounts cannot use the deployer's Workers AI by default (an admin enables it), and each person has a daily cap.
+- Adding someone to a group needs their consent by default: the server checks for it both when their KeyPackage is claimed and when a commit adds them.
 
-### 2.6 第三方服务
+### 2.6 Third-party services
 
-- **Workers AI（默认的 @AI）**：被 @ 的问题和勾选的消息会以**明文**经过你的 Worker，交给 Cloudflare 上的模型。
-  Worker 不保存、不记录内容，但这一步不是端到端加密的，界面上每次都会提示。
-- **自带 Key / 群共享 Key**：浏览器直接把问题和勾选的消息发给你选的 AI 服务商（Anthropic、OpenAI 兼容接口等），由他们的隐私政策约束。
-- **推送服务**（Google FCM、Apple、Mozilla 等）：推送内容是加密的群编号，他们只知道某台设备在某个时间收到了推送。见 [notifications.md](notifications.md)。
-- **Cloudflare 本身**：托管着一切，能看到 IP、请求时间，理论上也能改代码（同 §2.2）。
+- **Workers AI (the default @AI)**: the question and the ticked messages pass through your Worker **in plaintext** on the way to the model on Cloudflare.
+  The Worker does not store or log the content, but this step is not end-to-end encrypted, and the interface says so every time.
+- **Your own key, or a key shared in the group**: the browser sends the question and the ticked messages straight to the AI provider you chose (Anthropic, an OpenAI-compatible endpoint and so on), under that provider's privacy policy.
+- **Push services** (Google FCM, Apple, Mozilla and others): the push payload is an encrypted group number. They learn only that a device received a push at a certain time. See [notifications.md](notifications.md).
+- **Cloudflare itself**: it hosts everything, sees IPs and request times, and could in principle change the code (as in §2.2).
 
-## 3. 密码学一览
+## 3. Cryptography at a glance
 
-| 用途 | 算法 |
+| Purpose | Algorithm |
 |---|---|
-| 群加密 | MLS（RFC 9420），套件 `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`，库 ts-mls 2.0（未审计） |
-| 身份密钥 | Ed25519，由 24 词（BIP-39，256 位熵）经 HKDF-SHA256 派生 |
-| 设备证书 | 身份密钥对「用户 ID + 设备 MLS 签名公钥」的 Ed25519 签名 |
-| 附件 | 每个文件一把随机 AES-256-GCM 密钥，密钥在 MLS 消息里 |
-| 新设备历史同步 | HPKE（X25519, AES-128-GCM），发送方用设备签名密钥签名 |
-| 本地存储 | AES-256-GCM，不可导出的 WebCrypto 密钥 |
-| 匿名发送令牌 | MLS exporter 派生，服务器只存 SHA-256 |
-| 推送 | RFC 8291（Web Push 加密）+ VAPID |
-| 登录 | WebAuthn passkey（要求用户验证），会话是 256 位随机 token |
+| Group encryption | MLS (RFC 9420), suite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`, library ts-mls 2.0 (unaudited) |
+| Identity key | Ed25519, derived from the 24 words (BIP-39, 256 bits of entropy) with HKDF-SHA256 |
+| Device certificate | The identity key's Ed25519 signature over "user ID + the device's MLS signature public key" |
+| Attachments | A random AES-256-GCM key per file, carried in an MLS message |
+| History sync to a new device | HPKE (X25519, AES-128-GCM), signed by the sender's device signing key |
+| Local storage | AES-256-GCM with a non-exportable WebCrypto key |
+| Anonymous send tokens | Derived with the MLS exporter; the server stores only the SHA-256 |
+| Push | RFC 8291 (Web Push encryption) + VAPID |
+| Sign-in | WebAuthn passkeys (user verification required); sessions are 256-bit random tokens |
 
-## 4. 已知的局限（发布前要知道的）
+## 4. Known limitations (what to know before relying on it)
 
-1. **没有第三方审计**，ts-mls 也没有。
-2. **网页下发代码**：见 §2.2。
-3. **安全码要人去核对**：没核对过的人仍只靠 TOFU，第一次就被换掉的公钥发现不了。
-4. **服务器知道元数据**，以及定时消失的时长（为了早点删除服务器上的密文）。
-5. **恶意成员可以让群卡住**（§2.3）。
-6. **注册默认开放**：任何人都能注册，Turnstile 和每 IP 限额只能挡住批量注册，挡不住真人。陌生人注册后看不到任何群，
-   默认也不能被直接拉进群；但能用 ID 给别人发群邀请（对方可以拒绝），新账号默认不能用你的 Workers AI。
-   注册页会加载 Cloudflare 的 Turnstile 脚本（`challenges.cloudflare.com`），这是页面上唯一的第三方脚本，CSP 里只放行了它。
-   **管理员**（第一个账号或 `ADMINS`）能看到所有账号的 ID 和注册时间。想要熟人圈子请设 `REGISTRATION=invite`。
-7. **Workers AI 路径不是端到端加密的**（§2.6）。
-8. **群邀请链接谁拿到谁能进群**：链接（和二维码）里的邀请码就是凭据，默认 7 天、最多 50 人，群主和管理员可随时撤销；
-   服务器只存邀请码的哈希。打开链接视为本人同意，所以不再另外确认。加人仍然是群主或管理员的设备发 MLS 提交，
-   服务器自己加不了人。链接里 `#` 后面带的群名只在链接里，浏览器不会把它发给服务器，但链接转给谁谁就看得到群名。
-9. **私聊是两人群**：服务器知道哪两个账号之间有私聊（它本来就知道每个群有哪些成员），看不到内容。
-   只能对同在一个群里的人（或允许任何人拉自己的人）直接发起；服务器不让第三个人进这个房间，成员的客户端也只在
-   MLS 群里确实只有这两个人时才把它显示成私聊。
-10. **表情回应**是普通的 MLS 应用消息（密封发送、长度补齐），服务器看不到表情、目标消息和回应者；
-    但它和聊天消息一样会留下「这个群此刻有一条消息」的痕迹。
+1. **No third-party audit**, of Veil or of ts-mls.
+2. **The code is served by the web server**: see §2.2.
+3. **Safety numbers have to be compared by people**: contacts you have not checked rely on TOFU alone, and a key swapped at first contact goes undetected.
+4. **The server knows the metadata**, and also the disappearing-message duration (so that it can delete its ciphertext early).
+5. **A malicious member can get a group stuck** (§2.3).
+6. **Sign-up is open by default**: anyone can register. Turnstile and the per-IP cap stop mass registration, not real people. A stranger who registers sees no groups
+   and by default cannot be added to one directly, but can send group invitations to others by ID (which they may decline). New accounts cannot use your Workers AI by default.
+   The sign-up page loads Cloudflare's Turnstile script (`challenges.cloudflare.com`). It is the only third-party script on the page, and the only one the CSP allows.
+   **Admins** (the first account, or `ADMINS`) can see every account's ID and registration time. For a closed circle, set `REGISTRATION=invite`.
+7. **The Workers AI path is not end-to-end encrypted** (§2.6).
+8. **Whoever holds a group invite link can join the group**: the invite code in the link (and QR code) is the credential. It lasts 7 days and admits up to 50 people by default, and the owner and admins can revoke it at any time;
+   the server stores only the code's hash. Opening the link counts as the person's consent, so there is no further confirmation. Adding the person is still an MLS commit from the owner's or an admin's device;
+   the server cannot add anyone by itself. The group name after the `#` in the link exists only in the link. Browsers do not send it to the server, but whoever the link is forwarded to can read it.
+9. **A direct message is a two-person group**: the server knows which two accounts have a direct chat (it knows every group's members anyway), and cannot see the content.
+   One can be started only with someone who shares a group with you (or who lets anyone add them). The server lets no third person into the room, and members' clients show it as a direct chat
+   only when the MLS group really contains just those two people.
+10. **Reactions** are ordinary MLS application messages (sealed sender, padded length). The server cannot see the emoji, the target message or who reacted,
+    but like any chat message a reaction leaves the trace "this group had a message at this moment".
 
-## 5. 报告安全问题
+## 5. Reporting security issues
 
-见 [SECURITY.md](../SECURITY.md)。
+See [SECURITY.md](../SECURITY.md).
