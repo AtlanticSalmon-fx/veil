@@ -16,6 +16,9 @@
 //   7. Keeps each user's list of devices (devices.ts). Every device is its own
 //      MLS member; Welcomes go to one device, and rooms are told when a
 //      user's devices change so members can add or remove the device.
+//   8. Tells each user's devices when their group list, device requests or
+//      history requests change, over one socket per device (sync.ts), so
+//      pages do not poll for them.
 //
 // Metadata protection (docs/metadata.md):
 //   - Sealed sender: chat messages are posted without a login (POST
@@ -45,6 +48,7 @@ import { invites } from "./invites.js";
 import { admin } from "./admin.js";
 import { consent } from "./consent.js";
 import { links } from "./links.js";
+import { sync } from "./sync.js";
 import { demoEnv, wipeDue, wipeIfDue } from "./demo.js";
 import { ops, health, countErrors, scheduled as opsScheduled } from "./ops.js";
 import { langOf, tr } from "./lang.js";
@@ -57,6 +61,7 @@ import type { Env } from "./env.js";
 
 // The Durable Object class must be exported from the Worker's entry module.
 export { Room } from "./room.js";
+export { Sync } from "./sync.js";
 export type { Env } from "./env.js";
 
 const ROOMS_PER_HOUR = { max: 30, windowMs: 3600_000 };
@@ -97,6 +102,7 @@ app.route("/api/admin", ops);
 app.route("/api", health);
 app.route("/api", consent);
 app.route("/api", links);
+app.route("/api", sync);
 app.route("/api", debug);
 app.route("/", android); // /.well-known/assetlinks.json: passkeys in the Android app
 
