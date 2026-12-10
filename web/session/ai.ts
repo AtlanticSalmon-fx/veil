@@ -17,7 +17,8 @@ const aiAborts = new Map<string, AbortController>();
 /** Signing out: drop the key from memory. */
 export const clearAiKey = () => void (aiKey = "");
 
-type SavedAi = { provider: AiProvider; baseUrl: string; model: string; apiKey?: string };
+/** `baseUrl` is the OpenAI-compatible one; `anthropicBaseUrl` came later (missing = Anthropic's own). */
+type SavedAi = { provider: AiProvider; baseUrl: string; anthropicBaseUrl?: string; model: string; apiKey?: string };
 
 export async function loadAiSettings() {
   fetch("/api/ai", { credentials: "same-origin" })
@@ -30,6 +31,7 @@ export async function loadAiSettings() {
   if (!saved) return;
   ui.ai.provider = saved.provider === "openai" ? "openai" : "anthropic";
   ui.ai.baseUrl = saved.baseUrl || AI_DEFAULTS.openai.baseUrl;
+  ui.ai.anthropicBaseUrl = saved.anthropicBaseUrl ?? "";
   ui.ai.model = saved.model || AI_DEFAULTS[ui.ai.provider].model;
   if (saved.apiKey) {
     aiKey = saved.apiKey;
@@ -39,12 +41,14 @@ export async function loadAiSettings() {
 }
 
 /** Save settings. `apiKey` empty = keep the current key. */
-export async function saveAiSettings(s: { provider: AiProvider; baseUrl: string; model: string; apiKey: string; remember: boolean }) {
+export async function saveAiSettings(s: { provider: AiProvider; baseUrl: string; anthropicBaseUrl: string; model: string; apiKey: string; remember: boolean }) {
   const key = s.apiKey.trim() || aiKey;
-  checkConfig({ provider: s.provider, baseUrl: s.baseUrl.trim(), model: s.model, apiKey: key || "x" });
+  const baseUrl = s.baseUrl.trim();
+  const anthropicBaseUrl = s.anthropicBaseUrl.trim();
+  checkConfig({ provider: s.provider, baseUrl: s.provider === "anthropic" ? anthropicBaseUrl : baseUrl, model: s.model, apiKey: key || "x" });
   aiKey = key;
-  Object.assign(ui.ai, { provider: s.provider, baseUrl: s.baseUrl.trim(), model: s.model.trim(), remember: s.remember, hasKey: !!aiKey });
-  const saved: SavedAi = { provider: s.provider, baseUrl: ui.ai.baseUrl, model: ui.ai.model };
+  Object.assign(ui.ai, { provider: s.provider, baseUrl, anthropicBaseUrl, model: s.model.trim(), remember: s.remember, hasKey: !!aiKey });
+  const saved: SavedAi = { provider: s.provider, baseUrl, anthropicBaseUrl, model: ui.ai.model };
   if (s.remember && aiKey) saved.apiKey = aiKey;
   await device!.store.put("ai:settings", saved);
 }
@@ -54,11 +58,12 @@ export async function forgetAiKey() {
   aiKey = "";
   ui.ai.hasKey = false;
   ui.ai.remember = false;
-  await device?.store.put("ai:settings", { provider: ui.ai.provider, baseUrl: ui.ai.baseUrl, model: ui.ai.model } satisfies SavedAi);
+  await device?.store.put("ai:settings", { provider: ui.ai.provider, baseUrl: ui.ai.baseUrl, anthropicBaseUrl: ui.ai.anthropicBaseUrl, model: ui.ai.model } satisfies SavedAi);
 }
 
 function personalAiConfig(): AiConfig {
-  return { provider: ui.ai.provider, baseUrl: ui.ai.baseUrl, model: ui.ai.model, apiKey: aiKey };
+  const baseUrl = ui.ai.provider === "anthropic" ? ui.ai.anthropicBaseUrl : ui.ai.baseUrl;
+  return { provider: ui.ai.provider, baseUrl, model: ui.ai.model, apiKey: aiKey };
 }
 
 /**
@@ -67,7 +72,7 @@ function personalAiConfig(): AiConfig {
  */
 export function aiSourceFor(roomId: string): { source: "team" | "personal" | "workers" | "none"; cfg: AiConfig } {
   const team = rooms.get(roomId)?.client.teamAi;
-  if (team) return { source: "team", cfg: { ...team, baseUrl: team.baseUrl || AI_DEFAULTS[team.provider].baseUrl } };
+  if (team) return { source: "team", cfg: { ...team, baseUrl: team.baseUrl || (team.provider === "anthropic" ? "" : AI_DEFAULTS.openai.baseUrl) } };
   if (aiKey) return { source: "personal", cfg: personalAiConfig() };
   if (ui.workersAi.available) {
     return {

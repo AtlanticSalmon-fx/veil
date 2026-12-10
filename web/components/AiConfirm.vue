@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { AI_DEFAULTS, aiHost, stripMention } from "../../src/client/ai.js";
+import { AI_DEFAULTS, aiHost, isOfficialAnthropic, stripMention } from "../../src/client/ai.js";
 import type { ChatMessage } from "../../src/client/veil.js";
 import { aiSourceFor, nameOf, room, ui } from "../session.js";
 import { Bot, Timer, TriangleAlert } from "@lucide/vue";
@@ -22,7 +22,7 @@ const candidates = computed(() => props.messages.filter((m) => m.kind === "text"
 const picked = ref<string[]>([]);
 const question = computed(() => stripMention(props.typed));
 const host = computed(() => aiHost(src.value.cfg));
-const vendor = computed(() => (src.value.cfg.provider === "anthropic" ? "Anthropic" : src.value.cfg.provider === "workers" ? "Cloudflare" : host.value));
+const vendor = computed(() => (isOfficialAnthropic(src.value.cfg) ? "Anthropic" : src.value.cfg.provider === "workers" ? "Cloudflare" : host.value));
 
 function pickLast(n: number) {
   picked.value = candidates.value.slice(-n).map((m) => m.id);
@@ -87,7 +87,7 @@ const preview = (t: string) => (t.length > 120 ? t.slice(0, 120) + "…" : t);
         <div class="row actions">
           <span class="grow"></span>
           <button type="button" @click="emit('close')">{{ $t('取消') }}</button>
-          <button id="aiSend" class="primary" @click="emit('confirm', [...picked])">{{ src.cfg.provider === "anthropic" ? $t('发送给 Claude') : $t('发送给 AI') }}</button>
+          <button id="aiSend" class="primary" @click="emit('confirm', [...picked])">{{ isOfficialAnthropic(src.cfg) ? $t('发送给 Claude') : $t('发送给 AI') }}</button>
         </div>
       </template>
     </div>

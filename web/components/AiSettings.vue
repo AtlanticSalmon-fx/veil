@@ -13,7 +13,9 @@ const team = computed(() => (props.teamRoom ? room(props.teamRoom)?.client : und
 const current = team.value?.teamAi;
 
 const provider = ref<AiProvider>(props.teamRoom ? current?.provider ?? "anthropic" : ui.ai.provider);
-const baseUrl = ref(props.teamRoom ? current?.baseUrl || AI_DEFAULTS.openai.baseUrl : ui.ai.baseUrl);
+// Each kind keeps its own endpoint, so switching back and forth loses nothing.
+const baseUrl = ref(props.teamRoom ? (current?.provider === "openai" && current.baseUrl) || AI_DEFAULTS.openai.baseUrl : ui.ai.baseUrl);
+const anthropicBaseUrl = ref(props.teamRoom ? (current?.provider === "anthropic" && current.baseUrl) || "" : ui.ai.anthropicBaseUrl);
 const model = ref(props.teamRoom ? current?.model ?? AI_DEFAULTS[provider.value].model : ui.ai.model);
 const hasKey = computed(() => (props.teamRoom ? !!current : ui.ai.hasKey));
 const apiKey = ref("");
@@ -31,14 +33,14 @@ const save = guard(async () => {
   try {
     if (team.value) {
       const apiKey = apiKey_or_current();
-      const cfg = { provider: provider.value, baseUrl: provider.value === "openai" ? baseUrl.value.trim() : "", model: model.value.trim(), apiKey };
-      checkConfig({ ...cfg, baseUrl: cfg.baseUrl || AI_DEFAULTS[cfg.provider].baseUrl });
+      const cfg = { provider: provider.value, baseUrl: (provider.value === "openai" ? baseUrl : anthropicBaseUrl).value.trim(), model: model.value.trim(), apiKey };
+      checkConfig(cfg);
       await team.value.setTeamAi(cfg);
       toast($t("共享 Key 已加密发给群成员"));
       emit("close");
       return;
     }
-    await saveAiSettings({ provider: provider.value, baseUrl: baseUrl.value, model: model.value, apiKey: apiKey.value, remember: remember.value });
+    await saveAiSettings({ provider: provider.value, baseUrl: baseUrl.value, anthropicBaseUrl: anthropicBaseUrl.value, model: model.value, apiKey: apiKey.value, remember: remember.value });
     apiKey.value = "";
     toast($t("AI 设置已保存"));
     emit("close");
@@ -90,7 +92,12 @@ const forget = guard(async () => {
         <label class="opt"><input v-model="provider" type="radio" value="openai" name="aiProvider" /> {{ AI_DEFAULTS.openai.label }}</label>
       </div>
 
-      <template v-if="provider === 'openai'">
+      <template v-if="provider === 'anthropic'">
+        <label for="aiAnthropicUrl">{{ $t('接口地址') }}</label>
+        <input id="aiAnthropicUrl" v-model="anthropicBaseUrl" :placeholder="$t('留空 = Anthropic 官方（{url}）', { url: AI_DEFAULTS.anthropic.baseUrl })" />
+        <p class="muted small hint">{{ $t('DeepSeek、Kimi、智谱、OpenRouter 等提供 Anthropic 格式（Messages API）的接口都可以，填 /v1 之前的部分，比如 https://api.deepseek.com/anthropic。要求接口允许浏览器直接访问（CORS），有些服务商不支持。') }}</p>
+      </template>
+      <template v-else>
         <label for="aiBaseUrl">{{ $t('接口地址') }}</label>
         <input id="aiBaseUrl" v-model="baseUrl" placeholder="https://api.openai.com/v1" />
         <p class="muted small hint">{{ $t('OpenAI、OpenRouter、DeepSeek 等兼容 Chat Completions 的接口都可以，要求接口允许浏览器直接访问（CORS）。') }}</p>

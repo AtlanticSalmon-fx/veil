@@ -71,7 +71,10 @@ export const ui = reactive({
   /** AI settings shown in the UI. The key itself is never put here. */
   ai: {
     provider: "anthropic" as AiProvider,
+    /** OpenAI-compatible endpoint. */
     baseUrl: AI_DEFAULTS.openai.baseUrl,
+    /** Anthropic-compatible endpoint; "" = Anthropic's own. */
+    anthropicBaseUrl: "",
     model: AI_DEFAULTS.anthropic.model,
     hasKey: false,
     remember: false,
