@@ -258,6 +258,11 @@ const en: Dict = {
   "只有群主能设置管理员": "Only the owner can make someone an admin",
   "不能更改群主": "The owner can't be changed",
   "这台服务器最多保留 {days} 天": "This server keeps messages for at most {days} days",
+  "这个登录已经属于另一台设备，请重新登录": "This sign-in already belongs to another device. Please sign in again",
+  "这个群的存储空间满了，请等旧消息过期，或让群主缩短消息保存时间": "This group's storage is full. Wait for old messages to expire, or ask the owner to keep messages for less time",
+  "这个群主名下的群今天收发的数据太多了，请明天再试": "Groups owned by this person have sent too much data today. Please try again tomorrow",
+  "等待传给其他设备的聊天记录太多了，请先在那些设备上打开 Veil 接收": "Too much chat history is waiting for your other devices. Open Veil on them first to receive it",
+  "你不在这个群里": "You are not in this group",
 };
 
 export default en;

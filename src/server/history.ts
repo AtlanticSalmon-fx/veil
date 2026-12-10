@@ -31,6 +31,8 @@ const MB = 1024 * 1024;
 /** Largest history upload (ciphertext). */
 const HISTORY_MAX = 100 * MB;
 const UPLOADS_PER_HOUR = { max: 20, windowMs: 3600_000 };
+/** Most one account may have waiting in uploads nobody collected yet (R2 is billed). */
+const HISTORY_PENDING_MAX = 300 * MB;
 /** Uploads nobody collected are dropped after this. */
 export const HISTORY_KEEP_MS = 14 * 86400_000;
 const KEEP_MS = HISTORY_KEEP_MS;
@@ -84,6 +86,12 @@ history.post("/devices/history/:to", requireUser, async (c) => {
   if (!len || len > HISTORY_MAX) return c.json({ error: tr(c, "聊天记录太大（最多 {mb} MB）", { mb: HISTORY_MAX / MB }) }, 413);
   const wait = await hit(c.env.DB, `history:${c.var.user}`, UPLOADS_PER_HOUR);
   if (wait !== null) return tooMany(wait, c);
+  // A newer package from this device to that one replaces the older ones.
+  await dropOlder(c.env, c.var.user, from, to);
+  const pending = await c.env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM history_blobs WHERE user=? AND created_at>?")
+    .bind(c.var.user, Date.now() - KEEP_MS)
+    .first<number>("n");
+  if ((pending ?? 0) + len > HISTORY_PENDING_MAX) return c.json({ error: tr(c, "等待传给其他设备的聊天记录太多了，请先在那些设备上打开 Veil 接收") }, 413);
   const id = randomB64url(16);
   if (!c.req.raw.body) return c.json({ error: "empty body" }, 400);
   // Stream straight to R2 (no 100 MB buffer in the Worker); the length is
@@ -103,6 +111,12 @@ history.post("/devices/history/:to", requireUser, async (c) => {
   ]);
   return c.json({ id });
 });
+
+/** Delete what `from` left waiting for `to` (R2 and D1). */
+async function dropOlder(env: HistoryEnv, user: string, from: string, to: string) {
+  const old = await env.DB.prepare("DELETE FROM history_blobs WHERE user=? AND from_device=? AND to_device=? RETURNING id").bind(user, from, to).all<{ id: string }>();
+  if (old.results.length) await env.FILES.delete(old.results.map((r) => `history/${to}/${r.id}`));
+}
 
 history.get("/devices/history", requireUser, async (c) => {
   if (!c.var.device) return c.json({ items: [] });

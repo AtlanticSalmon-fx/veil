@@ -25,6 +25,7 @@
     "test:pwa": "tsx tests/pwa.ts",
     "test:search": "tsx tests/search.ts",
     "test:security": "tsx tests/security.ts",
+    "test:audit": "tsx tests/audit.ts",
     "test:invites": "tsx tests/invites.ts",
     "test:abuse": "tsx tests/abuse.ts",
     "test:safety": "tsx tests/safety.ts",

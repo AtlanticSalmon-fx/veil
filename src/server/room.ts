@@ -9,6 +9,7 @@ import { isDeviceId } from "./devices.js";
 import { sendPush, subscriptionsFor, dropSubscription } from "./push.js";
 import { mayAdd } from "./consent.js";
 import { langOf, tr } from "./lang.js";
+import { hit } from "./ratelimit.js";
 import { DAY, serverRetentionDays, maxAgeMs, effectiveRetention } from "./retention.js";
 import type { Env } from "./env.js";
 import type { Lang } from "../shared/i18n/index.js";
@@ -26,6 +27,18 @@ export const MAX_FRAME = 256 * 1024;
 const MAX_CHANGES = 50;
 /** Sealed sends one room accepts per minute (no user to count them against). */
 const SEALED_PER_MINUTE = 600;
+const MB = 1024 * 1024;
+/** Most a room's storage may grow to, MB (ROOM_MAX_MB overrides). Ciphertext expires with retention. */
+const ROOM_MAX_MB = 100;
+/**
+ * Most ciphertext all rooms with the same owner may take in per day, MB
+ * (OWNER_DAY_MB overrides). Durable Object storage is shared by the whole
+ * deployment (5 GB on the free plan), so one account must not be able to
+ * fill it. Text is small; attachments go to R2 and are not counted here.
+ */
+const OWNER_DAY_MB = 200;
+/** Bytes are billed to the owner's daily count in steps of this much (one D1 write per step). */
+const BILL_STEP = 256 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
 /** Wait this long after a message before pushing, so a burst is one push. */
 const PUSH_DELAY_MS = 800;
@@ -296,6 +309,8 @@ export class Room extends DurableObject<Env> {
     } catch {
       return { status: 400, body: { error: "bad token" } };
     }
+    const full = await this.admit(m.data.length, lang);
+    if (full) return { status: 429, body: { error: full } };
     // No awaits from here to the insert.
     const current = this.epoch;
     if (m.epoch > current || m.epoch < current - APP_EPOCH_GRACE) {
@@ -316,6 +331,40 @@ export class Room extends DurableObject<Env> {
     if (!m.quiet) this.queuePush();
     await this.scheduleExpiry();
     return { status: 200, body: { ok: true, seq } };
+  }
+
+  /** Bytes taken in since the last step billed to the owner (in memory; a little is lost when the room sleeps). */
+  private unbilled = 0;
+  /** The owner's daily allowance ran out: refuse new ciphertext until then. */
+  private pausedUntil = 0;
+
+  /**
+   * May the room store `bytes` more of ciphertext? Checks this room's size
+   * and the owner's daily allowance. Returns an error message, or null.
+   */
+  /** Tests only (VEIL_DEBUG): caps for this room, MB. */
+  private testLimits = { max: 0, day: 0 };
+  async debugLimits(max: number, day: number) {
+    if (this.env.VEIL_DEBUG !== "1") return { ok: false };
+    this.testLimits = { max, day };
+    this.pausedUntil = 0;
+    return { ok: true, size: this.ctx.storage.sql.databaseSize };
+  }
+
+  private async admit(bytes: number, lang: Lang): Promise<string | null> {
+    const max = (this.testLimits.max || Number(this.env.ROOM_MAX_MB) || ROOM_MAX_MB) * MB;
+    if (this.ctx.storage.sql.databaseSize + bytes > max) return tr(lang, "这个群的存储空间满了，请等旧消息过期，或让群主缩短消息保存时间");
+    if (Date.now() < this.pausedUntil) return tr(lang, "这个群主名下的群今天收发的数据太多了，请明天再试");
+    this.unbilled += bytes;
+    if (this.unbilled < BILL_STEP) return null;
+    const steps = Math.floor(this.unbilled / BILL_STEP);
+    this.unbilled -= steps * BILL_STEP;
+    const owner = this.memberList().find((m) => m.role === "owner")?.user ?? `room:${this.infoGet("id") ?? ""}`;
+    const perDay = this.testLimits.day || Number(this.env.OWNER_DAY_MB) || OWNER_DAY_MB;
+    const wait = await hit(this.env.DB, `store:${owner}`, { max: Math.ceil((perDay * MB) / BILL_STEP), windowMs: DAY }, steps);
+    if (wait === null) return null;
+    this.pausedUntil = Date.now() + wait;
+    return tr(lang, "这个群主名下的群今天收发的数据太多了，请明天再试");
   }
 
   private pushQueued = false;
@@ -564,7 +613,7 @@ export class Room extends DurableObject<Env> {
       }
     }
     if (msg.t === "commit") return this.onCommit(ws, att, msg);
-    if (msg.t === "app") return this.onApp(ws, msg);
+    if (msg.t === "app") return this.onApp(ws, att, msg);
   }
 
   /** A device (re)connected: who is here, pending Welcomes, then what it missed. */
@@ -617,7 +666,12 @@ export class Room extends DurableObject<Env> {
     const removeDevices = refs(msg.removeDevices);
     const removes = Array.isArray(msg.removes) ? [...new Set(msg.removes.map(String))] : [];
     if (!adds || !removeDevices) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: "bad device list" });
+    // Each device at most once: a Welcome is stored per added device.
+    const dup = (l: DeviceRef[]) => new Set(l.map((r) => r.device)).size !== l.length;
+    if (dup(adds) || dup(removeDevices)) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: "bad device list" });
+    if (adds.length + removes.length + removeDevices.length > MAX_CHANGES) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: tr(lang, "一次改动的太多") });
     if (adds.length && typeof msg.welcome !== "string") return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: "missing welcome" });
+    if (typeof msg.welcome === "string" && msg.welcome.length > MAX_FRAME) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: "frame too large" });
     // Device ownership lives in D1. Look it up before the ordering step
     // below, which must not await.
     const owners = await this.deviceOwners([...adds, ...removeDevices].map((r) => r.device));
@@ -630,6 +684,12 @@ export class Room extends DurableObject<Env> {
     if (!meNow) return ws.close(4003, "not a member");
     const forbidden = this.checkMembershipChange(user, meNow.role, adds, removes, removeDevices, owners, lang);
     if (forbidden) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: forbidden });
+    // Removing people always goes through, so a room that is full or over
+    // its allowance can still be cleaned up.
+    const full = removes.length ? null : await this.admit(msg.data.length + (adds.length ? msg.welcome!.length * adds.length : 0), lang);
+    if (full) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: full });
+    // admit() may have waited: check membership again.
+    if (!this.member(user)) return ws.close(4003, "not a member");
 
     // The heart of the ordering check. From here on there are no awaits
     // until the broadcast, so read-check-write is atomic.
@@ -673,7 +733,7 @@ export class Room extends DurableObject<Env> {
       this.sql.exec("DELETE FROM members WHERE user=?", r);
       this.sql.exec("DELETE FROM welcome WHERE user=?", r);
     }
-    for (const r of removeDevices) this.sql.exec("DELETE FROM welcome WHERE device=?", r.device);
+    for (const r of removeDevices) this.sql.exec("DELETE FROM welcome WHERE user=? AND device=?", r.user, r.device);
     this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, device, data: msg.data, id: msg.id, changes });
     for (const a of adds) {
       for (const s of this.sockets((x) => x.user === a.user && x.device === a.device)) this.send(s, { t: "welcome", seq, data: msg.welcome });
@@ -681,8 +741,8 @@ export class Room extends DurableObject<Env> {
     // Removed members and devices got the commit that removes them (so
     // their client can tell), then lose the connection. Removed members
     // cannot come back.
-    const goneDevices = new Set(removeDevices.map((r) => r.device));
-    for (const s of this.sockets((a) => removes.includes(a.user) || goneDevices.has(a.device))) s.close(4003, "removed");
+    const goneDevices = new Set(removeDevices.map((r) => `${r.user}\0${r.device}`));
+    for (const s of this.sockets((a) => removes.includes(a.user) || goneDevices.has(`${a.user}\0${a.device}`))) s.close(4003, "removed");
     if (newUsers.size || removes.length) {
       this.broadcast({ t: "members", members: this.memberList() });
       await this.mirror();
@@ -694,7 +754,9 @@ export class Room extends DurableObject<Env> {
   }
 
   /** A chat message over the socket (older clients; current ones use sealed()). */
-  private async onApp(ws: WebSocket, msg: Extract<ClientMsg, { t: "app" }>) {
+  private async onApp(ws: WebSocket, att: Attachment, msg: Extract<ClientMsg, { t: "app" }>) {
+    const full = await this.admit(msg.data.length, att.lang ?? "zh");
+    if (full) return this.send(ws, { t: "error", id: msg.id, error: full });
     // Application messages may lag the room by APP_EPOCH_GRACE epochs;
     // older ones are bounced so the sender re-encrypts.
     const current = this.epoch;
@@ -744,9 +806,12 @@ export class Room extends DurableObject<Env> {
       if (removes.includes(a.user)) return "bad change";
     }
     for (const r of removeDevices) {
-      if (removes.includes(r.user)) continue;
+      // Checked first, also for users being removed: otherwise an entry
+      // naming someone else's device under a removed user's name would
+      // disconnect that device (below) without the right to remove it.
       const d = owners.get(r.device);
       if (d && d.user !== r.user) return tr(lang, "设备和用户对不上");
+      if (removes.includes(r.user)) continue;
       // Revoked, or never registered (a leaf left over from before devices
       // were tracked): anyone may clean it up.
       if (!d || d.revoked || r.user === user) continue;

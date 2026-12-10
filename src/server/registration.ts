@@ -140,7 +140,7 @@ export async function checkInvite(c: Ctx & { env: { DB: D1Database } }, code: un
  * Use up an invite for `user` (at the end of registration). Returns false if
  * someone else used it first. Not needed (true) when no invite is required.
  */
-export async function takeInvite(c: Ctx & { env: { DB: D1Database } }, code: unknown, user: string): Promise<{ ok: boolean; hash?: string }> {
+export async function takeInvite(c: Ctx & { env: { DB: D1Database } }, code: unknown, user: string): Promise<{ ok: boolean; hash?: string; link?: string }> {
   if (!inviteOnly(c) || (await noUsers(c.env.DB))) return { ok: true };
   if (typeof code !== "string" || !CODE_RE.test(code)) return { ok: false };
   const hash = await sha256b64(code);
@@ -149,12 +149,20 @@ export async function takeInvite(c: Ctx & { env: { DB: D1Database } }, code: unk
     .bind(user, now, hash, now)
     .first("id");
   if (row) return { ok: true, hash };
-  // A group link is not used up by registering: joining the group counts.
-  return (await goodLink(c.env.DB, code)) ? { ok: true } : { ok: false };
+  // A group link: joining the group counts as a use (links.ts); signing up
+  // with it is counted separately, up to the same cap, so a leaked link is
+  // not an unlimited registration code.
+  const l = await goodLink(c.env.DB, code);
+  if (!l) return { ok: false };
+  const taken = await c.env.DB.prepare("UPDATE room_links SET registrations = registrations + 1 WHERE id=? AND registrations < max_uses RETURNING id")
+    .bind(l.id)
+    .first("id");
+  return taken ? { ok: true, link: l.id } : { ok: false };
 }
 
 /** Registration failed after the invite was taken: give it back. */
-export async function releaseInvite(db: D1Database, hash: string | undefined) {
+export async function releaseInvite(db: D1Database, hash: string | undefined, link?: string) {
   if (hash) await db.prepare("UPDATE invites SET used_by=NULL, used_at=NULL WHERE code_hash=?").bind(hash).run();
+  if (link) await db.prepare("UPDATE room_links SET registrations = registrations - 1 WHERE id=? AND registrations > 0").bind(link).run();
 }
 
