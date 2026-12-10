@@ -175,6 +175,7 @@ async function main() {
     await b.setViewportSize({ width: 390, height: 844 });
     await b.click(li("周五可以，周三前定稿") + " .bubble");
     await shot(b, "mobile-reply");
+    await b.click("#actionsCancel");
     await b.emulateMedia({ colorScheme: "dark" });
     await shot(b, "mobile-dark");
     await a.emulateMedia({ colorScheme: "dark" });
