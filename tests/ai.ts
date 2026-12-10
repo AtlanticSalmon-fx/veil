@@ -2,7 +2,7 @@
 // prompt we build, and both providers against a fake fetch that checks the
 // requests are what we expect.
 // Run: npm run test:ai
-import { askAI, buildPrompt, checkConfig, isAiMention, sseData, stripMention, type AiConfig } from "../src/client/ai.ts";
+import { aiHost, anthropicBase, askAI, buildPrompt, checkConfig, isAiMention, isOfficialAnthropic, sseData, stripMention, type AiConfig } from "../src/client/ai.ts";
 
 let failures = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -120,6 +120,75 @@ async function main() {
   fakeFetch(() => new Response(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }), { status: 401, headers: { "content-type": "application/json" } }));
   const authErr = await askAI({ provider: "anthropic", baseUrl: "", model: "claude-opus-5-5", apiKey: "bad" }, p).then(() => "", (e) => (e as Error).message);
   check("Claude：Key 无效时给出中文提示", authErr.includes("API Key 无效"), authErr);
+
+  // Another Anthropic-compatible endpoint: plain fetch, few headers, no Anthropic-only extras.
+  check(
+    "Anthropic 兼容：地址去掉 /v1、/v1/messages 和结尾斜杠，留空 = 官方",
+    anthropicBase("") === "https://api.anthropic.com" &&
+      anthropicBase(" https://api.deepseek.com/anthropic/ ") === "https://api.deepseek.com/anthropic" &&
+      anthropicBase("https://x.example/api/v1/messages") === "https://x.example/api" &&
+      anthropicBase("https://x.example/api/v1") === "https://x.example/api" &&
+      isOfficialAnthropic({ provider: "anthropic", baseUrl: "" }) &&
+      isOfficialAnthropic({ provider: "anthropic", baseUrl: "https://api.anthropic.com/v1" }) &&
+      !isOfficialAnthropic({ provider: "anthropic", baseUrl: "https://api.deepseek.com/anthropic" }) &&
+      aiHost({ provider: "anthropic", baseUrl: "https://api.deepseek.com/anthropic", model: "m", apiKey: "k" }) === "api.deepseek.com" &&
+      aiHost({ provider: "anthropic", baseUrl: "", model: "m", apiKey: "k" }) === "api.anthropic.com",
+  );
+  const badA = (baseUrl: string) => {
+    try {
+      checkConfig({ provider: "anthropic", baseUrl, model: "m", apiKey: "k" });
+      return "";
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  check("Anthropic 兼容：http 地址和乱填的地址被拒，留空可以", badA("") === "" && badA("http://evil.example/anthropic") !== "" && badA("not a url") !== "");
+  const aSeen = fakeFetch(() =>
+    sse([
+      { type: "message_start", message: { id: "m1", type: "message", role: "assistant", model: "deepseek-chat", content: [], stop_reason: null } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "ping" },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "你好" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "，世界" } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } },
+      { type: "message_stop" },
+    ]),
+  );
+  const aPartial: string[] = [];
+  const aRes = await askAI({ provider: "anthropic", baseUrl: "https://api.deepseek.com/anthropic/v1", model: "deepseek-chat", apiKey: " sk-ds " }, p, (t) => aPartial.push(t));
+  const aReq = aSeen[0];
+  const extraHeaders = aReq ? [...aReq.headers.keys()].filter((h) => !["content-type", "x-api-key", "authorization", "anthropic-version"].includes(h)) : [];
+  check(
+    "Anthropic 兼容：发往填的地址 /v1/messages，流式返回",
+    aRes.text === "你好，世界" && aRes.model === "deepseek-chat" && aPartial.at(-1) === "你好，世界" && aReq?.url === "https://api.deepseek.com/anthropic/v1/messages",
+    aReq ? `${aReq.url} → ${aRes.text}` : "没有请求",
+  );
+  check(
+    "Anthropic 兼容：只带必要的头（Key 两种写法都带），不带 Anthropic 专用参数",
+    !!aReq &&
+      extraHeaders.length === 0 &&
+      aReq.headers.get("x-api-key") === "sk-ds" &&
+      aReq.headers.get("authorization") === "Bearer sk-ds" &&
+      aReq.headers.get("anthropic-version") === "2023-06-01" &&
+      aReq.body.stream === true &&
+      aReq.body.system === p.system &&
+      aReq.body.messages.length === 1 &&
+      !("output_config" in aReq.body) &&
+      !("fallbacks" in aReq.body),
+    extraHeaders.join(","),
+  );
+  fakeFetch(() => new Response(JSON.stringify({ type: "message", model: "kimi-k3", content: [{ type: "text", text: "不流式" }], stop_reason: "end_turn" }), { headers: { "content-type": "application/json" } }));
+  const aJson = await askAI({ provider: "anthropic", baseUrl: "https://kimi.example/anthropic", model: "kimi-k3", apiKey: "k" }, p);
+  check("Anthropic 兼容：服务器不流式时也能读", aJson.text === "不流式" && aJson.model === "kimi-k3", JSON.stringify(aJson));
+  fakeFetch(() => new Response(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "bad key" } }), { status: 401, headers: { "content-type": "application/json" } }));
+  const aAuth = await askAI({ provider: "anthropic", baseUrl: "https://kimi.example/anthropic", model: "kimi-k3", apiKey: "bad" }, p).then(() => "", (e) => (e as Error).message);
+  check("Anthropic 兼容：Key 无效时给出提示", aAuth.includes("API Key 无效") && aAuth.includes("401"), aAuth);
+  globalThis.fetch = (async () => {
+    throw new TypeError("Failed to fetch");
+  }) as typeof fetch;
+  const aCors = await askAI({ provider: "anthropic", baseUrl: "https://kimi.example/anthropic", model: "kimi-k3", apiKey: "k" }, p).then(() => "", (e) => (e as Error).message);
+  check("Anthropic 兼容：被跨域拦截时提示接口不允许浏览器访问", aCors.includes("kimi.example") && aCors.includes("浏览器"), aCors);
 
   // OpenAI-compatible.
   const oSeen = fakeFetch(() =>

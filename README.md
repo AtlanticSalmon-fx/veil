@@ -65,7 +65,7 @@ Small, privacy-minded teams (a few people up to a few dozen) who want:
 
 **@AI in group chats**
 - Type `@AI` in a group. Before anything is sent, a dialog shows the question and lets you tick which recent messages to include as context (none by default), and says plainly that this content leaves the encryption.
-- Works out of the box with **Cloudflare Workers AI** on your own account (no API key needed, the deployer pays). Members can also use their own Claude or OpenAI-compatible API key, which is called **directly from the browser** and never goes through your server; group owners can share a key with the group over MLS.
+- Works out of the box with **Cloudflare Workers AI** on your own account (no API key needed, the deployer pays). Members can also use their own key for an Anthropic-compatible API (Claude, or providers such as DeepSeek, Kimi and OpenRouter) or an OpenAI-compatible one, which is called **directly from the browser** and never goes through your server; group owners can share a key with the group over MLS.
 - **AI summary**: one click to have the AI summarize what you have not read; keep the summary to yourself or post it to the group, encrypted ([docs/tasks.md](docs/tasks.md)).
 - Off by default in every group; only the group owner can turn it on. Admins decide which accounts may use the site's Workers AI, with a daily limit.
 
@@ -246,7 +246,7 @@ Once you have deployed and registered, this is how day-to-day use works. The bot
 7. **Use another device.** On a device that is already signed in, click the devices icon in the bottom-left corner → **Add a device**, scan the QR code with the new device (or open the link), check that both show the same 8-character code, and click **Add**. Leave "send chat history" ticked and your history is transferred end-to-end encrypted. Remove devices you no longer use in the same panel.
 8. **Ask the AI in a group.** The group owner first turns on @AI in the members panel (**Turn on @AI**). Then type `@AI your question` in the message box. A dialog appears: by default only the question is sent, you can tick messages to include, and nothing leaves until you confirm.
    - To use the site's built-in AI, an admin must enable your account from the shield icon in the bottom-left corner (**Admin**).
-   - To use your own key, click the robot icon in the bottom-left corner and enter a Claude or OpenAI-compatible API key. Requests go straight from your browser and never pass through the server.
+   - To use your own key, click the robot icon in the bottom-left corner and enter a key for an Anthropic-compatible or OpenAI-compatible API (the endpoint must allow requests from a browser). Requests go straight from your browser and never pass through the server.
 9. **Disappearing messages.** In the members panel, set **Disappearing messages** to a duration (5 minutes to 4 weeks; owners and admins can set it). New messages are then deleted from every device and the server after that time. This cannot stop someone from taking a screenshot.
 10. **Search.** The magnifier above the group list searches all groups; the one in a group's title bar searches that group. Search runs only on your device, over messages it has already decrypted.
 
@@ -256,6 +256,7 @@ More detail: [notifications and installing](docs/notifications.md), [disappearin
 
 - [Threat model](docs/threat-model.md): what Veil protects, what it does not, and against whom.
 - [Metadata](docs/metadata.md): what the server can and cannot learn.
+- [Using Veil over Tor](docs/tor.md): what works, what does not, and Cloudflare's Onion Routing.
 - [Internal security review](docs/security-review.md) (December 2026, not a third-party audit).
 - **Report vulnerabilities privately** via **Security → Report a vulnerability** on this repository. See [SECURITY.md](SECURITY.md). Please do not open public issues for security problems.
 

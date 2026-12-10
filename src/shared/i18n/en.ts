@@ -92,6 +92,8 @@ const en: Dict = {
   // ---- src/client: errors ----
   "这不是这个账号的恢复密钥": "That isn't this account's recovery phrase",
   "OpenAI 兼容接口": "OpenAI-compatible API",
+  "Anthropic 兼容接口": "Anthropic-compatible API",
+  "AI 拒绝回答这个问题": "The AI declined to answer this question",
   "还没有设置 AI 的 API Key": "No AI API key is set yet",
   "还没有选模型": "No model is selected yet",
   "接口地址不是有效的 URL": "The API address isn't a valid URL",

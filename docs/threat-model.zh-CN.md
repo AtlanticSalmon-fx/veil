@@ -101,12 +101,15 @@
 - 注册默认开放，但要过 Cloudflare Turnstile 人机验证，每个 IP 每小时有注册上限；可以改成只限邀请，见 [deploy.md](deploy.zh-CN.md#谁能注册)。
 - 新账号默认不能用部署者的 Workers AI（管理员开通），每人每天有上限。
 - 拉人进群默认要对方先同意：领取对方的 KeyPackage、提交里加人，服务器都会先检查对方是否同意过。
+- **Tor**：可以通过 Tor 访问，对服务器和 Cloudflare 隐藏 IP；出口节点只看到 HTTPS，消息本身还有端到端加密。绑定自己的域名并打开 Cloudflare 的 Onion Routing 后，Tor 浏览器不再经过出口节点。
+  Tor 不隐藏账号层面的元数据（账号 ID、在哪些群、在线时间），有一次不走 Tor 连过同一个账号，IP 就关联上了。
+  Tor 浏览器关掉了 WebAuthn，不能注册或登录，只能由已有设备添加，关闭即忘。按 IP 的频率限制对 Tor 用户按出口地址（或线路）计算，攻击者换线路就能换地址，所以开放注册时 Turnstile 仍是主要防线。详见 [tor.md](tor.zh-CN.md)。
 
 ### 2.6 第三方服务
 
 - **Workers AI（默认的 @AI）**：被 @ 的问题和勾选的消息会以**明文**经过你的 Worker，交给 Cloudflare 上的模型。
   Worker 不保存、不记录内容，但这一步不是端到端加密的，界面上每次都会提示。
-- **自带 Key / 群共享 Key**：浏览器直接把问题和勾选的消息发给你选的 AI 服务商（Anthropic、OpenAI 兼容接口等），由他们的隐私政策约束。
+- **自带 Key / 群共享 Key**：浏览器直接把问题和勾选的消息发给你选的 AI 服务商（Anthropic 或其他 Anthropic 兼容接口、OpenAI 兼容接口等），由他们的隐私政策约束。
 - **推送服务**（Google FCM、Apple、Mozilla 等）：推送内容是加密的群编号，他们只知道某台设备在某个时间收到了推送。见 [notifications.md](notifications.zh-CN.md)。
 - **安卓 App 的推送中转**（官方 App 由发布者运营，可以换成自己的）：看到哪台 Veil 服务器什么时候给哪个 FCM 令牌发了推送，内容同样是加密的群编号，不保存任何东西。见 [push-relay.md](push-relay.zh-CN.md)。
 - **安卓 App 的签名密钥持有人**：服务器默认在 `/.well-known/assetlinks.json` 里信任官方 App，于是拿着官方签名密钥的人
@@ -148,6 +151,7 @@
    MLS 群里确实只有这两个人时才把它显示成私聊。
 10. **表情回应**是普通的 MLS 应用消息（密封发送、长度补齐），服务器看不到表情、目标消息和回应者；
     但它和聊天消息一样会留下「这个群此刻有一条消息」的痕迹。
+11. **Tor 浏览器里不能用 passkey**：只能作为已有账号的附加设备，关闭后要重新添加（§2.5、[tor.md](tor.zh-CN.md)）。Veil 没有自己的 `.onion` 地址，Onion Routing 用的是 Cloudflare 分配的地址，也还是经过 Cloudflare。
 
 ## 5. 报告安全问题
 
