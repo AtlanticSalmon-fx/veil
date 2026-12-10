@@ -53,6 +53,7 @@ export type { Quote } from "../shared/chat.js";
 export type { Saved } from "./saved.js";
 export type { Task } from "../shared/tasks.js";
 import { cleanTaskOp, makeRoom, sortTasks, TASKS_SYNC_MAX, type Task, type TaskOp } from "../shared/tasks.js";
+import { $t } from "../shared/i18n/index.js";
 
 const te = new TextEncoder();
 const AI_QUESTION_MAX = 300;
@@ -115,11 +116,11 @@ export interface ChatMessage {
 }
 
 /** What a file message shows where only text fits (previews, search, quotes). */
-export const fileText = (f: FileRef) => (isVoice(f) ? `语音消息 ${formatDuration(f.voice!.dur)}` : f.name);
+export const fileText = (f: FileRef) => (isVoice(f) ? $t("语音消息 {dur}", { dur: formatDuration(f.voice!.dur) }) : f.name);
 
 /** The same with its kind in front: "[附件] 报告.pdf", "[语音] 0:07". */
 export const fileLabel = (m: Pick<ChatMessage, "text" | "file">) =>
-  m.file && isVoice(m.file) ? `[语音] ${formatDuration(m.file.voice!.dur)}` : `[附件] ${m.text}`;
+  m.file && isVoice(m.file) ? $t("[语音] {dur}", { dur: formatDuration(m.file.voice!.dur) }) : $t("[附件] {text}", { text: m.text });
 
 /** The group's announcement, shown at the top of the chat. Empty text: none. */
 export interface Notice {
@@ -132,7 +133,10 @@ export interface Notice {
   seq: number;
 }
 export const NOTICE_MAX = 2000;
-export const ALL_TAG = "@所有人";
+/** "@everyone": the sender's interface language decides which one is typed; either counts. */
+export const ALL_TAGS = ["@所有人", "@all"]; // i18n-ignore
+export const allTag = () => $t("@所有人");
+export const hasAllTag = (text: string) => ALL_TAGS.some((tag) => text.includes(tag));
 
 /**
  * How long after sending a message its author may still edit or recall it
@@ -145,7 +149,7 @@ export function cleanEditWindow(x: unknown): number {
   const n = Math.floor(Number(x));
   return Number.isFinite(n) && n >= 0 ? Math.min(n, EDIT_WINDOW_MAX) : EDIT_WINDOW_DEFAULT;
 }
-export const editWindowText = (s: number) => (s === 0 ? "不限" : s < 3600 ? `${Math.round(s / 60)} 分钟` : s <= 86400 ? `${Math.round(s / 3600)} 小时` : `${Math.round(s / 86400)} 天`);
+export const editWindowText = (s: number) => (s === 0 ? $t("不限") : s < 3600 ? $t("{n} 分钟", { n: Math.round(s / 60) }) : s <= 86400 ? $t("{n} 小时", { n: Math.round(s / 3600) }) : $t("{n} 天", { n: Math.round(s / 86400) }));
 
 /** Most different emoji one message may collect. */
 export const REACTIONS_MAX = 20;
@@ -184,12 +188,12 @@ export function cleanTimer(x: unknown): number {
 
 /** "5 分钟", "1 小时", "1 天", "1 周", "4 周". */
 export function timerText(s: number): string {
-  if (!s) return "关闭";
-  if (s % (7 * 86400) === 0) return `${s / (7 * 86400)} 周`;
-  if (s % 86400 === 0) return `${s / 86400} 天`;
-  if (s % 3600 === 0) return `${s / 3600} 小时`;
-  if (s % 60 === 0) return `${s / 60} 分钟`;
-  return `${s} 秒`;
+  if (!s) return $t("关闭@@定时");
+  if (s % (7 * 86400) === 0) return $t("{n} 周", { n: s / (7 * 86400) });
+  if (s % 86400 === 0) return $t("{n} 天", { n: s / 86400 });
+  if (s % 3600 === 0) return $t("{n} 小时", { n: s / 3600 });
+  if (s % 60 === 0) return $t("{n} 分钟", { n: s / 60 });
+  return $t("{n} 秒", { n: s });
 }
 
 /**
@@ -631,7 +635,7 @@ export class VeilClient {
    * that clients follow is the encrypted one.
    */
   async setTimer(seconds: number): Promise<void> {
-    if (!this.canManage) throw new Error("只有群主和管理员能设置定时消失");
+    if (!this.canManage) throw new Error($t("只有群主和管理员能设置定时消失"));
     const s = cleanTimer(seconds);
     await this.op({ t: "vanish", seconds: s });
     await this.enqueue(() => this.sendAppNow({ type: "timer", seconds: s, ts: Date.now() }));
@@ -666,7 +670,9 @@ export class VeilClient {
         seq: lastSeq,
         kind: "system",
         sender: "",
-        text: `以上 ${add.length} 条之前的聊天记录来自你的另一台设备${fromLabel ? `「${fromLabel}」` : ""}，在你的设备之间加密传输，服务器看不到内容。`,
+        text: fromLabel
+          ? $t("以上 {n} 条之前的聊天记录来自你的另一台设备「{label}」，在你的设备之间加密传输，服务器看不到内容。", { n: add.length, label: fromLabel })
+          : $t("以上 {n} 条之前的聊天记录来自你的另一台设备，在你的设备之间加密传输，服务器看不到内容。", { n: add.length }),
         epoch: 0,
         ts: Date.now(),
       });
@@ -783,7 +789,7 @@ export class VeilClient {
     this.ws = undefined;
     this.connected = false;
     this.stopBeat();
-    for (const [, op] of this.pendingOps) op.reject(new Error("连接断开"));
+    for (const [, op] of this.pendingOps) op.reject(new Error($t("连接断开")));
     this.pendingOps.clear();
     if (code === 4003) this.markRemoved();
     // This device was revoked on another device of ours.
@@ -896,7 +902,7 @@ export class VeilClient {
   }
 
   private send(obj: unknown) {
-    if (!this.ws || this.ws.readyState !== 1) throw new Error("没有连上服务器");
+    if (!this.ws || this.ws.readyState !== 1) throw new Error($t("没有连上服务器"));
     this.ws.send(JSON.stringify(obj));
   }
 
@@ -943,8 +949,10 @@ export class VeilClient {
             this.since,
             99,
             vanish
-              ? `这台设备离线期间，有一部分消息已经到了定时消失的时间（${timerText(vanish)}）或服务器的保留期限，已从服务器删除，所以没能收到。`
-              : `这台设备离线期间，有一部分消息超过了服务器的保留期限${days ? `（${days} 天）` : ""}，已从服务器删除，所以没能收到。其他设备上已经收到的记录不受影响。`,
+              ? $t("这台设备离线期间，有一部分消息已经到了定时消失的时间（{timer}）或服务器的保留期限，已从服务器删除，所以没能收到。", { timer: timerText(vanish) })
+              : days
+                ? $t("这台设备离线期间，有一部分消息超过了服务器的保留期限（{days} 天），已从服务器删除，所以没能收到。其他设备上已经收到的记录不受影响。", { days })
+                : $t("这台设备离线期间，有一部分消息超过了服务器的保留期限，已从服务器删除，所以没能收到。其他设备上已经收到的记录不受影响。"),
           );
         }
         for (const item of msg.items) await this.handleLogItem(item);
@@ -1020,8 +1028,8 @@ export class VeilClient {
       seq,
       0,
       otherOfMine
-        ? `这台设备加入了群聊。加入之前的消息不是加密给这台设备的（MLS 只加密给当时在群里的设备），可以由你的其他设备加密同步过来。`
-        : `你加入了群聊。加入之前的消息看不到：那些消息不是加密给你的。`,
+        ? $t("这台设备加入了群聊。加入之前的消息不是加密给这台设备的（MLS 只加密给当时在群里的设备），可以由你的其他设备加密同步过来。")
+        : $t("你加入了群聊。加入之前的消息看不到：那些消息不是加密给你的。"),
     );
     this.save();
     await this.saving; // state on disk before the key package is forgotten
@@ -1182,12 +1190,12 @@ export class VeilClient {
       const s = cleanTimer(p.seconds);
       if (s !== this.timer) {
         this.timer = s;
-        const who = sender === this.name ? "你" : userToken(sender);
+        const who = sender === this.name ? $t("你") : userToken(sender);
         // A repeat is for members who joined since (they cannot read the
         // original); to them it is not news that someone changed it.
-        if (p.repeat) this.system(seq, 0, s ? `本群开启了消息定时消失：新消息送达 ${timerText(s)}后，会从所有成员的设备上删除` : `本群的消息定时消失已关闭`);
-        else if (s) this.system(seq, 0, `${who}把消息定时消失设为 ${timerText(s)}：之后的新消息送达 ${timerText(s)}后，会从所有成员的设备上删除`);
-        else this.system(seq, 0, `${who}关闭了消息定时消失：之后的新消息会一直保留`);
+        if (p.repeat) this.system(seq, 0, s ? $t("本群开启了消息定时消失：新消息送达 {timer}后，会从所有成员的设备上删除", { timer: timerText(s) }) : $t("本群的消息定时消失已关闭"));
+        else if (s) this.system(seq, 0, $t("{who}把消息定时消失设为 {timer}：之后的新消息送达 {timer}后，会从所有成员的设备上删除", { who, timer: timerText(s) }));
+        else this.system(seq, 0, $t("{who}关闭了消息定时消失：之后的新消息会一直保留", { who }));
       }
       this.save();
       this.onChange?.();
@@ -1221,7 +1229,10 @@ export class VeilClient {
         rest.push(item);
       } else if (!had) return;
       this.pins = rest;
-      if (!this.personal && had !== p.on) this.system(seq, 0, `${sender === this.name ? "你" : userToken(sender)}${p.on ? "置顶了一条消息" : "取消了一条置顶"}`);
+      if (!this.personal && had !== p.on) {
+        const who = sender === this.name ? $t("你") : userToken(sender);
+        this.system(seq, 0, p.on ? $t("{who}置顶了一条消息", { who }) : $t("{who}取消了一条置顶", { who }));
+      }
       this.scheduleSweep();
       this.save();
       this.onChange?.();
@@ -1251,7 +1262,7 @@ export class VeilClient {
         m.edited = p.ts || Date.now();
         if (p.at?.length) m.at = p.at;
         else delete m.at;
-        if (m.all && !p.text.includes(ALL_TAG)) delete m.all;
+        if (m.all && !hasAllTag(p.text)) delete m.all;
         if (pin) pin.text = cut(p.text, PIN_TEXT_MAX);
       } else {
         const role = this.roles.get(sender);
@@ -1259,8 +1270,11 @@ export class VeilClient {
         const manager = (role === "owner" || role === "admin") && this.roles.get(m.sender) !== "owner" && this.members.length > 2;
         if (!mine && !(manager && m.sender !== sender)) return;
         const before = { ...m };
-        const who = (u: string) => (u === this.name ? "你" : userToken(u));
-        m.text = m.sender === sender ? `${who(sender)}撤回了一条消息` : `${who(sender)}撤回了${who(m.sender)}的一条消息`;
+        const who = sender === this.name ? $t("你") : userToken(sender);
+        m.text =
+          m.sender === sender ? $t("{who}撤回了一条消息", { who })
+          : m.sender === this.name ? $t("{who}撤回了你的一条消息", { who })
+          : $t("{who}撤回了{whose}的一条消息", { who, whose: userToken(m.sender) });
         m.kind = "system";
         m.recalled = true;
         delete m.file;
@@ -1306,8 +1320,8 @@ export class VeilClient {
       } else {
         if (!p.text && !cur?.text) return;
         this.notice = { text: p.text, by: sender, ts: p.ts, seq };
-        const who = sender === this.name ? "你" : userToken(sender);
-        this.system(seq, 0, !p.text ? `${who}撤下了群公告` : cur?.text ? `${who}更新了群公告` : `${who}发布了群公告`);
+        const who = sender === this.name ? $t("你") : userToken(sender);
+        this.system(seq, 0, !p.text ? $t("{who}撤下了群公告", { who }) : cur?.text ? $t("{who}更新了群公告", { who }) : $t("{who}发布了群公告", { who }));
         if (p.text && sender !== this.name) this.onNotice?.(this.notice);
       }
       this.save();
@@ -1357,14 +1371,17 @@ export class VeilClient {
         const first = !this.groupName;
         this.groupName = p.name;
         // The adder re-sends the name for each new member; only note real renames.
-        if (!first) this.system(seq, 0, `${sender === this.name ? "你" : userToken(sender)} 把群名改成了「${p.name}」`);
+        if (!first) this.system(seq, 0, $t("{who} 把群名改成了「{name}」", { who: sender === this.name ? $t("你") : userToken(sender), name: p.name }));
         changed = true;
       }
       // The group's avatar: only the owner's and admins' count. Left out
       // (a rename, an older client): it stays as it is.
       const role = this.roles.get(sender);
       if (p.avatar !== undefined && (role === "owner" || role === "admin") && !sameAvatar(p.avatar, this.groupAvatar)) {
-        if (!p.repeat) this.system(seq, 1, `${sender === this.name ? "你" : userToken(sender)}${p.avatar ? "换了群头像" : "去掉了群头像"}`);
+        if (!p.repeat) {
+          const who = sender === this.name ? $t("你") : userToken(sender);
+          this.system(seq, 1, p.avatar ? $t("{who}换了群头像", { who }) : $t("{who}去掉了群头像", { who }));
+        }
         if (!p.repeat || !this.groupAvatar) {
           this.groupAvatar = p.avatar;
           changed = true;
@@ -1378,8 +1395,8 @@ export class VeilClient {
       this.profiles.set(sender, { name: p.name, seq, ts: p.ts, ...(p.avatar ? { avatar: p.avatar } : {}) });
       // Renames are noted, so nobody can quietly take on someone else's name.
       if (before && before.name !== p.name && sender !== this.name) {
-        const was = before.name ? `「${before.name}」` : userToken(sender);
-        this.system(seq, 0, p.name ? `${was}把显示名改成了「${p.name}」` : `${was}去掉了显示名`);
+        const was = before.name ? $t("「{name}」", { name: before.name }) : userToken(sender);
+        this.system(seq, 0, p.name ? $t("{was}把显示名改成了「{name}」", { was, name: p.name }) : $t("{was}去掉了显示名", { was }));
       }
       if (sender === this.name) {
         this.profileEpoch = Math.max(this.profileEpoch, epoch);
@@ -1399,22 +1416,22 @@ export class VeilClient {
         this.log(`[${this.name}] ignoring settings from non-owner ${sender}`);
         return;
       }
-      const who = sender === this.name ? "你" : "群主";
+      const who = sender === this.name ? $t("你") : $t("群主@@主语");
       let n = 0;
       if (p.ai !== this.aiEnabled) {
         this.aiEnabled = p.ai;
-        this.system(seq, n++, `${who}${p.ai ? "开启" : "关闭"}了本群的 @AI`);
+        this.system(seq, n++, p.ai ? $t("{who}开启了本群的 @AI", { who }) : $t("{who}关闭了本群的 @AI", { who }));
       }
       if (p.edit !== undefined && p.edit !== this.editWindow) {
         this.editWindow = p.edit;
-        this.system(seq, n++, p.edit ? `${who}把消息的撤回和编辑时限设为 ${editWindowText(p.edit)}` : `${who}取消了消息的撤回和编辑时限`);
+        this.system(seq, n++, p.edit ? $t("{who}把消息的撤回和编辑时限设为 {limit}", { who, limit: editWindowText(p.edit) }) : $t("{who}取消了消息的撤回和编辑时限", { who }));
       }
       const before = this.teamAi;
       if (JSON.stringify(p.team) !== JSON.stringify(before)) {
         this.teamAi = p.team;
-        if (!p.team) this.system(seq, n++, `${who}移除了本群共享的 AI Key`);
-        else if (!before || before.apiKey !== p.team.apiKey) this.system(seq, n++, `${who}设置了本群共享的 AI Key（${p.team.model}），大家 @AI 时不用自己准备 Key`);
-        else this.system(seq, n++, `${who}把本群的 AI 模型改成了 ${p.team.model}`);
+        if (!p.team) this.system(seq, n++, $t("{who}移除了本群共享的 AI Key", { who }));
+        else if (!before || before.apiKey !== p.team.apiKey) this.system(seq, n++, $t("{who}设置了本群共享的 AI Key（{model}），大家 @AI 时不用自己准备 Key", { who, model: p.team.model }));
+        else this.system(seq, n++, $t("{who}把本群的 AI 模型改成了 {model}", { who, model: p.team.model }));
       }
       this.save();
       this.onChange?.();
@@ -1433,7 +1450,7 @@ export class VeilClient {
     if (p.th) extra.th = p.th;
     if (p.at?.length) extra.at = p.at;
     // "@所有人" counts only from the owner and admins.
-    if (p.all && p.text.includes(ALL_TAG) && ["owner", "admin"].includes(this.roles.get(sender) ?? "")) extra.all = true;
+    if (p.all && hasAllTag(p.text) && ["owner", "admin"].includes(this.roles.get(sender) ?? "")) extra.all = true;
     this.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts, ...timed, ...extra, ...recv });
   }
 
@@ -1443,10 +1460,10 @@ export class VeilClient {
    * apply in log order, so all devices agree.
    */
   private applyTask(seq: number, sender: string, p: Extract<Payload, { type: "task" }>, at?: number) {
-    const who = sender === this.name ? "你" : userToken(sender);
-    const whom = (u: string) => (u === sender ? "自己" : u === this.name ? "你" : userToken(u));
+    const who = sender === this.name ? $t("你") : userToken(sender);
+    const whom = (u: string) => (u === sender ? (u === this.name ? $t("自己@@你") : $t("自己")) : u === this.name ? $t("你@@宾语") : userToken(u));
     // The note stays in the chat for good, so it names the task only when the task does too.
-    const title = (t: Task) => (t.expiresAt ? "一条待办" : `待办「${shorten(t.text, 40)}」`);
+    const title = (t: Task) => (t.expiresAt ? $t("一条待办") : $t("待办「{text}」", { text: shorten(t.text, 40) }));
     if (p.op === "add") {
       const t: Task = { id: String(seq), text: p.text, by: sender, ts: p.ts };
       if (p.to) t.to = p.to;
@@ -1460,7 +1477,7 @@ export class VeilClient {
       }
       if (this.tasks.has(t.id) || !makeRoom(this.tasks)) return;
       this.tasks.set(t.id, t);
-      this.system(seq, 0, `${who}创建了${title(t)}${t.to ? `，交给${whom(t.to)}` : ""}`);
+      this.system(seq, 0, t.to ? $t("{who}创建了{title}，交给{whom}", { who, title: title(t), whom: whom(t.to) }) : $t("{who}创建了{title}", { who, title: title(t) }));
       this.scheduleSweep();
     } else if (p.op === "set") {
       const t = this.tasks.get(p.id);
@@ -1469,12 +1486,12 @@ export class VeilClient {
       if (p.done !== undefined && p.done !== !!t.done) {
         if (p.done) t.done = { by: sender, ts: p.ts };
         else delete t.done;
-        this.system(seq, n++, `${who}${p.done ? "完成了" : "重新打开了"}${title(t)}`);
+        this.system(seq, n++, p.done ? $t("{who}完成了{title}", { who, title: title(t) }) : $t("{who}重新打开了{title}", { who, title: title(t) }));
       }
       if (p.to !== undefined && (p.to ?? undefined) !== t.to) {
         if (p.to) t.to = p.to;
         else delete t.to;
-        this.system(seq, n++, p.to ? `${who}把${title(t)}交给了${whom(p.to)}` : `${who}取消了${title(t)}的负责人`);
+        this.system(seq, n++, p.to ? $t("{who}把{title}交给了{whom}", { who, title: title(t), whom: whom(p.to) }) : $t("{who}取消了{title}的负责人", { who, title: title(t) }));
       }
       if (!n) return;
     } else if (p.op === "del") {
@@ -1482,7 +1499,7 @@ export class VeilClient {
       const role = this.roles.get(sender);
       if (!t || (t.by !== sender && role !== "owner" && role !== "admin")) return;
       this.tasks.delete(t.id);
-      this.system(seq, 0, `${who}删除了${title(t)}`);
+      this.system(seq, 0, $t("{who}删除了{title}", { who, title: title(t) }));
     } else {
       // From whoever added new members: only tasks this device has never
       // heard of, and none that claim to be newer than this very message.
@@ -1506,15 +1523,15 @@ export class VeilClient {
     const usersAfter = new Set(after.map((l) => l.user));
     const devBefore = new Set(before.map((l) => l.device));
     const devAfter = new Set(after.map((l) => l.device));
-    const who = (u: string) => (u === this.name ? "你" : userToken(u));
-    const whose = (u: string) => (u === this.name ? "你的" : `${userToken(u)} 的`);
+    const who = (u: string) => (u === this.name ? $t("你") : userToken(u));
+    const whom = (u: string) => (u === this.name ? $t("你@@宾语") : userToken(u));
     let n = 1;
     let added = false;
-    for (const u of usersAfter) if (!usersBefore.has(u)) (added = true), this.system(seq, n++, `${who(by)} 邀请 ${who(u)} 加入了群聊`);
+    for (const u of usersAfter) if (!usersBefore.has(u)) (added = true), this.system(seq, n++, $t("{who} 邀请 {whom} 加入了群聊", { who: who(by), whom: whom(u) }));
     for (const l of after) {
       if (devBefore.has(l.device) || !usersBefore.has(l.user)) continue;
       added = true;
-      this.system(seq, n++, `${whose(l.user)}一台新设备加入了群聊（它看不到之前的消息）`);
+      this.system(seq, n++, l.user === this.name ? $t("你的一台新设备加入了群聊（它看不到之前的消息）") : $t("{user} 的一台新设备加入了群聊（它看不到之前的消息）", { user: userToken(l.user) }));
     }
     // New members and devices can't read earlier settings. When someone else
     // added them, the owner tells them again (the owner's own adds do this
@@ -1542,10 +1559,10 @@ export class VeilClient {
     // Nor anyone's display name: everyone introduces themselves again
     // (whoever added them already did, in afterAdd()).
     if (added && !byMe) this.scheduleProfile();
-    for (const u of usersBefore) if (!usersAfter.has(u)) this.system(seq, n++, `${who(by)} 把 ${who(u)} 移出了群聊`);
+    for (const u of usersBefore) if (!usersAfter.has(u)) this.system(seq, n++, $t("{who} 把 {whom} 移出了群聊", { who: who(by), whom: whom(u) }));
     for (const l of before) {
       if (devAfter.has(l.device) || !usersAfter.has(l.user)) continue;
-      this.system(seq, n++, `${whose(l.user)}一台设备已移出群聊`);
+      this.system(seq, n++, l.user === this.name ? $t("你的一台设备已移出群聊") : $t("{user} 的一台设备已移出群聊", { user: userToken(l.user) }));
     }
   }
 
@@ -1620,8 +1637,8 @@ export class VeilClient {
     const at = cleanMentions(opts.at);
     if (at.length) p.at = at;
     if (opts.all) {
-      if (!this.canManage) return Promise.reject(new Error("只有群主和管理员能 @所有人"));
-      if (text.includes(ALL_TAG)) p.all = true;
+      if (!this.canManage) return Promise.reject(new Error($t("只有群主和管理员能 @所有人")));
+      if (hasAllTag(text)) p.all = true;
     }
     const re = opts.re ? this.quote(opts.re) : undefined;
     if (re) p.re = re;
@@ -1630,7 +1647,7 @@ export class VeilClient {
     const root = opts.th ? this.messages.find((m) => m.id === opts.th) : undefined;
     // (When that message is not on this device, any reply in the thread says what it is.)
     const th = root?.th ?? (opts.th ? this.quote(opts.th) ?? this.messages.find((m) => m.th?.id === opts.th)?.th : undefined);
-    if (opts.th && !th) return Promise.reject(new Error("这条消息已经不在了"));
+    if (opts.th && !th) return Promise.reject(new Error($t("这条消息已经不在了")));
     if (th) p.th = th;
     return this.enqueue(() => this.sendAppNow(p));
   }
@@ -1674,7 +1691,7 @@ export class VeilClient {
   pin(id: string, on = true): Promise<void> {
     const have = this.pins.find((p) => !p.room && p.id === id);
     const item = on ? this.copyOf(id) : have;
-    if (!item) return on ? Promise.reject(new Error("这条消息已经不在了")) : Promise.resolve();
+    if (!item) return on ? Promise.reject(new Error($t("这条消息已经不在了"))) : Promise.resolve();
     return this.keep(item, on);
   }
 
@@ -1682,7 +1699,7 @@ export class VeilClient {
   keep(item: SavedDraft, on = true): Promise<void> {
     const max = this.personal ? FAVS_MAX : PINS_MAX;
     if (on && !this.pins.some((p) => savedKey(p) === savedKey(item)) && this.pins.length >= max) {
-      return Promise.reject(new Error(this.personal ? `收藏最多 ${max} 条，先删掉几条` : `一个群最多置顶 ${max} 条，先取消几条`));
+      return Promise.reject(new Error(this.personal ? $t("收藏最多 {max} 条，先删掉几条", { max }) : $t("一个群最多置顶 {max} 条，先取消几条", { max })));
     }
     const { by: _by, seq: _seq, ...draft } = item as Saved;
     return this.enqueue(() => this.sendAppNow({ type: "pin", on, item: draft, ts: Date.now() }));
@@ -1710,7 +1727,7 @@ export class VeilClient {
    */
   addTask(text: string, opts: { to?: string; src?: string } = {}): Promise<void> {
     const op = cleanTaskOp({ op: "add", text, to: opts.to, src: opts.src });
-    if (!op) return Promise.reject(new Error("待办内容不能为空"));
+    if (!op) return Promise.reject(new Error($t("待办内容不能为空")));
     // Made from a message that will disappear: the to-do goes when it does.
     const left = this.messages.find((m) => m.id === opts.src)?.expiresAt;
     const exp = left ? { exp: Math.max(30, Math.ceil((left - Date.now()) / 1000)) } : {};
@@ -1720,15 +1737,15 @@ export class VeilClient {
   /** Tick or untick a to-do, or give it to someone (`to: null` = nobody). */
   setTask(id: string, change: { done?: boolean; to?: string | null }): Promise<void> {
     const op = cleanTaskOp({ op: "set", id, ...change });
-    if (!op || !this.tasks.has(id)) return Promise.reject(new Error("这条待办已经不在了"));
+    if (!op || !this.tasks.has(id)) return Promise.reject(new Error($t("这条待办已经不在了")));
     return this.enqueue(() => this.sendAppNow({ type: "task", ts: Date.now(), ...op }));
   }
 
   /** Remove a to-do (its creator, the owner or an admin). */
   delTask(id: string): Promise<void> {
     const t = this.tasks.get(id);
-    if (!t) return Promise.reject(new Error("这条待办已经不在了"));
-    if (t.by !== this.name && !this.canManage) return Promise.reject(new Error("只有创建人、群主和管理员能删除待办"));
+    if (!t) return Promise.reject(new Error($t("这条待办已经不在了")));
+    if (t.by !== this.name && !this.canManage) return Promise.reject(new Error($t("只有创建人、群主和管理员能删除待办")));
     return this.enqueue(() => this.sendAppNow({ type: "task", ts: Date.now(), op: "del", id }));
   }
 
@@ -1753,9 +1770,9 @@ export class VeilClient {
   /** Change the text of a message of mine. Encrypted like any message; others see "已编辑". */
   editText(target: string, text: string, at: string[] = []): Promise<void> {
     const m = this.messages.find((x) => x.id === target);
-    if (!m || m.kind !== "text" || m.sender !== this.name) return Promise.reject(new Error("这条消息不能编辑"));
-    if (!this.can("edit", m)) return Promise.reject(new Error(`发出超过 ${editWindowText(this.editWindow)}的消息不能再编辑`));
-    if (!text.trim()) return Promise.reject(new Error("内容不能为空"));
+    if (!m || m.kind !== "text" || m.sender !== this.name) return Promise.reject(new Error($t("这条消息不能编辑")));
+    if (!this.can("edit", m)) return Promise.reject(new Error($t("发出超过 {limit}的消息不能再编辑", { limit: editWindowText(this.editWindow) })));
+    if (!text.trim()) return Promise.reject(new Error($t("内容不能为空")));
     const p: Extract<Payload, { type: "edit" }> = { type: "edit", target, text, ts: Date.now() };
     const ids = cleanMentions(at);
     if (ids.length) p.at = ids;
@@ -1765,18 +1782,18 @@ export class VeilClient {
   /** Take a message back: every device that has it replaces it with a note. */
   recall(target: string): Promise<void> {
     const m = this.messages.find((x) => x.id === target);
-    if (!m || m.kind === "system") return Promise.reject(new Error("这条消息已经不在了"));
+    if (!m || m.kind === "system") return Promise.reject(new Error($t("这条消息已经不在了")));
     if (!this.can("recall", m)) {
-      return Promise.reject(new Error(m.sender === this.name ? `发出超过 ${editWindowText(this.editWindow)}的消息不能再撤回` : "只有群主和管理员能撤回别人的消息"));
+      return Promise.reject(new Error(m.sender === this.name ? $t("发出超过 {limit}的消息不能再撤回", { limit: editWindowText(this.editWindow) }) : $t("只有群主和管理员能撤回别人的消息")));
     }
     return this.enqueue(() => this.sendAppNow({ type: "recall", target, ts: Date.now() }));
   }
 
   /** Owner or admin: post the group's announcement (empty text takes it down). */
   setNotice(text: string): Promise<void> {
-    if (!this.canManage) return Promise.reject(new Error("只有群主和管理员能发群公告"));
+    if (!this.canManage) return Promise.reject(new Error($t("只有群主和管理员能发群公告")));
     const t = text.trim();
-    if ([...t].length > NOTICE_MAX) return Promise.reject(new Error(`群公告最多 ${NOTICE_MAX} 字`));
+    if ([...t].length > NOTICE_MAX) return Promise.reject(new Error($t("群公告最多 {n} 字", { n: NOTICE_MAX })));
     return this.enqueue(() => this.sendAppNow({ type: "notice", text: t, ts: Date.now() }));
   }
 
@@ -1817,7 +1834,7 @@ export class VeilClient {
    * the answer is encrypted like any other message.
    */
   sendAiAnswer(text: string, ai: AiMeta): Promise<void> {
-    if (!this.aiEnabled) return Promise.reject(new Error("群主没有开启本群的 @AI"));
+    if (!this.aiEnabled) return Promise.reject(new Error($t("群主没有开启本群的 @AI")));
     const meta: AiMeta = { model: ai.model.slice(0, 100), question: ai.question.slice(0, AI_QUESTION_MAX), shared: ai.shared.slice(0, AI_SHARED_MAX) };
     return this.enqueue(() => this.sendAppNow({ type: "ai", text, ai: meta, ts: Date.now() }));
   }
@@ -1830,7 +1847,7 @@ export class VeilClient {
   async sendFile(data: Uint8Array, name: string, mime = "", voice?: VoiceInfo): Promise<FileRef> {
     if (!this.state || this.removed) throw new Error("not in a group");
     const tmp = crypto.randomUUID();
-    this.uploading.set(tmp, voice ? "语音消息" : name);
+    this.uploading.set(tmp, voice ? $t("语音消息") : name);
     this.onChange?.();
     try {
       const enc = await encryptFile(data);
@@ -1841,7 +1858,7 @@ export class VeilClient {
         credentials: "same-origin",
       });
       const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
-      if (!res.ok || !body.id) throw new HttpError(res.status, body.error ?? `上传失败（HTTP ${res.status}）`);
+      if (!res.ok || !body.id) throw new HttpError(res.status, body.error ?? $t("上传失败（HTTP {status}）", { status: res.status }));
       const file: FileRef = { id: body.id, name, mime, size: data.byteLength, key: enc.key, iv: enc.iv };
       if (voice) file.voice = voice;
       await this.enqueue(() => this.sendAppNow({ type: "file", file, ts: Date.now() }));
@@ -1857,11 +1874,11 @@ export class VeilClient {
     const res = await this.device.fetch(this.api(`/files/${encodeURIComponent(file.id)}`), { credentials: "same-origin" });
     if (!res.ok) {
       const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
-      throw new HttpError(res.status, res.status === 404 ? "附件不存在（可能已过期或被删除）" : err ?? `下载失败（HTTP ${res.status}）`);
+      throw new HttpError(res.status, res.status === 404 ? $t("附件不存在（可能已过期或被删除）") : err ?? $t("下载失败（HTTP {status}）", { status: res.status }));
     }
     const plain = await decryptFile(file, new Uint8Array(await res.arrayBuffer()));
     // Padded to a size bucket (files.ts); older files are exactly their size.
-    if (plain.byteLength < file.size) throw new Error("附件大小不对");
+    if (plain.byteLength < file.size) throw new Error($t("附件大小不对"));
     return plain.subarray(0, file.size);
   }
 
@@ -1871,9 +1888,9 @@ export class VeilClient {
    */
   react(target: string, emoji: string, on = true): Promise<void> {
     const e = cleanReaction(emoji);
-    if (!e) return Promise.reject(new Error("这不是一个表情"));
+    if (!e) return Promise.reject(new Error($t("这不是一个表情")));
     const m = this.messages.find((x) => x.id === target);
-    if (!m || m.kind === "system") return Promise.reject(new Error("这条消息已经不在了"));
+    if (!m || m.kind === "system") return Promise.reject(new Error($t("这条消息已经不在了")));
     return this.enqueue(() => this.sendAppNow({ type: "react", target, emoji: e, on, ts: Date.now() }));
   }
 
@@ -1897,7 +1914,7 @@ export class VeilClient {
    * group gets its key inside MLS, like the name.
    */
   async setGroupAvatar(picture: Uint8Array | null): Promise<void> {
-    if (!this.canManage) throw new Error("只有群主和管理员能换群头像");
+    if (!this.canManage) throw new Error($t("只有群主和管理员能换群头像"));
     const avatar = picture ? await this.device.uploadAvatar(picture, this.room) : null;
     await this.enqueue(() => this.sendAppNow({ type: "meta", name: this.groupName, ts: Date.now(), avatar }));
     if (!avatar) await this.device.deleteAvatar(this.room).catch((e) => this.log(`[${this.name}] avatar: ${e}`));
@@ -1917,7 +1934,7 @@ export class VeilClient {
 
   private async sendAppNow(payload: Payload, tries = 0) {
     if (!this.state || this.removed) throw new Error("not in a group");
-    if (!this.ws || this.ws.readyState !== 1) throw new Error("没有连上服务器");
+    if (!this.ws || this.ws.readyState !== 1) throw new Error($t("没有连上服务器"));
     // Chat messages carry the timer they were sent under (receivers also
     // apply the group's, whichever is shorter).
     if ((payload.type === "text" || payload.type === "file" || payload.type === "ai") && payload.exp === undefined && this.timer) {
@@ -2024,7 +2041,7 @@ export class VeilClient {
     }
     this.save();
     this.onChange?.();
-    this.fail(new Error(body.error ?? `发送失败（HTTP ${status}）`));
+    this.fail(new Error(body.error ?? $t("发送失败（HTTP {status}）", { status })));
   }
 
   /** Send a request over the socket and wait for its "ok". */
@@ -2046,7 +2063,7 @@ export class VeilClient {
    * (null: the server's default). Can only be shorter than the server's.
    */
   setRetention(days: number | null): Promise<void> {
-    if (this.role !== "owner") return Promise.reject(new Error("只有群主能设置消息保留时间"));
+    if (this.role !== "owner") return Promise.reject(new Error($t("只有群主能设置消息保留时间")));
     return this.op({ t: "retention", days });
   }
 
@@ -2056,7 +2073,7 @@ export class VeilClient {
    * could not be (no key package waiting; they join when they come online).
    */
   async add(user: string): Promise<{ devices: number; missing: number }> {
-    if (this.members.includes(user)) throw new Error(`${user} 已经在群里`);
+    if (this.members.includes(user)) throw new Error($t("{user} 已经在群里", { user }));
     const { kps, missing } = await this.device.claimKeyPackages(user, undefined, this.room);
     let added = 0;
     await this.commit(async (state) => {
@@ -2076,7 +2093,7 @@ export class VeilClient {
    * they accept, an owner or admin who is online adds them (see "accepted").
    */
   async invite(user: string): Promise<{ added: true; devices: number; missing: number } | { added: false; accepted: boolean }> {
-    if (this.members.includes(user)) throw new Error(`${user} 已经在群里`);
+    if (this.members.includes(user)) throw new Error($t("{user} 已经在群里", { user }));
     const res = await this.device.http("POST", `/api/rooms/${encodeURIComponent(this.room)}/invite`, { user });
     const body = (await res.json().catch(() => ({}))) as { direct?: boolean; pending?: boolean; accepted?: boolean; error?: string };
     if (!res.ok) throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
@@ -2255,9 +2272,9 @@ export class VeilClient {
    * Sending them unchanged is how new members learn them.
    */
   updateSettings(change: { ai?: boolean; team?: TeamAi | null; edit?: number }): Promise<void> {
-    if (this.role !== "owner") return Promise.reject(new Error("只有群主能改这项设置"));
+    if (this.role !== "owner") return Promise.reject(new Error($t("只有群主能改这项设置")));
     const team = change.team === undefined ? this.teamAi : change.team && cleanTeamAi(change.team);
-    if (change.team && !team) return Promise.reject(new Error("共享 Key 的设置不完整"));
+    if (change.team && !team) return Promise.reject(new Error($t("共享 Key 的设置不完整")));
     return this.enqueue(() => this.sendAppNow({ type: "settings", ai: change.ai ?? this.aiEnabled, team, ts: Date.now(), edit: change.edit ?? this.editWindow }));
   }
 
@@ -2265,7 +2282,7 @@ export class VeilClient {
   async remove(user: string) {
     return this.commit(async (state) => {
       const theirs = leavesOf(state).filter((l) => l.user === user);
-      if (!theirs.length && !this.roles.has(user)) throw new Error(`${user} 不在群里`);
+      if (!theirs.length && !this.roles.has(user)) throw new Error($t("{user} 不在群里", { user }));
       return { proposals: theirs.map((l) => removeProposal(l.index)), removes: [user] };
     });
   }
@@ -2421,7 +2438,7 @@ function parsePayload(bytes: Uint8Array): Payload {
   if (v?.type === "file") {
     const file = parseFileRef(v.file);
     if (file) return { type: "file", file, ts: Number(v.ts) || 0, ...expOf(v) };
-    return { type: "text", text: "[无法识别的附件]", ts: Number(v.ts) || 0, ...expOf(v) };
+    return { type: "text", text: $t("[无法识别的附件]"), ts: Number(v.ts) || 0, ...expOf(v) };
   }
   // A payload type from a newer version: skip it (not an empty bubble).
   if (typeof v?.type === "string" && v.type !== "text") return { type: "unknown" };

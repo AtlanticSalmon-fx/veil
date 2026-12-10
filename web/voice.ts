@@ -2,6 +2,7 @@
 // plays at a time. The recording never leaves this browser unencrypted: the
 // caller hands the bytes to VeilClient.sendFile like any attachment.
 import { baseMime, encodeWave, VOICE_MAX_MS } from "../src/client/files.js";
+import { $t } from "./i18n/index.js";
 
 let current: (() => void) | undefined;
 /** Stop whatever voice message is playing; `stop` is how to stop the new one. */
@@ -29,10 +30,10 @@ export const canRecord = () => typeof MediaRecorder !== "undefined" && !!navigat
 
 export function micError(e: unknown): string {
   const name = e instanceof DOMException ? e.name : "";
-  if (name === "NotAllowedError" || name === "SecurityError") return "没有麦克风权限：在浏览器的网站设置里允许 Veil 使用麦克风后再试";
-  if (name === "NotFoundError" || name === "OverconstrainedError") return "没有找到麦克风";
-  if (name === "NotReadableError") return "麦克风被别的程序占用了";
-  return `录音失败：${e instanceof Error ? e.message : String(e)}`;
+  if (name === "NotAllowedError" || name === "SecurityError") return $t("没有麦克风权限：在浏览器的网站设置里允许 Veil 使用麦克风后再试");
+  if (name === "NotFoundError" || name === "OverconstrainedError") return $t("没有找到麦克风");
+  if (name === "NotReadableError") return $t("麦克风被别的程序占用了");
+  return $t("录音失败：{message}", { message: e instanceof Error ? e.message : String(e) });
 }
 
 /**
@@ -52,7 +53,7 @@ export class Recorder {
   private constructor(private stream: MediaStream, private rec: MediaRecorder, private onLevel: (v: number) => void, private onLimit: () => void) {}
 
   static async start(onLevel: (v: number) => void, onLimit: () => void): Promise<Recorder> {
-    if (!canRecord()) throw new Error("这个浏览器不支持录音");
+    if (!canRecord()) throw new Error($t("这个浏览器不支持录音"));
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
     try {
       const mimeType = TYPES.find((t) => MediaRecorder.isTypeSupported(t));
@@ -133,4 +134,4 @@ export class Recorder {
   }
 }
 
-export const voiceFileName = (mime: string) => `语音消息.${mime === "audio/mp4" ? "m4a" : mime === "audio/ogg" ? "ogg" : "webm"}`;
+export const voiceFileName = (mime: string) => `${$t("语音消息")}.${mime === "audio/mp4" ? "m4a" : mime === "audio/ogg" ? "ogg" : "webm"}`;

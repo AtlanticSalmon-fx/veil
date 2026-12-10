@@ -135,7 +135,7 @@ async function browserPart() {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"], headless: true });
   const errors: string[] = [];
   const open = async () => {
-    const ctx = await browser.newContext(SHOTS ? { viewport: { width: 1100, height: 760 }, deviceScaleFactor: 2 } : {});
+    const ctx = await browser.newContext({ locale: "zh-CN", ...(SHOTS ? { viewport: { width: 1100, height: 760 }, deviceScaleFactor: 2 } : {}) });
     await ctx.grantPermissions(["camera"], { origin: BASE });
     const p: Page = await ctx.newPage();
     const cdp = await ctx.newCDPSession(p);

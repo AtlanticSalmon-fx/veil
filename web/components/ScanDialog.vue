@@ -5,6 +5,7 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { openScanned, showError, ui } from "../session.js";
 import { ScanLine, X } from "@lucide/vue";
+import { $t } from "../i18n/index.js";
 
 const video = ref<HTMLVideoElement>();
 const note = ref("");
@@ -13,7 +14,7 @@ const close = () => (ui.scanning = false);
 
 function onCode(text: string) {
   if (!openScanned(text)) {
-    note.value = "这不是 Veil 的二维码";
+    note.value = $t("这不是 Veil 的二维码");
     return;
   }
   close();
@@ -33,14 +34,14 @@ onBeforeUnmount(() => stop?.());
   <div class="overlay" @click.self="close">
     <section id="scanDialog" class="dialog">
       <header class="row">
-        <h3 class="grow row"><ScanLine :size="18" />扫一扫</h3>
-        <button class="icon-btn" title="关闭" @click="close"><X /><span class="sr-only">关闭</span></button>
+        <h3 class="grow row"><ScanLine :size="18" />{{ $t('扫一扫') }}</h3>
+        <button class="icon-btn" :title="$t('关闭')" @click="close"><X /><span class="sr-only">{{ $t('关闭') }}</span></button>
       </header>
       <div class="cam">
         <video ref="video"></video>
         <ScanLine class="aim" :size="150" :stroke-width="1" />
       </div>
-      <p class="muted small">{{ note || "对准群邀请二维码就能进群；也可以扫别人的个人邀请码或安全码。画面只在这台设备上识别，不会上传。" }}</p>
+      <p class="muted small">{{ note || $t('对准群邀请二维码就能进群；也可以扫别人的个人邀请码或安全码。画面只在这台设备上识别，不会上传。') }}</p>
     </section>
   </div>
 </template>

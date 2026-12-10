@@ -25,6 +25,7 @@ import { clientIp, hit, limitByIp, tooMany } from "./ratelimit.js";
 import { checkUsername, randomId } from "../shared/ids.js";
 import { isAdmin, newAccountFlags, newAccountPolicy } from "./accounts.js";
 import { checkInvite, checkTurnstile, registerPerHour, registrationInfo, releaseInvite, takeInvite } from "./registration.js";
+import { tr } from "./lang.js";
 
 export interface AuthEnv {
   DB: D1Database;
@@ -239,7 +240,7 @@ auth.post("/register/options", async (c) => {
   if (wanted) {
     const bad = checkUsername(wanted);
     if (bad) return c.json({ error: bad }, 400);
-    if (await userExists(c, wanted)) return c.json({ error: "用户名已被占用" }, 409);
+    if (await userExists(c, wanted)) return c.json({ error: tr(c, "用户名已被占用") }, 409);
     name = wanted;
   } else {
     // 100 random bits: a clash is practically impossible, but check anyway.
@@ -255,22 +256,22 @@ auth.post("/register/options", async (c) => {
 auth.post("/register/verify", async (c) => {
   const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON; identityKey: string; sig: string; invite?: string }>();
   const flow = await takeFlow(c, body.flowId, "register");
-  if (!flow?.user || !flow.user_handle) return c.json({ error: "登录流程已过期，请重试" }, 400);
+  if (!flow?.user || !flow.user_handle) return c.json({ error: tr(c, "登录流程已过期，请重试") }, 400);
   const name = flow.user;
   if (!(await verify(body.identityKey, body.sig, registerMessage(name, body.identityKey)))) {
     return c.json({ error: "bad proof of possession" }, 400);
   }
   const cred = await verifyNewPasskey(c, flow.challenge, body.response);
-  if (!cred) return c.json({ error: "passkey 验证失败" }, 400);
+  if (!cred) return c.json({ error: tr(c, "passkey 验证失败") }, 400);
   // New accounts per IP per hour: counted only when one is really made.
   const perHour = registerPerHour(c);
   if (perHour > 0) {
     const wait = await hit(c.env.DB, `register:ip:${clientIp(c.req.raw)}`, { max: perHour, windowMs: 3600_000 });
-    if (wait !== null) return tooMany(wait);
+    if (wait !== null) return tooMany(wait, c);
   }
   // Single use: whoever takes the invite first registers with it.
   const inv = await takeInvite(c, body.invite, name);
-  if (!inv.ok) return c.json({ error: "这个邀请已经被用过或已过期", invite: true }, 403);
+  if (!inv.ok) return c.json({ error: tr(c, "这个邀请已经被用过或已过期"), invite: true }, 403);
   // The very first account of a deployment is its admin (admin.ts).
   const first = !(await c.env.DB.prepare("SELECT 1 AS x FROM users LIMIT 1").first("x"));
   const flags = newAccountFlags(c, first);
@@ -284,7 +285,7 @@ auth.post("/register/verify", async (c) => {
     ]);
   } catch {
     await releaseInvite(c.env.DB, inv.hash);
-    return c.json({ error: "用户名已被占用" }, 409);
+    return c.json({ error: tr(c, "用户名已被占用") }, 409);
   }
   await startSession(c, name);
   return c.json({ name });
@@ -307,7 +308,7 @@ async function verifyAssertion(c: C, challenge: string, response: Authentication
   const row = await c.env.DB.prepare("SELECT user, public_key, counter, transports FROM passkeys WHERE id=?")
     .bind(response?.id ?? "")
     .first<{ user: string; public_key: ArrayBuffer | number[]; counter: number; transports: string }>();
-  if (!row) return { error: "这个 passkey 没有注册过" };
+  if (!row) return { error: tr(c, "这个 passkey 没有注册过") };
   const { id, origin } = rp(c);
   let verified = false;
   let newCounter = row.counter;
@@ -323,7 +324,7 @@ async function verifyAssertion(c: C, challenge: string, response: Authentication
     verified = v.verified;
     newCounter = v.authenticationInfo.newCounter;
   } catch {}
-  if (!verified) return { error: "passkey 验证失败" };
+  if (!verified) return { error: tr(c, "passkey 验证失败") };
   await c.env.DB.prepare("UPDATE passkeys SET counter=?, last_used_at=? WHERE id=?").bind(newCounter, Date.now(), response.id).run();
   return { user: row.user };
 }
@@ -331,7 +332,7 @@ async function verifyAssertion(c: C, challenge: string, response: Authentication
 auth.post("/login/verify", async (c) => {
   const { flowId, response } = await c.req.json<{ flowId: string; response: AuthenticationResponseJSON }>();
   const flow = await takeFlow(c, flowId, "login");
-  if (!flow) return c.json({ error: "登录流程已过期，请重试" }, 400);
+  if (!flow) return c.json({ error: tr(c, "登录流程已过期，请重试") }, 400);
   const r = await verifyAssertion(c, flow.challenge, response);
   if ("error" in r) return c.json({ error: r.error }, 400);
   await startSession(c, r.user);
@@ -346,7 +347,7 @@ auth.post("/login/verify", async (c) => {
 
 auth.post("/stepup/options", requireUser, async (c) => {
   const creds = await c.env.DB.prepare("SELECT id, transports FROM passkeys WHERE user=?").bind(c.var.user).all<{ id: string; transports: string }>();
-  if (!creds.results.length) return c.json({ error: "这个账号还没有 passkey" }, 400);
+  if (!creds.results.length) return c.json({ error: tr(c, "这个账号还没有 passkey") }, 400);
   const options = await generateAuthenticationOptions({
     rpID: rp(c).id,
     userVerification: "required",
@@ -358,12 +359,12 @@ auth.post("/stepup/options", requireUser, async (c) => {
 
 /** A fresh passkey confirmation by the logged-in user (from /stepup/options). Single use. */
 export async function checkStepUp(c: C, proof: { flowId?: string; response?: AuthenticationResponseJSON } | undefined): Promise<string | null> {
-  if (!proof?.flowId || !proof.response) return "需要用 passkey 确认";
+  if (!proof?.flowId || !proof.response) return tr(c, "需要用 passkey 确认");
   const flow = await takeFlow(c, proof.flowId, "stepup");
-  if (!flow || flow.user !== c.var.user) return "确认已过期，请重试";
+  if (!flow || flow.user !== c.var.user) return tr(c, "确认已过期，请重试");
   const r = await verifyAssertion(c, flow.challenge, proof.response);
   if ("error" in r) return r.error;
-  if (r.user !== c.var.user) return "这不是这个账号的 passkey";
+  if (r.user !== c.var.user) return tr(c, "这不是这个账号的 passkey");
   return null;
 }
 
@@ -378,19 +379,19 @@ auth.post("/recover/options", async (c) => {
   if (typeof body.identityKey === "string" && body.identityKey) {
     const ik = body.identityKey.slice(0, 64);
     const wait = await hit(c.env.DB, `recover:ik:${ik}`, RECOVER_PER_NAME);
-    if (wait !== null) return tooMany(wait);
+    if (wait !== null) return tooMany(wait, c);
     const rows = await c.env.DB.prepare("SELECT name FROM users WHERE identity_key=? LIMIT 2").bind(ik).all<{ name: string }>();
-    if (rows.results.length !== 1) return c.json({ error: "没有找到用这个恢复密钥的账号" }, 404);
+    if (rows.results.length !== 1) return c.json({ error: tr(c, "没有找到用这个恢复密钥的账号") }, 404);
     name = rows.results[0].name;
   } else {
     name = String(body.name ?? "");
     const wait = await hit(c.env.DB, `recover:${name.slice(0, 64)}`, RECOVER_PER_NAME);
-    if (wait !== null) return tooMany(wait);
+    if (wait !== null) return tooMany(wait, c);
   }
   const u = await c.env.DB.prepare("SELECT user_handle FROM users WHERE name=?").bind(name).first<{ user_handle: string | null }>();
   // Same answer for unknown names and PoC accounts without a handle, so this
   // endpoint does not reveal which names exist beyond what /api/users does.
-  if (!u?.user_handle) return c.json({ error: "无法找回这个账号" }, 404);
+  if (!u?.user_handle) return c.json({ error: tr(c, "无法找回这个账号") }, 404);
   const existing = await c.env.DB.prepare("SELECT id FROM passkeys WHERE user=?").bind(name).all<{ id: string }>();
   const options = await registrationOptions(c, name, u.user_handle, existing.results.map((r) => r.id));
   const flowId = await newFlow(c, "recover", options.challenge, name, u.user_handle);
@@ -400,15 +401,15 @@ auth.post("/recover/options", async (c) => {
 auth.post("/recover/verify", async (c) => {
   const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON; sig: string }>();
   const flow = await takeFlow(c, body.flowId, "recover");
-  if (!flow?.user) return c.json({ error: "找回流程已过期，请重试" }, 400);
+  if (!flow?.user) return c.json({ error: tr(c, "找回流程已过期，请重试") }, 400);
   const name = flow.user;
   const ik = await c.env.DB.prepare("SELECT identity_key FROM users WHERE name=?").bind(name).first<string>("identity_key");
   // The signature covers the fresh challenge, so it cannot be replayed.
   if (!ik || !(await verify(ik, body.sig, recoverMessage(name, flow.challenge)))) {
-    return c.json({ error: "恢复密钥不对" }, 403);
+    return c.json({ error: tr(c, "恢复密钥不对") }, 403);
   }
   const cred = await verifyNewPasskey(c, flow.challenge, body.response);
-  if (!cred) return c.json({ error: "passkey 验证失败" }, 400);
+  if (!cred) return c.json({ error: tr(c, "passkey 验证失败") }, 400);
   await insertPasskey(c, name, cred).run();
   await startSession(c, name);
   return c.json({ name });
@@ -420,7 +421,7 @@ auth.post("/recover/verify", async (c) => {
 
 auth.post("/passkey/options", requireUser, async (c) => {
   const u = await c.env.DB.prepare("SELECT user_handle FROM users WHERE name=?").bind(c.var.user).first<{ user_handle: string | null }>();
-  if (!u?.user_handle) return c.json({ error: "这个账号不能添加 passkey" }, 400);
+  if (!u?.user_handle) return c.json({ error: tr(c, "这个账号不能添加 passkey") }, 400);
   const existing = await c.env.DB.prepare("SELECT id FROM passkeys WHERE user=?").bind(c.var.user).all<{ id: string }>();
   const options = await registrationOptions(c, c.var.user, u.user_handle, existing.results.map((r) => r.id));
   const flowId = await newFlow(c, "addpasskey", options.challenge, c.var.user, u.user_handle);
@@ -430,9 +431,9 @@ auth.post("/passkey/options", requireUser, async (c) => {
 auth.post("/passkey/verify", requireUser, async (c) => {
   const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON }>();
   const flow = await takeFlow(c, body.flowId, "addpasskey");
-  if (!flow?.user || flow.user !== c.var.user) return c.json({ error: "流程已过期，请重试" }, 400);
+  if (!flow?.user || flow.user !== c.var.user) return c.json({ error: tr(c, "流程已过期，请重试") }, 400);
   const cred = await verifyNewPasskey(c, flow.challenge, body.response);
-  if (!cred) return c.json({ error: "passkey 验证失败" }, 400);
+  if (!cred) return c.json({ error: tr(c, "passkey 验证失败") }, 400);
   await insertPasskey(c, c.var.user, cred).run();
   return c.json({ ok: true });
 });

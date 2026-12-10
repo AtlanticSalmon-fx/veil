@@ -81,7 +81,7 @@ export function mentionParts(text: string, who: { user: string; names: string[] 
  */
 export function mentionQuery(text: string, caret: number): { start: number; query: string } | null {
   const before = text.slice(0, caret);
-  const at = Math.max(before.lastIndexOf("@"), before.lastIndexOf("＠"));
+  const at = Math.max(before.lastIndexOf("@"), before.lastIndexOf("＠")); // i18n-ignore
   if (at === -1) return null;
   const query = before.slice(at + 1);
   if (/\s/.test(query) || query.length > 40) return null;

@@ -32,7 +32,7 @@ async function main() {
     p.waitForFunction((v) => (window as any).veilReady === v || (window as any).veilError, v, { timeout: 20000 });
   let t = Date.now();
   for (const [i, n] of labels.entries()) {
-    const ctx = await browser.newContext(process.env.VEIL_SHOTS ? { viewport: { width: 1200, height: 760 }, deviceScaleFactor: 2 } : {}); // separate storage = separate user
+    const ctx = await browser.newContext({ locale: "zh-CN", ...(process.env.VEIL_SHOTS ? { viewport: { width: 1200, height: 760 }, deviceScaleFactor: 2 } : {}) }); // separate storage = separate user
     const p = await ctx.newPage();
     // A platform passkey with fingerprint/PIN, always approved.
     const cdp = await ctx.newCDPSession(p);
@@ -384,7 +384,7 @@ async function main() {
   // Multi-device: a fourth browser that is not logged in becomes one of
   // alice's devices by QR link, joins her group by itself, then gets revoked.
   {
-    const ctx = await browser.newContext(process.env.VEIL_SHOTS ? { viewport: { width: 1200, height: 760 }, deviceScaleFactor: 2 } : {});
+    const ctx = await browser.newContext({ locale: "zh-CN", ...(process.env.VEIL_SHOTS ? { viewport: { width: 1200, height: 760 }, deviceScaleFactor: 2 } : {}) });
     const d = await ctx.newPage();
     const cdp = await ctx.newCDPSession(d);
     await cdp.send("WebAuthn.enable");
@@ -485,7 +485,7 @@ async function main() {
 
   // Personal invite link opened while logged in: pick a group, the person is added.
   {
-    const ctx = await browser.newContext();
+    const ctx = await browser.newContext({ locale: "zh-CN" });
     const p = await ctx.newPage();
     const cdp = await ctx.newCDPSession(p);
     await cdp.send("WebAuthn.enable");
@@ -514,7 +514,7 @@ async function main() {
 
   // Lost passkey: the 24 words alone find the account (no ID to type).
   {
-    const ctx = await browser.newContext();
+    const ctx = await browser.newContext({ locale: "zh-CN" });
     const p = await ctx.newPage();
     const cdp = await ctx.newCDPSession(p);
     await cdp.send("WebAuthn.enable");

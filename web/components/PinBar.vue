@@ -8,6 +8,7 @@ import { guard, nameOf, room, ui } from "../session.js";
 import type { Saved } from "../../src/client/saved.js";
 import FileBubble from "./FileBubble.vue";
 import { ChevronDown, Paperclip, Pin, PinOff } from "@lucide/vue";
+import { $t } from "../i18n/index.js";
 
 const props = defineProps<{ id: string; canUnpin: boolean }>();
 const emit = defineEmits<{ open: [id: string] }>();
@@ -15,11 +16,11 @@ const c = computed(() => (void ui.tick, room(props.id)?.client));
 const pins = computed(() => (void ui.tick, [...(c.value?.pins ?? [])].reverse()));
 const open = ref(false);
 
-const who = (u: string, fallback?: string) => (u === ui.me?.name ? "你" : c.value && c.value.displayName(u) !== u ? nameOf(c.value, u) : fallback ?? u);
+const who = (u: string, fallback?: string) => (u === ui.me?.name ? $t("你") : c.value && c.value.displayName(u) !== u ? nameOf(c.value, u) : fallback ?? u);
 /** This device's copy of the message, if it has one. */
 const local = (p: Saved) => c.value?.messages.find((m) => m.id === p.id);
 const textOf = (p: Saved) => local(p)?.text ?? p.text;
-const line = (p: Saved) => `${p.kind === "ai" ? "AI" : who(p.sender, p.name)}：${p.kind === "file" ? "[附件] " : ""}${textOf(p).replace(/\s+/g, " ")}`;
+const line = (p: Saved) => $t("{who}：{text}", { who: p.kind === "ai" ? "AI" : who(p.sender, p.name), text: (p.kind === "file" ? $t("[附件] {text}", { text: textOf(p) }) : textOf(p)).replace(/\s+/g, " ") });
 const unpin = guard(async (p: Saved) => {
   await c.value!.pin(p.id, false);
 });
@@ -31,20 +32,20 @@ function go(p: Saved) {
 
 <template>
   <div v-if="pins.length" id="pinBar" class="pins" :class="{ open }">
-    <button type="button" class="bar" :title="open ? '收起' : '展开全部置顶'" @click="open = !open">
+    <button type="button" class="bar" :title="open ? $t('收起') : $t('展开全部置顶')" @click="open = !open">
       <Pin :size="14" class="ico" />
-      <span class="grow one">{{ open ? "置顶" : line(pins[0]) }}</span>
-      <span class="n">{{ pins.length }} 条</span>
+      <span class="grow one">{{ open ? $t('置顶') : line(pins[0]) }}</span>
+      <span class="n">{{ $t('{n} 条', { n: pins.length }) }}</span>
       <ChevronDown :size="15" class="chev" />
     </button>
     <ul v-if="open" id="pinList" class="list">
       <li v-for="p in pins" :key="p.id" :data-id="p.id">
-        <div class="body" :class="{ link: !!local(p) }" :title="local(p) ? '跳到原消息' : '原消息不在这台设备上（早于你加入）'" @click="local(p) && go(p)">
-          <div class="meta"><b>{{ p.kind === "ai" ? "AI" : who(p.sender, p.name) }}</b><span class="muted">{{ who(p.by) }} 置顶</span></div>
+        <div class="body" :class="{ link: !!local(p) }" :title="local(p) ? $t('跳到原消息') : $t('原消息不在这台设备上（早于你加入）')" @click="local(p) && go(p)">
+          <div class="meta"><b>{{ p.kind === "ai" ? "AI" : who(p.sender, p.name) }}</b><span class="muted">{{ $t('{who} 置顶', { who: who(p.by) }) }}</span></div>
           <FileBubble v-if="p.kind === 'file' && p.file && c" :client="c" :file="p.file" @click.stop />
           <div v-else class="text"><Paperclip v-if="p.kind === 'file'" :size="13" />{{ textOf(p) }}</div>
         </div>
-        <button v-if="canUnpin" type="button" class="icon-btn" title="取消置顶" @click="unpin(p)"><PinOff /><span class="sr-only">取消置顶</span></button>
+        <button v-if="canUnpin" type="button" class="icon-btn" :title="$t('取消置顶')" @click="unpin(p)"><PinOff /><span class="sr-only">{{ $t('取消置顶') }}</span></button>
       </li>
     </ul>
   </div>

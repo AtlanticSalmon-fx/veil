@@ -154,7 +154,7 @@ async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"], headless: true });
   const errors: string[] = [];
   async function page(viewport = { width: 1280, height: 800 }): Promise<{ ctx: BrowserContext; p: Page; ready: (v: string) => Promise<unknown> }> {
-    const ctx = await browser.newContext({ extraHTTPHeaders: ASK, viewport, deviceScaleFactor: SHOTS ? 2 : 1 });
+    const ctx = await browser.newContext({ locale: "zh-CN", extraHTTPHeaders: ASK, viewport, deviceScaleFactor: SHOTS ? 2 : 1 });
     const p = await ctx.newPage();
     p.on("pageerror", (e) => errors.push(e.message));
     p.on("console", (m) => m.type() === "error" && !/40[34]/.test(m.text()) && errors.push(m.text()));

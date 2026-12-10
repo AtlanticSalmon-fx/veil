@@ -4,6 +4,8 @@
 // so these steps are all we can offer. Used wherever installing comes up.
 import { notifyUi } from "../notify.js";
 import { Bell, Compass, Share, SquarePlus } from "@lucide/vue";
+import { $t } from "../i18n/index.js";
+import T from "../i18n/T.vue";
 
 /** Say what to do after installing (turn notifications on). */
 defineProps<{ thenNotify?: boolean }>();
@@ -13,19 +15,19 @@ defineProps<{ thenNotify?: boolean }>();
   <ol class="ios-steps">
     <li v-if="!notifyUi.iosSafari">
       <span class="tile"><Compass :size="18" /></span>
-      <span>先用 <b>Safari</b> 打开这个页面<span class="muted">（别的浏览器和应用内页面可能没有下面的选项）</span></span>
+      <span><T msg="先用 {s1} 打开这个页面"><template #s1><b>Safari</b></template></T><span class="muted">{{ $t('（别的浏览器和应用内页面可能没有下面的选项）') }}</span></span>
     </li>
     <li>
       <span class="tile"><Share :size="18" /></span>
-      <span>点 Safari 工具栏上的<b>分享</b>按钮<span class="muted">（没看到就先点「···」）</span></span>
+      <span><T msg="点 Safari 工具栏上的{s1}按钮"><template #s1><b>{{ $t('分享') }}</b></template></T><span class="muted">{{ $t('（没看到就先点「···」）') }}</span></span>
     </li>
     <li>
       <span class="tile"><SquarePlus :size="18" /></span>
-      <span>往下滑，选<b>「添加到主屏幕」</b>，再点「添加」</span>
+      <span><T msg="往下滑，选{s1}，再点「添加」"><template #s1><b>{{ $t('「添加到主屏幕」') }}</b></template></T></span>
     </li>
     <li v-if="thenNotify">
       <span class="tile"><Bell :size="18" /></span>
-      <span>从主屏幕打开 <b>Veil</b>，回到这里点「打开」通知</span>
+      <span><T msg="从主屏幕打开 {s1}，回到这里点「打开」通知"><template #s1><b>Veil</b></template></T></span>
     </li>
   </ol>
 </template>

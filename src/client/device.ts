@@ -41,6 +41,7 @@ import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
 import { decryptAvatar, encryptAvatar } from "./avatar.js";
 import type { ChatMessage } from "./veil.js";
 import { cleanDisplayName } from "../shared/ids.js";
+import { $t } from "../shared/i18n/index.js";
 
 // X25519 + AES-128-GCM + Ed25519: needs no extra deps and is fast on phones.
 export const CIPHERSUITE = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519" as const;
@@ -78,7 +79,7 @@ export interface UserDevices {
 /** The server says this device was revoked (on another device). */
 export class DeviceRevokedError extends Error {
   constructor() {
-    super("这台设备已在你的其他设备上被移除");
+    super($t("这台设备已在你的其他设备上被移除"));
   }
 }
 
@@ -223,7 +224,7 @@ export class VeilDevice {
       if (saved?.cert) await VeilDevice.wipe(this.store); // a different identity's device: start clean
       this.deviceKey = await generateSignatureKeyPair(this.impl);
     } else {
-      throw new Error("这台设备还没有身份：需要恢复密钥，或由已有设备批准");
+      throw new Error($t("这台设备还没有身份：需要恢复密钥，或由已有设备批准"));
     }
     if (!this.cert) this.cert = await sign(this.identityKey!, certMessage(this.name, this.deviceKey.publicKey));
     await this.store.put("device", {
@@ -310,7 +311,7 @@ export class VeilDevice {
       credentials: "same-origin",
     });
     const out = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
-    if (!res.ok || !out.id) throw new HttpError(res.status, out.error ?? `上传头像失败（HTTP ${res.status}）`);
+    if (!res.ok || !out.id) throw new HttpError(res.status, out.error ?? $t("上传头像失败（HTTP {status}）", { status: res.status }));
     return { id: out.id, ...ref };
   }
 
@@ -322,7 +323,7 @@ export class VeilDevice {
   /** Fetch and decrypt an avatar. Without the cookie: the server is not told who is looking. */
   async fetchAvatar(ref: AvatarRef): Promise<{ bytes: Uint8Array; mime: string }> {
     const res = await this.fetch(`${this.baseUrl}/api/avatars/${encodeURIComponent(ref.id)}`, { credentials: "omit" });
-    if (!res.ok) throw new HttpError(res.status, res.status === 404 ? "头像已经不在了" : `下载头像失败（HTTP ${res.status}）`);
+    if (!res.ok) throw new HttpError(res.status, res.status === 404 ? $t("头像已经不在了") : $t("下载头像失败（HTTP {status}）", { status: res.status }));
     return decryptAvatar(ref, new Uint8Array(await res.arrayBuffer()));
   }
 
@@ -419,8 +420,8 @@ export class VeilDevice {
     if (u === this.name) return;
     if (on) {
       const ik = await this.lookup(u);
-      if (!ik) throw new Error("找不到这个用户");
-      if (this.keyAlerts.has(u)) throw new Error("这个人的身份密钥出现过异常，不能标记为已验证");
+      if (!ik) throw new Error($t("找不到这个用户"));
+      if (this.keyAlerts.has(u)) throw new Error($t("这个人的身份密钥出现过异常，不能标记为已验证"));
       this.verifiedKeys.set(u, ik);
       await this.store.put(`vfy:${u}`, ik);
     } else {
@@ -612,7 +613,7 @@ export class VeilDevice {
   async claimKeyPackages(user: string, devices?: string[], room?: string): Promise<{ kps: { device: string; kp: KeyPackage }[]; missing: string[] }> {
     const res = await this.http("POST", `/api/keypackages/${encodeURIComponent(user)}/claim`, { ...(devices ? { devices } : {}), ...(room ? { room } : {}) });
     const body = (await res.json().catch(() => ({}))) as { error?: string; keyPackages?: { device: string; data: string }[]; missing?: string[] };
-    if (!res.ok) throw new HttpError(res.status, body.error ?? `${user} 没有可用的 KeyPackage`);
+    if (!res.ok) throw new HttpError(res.status, body.error ?? $t("{user} 没有可用的 KeyPackage", { user }));
     const kps: { device: string; kp: KeyPackage }[] = [];
     for (const k of body.keyPackages ?? []) {
       const kp = decode(keyPackageDecoder, fromB64(k.data));
@@ -687,7 +688,7 @@ export class VeilDevice {
 
   /** Approve a waiting device: certify its key with the identity key. */
   async approveLink(link: { id: string; sigKey: string }): Promise<string> {
-    if (!this.identityKey) throw new Error("这台设备没有身份密钥，不能批准新设备。请在输入过恢复密钥的设备上操作。");
+    if (!this.identityKey) throw new Error($t("这台设备没有身份密钥，不能批准新设备。请在输入过恢复密钥的设备上操作。"));
     const cert = await sign(this.identityKey, certMessage(this.name, fromB64(link.sigKey)));
     return (await this.json<{ device: string }>("POST", `/api/devices/links/${encodeURIComponent(link.id)}/approve`, { cert })).device;
   }
@@ -765,7 +766,7 @@ export class VeilDevice {
     });
     if (!res.ok) {
       const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
-      throw new HttpError(res.status, err ?? `发送聊天记录失败（HTTP ${res.status}）`);
+      throw new HttpError(res.status, err ?? $t("发送聊天记录失败（HTTP {status}）", { status: res.status }));
     }
     return { rooms: payload.rooms.length, messages: payload.rooms.reduce((n, r) => n + r.messages.length, 0), bytes: blob.length };
   }
@@ -843,7 +844,7 @@ export class VeilDevice {
   static async acceptCert(store: Store, user: string, identityKey: string, cert: string): Promise<void> {
     const saved = await store.get<SavedDevice>("device");
     if (!saved || saved.cert) throw new Error("no pending device key");
-    if (!(await verify(identityKey, cert, certMessage(user, fromB64(saved.publicKey))))) throw new Error("设备证书无效");
+    if (!(await verify(identityKey, cert, certMessage(user, fromB64(saved.publicKey))))) throw new Error($t("设备证书无效"));
     await store.put("device", { ...saved, ik: identityKey, cert } satisfies SavedDevice);
   }
 

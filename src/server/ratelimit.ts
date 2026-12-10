@@ -7,6 +7,7 @@
 // single-use challenge from them, so they are bounded too.
 import type { MiddlewareHandler } from "hono";
 import type { AuthEnv, Vars } from "./auth.js";
+import { tr, type Who } from "./lang.js";
 
 export interface Limit {
   /** Requests allowed per window. */
@@ -37,8 +38,8 @@ export async function hit(db: D1Database, key: string, { max, windowMs }: Limit)
 /** Client IP as Cloudflare sees it (falls back to a constant in local dev). */
 export const clientIp = (req: Request) => req.headers.get("cf-connecting-ip") ?? "local";
 
-export function tooMany(retryMs: number) {
-  return new Response(JSON.stringify({ error: "请求太频繁，请稍后再试" }), {
+export function tooMany(retryMs: number, who: Who) {
+  return new Response(JSON.stringify({ error: tr(who, "请求太频繁，请稍后再试") }), {
     status: 429,
     headers: { "content-type": "application/json", "retry-after": String(Math.ceil(retryMs / 1000)) },
   });
@@ -49,6 +50,6 @@ export const limitByIp = (bucket: string, max: number): MiddlewareHandler<{ Bind
   async (c, next) => {
     const n = Number(c.env.AUTH_RATE_LIMIT) || max;
     const wait = await hit(c.env.DB, `${bucket}:ip:${clientIp(c.req.raw)}`, { max: n, windowMs: 60_000 });
-    if (wait !== null) return tooMany(wait);
+    if (wait !== null) return tooMany(wait, c);
     await next();
   };

@@ -5,6 +5,7 @@
 import { ref } from "vue";
 import { iosNeedsInstall } from "../notify.js";
 import { BellRing, X } from "@lucide/vue";
+import { $t } from "../i18n/index.js";
 
 defineEmits<{ open: [] }>();
 
@@ -31,11 +32,11 @@ function hide() {
   <div v-if="iosNeedsInstall && !hidden" id="iosInstallHint" class="hint">
     <div class="row head">
       <BellRing :size="16" />
-      <b class="grow">添加到主屏幕才能收到通知</b>
-      <button class="icon-btn" title="不再提示" @click="hide"><X :size="16" /><span class="sr-only">不再提示</span></button>
+      <b class="grow">{{ $t('添加到主屏幕才能收到通知') }}</b>
+      <button class="icon-btn" :title="$t('不再提示')" @click="hide"><X :size="16" /><span class="sr-only">{{ $t('不再提示') }}</span></button>
     </div>
-    <div class="muted small">在 iPhone 和 iPad 上，Veil 要从主屏幕打开才能推送新消息。</div>
-    <button id="iosInstallHow" class="primary small" @click="$emit('open')">看怎么添加</button>
+    <div class="muted small">{{ $t('在 iPhone 和 iPad 上，Veil 要从主屏幕打开才能推送新消息。') }}</div>
+    <button id="iosInstallHow" class="primary small" @click="$emit('open')">{{ $t('看怎么添加') }}</button>
   </div>
 </template>
 

@@ -5,6 +5,7 @@ import Avatar from "./Avatar.vue";
 import { guard } from "../session.js";
 import { MAX_ZOOM, cropRect, drawCrop, loadPicture, renderAvatar, type Crop, type Picture } from "../avatarImage.js";
 import type { AvatarRef } from "../../src/shared/avatar.js";
+import { $t } from "../i18n/index.js";
 
 // 头像一栏：当前头像 + 换 / 去掉。选了图片后弹出裁剪框（拖动、缩放），
 // 确定后在浏览器里裁成方形、缩小、重新编码，再交给 save 去加密上传。
@@ -124,8 +125,8 @@ const remove = guard(async () => {
   <div class="picker row">
     <Avatar :id="id" :name="name" :img="img" :size="60" :square="square" />
     <div v-if="editable" class="grow btns row">
-      <button :id="`${prefix}Pick`" type="button" class="small ico-btn" :disabled="busy" @click="pick"><ImageUp :size="15" />{{ img ? "换一张" : "上传头像" }}</button>
-      <button v-if="img" :id="`${prefix}Remove`" type="button" class="link small" :disabled="busy" @click="remove">去掉</button>
+      <button :id="`${prefix}Pick`" type="button" class="small ico-btn" :disabled="busy" @click="pick"><ImageUp :size="15" />{{ img ? $t('换一张') : $t('上传头像') }}</button>
+      <button v-if="img" :id="`${prefix}Remove`" type="button" class="link small" :disabled="busy" @click="remove">{{ $t('去掉') }}</button>
       <input :id="`${prefix}File`" ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/heic,image/*" hidden @change="chosen" />
     </div>
     <slot />
@@ -135,8 +136,8 @@ const remove = guard(async () => {
     <div v-if="pic" class="overlay crop-overlay" @click.self="close">
       <section :id="`${prefix}Editor`" class="dialog crop">
         <header class="row">
-          <h3 class="grow">调整头像</h3>
-          <button class="icon-btn" title="取消" :disabled="busy" @click="close"><X /><span class="sr-only">取消</span></button>
+          <h3 class="grow">{{ $t('调整头像') }}</h3>
+          <button class="icon-btn" :title="$t('取消')" :disabled="busy" @click="close"><X /><span class="sr-only">{{ $t('取消') }}</span></button>
         </header>
         <div
           class="stage"
@@ -152,15 +153,15 @@ const remove = guard(async () => {
           <div class="mask"></div>
         </div>
         <div class="zoom row">
-          <button type="button" class="icon-btn" title="缩小" @click="zoomTo(crop.zoom / 1.25)"><Minus /></button>
-          <input :id="`${prefix}Zoom`" class="grow" type="range" min="1" :max="MAX_ZOOM" step="0.01" :value="crop.zoom" aria-label="缩放" @input="zoomTo(Number(($event.target as HTMLInputElement).value))" />
-          <button type="button" class="icon-btn" title="放大" @click="zoomTo(crop.zoom * 1.25)"><Plus /></button>
+          <button type="button" class="icon-btn" :title="$t('缩小')" @click="zoomTo(crop.zoom / 1.25)"><Minus /></button>
+          <input :id="`${prefix}Zoom`" class="grow" type="range" min="1" :max="MAX_ZOOM" step="0.01" :value="crop.zoom" :aria-label="$t('缩放')" @input="zoomTo(Number(($event.target as HTMLInputElement).value))" />
+          <button type="button" class="icon-btn" :title="$t('放大')" @click="zoomTo(crop.zoom * 1.25)"><Plus /></button>
         </div>
-        <p class="muted small">拖动图片选位置。图片在这台设备上裁剪、缩小后加密，服务器看不到内容；原图里的拍摄地点等信息不会带上。</p>
+        <p class="muted small">{{ $t('拖动图片选位置。图片在这台设备上裁剪、缩小后加密，服务器看不到内容；原图里的拍摄地点等信息不会带上。') }}</p>
         <div class="row actions">
           <span class="grow"></span>
-          <button type="button" :disabled="busy" @click="close">取消</button>
-          <button :id="`${prefix}Save`" type="button" class="primary" :disabled="busy" @click="confirm">{{ busy ? "正在保存…" : "用这张" }}</button>
+          <button type="button" :disabled="busy" @click="close">{{ $t('取消') }}</button>
+          <button :id="`${prefix}Save`" type="button" class="primary" :disabled="busy" @click="confirm">{{ busy ? $t('正在保存…') : $t('用这张') }}</button>
         </div>
       </section>
     </div>

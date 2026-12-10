@@ -23,7 +23,7 @@ Runs entirely on your own Cloudflare account. No servers to manage, no phone num
 
 <p align="center"><sub>Recorded from the real app with <a href="scripts/demo-gif.ts">scripts/demo-gif.ts</a> (the AI answer is canned). Messages are MLS-encrypted in the browser; the server stores only ciphertext.<br>Asking <code>@AI</code> shows exactly what will leave the encryption, and nothing is sent until you confirm.</sub></p>
 
-<p align="center"><sub><b>Demo:</b> <a href="https://veil-demo.akndink.workers.dev">veil-demo.akndink.workers.dev</a>. Sign-up takes no email or phone number. Everything on it is deleted every day, so do not put anything real there. Create a group, then register a second account in a private window or another browser (or invite a friend) to chat; <code>@AI</code> works on your own in a group you created. The interface is in Chinese for now.</sub></p>
+<p align="center"><sub><b>Demo:</b> <a href="https://veil-demo.akndink.workers.dev">veil-demo.akndink.workers.dev</a>. Sign-up takes no email or phone number. Everything on it is deleted every day, so do not put anything real there. Create a group, then register a second account in a private window or another browser (or invite a friend) to chat; <code>@AI</code> works on your own in a group you created. The interface is in English or Chinese, following your browser.</sub></p>
 
 > [!WARNING]
 > Veil is young software and **has not had a third-party security audit**, and neither has the MLS library it uses ([ts-mls](https://github.com/LukaJCB/ts-mls)).
@@ -73,7 +73,7 @@ Small, privacy-minded teams (a few people up to a few dozen) who want:
 - Open registration with Cloudflare Turnstile and per-IP limits, or invite-only.
 - An admin panel to control who can use the site's AI. Admins never see any chat content.
 
-> The interface is in Simplified Chinese for now. Translations are welcome.
+> The interface comes in English and Simplified Chinese: it follows your browser's language and can be switched under Profile. More translations are welcome ([how](docs/development.md), in Chinese).
 
 <table>
   <tr>
@@ -224,30 +224,30 @@ A small team normally stays inside Cloudflare's free tier (Workers, Durable Obje
 
 ## Using Veil
 
-Once you have deployed and registered, this is how day-to-day use works. The bottom-left corner shows your name and a row of icons (devices, notifications, AI settings, sign out; admins also get a shield). Most things below start there. The interface is in Chinese for now, so the Chinese labels are given in brackets.
+Once you have deployed and registered, this is how day-to-day use works. The bottom-left corner shows your name and a row of icons (devices, notifications, AI settings, sign out; admins also get a shield). Most things below start there. The interface comes in English and Chinese: it follows your browser's language, and you can switch on the sign-in page or in your profile.
 
 > **The one rule that matters most: write the 24-word recovery phrase on paper only.** It is shown once at sign-up and the server has no copy. Do not screenshot it, store it in the cloud, or send it to anyone (including inside Veil). You may need it if you lose your passkey, switch browsers or add a device, and anyone who has it can impersonate you.
 
-1. **Install it.** Click the bell in the bottom-left corner (通知与安装, "Notifications & install"):
+1. **Install it.** Click the bell in the bottom-left corner (**Notifications and install**):
    - iPhone / iPad: open the site in Safari, tap Share → **Add to Home Screen**, then **open it from the home screen icon**. iOS only delivers push notifications to web apps installed this way.
-   - Android / desktop (Chrome, Edge): click **安装 Veil** ("Install Veil") in the panel, or "Install app" in the browser menu.
-2. **Turn on notifications.** In the same panel, 新消息通知 → 打开 ("New message notifications → Turn on"). By default a notification shows only the group name and a count, not the message (others can see your lock screen); you can change that. To silence one group, open it and click the bell in its title bar.
+   - Android / desktop (Chrome, Edge): click **Install Veil** in the panel, or "Install app" in the browser menu.
+2. **Turn on notifications.** In the same panel, **New message notifications → Turn on**. By default a notification shows only the group name and a count, not the message (others can see your lock screen); you can change that. To silence one group, open it and click the bell in its title bar.
 3. **Invite people: send a group link, or let them scan its QR code.**
-   - Click `+` above the group list to create a group, open it, click the members icon in the top-right corner, and under 邀请链接和二维码 ("Invite link and QR code") click 生成 ("Generate").
-   - Send them the link, or let them scan the QR code on your screen (with their phone camera, or with 扫一扫, "Scan", above the group list in Veil).
+   - Click `+` above the group list to create a group, open it, click the members icon in the top-right corner, and under **Invite link and QR code** click **Create**.
+   - Send them the link, or let them scan the QR code on your screen (with their phone camera, or with **Scan** above the group list in Veil).
    - They open it, create an account (or sign in), and are **in the group**. No registering first and swapping IDs, no extra "accept" step.
-   - Their devices have to be added by an owner or admin of the group who is online (end-to-end encryption requires it). With Veil open on your side this takes a second or two; if none of you is online they see 正在加入 ("Joining") and it completes when one of you comes back.
+   - Their devices have to be added by an owner or admin of the group who is online (end-to-end encryption requires it). With Veil open on your side this takes a second or two; if none of you is online they see "Joining" and it completes when one of you comes back.
    - Anyone who has the link can join, so send it only to the people you mean to invite. A link lasts 7 days by default, works for up to 50 people, and can be revoked in the same place.
-   - Inviting by ID still works: they send you the ID from their profile (个人资料), you enter it in the members panel and click 邀请 ("Invite"), and they join after clicking 加入 ("Join").
+   - Inviting by ID still works: they send you the ID from their profile, you enter it in the members panel and click **Invite**, and they join after clicking **Join**.
    - New members cannot see messages from before they joined.
-4. **One-to-one chats.** In a group's members panel, click 发消息 ("Message") under someone's name to open a private chat with them (end-to-end encrypted like any group). Clicking it again goes back to the same chat. You can start one only with someone you share a group with.
+4. **One-to-one chats.** In a group's members panel, click **Message** under someone's name to open a private chat with them (end-to-end encrypted like any group). Clicking it again goes back to the same chat. You can start one only with someone you share a group with.
 5. **React with an emoji.** Hover over a message (on a phone, look at its bottom-right corner), click the smiley-plus icon and pick an emoji. Click an existing reaction to add yours, click again to take it back. Reactions are encrypted like messages: the server sees neither the emoji nor who reacted.
-6. **Verify safety numbers the first time you chat.** In the members panel click 安全码 ("Safety number") next to the person's name, then compare the 60 digits in person or on a video call, or scan the QR code on one device with the other. If they match, mark the person as verified. This confirms the server did not swap their key; you will be warned if a key ever changes.
-7. **Use another device.** On a device that is already signed in, click the devices icon in the bottom-left corner → 添加新设备 ("Add a device"), scan the QR code with the new device (or open the link), check that both show the same 8-character code, and click 添加 ("Add"). Leave "send chat history" ticked and your history is transferred end-to-end encrypted. Remove devices you no longer use in the same panel.
-8. **Ask the AI in a group.** The group owner first turns on @AI in the members panel (开启 @AI). Then type `@AI your question` in the message box. A dialog appears: by default only the question is sent, you can tick messages to include, and nothing leaves until you confirm.
-   - To use the site's built-in AI, an admin must enable your account from the shield icon in the bottom-left corner (管理, "Admin").
+6. **Verify safety numbers the first time you chat.** In the members panel click **Safety number** next to the person's name, then compare the 60 digits in person or on a video call, or scan the QR code on one device with the other. If they match, mark the person as verified. This confirms the server did not swap their key; you will be warned if a key ever changes.
+7. **Use another device.** On a device that is already signed in, click the devices icon in the bottom-left corner → **Add a device**, scan the QR code with the new device (or open the link), check that both show the same 8-character code, and click **Add**. Leave "send chat history" ticked and your history is transferred end-to-end encrypted. Remove devices you no longer use in the same panel.
+8. **Ask the AI in a group.** The group owner first turns on @AI in the members panel (**Turn on @AI**). Then type `@AI your question` in the message box. A dialog appears: by default only the question is sent, you can tick messages to include, and nothing leaves until you confirm.
+   - To use the site's built-in AI, an admin must enable your account from the shield icon in the bottom-left corner (**Admin**).
    - To use your own key, click the robot icon in the bottom-left corner and enter a Claude or OpenAI-compatible API key. Requests go straight from your browser and never pass through the server.
-9. **Disappearing messages.** In the members panel, set 消息定时消失 ("Disappearing messages") to a duration (5 minutes to 4 weeks; owners and admins can set it). New messages are then deleted from every device and the server after that time. This cannot stop someone from taking a screenshot.
+9. **Disappearing messages.** In the members panel, set **Disappearing messages** to a duration (5 minutes to 4 weeks; owners and admins can set it). New messages are then deleted from every device and the server after that time. This cannot stop someone from taking a screenshot.
 10. **Search.** The magnifier above the group list searches all groups; the one in a group's title bar searches that group. Search runs only on your device, over messages it has already decrypted.
 
 More detail (in Chinese): [notifications and installing](docs/notifications.md), [disappearing messages](docs/vanish.md), [design notes](docs/development.md).
