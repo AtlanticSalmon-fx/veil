@@ -37,7 +37,7 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           if [ -n "$BASE_REF" ]; then git fetch -q --depth 1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"; fi
           echo "提交 $(git rev-parse HEAD)"
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -87,7 +87,7 @@ jobs:
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git fetch -q --depth 1 origin "$GITHUB_REF"
           git checkout -q --detach FETCH_HEAD
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
