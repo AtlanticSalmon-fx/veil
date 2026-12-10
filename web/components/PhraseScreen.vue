@@ -42,6 +42,7 @@ const done = guard(async () => {
 }
 #phrase li { display: flex; gap: .5rem; align-items: baseline; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: .35rem .6rem; min-width: 0; }
 #phrase li::before { counter-increment: w; content: counter(w); color: var(--faint); font-size: 11px; min-width: 1.2em; text-align: right; }
+@media (max-width: 720px), (pointer: coarse) { #phrase li::before { font-size: 12px; } }
 .rules { list-style: none; margin: .8rem 0; padding: .65rem .8rem; display: flex; flex-direction: column; gap: .4rem; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
 .rules li { display: flex; gap: .55rem; align-items: flex-start; }
 .rules svg { flex: none; margin-top: 2px; color: var(--accent); }
