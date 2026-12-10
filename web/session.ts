@@ -6,9 +6,10 @@ import { markRaw, reactive } from "vue";
 import * as account from "../src/client/account.js";
 import { IdbStore, MemoryStore } from "../src/client/store.js";
 import { shorten } from "../src/shared/chat.js";
-import { USER_TOKEN_RE, fileLabel, VeilClient, VeilDevice, type ChatMessage } from "../src/client/veil.js";
+import type { ChatMessage, VeilClient, VeilDevice } from "../src/client/veil.js";
+import { USER_TOKEN_RE, fileLabel } from "../src/client/messages.js";
 import { inviteLink, parseInvite } from "../src/shared/ids.js";
-import { DeviceRevokedError, type DeviceLink, type MyDevice, type RoomInfo } from "../src/client/device.js";
+import type { DeviceLink, MyDevice, RoomInfo } from "../src/client/device.js";
 import { safetyCode } from "../src/shared/identity.js";
 import { parseSafetyLink, safetyLink } from "../src/shared/safety.js";
 import { forgetFile } from "./fileCache.js";
@@ -119,6 +120,22 @@ const setReady = (v: string) => (w.veilReady = v);
 w.veilApp = { ui, rooms, get device() { return device; }, account, refreshRooms: () => refreshRooms(), collectHistory: () => collectHistory(), refreshLinks: () => refreshLinks(), client: (id: string) => rooms.get(id)?.client };
 
 const bump = () => ui.tick++;
+
+// The MLS code (ts-mls and the client built on it) is most of the app's
+// size and only needed once signed in: it is fetched then, or while the
+// sign-in page is up, so that page comes up sooner on a slow phone.
+let mlsLoad: Promise<typeof import("../src/client/veil.js")> | undefined;
+const mls = () => (mlsLoad ??= import("../src/client/veil.js"));
+/** Fetch the signed-in part of the app: right away, or once the page is idle. */
+export function preloadChat(now = false) {
+  const go = () => {
+    mls().catch(() => (mlsLoad = undefined));
+    import("./components/ChatScreen.vue").catch(() => {});
+  };
+  if (now) go();
+  else if ("requestIdleCallback" in window) requestIdleCallback(go, { timeout: 3000 });
+  else setTimeout(go, 500);
+}
 
 export function showError(e: unknown) {
   const msg = e instanceof Error ? e.message : String(e);
@@ -277,8 +294,31 @@ export function parseJoinCode(input: string): string {
   return m ? m[1] : t;
 }
 
+/** Who was signed in on this browser last time (only to draw the chat before the server answers). */
+const LAST_USER = "veil:lastUser";
+
 export async function start() {
-  const who = await account.me(api);
+  const meNow = account.me(api);
+  // Asked at the same time: the sign-in page needs it, the chat only for the demo notice.
+  const regNow = account.registrationInfo(api);
+  regNow.catch(() => {});
+  // Opened before on this browser: draw the chat from what is stored here
+  // while the server says whether the session is still good.
+  const last = localStorage.getItem(LAST_USER);
+  if (last) preloadChat(true);
+  const early = last && !location.hash.includes("link=") ? openLocal(last).catch((e) => (console.warn("early start", e), false)) : Promise.resolve(false);
+  // ...and get this device and the group list going too: the server checks
+  // the session on each of these, and a "no" only means starting over.
+  void early.then((drawn) => drawn && warmUp());
+  const who = await meNow;
+  const drawn = await early;
+  if (drawn && (who?.name !== last || (!localIdentity && !(await (await mls()).VeilDevice.hasCertifiedKey(device!.store, who.identityKey))))) {
+    // Signed out, someone else signed in, or the keys here are not this
+    // account's any more: start over, the usual way.
+    localStorage.removeItem(LAST_USER);
+    location.reload();
+    return;
+  }
   ui.me = who;
   const linkId = new URLSearchParams(location.hash.slice(1)).get("link");
   takeInviteFromHash();
@@ -286,9 +326,9 @@ export async function start() {
   takeGroupFromHash();
   if (who) {
     // Only for the demo notice (App.vue); nothing waits for it.
-    void account.registrationInfo(api).then((r) => (ui.registration = r), () => {});
+    void regNow.then((r) => (ui.registration = r), () => {});
   } else {
-    ui.registration = await account.registrationInfo(api).catch(() => ui.registration);
+    ui.registration = await regNow.catch(() => ui.registration);
     // Say so before they register for a link that no longer works.
     const g = ui.groupLink;
     if (g) {
@@ -306,16 +346,18 @@ export async function start() {
     }
     ui.view = "auth";
     setReady("auth");
+    preloadChat();
     return;
   }
   if (linkId) {
     history.replaceState(history.state, "", location.pathname + location.search);
     toast($t("这个浏览器已经登录了，不需要再扫码添加"));
   }
+  if (drawn) return openChat(who.name, localIdentity);
   const kp = await account.loadIdentity(who.name);
   if (kp) return openChat(who.name, kp);
   // Added by another device: no identity key here, but a certified device key.
-  if (await VeilDevice.hasCertifiedKey(await IdbStore.open(who.name), who.identityKey)) return openChat(who.name, undefined);
+  if (await (await mls()).VeilDevice.hasCertifiedKey(await IdbStore.open(who.name), who.identityKey)) return openChat(who.name, undefined);
   ui.view = "unlock";
   setReady("unlock");
 }
@@ -377,20 +419,34 @@ export async function logout() {
   await forgetPush();
   for (const r of rooms.values()) r.client.disconnect();
   rooms.clear();
+  localStorage.removeItem(LAST_USER);
   await account.logout(api);
   location.reload();
 }
 
 // ---- rooms -------------------------------------------------------------------
 
-async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
-  // Straight after registering or recovering, start() has not run with the new
-  // session: ask the server who we are, or the admin entry and the add policy
-  // would be missing until the next reload.
-  ui.me ??= (await account.me(api).catch(() => null)) ?? { name, identityKey: "" };
+/** The identity key openLocal() found (undefined: a device added by another one). */
+let localIdentity: CryptoKeyPair | undefined;
+
+/**
+ * The part of opening the chat that needs nothing from the server: this
+ * device, its settings and the groups stored here, with their last messages.
+ * On a slow phone this puts the group list up seconds sooner. Returns false
+ * when this browser has no keys for `name` (then nothing was drawn).
+ */
+async function openLocal(name: string): Promise<boolean> {
+  if (device) return true;
+  const [{ VeilDevice }, identityKey] = await Promise.all([mls(), account.loadIdentity(name)]);
+  const store = await IdbStore.open(name);
+  // Added by another device: no identity key, but a certified device key
+  // (start() checks it against the server's identity key before going on).
+  if (!identityKey && !(await store.get<{ cert?: string }>("device"))?.cert) return false;
+  if (device) return true;
+  localIdentity = identityKey;
+  ui.me ??= { name, identityKey: "" };
   ui.view = "chat";
   loadOnboarding(name);
-  const store = await IdbStore.open(name);
   device = markRaw(new VeilDevice({ name, baseUrl: location.origin, identityKey, store, label: deviceLabel(), log: console.log }));
   device.onRevoked = () => void revoked();
   device.onProfile = () => {
@@ -400,28 +456,68 @@ async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
   };
   setAvatarFetcher((ref) => device!.fetchAvatar(ref));
   device.onTrust = bump;
+  const [profile, lastRead, receipts, threadSeen, noticeSeen, local, known] = await Promise.all([
+    store.get<{ name: string; avatar?: AvatarRef }>("profile"),
+    store.get<Record<string, string>>("ui:lastRead"),
+    store.get<boolean>("ui:receipts"),
+    store.get<Record<string, number>>("ui:threadSeen"),
+    store.get<Record<string, number>>("ui:noticeSeen"),
+    store.list("room:"),
+    store.get<RoomInfo[]>("ui:rooms"),
+  ]);
+  ui.displayName = profile?.name ?? "";
+  ui.avatar = profile?.avatar ?? null;
+  ui.lastRead = lastRead ?? {};
+  ui.receipts = receipts !== false;
+  ui.threadSeen = threadSeen ?? {};
+  ui.noticeSeen = noticeSeen ?? {};
+  // Rooms we have local history for, including ones we were removed from,
+  // with what the server said about them last time (until it says again).
+  const infos = new Map((known ?? []).map((i) => [i.id, i]));
+  await Promise.all(local.map(([k]) => ensureRoom(k.slice(5), infos.get(k.slice(5))).catch((e) => console.warn("room", k, e))));
+  bump();
+  return true;
+}
+
+/** The group list, asked for while this device registers (see warmUp). */
+let roomsSoon: Promise<RoomInfo[]> | undefined;
+
+/** Register this device and fetch the group list at the same time, not one after the other. */
+function warmUp() {
+  device!.init().catch(() => {});
+  roomsSoon ??= device!.listRooms();
+  roomsSoon.catch(() => {});
+}
+
+async function openChat(name: string, identityKey: CryptoKeyPair | undefined) {
+  // Straight after registering or recovering, start() has not run with the new
+  // session: ask the server who we are, or the admin entry and the add policy
+  // would be missing until the next reload.
+  ui.me ??= (await account.me(api).catch(() => null)) ?? { name, identityKey: "" };
+  localStorage.setItem(LAST_USER, name);
+  if (!device) {
+    localIdentity = identityKey;
+    await openLocal(name);
+  }
+  warmUp();
   try {
-    await device.init();
+    await device!.init();
   } catch (e) {
-    if (e instanceof DeviceRevokedError) return revoked();
+    if (e instanceof (await mls()).DeviceRevokedError) return revoked();
     throw e;
   }
-  ui.displayName = device.profile.name;
-  ui.avatar = device.profile.avatar ?? null;
-  ui.devices.canApprove = device.canApprove;
+  const store = device!.store;
+  ui.displayName = device!.profile.name;
+  ui.avatar = device!.profile.avatar ?? null;
+  ui.devices.canApprove = device!.canApprove;
   // A brand-new device: ask my other devices for the history they have.
-  if (device.isNew) await device.requestHistory().catch((e) => console.warn("history request", e));
-  ui.historyWaiting = await device.wantsHistory();
-  ui.lastRead = (await store.get<Record<string, string>>("ui:lastRead")) ?? {};
-  ui.receipts = (await store.get<boolean>("ui:receipts")) !== false;
-  ui.threadSeen = (await store.get<Record<string, number>>("ui:threadSeen")) ?? {};
-  ui.noticeSeen = (await store.get<Record<string, number>>("ui:noticeSeen")) ?? {};
+  if (device!.isNew) await device!.requestHistory().catch((e) => console.warn("history request", e));
+  ui.historyWaiting = await device!.wantsHistory();
   // Back in front: what is on screen now counts as read.
   document.addEventListener("visibilitychange", () => ui.activeId && queueReceipt(ui.activeId));
-  await loadAiSettings();
-  // Rooms we have local history for, including ones we were removed from.
-  for (const [k] of await store.list("room:")) await ensureRoom(k.slice(5));
-  await refreshRooms();
+  const listed = roomsSoon;
+  roomsSoon = undefined;
+  await Promise.all([loadAiSettings(), refreshRooms(listed?.catch(() => device!.listRooms()))]);
   const fromHash = location.hash.slice(1);
   if (fromHash && rooms.has(fromHash)) select(fromHash);
   pollTimer = setInterval(() => {
@@ -612,9 +708,10 @@ async function revoked() {
   rooms.clear();
   ui.roomIds = [];
   ui.activeId = "";
+  localStorage.removeItem(LAST_USER);
   const name = ui.me?.name;
   if (name) {
-    await VeilDevice.wipe(await IdbStore.open(name)).catch(() => {});
+    await (await mls()).VeilDevice.wipe(await IdbStore.open(name)).catch(() => {});
     await account.deleteIdentity(name).catch(() => {});
   }
   await account.logout(api).catch(() => {});
@@ -642,6 +739,7 @@ async function waitForApproval(linkId: string, secret?: string): Promise<account
 }
 
 async function linkThisBrowser(linkId: string) {
+  const { VeilDevice } = await mls();
   ui.linking.status = "claiming";
   const tmp = new MemoryStore();
   const sigKey = await VeilDevice.pendingKey(tmp);
@@ -674,6 +772,7 @@ export async function finishLink(withPasskey: boolean) {
 
 /** Logged in, no recovery key here: ask one of my other devices to approve this one. */
 export async function requestDeviceApproval() {
+  const { VeilDevice } = await mls();
   const name = ui.me!.name;
   const store = await IdbStore.open(name);
   const sigKey = await VeilDevice.pendingKey(store);
@@ -697,6 +796,8 @@ export function cancelLinking() {
 async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry> {
   let r = rooms.get(id);
   if (!r) {
+    const { VeilClient } = await mls();
+    if (rooms.has(id)) return ensureRoom(id, info);
     const client = markRaw(new VeilClient({ device: device!, room: id, autoReconnect: true }));
     client.onChange = bump;
     client.onMessage = (m) => {
@@ -729,16 +830,28 @@ async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry> {
     await client.init();
     if (!ui.roomIds.includes(id)) ui.roomIds.push(id);
   }
-  if (info) r.info = info;
+  if (info) {
+    r.info = info;
+    saveRoomInfos();
+  }
   // The room with only my own devices holds my favourites (see below).
   r.client.personal = !!r.info && r.info.dm === device!.name;
   return r;
 }
 
+let savedRooms = "";
+/** What the server says about each group, kept for the next start: it draws the list before asking (openLocal). */
+function saveRoomInfos() {
+  const json = JSON.stringify([...rooms.values()].flatMap((r) => (r.info ? [r.info] : [])));
+  if (json === savedRooms || !device) return;
+  savedRooms = json;
+  device.store.put("ui:rooms", JSON.parse(json)).catch(() => {});
+}
+
 /** Sync with the server's list: new invites appear, removals are noticed. */
-export async function refreshRooms() {
+export async function refreshRooms(listed?: Promise<RoomInfo[]>) {
   if (!device) return;
-  const list = await device.listRooms();
+  const list = await (listed ?? device.listRooms());
   const ids = new Set(list.map((r) => r.id));
   for (const info of list) {
     const r = await ensureRoom(info.id, info);
@@ -747,6 +860,7 @@ export async function refreshRooms() {
   for (const r of rooms.values()) {
     if (!ids.has(r.id)) r.info = undefined;
   }
+  saveRoomInfos();
   refreshRoomInvites().catch(() => {});
   ensureDmPeers();
   bump();

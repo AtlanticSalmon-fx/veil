@@ -58,6 +58,8 @@ tests/browser.ts           Chrome 端测试（Playwright + Chrome 虚拟 passkey
 tests/ai.ts                @AI 单元测试（假的 fetch，不花钱、不联网）：提示词内容、两种接口的请求和流式解析、出错、中途停止
 tests/resume.ts            手机上保持连接和登录：会话续期、心跳、连接悄悄断掉后的重连和补消息
 tests/mobile-ui.ts         手机布局（触屏模拟）：返回键逐层关闭、回车换行、键盘弹出时的高度和贴底
+tests/startup.ts           启动速度：首屏脚本不含 MLS 库、登录过的浏览器不等服务器先画群列表、会话失效回登录页、聊天代码没到时的占位
+scripts/startup-bench.ts   测启动耗时（慢速 4G + 4 倍 CPU 降速），只出数字不判对错
 tests/i18n.ts              界面语言：每句话都有英文、没有漏抽取的中文（不用服务器和浏览器）
 tests/i18n-ui.ts           英文界面（Chrome）：各页面和面板没有残留中文，切换语言马上生效并记住，服务器报错跟着页面语言
 tests/latency.ts           延迟测量，VEIL_URL 指向部署地址

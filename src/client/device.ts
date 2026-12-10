@@ -270,7 +270,8 @@ export class VeilDevice {
     for (const [ref, at] of this.kpTimes) {
       if (!onServer.has(ref) && Date.now() - at > 60 * 86400_000) await this.dropKeyPackage(ref);
     }
-    await this.topUpKeyPackages();
+    // How many are left is known from the list: no second request.
+    await this.topUpKeyPackages(refs.length - foreign.length);
   }
 
   // ---- display name ----------------------------------------------------------------
@@ -574,11 +575,11 @@ export class VeilDevice {
   }
 
   private topping?: Promise<void>;
-  /** Make sure `poolSize` key packages are waiting on the server. */
-  topUpKeyPackages(): Promise<void> {
+  /** Make sure `poolSize` key packages are waiting on the server (`known`: how many are, if just asked). */
+  topUpKeyPackages(known?: number): Promise<void> {
     return (this.topping ??= (async () => {
       try {
-        const { count } = await this.json<{ count: number }>("GET", "/api/keypackages");
+        const count = known ?? (await this.json<{ count: number }>("GET", "/api/keypackages")).count;
         if (count < this.poolSize) await this.publishKeyPackages(this.poolSize - count);
       } finally {
         this.topping = undefined;
