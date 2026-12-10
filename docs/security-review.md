@@ -12,7 +12,7 @@ Treat it as a first self-check, not as an endorsement of Veil's security. The th
 - Web app: `web/` (with a focus on XSS: `v-html`, links, CSP)
 - Dependencies: `npm audit` (0 known vulnerabilities, 2026-12-09)
 
-Not covered: the implementation of ts-mls itself, the WebAuthn library, the Cloudflare platform, browsers.
+Not covered: the implementation of ts-mls itself, the WebAuthn library, the Cloudflare platform, browsers. (The installed ts-mls build is checked against the official IETF MLS test vectors in CI, see [tests/mls-vectors](../tests/mls-vectors/README.md); that checks interoperable outputs, not security properties.)
 
 ## Findings and what was done
 
