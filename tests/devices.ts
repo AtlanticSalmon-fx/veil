@@ -11,7 +11,7 @@ import { VeilClient, VeilDevice, HttpError } from "../src/client/veil.ts";
 import { DeviceRevokedError } from "../src/client/device.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
-import { safetyCode, certMessage, sign } from "../src/shared/identity.ts";
+import { certMessage, exportPublic, linkCode, linkCommit, linkNonce, sign } from "../src/shared/identity.ts";
 import { fromB64 } from "../src/shared/b64.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 import { encode, keyPackageEncoder } from "ts-mls";
@@ -159,19 +159,33 @@ async function main() {
   const apiA3 = { baseUrl: BASE, fetch: httpA3.fetch };
   const link = await a1.createLink();
   const keyA3 = await VeilDevice.pendingKey(storeA3);
-  const claim = await account.claimLink(apiA3, link.id, keyA3, "Tablet");
+  const nl3 = new account.NewDeviceLink(keyA3);
+  const claim = await account.claimLink(apiA3, link.id, keyA3, "Tablet", nl3.commit);
+  nl3.start(link.id, claim.identityKey, claim.secret);
   const again = await account.claimLink({ baseUrl: BASE, fetch: browserLikeFetch(BASE).fetch }, link.id, keyA3, "x").then(() => 200, (e) => e.status);
-  const waiting = (await a1.pendingLinks()).find((l) => l.id === link.id);
-  const codeOld = waiting?.sigKey ? safetyCode(waiting.sigKey) : "";
+  const linkOf = async (d: VeilDevice, id: string) => (await d.pendingLinks()).find((l) => l.id === id)!;
+  // Before the new device has revealed its value, there is nothing to compare
+  // and approving is refused; the code shows on both sides once it has.
+  const noCodeYet = await a1.linkCode(await linkOf(a1, link.id));
+  const early = await a1.approveLink(await linkOf(a1, link.id)).then(() => "ok", (e) => String(e.message));
+  const before = await nl3.poll(apiA3);
+  const waiting = await linkOf(a1, link.id);
+  const view = await a1.linkCode(waiting);
+  const otherView = await a2.linkCode(waiting);
   check(
-    "扫码添加：新设备认领链接，两边显示同一个安全码；链接只能认领一次",
-    claim.user === alice.name && codeOld === safetyCode(keyA3) && again === 404 && waiting?.label === "Tablet",
-    `安全码 ${codeOld}；第二次认领 → ${again}`,
+    "扫码添加：新设备认领链接，两边显示同一个安全码（覆盖身份公钥和双方随机数）；链接只能认领一次",
+    claim.user === alice.name && claim.identityKey === (await exportPublic(alice.keyPair)) && view.state === "code" && view.code === nl3.code &&
+      again === 404 && waiting?.label === "Tablet",
+    `安全码 ${view.state === "code" ? view.code : view.state} / ${nl3.code}；第二次认领 → ${again}`,
   );
-  const before = await account.pollLink(apiA3, link.id, claim.secret);
+  check(
+    "随机数到齐之前没有安全码、不能添加；另一台能批准的设备看到「正在别处确认」",
+    noCodeYet.state === "waiting" && early.includes("还没有可以核对的安全码") && otherView.state === "elsewhere",
+    `${noCodeYet.state} / ${early} / ${otherView.state}`,
+  );
   const wrongSecret = await account.pollLink(apiA3, link.id, "nope").then(() => 200, (e) => e.status);
-  await a1.approveLink({ id: link.id, sigKey: waiting!.sigKey! });
-  const res = await account.pollLink(apiA3, link.id, claim.secret);
+  await a1.approveLink(waiting);
+  const res = await nl3.poll(apiA3);
   const twice = await account.pollLink(apiA3, link.id, claim.secret);
   check(
     "确认前新设备拿不到结果；确认后拿到证书并登录（只给一次）",
@@ -180,7 +194,8 @@ async function main() {
     `确认前 ${before.status}，错误 secret → ${wrongSecret}，第二次 → ${twice.status}`,
   );
   if (res.status !== "approved") throw new Error("link not approved");
-  await VeilDevice.acceptCert(storeA3, res.user, res.identityKey, res.cert);
+  // The certificate is checked against the identity key the code covered.
+  await VeilDevice.acceptCert(storeA3, alice.name, nl3.identityKey, res.cert);
   const a3 = device(alice, httpA3, { identity: false, store: storeA3 });
   await a3.init();
   const [A3, A3r2] = [await open(a3, room), await open(a3, room2)];
@@ -202,22 +217,27 @@ async function main() {
   const keyA4 = await VeilDevice.pendingKey(storeA4);
   // A session without a registered device may not join rooms.
   const unregistered = await wsStatus(`${BASE}/api/rooms/${room}/ws`, httpA4.wsHeaders());
-  const req = await account.requestApproval(apiA4, keyA4, "Work PC");
-  const deny = await account.requestApproval(apiA4, keyA4, "Work PC");
+  const nl4 = new account.NewDeviceLink(keyA4);
+  const req = await account.requestApproval(apiA4, keyA4, "Work PC", nl4.commit);
+  nl4.start(req.id, req.identityKey);
+  const deny = await account.requestApproval(apiA4, keyA4, "Work PC", new account.NewDeviceLink(keyA4).commit);
   const seen = await a2.pendingLinks();
   await a2.denyLink(deny.id);
-  const cannot = await a3.approveLink({ id: req.id, sigKey: keyA4 }).then(() => "ok", (e) => String(e.message));
-  await a2.approveLink({ id: req.id, sigKey: keyA4 });
-  const r4 = await account.pollLink(apiA4, req.id);
+  const cannot = await a3.approveLink((await linkOf(a2, req.id))).then(() => "ok", (e) => String(e.message));
+  await a2.linkCode(await linkOf(a2, req.id));
+  await nl4.poll(apiA4);
+  const v4 = await a2.linkCode(await linkOf(a2, req.id));
+  await a2.approveLink(await linkOf(a2, req.id));
+  const r4 = await nl4.poll(apiA4);
   const denied = await account.pollLink(apiA4, deny.id);
   check(
     "已登录但没有恢复密钥的新设备请求加入，已有设备确认（拒绝也可以）；没有身份密钥的设备不能批准",
     seen.some((l) => l.id === req.id && l.kind === "request" && l.sigKey === keyA4) && r4.status === "approved" && denied.status === "denied" &&
-      cannot.includes("不能批准") && unregistered === 409,
+      cannot.includes("不能批准") && unregistered === 409 && v4.state === "code" && v4.code === nl4.code,
     `请求 → ${r4.status}，另一个 → ${denied.status}；未登记设备连房间 → ${unregistered}`,
   );
   if (r4.status !== "approved") throw new Error("request not approved");
-  await VeilDevice.acceptCert(storeA4, r4.user, r4.identityKey, r4.cert);
+  await VeilDevice.acceptCert(storeA4, alice.name, nl4.identityKey, r4.cert);
   const a4 = device(alice, httpA4, { identity: false, store: storeA4 });
   await a4.init();
   const A4 = await open(a4, room);
@@ -358,6 +378,36 @@ async function main() {
   const forged = await sign(carol.keyPair, certMessage(alice.name, fromB64(k5)));
   const bad = await a1.json("POST", `/api/devices/links/${link2.id}/approve`, { cert: forged }).then(() => 200, (e) => e.status);
   check("用别人的身份密钥签的设备证书被拒（403）", bad === 403, `status=${bad}`);
+
+  // Linking with a server in the middle (formal/README.md, findings 1 and 2).
+  const outdated = await a1.linkCode(await linkOf(a1, link2.id));
+  const link3 = await a1.createLink();
+  const k6 = await VeilDevice.pendingKey(new MemoryStore());
+  const api6 = { baseUrl: BASE, fetch: browserLikeFetch(BASE).fetch };
+  const nl6 = new account.NewDeviceLink(k6);
+  const c6 = await account.claimLink(api6, link3.id, k6, "mitm", nl6.commit);
+  // The server tells the new device some other identity key: the codes differ.
+  nl6.start(link3.id, await exportPublic(carol.keyPair), c6.secret);
+  await a1.linkCode(await linkOf(a1, link3.id));
+  await nl6.poll(api6);
+  const l6 = await linkOf(a1, link3.id);
+  const v6 = await a1.linkCode(l6);
+  // The server swaps the new device's revealed value: it no longer matches the commitment.
+  const v6bad = await a1.linkCode({ ...l6, nonceB: linkNonce() });
+  // ... or the key, keeping the commitment: same.
+  const v6key = await a1.linkCode({ ...l6, sigKey: k5 });
+  // ... or makes its own commitment for its own key, but must fix it before
+  // it sees the approving device's value: the code then is a fresh guess.
+  const nS = linkNonce();
+  const v6own = await a1.linkCode({ ...l6, sigKey: k5, commit: linkCommit(k5, nS), nonceB: nS });
+  await nl6.cancel(api6);
+  const gone = !(await a1.pendingLinks()).some((l) => l.id === link3.id);
+  check(
+    "中间人：旧版新设备页面不给码；换掉身份公钥、新设备的随机数或公钥，安全码都对不上；新设备点「不一致」后请求消失",
+    outdated.state === "outdated" && v6.state === "code" && v6.code !== nl6.code && v6bad.state === "bad" && v6key.state === "bad" &&
+      v6own.state === "code" && v6own.code !== nl6.code && v6own.code === linkCode(await exportPublic(alice.keyPair), k5, (l6.nonceA as string), nS) && gone,
+    `${outdated.state} / ${v6.state} / ${v6bad.state} / ${v6key.state} / ${v6own.state} / 消失 ${gone}`,
+  );
 
   const errs = [A1, A2, A4, B1, C1, A1r2, A2r2].flatMap((c) => c.errors);
   check("客户端无异常", errs.length === 0, errs.map(String).join("; "));

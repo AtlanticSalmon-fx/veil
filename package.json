@@ -49,6 +49,7 @@
     "test:resume": "tsx tests/resume.ts",
     "test:mobile-ui": "tsx tests/mobile-ui.ts",
     "test:startup": "tsx tests/startup.ts",
+    "test:a11y": "tsx tests/a11y.ts",
     "test:app": "tsx tests/app.ts",
     "test:app-push": "tsx tests/app-push.ts",
     "test:android": "tsx tests/android.ts",
@@ -81,6 +82,7 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261208.1",
     "@vitejs/plugin-vue": "^6.1.1",
+    "axe-core": "^4.14.1",
     "esbuild": "^0.28.2",
     "fast-check": "^4.11.0",
     "playwright-core": "^1.65.2",

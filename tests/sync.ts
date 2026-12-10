@@ -152,7 +152,9 @@ async function main() {
   const apiA3 = { baseUrl: BASE, fetch: httpA3.fetch };
   const keyA3 = await VeilDevice.pendingKey(storeA3);
   const t0 = Date.now();
-  const claim = await account.claimLink(apiA3, link.id, keyA3, "Tablet");
+  const nl3 = new account.NewDeviceLink(keyA3);
+  const claim = await account.claimLink(apiA3, link.id, keyA3, "Tablet", nl3.commit);
+  nl3.start(link.id, claim.identityKey, claim.secret);
   const heardClaim = await waitFor(() => A1.has("links"));
   check("新设备扫码：已有设备马上收到 links（不用等轮询）", heardClaim, `${Date.now() - t0}ms`);
 
@@ -162,13 +164,21 @@ async function main() {
   await a2.init();
   const A2 = listen(a2);
   await waitFor(() => A2.sock.connected);
+  // The safety code: the approving device sends its random value, the new
+  // one reveals its own, and the approving device hears about it at once.
+  await a1.linkCode((await a1.pendingLinks()).find((l) => l.id === link.id)!);
   A1.clear();
+  await nl3.poll(apiA3);
+  check("新设备揭示随机数：已有设备马上收到 links，可以显示安全码", await waitFor(() => A1.has("links")), A1.heard.join(","));
+  await sleep(300);
+  A1.clear();
+  A2.clear();
   const waiting = (await a1.pendingLinks()).find((l) => l.id === link.id);
-  await a1.approveLink({ id: link.id, sigKey: waiting!.sigKey! });
+  await a1.approveLink(waiting!);
   check("在一台设备上确认：另一台收到 links，确认的那台不收到", (await waitFor(() => A2.has("links"))) && !A1.has("links"), `a2 ${A2.heard.join(",")}，a1 ${A1.heard.join(",")}`);
-  const res = await account.pollLink(apiA3, link.id, claim.secret);
+  const res = await nl3.poll(apiA3);
   if (res.status !== "approved") throw new Error("link not approved");
-  await VeilDevice.acceptCert(storeA3, res.user, res.identityKey, res.cert);
+  await VeilDevice.acceptCert(storeA3, alice.name, nl3.identityKey, res.cert);
   const a3 = device(alice, httpA3, { identity: false, store: storeA3, label: "Tablet" });
   await a3.init();
   const A3 = listen(a3);

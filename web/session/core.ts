@@ -8,7 +8,7 @@
 // other session files: the classes come with `await mls()`, so the MLS code
 // stays out of the first script (tests/startup.ts checks this).
 import { reactive } from "vue";
-import type { DeviceLink, MyDevice, RoomInfo } from "../../src/client/device.js";
+import type { DeviceLink, LinkCodeView, MyDevice, RoomInfo } from "../../src/client/device.js";
 import type { VeilClient, VeilDevice } from "../../src/client/veil.js";
 import type { AvatarRef } from "../../src/shared/avatar.js";
 import { AI_DEFAULTS, type AiProvider } from "../../src/client/ai.js";
@@ -86,7 +86,7 @@ export const ui = reactive({
   aiRuns: {} as Record<string, { question: string; text: string; error: string; model: string }>,
   /** My devices (for the devices panel), and new devices waiting for approval. */
   devices: { list: [] as MyDevice[], current: "" as string | null, canApprove: false },
-  pendingLinks: [] as (DeviceLink & { code: string })[],
+  pendingLinks: [] as (DeviceLink & { code: string; view: LinkCodeView["state"] })[],
   /** My new devices asking this one for chat history. */
   historyRequests: [] as { device: string; label: string; pub: string; pub2?: string; createdAt: number }[],
   /** This device asked my other devices for history and is waiting for it. */
@@ -97,7 +97,10 @@ export const ui = reactive({
    */
   linking: {
     code: "",
-    status: "" as "" | "claiming" | "waiting" | "approved" | "passkey" | "denied" | "expired" | "error",
+    // waiting: no code yet; compare: code shown, the person checks it on
+    // both screens; confirmed: they said it matches here, waiting for the
+    // other device; mismatch: they said it does not.
+    status: "" as "" | "claiming" | "waiting" | "compare" | "confirmed" | "approved" | "passkey" | "denied" | "expired" | "error" | "mismatch",
     user: "",
   },
 });

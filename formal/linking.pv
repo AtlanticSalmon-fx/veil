@@ -1,0 +1,170 @@
+(* Veil: linking a new browser to an account (the safety code).
+ *
+ * Code this models:
+ *   src/shared/identity.ts   linkCommit, linkCode (and the old safetyCode)
+ *   src/client/account.ts    NewDeviceLink (the new browser's side)
+ *   src/client/device.ts     linkCode, approveLink, acceptCert
+ *   web/session/devices.ts   linkThisBrowser / requestDeviceApproval
+ *   src/server/devices.ts    /api/devices/links/... (claim, request, nonce,
+ *                            reveal, approve, poll): the attacker here
+ *
+ * Attacker: the network AND the server (Dolev-Yao on channel c). Human
+ * checks are private channels: the person looks at both screens.
+ *
+ * The code on the screens is 8 digits, so unlike a real hash it is easy to
+ * find a second input with the same code. Each code function below comes
+ * with "grinding" equations that give the attacker exactly that power, for
+ * the inputs the attacker itself picks:
+ *   - before the fix, the code covered only the new device's key, and the
+ *     server saw that key before anything was compared: grind() gives it a
+ *     key pair of its own with the same code (finding 2, about 10^8 tries);
+ *   - after the fix, the server can still grind the key and the random value
+ *     it sends to the approving device as "the new device", but it has to
+ *     commit to both before the approving device sends its random value.
+ *     ProVerif names a fresh value after the inputs before it, so a key
+ *     ground against the approving device's value would have to contain
+ *     itself: the equations cannot be used, and that is the point.
+ *   Not modelled: the server grinding the values it hands the honest new
+ *   device (the identity key, the approving side's random value). The new
+ *   device's own random value is hidden by its commitment until those are
+ *   fixed, so there is nothing to grind against; ProVerif's abstraction
+ *   cannot express "only after", so such equations would give false attacks.
+ *   What is left is one guess per attempt: 1 in 10^8, not modelled.
+ *)
+
+set preciseActions = true.
+
+free c: channel.
+free screen: channel [private].   (* before: new device's code, read on the approving device *)
+free screenB: channel [private].  (* now: new device's code, read on the approving device *)
+free screenA: channel [private].  (* now: approving device's code, confirmed on the new device *)
+
+type skey.
+type pkey.
+type nonce.
+
+fun pk(skey): pkey.
+fun sign(bitstring, skey): bitstring.
+reduc forall m: bitstring, k: skey; checksig(sign(m, k), pk(k), m) = true.
+
+(* "veil-device-cert-v1\0" || u || "\0" || mlsSigPub *)
+fun certmsg(bitstring, pkey): bitstring [data].
+
+(* Before: safetyCode(newKey), 8 digits. *)
+fun code(pkey): bitstring.
+fun grind(bitstring): skey.
+equation forall t: bitstring; code(pk(grind(t))) = t.
+
+(* Now: linkCommit(newKey, nonceB) is SHA-256 (ideal); linkCode(identityKey,
+ * newKey, nonceA, nonceB) is 8 digits. *)
+fun commitH(pkey, nonce): bitstring.
+fun code2(pkey, pkey, nonce, nonce): bitstring.
+fun grindK(bitstring, pkey, nonce, nonce): skey.
+fun grindN(bitstring, pkey, pkey, nonce): nonce.
+equation forall t: bitstring, ik: pkey, a: nonce, b: nonce; code2(ik, pk(grindK(t, ik, a, b)), a, b) = t.
+equation forall t: bitstring, ik: pkey, k: pkey, a: nonce; code2(ik, k, a, grindN(t, ik, k, a)) = t.
+
+free U: bitstring.
+free ikU: skey [private].
+
+event Holder(bitstring, pkey).          (* a device holding U's identity key (pk) took part *)
+event DeviceKey(pkey).                  (* an honest new browser generated this key (before) *)
+event Approved(bitstring, pkey).        (* the approving device certified this key (before) *)
+event LinkedAs(bitstring, pkey).        (* a linked browser stored this as its account's identity key (before) *)
+event DeviceKeyNow(pkey).               (* the same three, now *)
+event ApprovedNow(bitstring, pkey).
+event LinkedAsNow(bitstring, pkey).
+event ApprovedNoCommit(bitstring, pkey). (* control: the new flow without the commitment *)
+
+(* L1. Before: the approving device certifies only a key an honest new
+ * browser made. Expected: false (finding 2: the server grinds a key with
+ * the same 8 digits). *)
+query u: bitstring, k: pkey; event(Approved(u, k)) ==> event(DeviceKey(k)).
+
+(* L2. Before: the new browser takes its account's identity key from the
+ * server's poll answer. Expected: false (finding 1). *)
+query u: bitstring, k: pkey; event(LinkedAs(u, k)) ==> event(Holder(u, k)).
+
+(* L3. Now: L1, with grinding. Expected: true. *)
+query u: bitstring, k: pkey; event(ApprovedNow(u, k)) ==> event(DeviceKeyNow(k)).
+
+(* L4. Now: L2. Expected: true. *)
+query u: bitstring, k: pkey; event(LinkedAsNow(u, k)) ==> event(Holder(u, k)).
+
+(* L5. Control: the same code, but the approving device sends its value
+ * first and only then learns the key and the new device's value (no
+ * commitment). The server grinds a key against it. Expected: false. This
+ * shows the grinding equations for code2 do bite, so L3 being true is down
+ * to the order of the messages. *)
+query u: bitstring, k: pkey; event(ApprovedNoCommit(u, k)) ==> event(DeviceKeyNow(k)).
+
+(* Sanity: the honest runs finish. Expected: reachable ("false"). *)
+query k: pkey; event(Approved(U, k)).
+query k: pkey; event(LinkedAs(U, k)).
+query k: pkey; event(ApprovedNow(U, k)).
+query k: pkey; event(LinkedAsNow(U, k)).
+
+(* ---- before (December 2026, up to this fix) ---- *)
+
+let NewDevice =
+  new dskB: skey;
+  event DeviceKey(pk(dskB));
+  out(c, pk(dskB));                               (* claim: "this is my key" *)
+  (out(screen, code(pk(dskB))) |                  (* safety code on the new screen *)
+   (in(c, (ik2: pkey, cert2: bitstring));         (* poll answer: identityKey, cert *)
+    if checksig(cert2, ik2, certmsg(U, pk(dskB))) = true then   (* acceptCert *)
+    event LinkedAs(U, ik2); 0)).
+
+let Approver =
+  in(c, spk: pkey);                               (* pending link's sigKey, from the server *)
+  in(screen, cd: bitstring);                      (* person compares both screens *)
+  if cd = code(spk) then
+  event Holder(U, pk(ikU));
+  event Approved(U, spk);
+  out(c, sign(certmsg(U, spk), ikU)).
+
+(* ---- now ---- *)
+
+let NewDeviceNow =
+  new dskB: skey;
+  new nB: nonce;
+  event DeviceKeyNow(pk(dskB));
+  out(c, (pk(dskB), commitH(pk(dskB), nB)));      (* claim / request: key, linkCommit *)
+  in(c, ik2: pkey);                               (* the claim / request answer's identityKey *)
+  in(c, nA: nonce);                               (* poll: the approving side's value *)
+  out(c, nB);                                     (* reveal *)
+  let cd = code2(ik2, pk(dskB), nA, nB) in
+  (out(screenB, cd) |
+   (in(screenA, cdA: bitstring);                  (* the person taps "they match" here *)
+    if cdA = cd then
+    in(c, cert2: bitstring);                      (* poll: approved, cert *)
+    if checksig(cert2, ik2, certmsg(U, pk(dskB))) = true then   (* acceptCert with ik2, not the poll's key *)
+    event LinkedAsNow(U, ik2); 0)).
+
+let ApproverNow =
+  in(c, (spk: pkey, cm: bitstring));              (* pending link: sigKey, commit *)
+  new nA: nonce;
+  out(c, nA);                                     (* POST .../nonce *)
+  in(c, nB: nonce);                               (* GET /links: nonceB *)
+  if cm = commitH(spk, nB) then
+  let cd = code2(pk(ikU), spk, nA, nB) in
+  in(screenB, cdB: bitstring);                    (* the person compares both screens *)
+  if cdB = cd then
+  event Holder(U, pk(ikU));
+  event ApprovedNow(U, spk);
+  (out(screenA, cd) | out(c, sign(certmsg(U, spk), ikU))).
+
+(* L5's control: no commitment, the approving side's value goes first. *)
+let ApproverNoCommit =
+  new nA: nonce;
+  out(c, nA);
+  in(c, (spk: pkey, nB: nonce));
+  let cd = code2(pk(ikU), spk, nA, nB) in
+  in(screenB, cdB: bitstring);
+  if cdB = cd then
+  event ApprovedNoCommit(U, spk); 0.
+
+process
+  out(c, pk(ikU)) |
+  !NewDevice | !Approver |
+  !NewDeviceNow | !ApproverNow | !ApproverNoCommit

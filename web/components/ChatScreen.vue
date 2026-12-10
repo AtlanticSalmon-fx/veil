@@ -118,7 +118,11 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "logo
           :key="r.id"
           :data-room="r.id"
           :class="{ active: r.id === ui.activeId, gone: r.client.removed || !r.info }"
+          tabindex="0"
+          :aria-current="r.id === ui.activeId ? 'true' : undefined"
           @click="select(r.id)"
+          @keydown.enter.self.prevent="select(r.id)"
+          @keydown.space.self.prevent="select(r.id)"
         >
           <Avatar v-if="dmPeer(r)" :id="dmPeer(r)" :name="roomTitle(r)" :img="roomAvatar(r)" :size="42" />
           <Avatar v-else :id="r.id" :name="roomTitle(r)" :img="roomAvatar(r)" :size="42" square />
@@ -182,8 +186,8 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "logo
     <InviteDialog v-if="ui.invite" />
     <ScanDialog v-if="ui.scanning" />
     <SafetyDialog v-if="ui.verify" :key="ui.verify.user + (ui.verify.scanned ?? '')" :user="ui.verify.user" :scanned="ui.verify.scanned" @close="ui.verify = null" />
-    <div v-if="ui.toast" class="toast">{{ ui.toast }}</div>
-    <div v-if="ui.error" id="authError" class="toast err" @click="ui.error = ''">{{ ui.error }}</div>
+    <div v-if="ui.toast" class="toast" role="status">{{ ui.toast }}</div>
+    <div v-if="ui.error" id="authError" class="toast err" role="alert" @click="ui.error = ''">{{ ui.error }}</div>
   </div>
 </template>
 
@@ -198,6 +202,7 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "logo
 .rooms li { display: flex; gap: .7rem; align-items: center; padding: .55rem .6rem; border-radius: 16px; cursor: pointer; transition: background .12s, box-shadow .12s; }
 .rooms li:hover { background: var(--side-hover); }
 .rooms li.active { background: var(--side-active); box-shadow: var(--shadow-1); }
+.rooms li:focus-visible { outline: none; box-shadow: var(--ring); }
 .rooms li.gone { opacity: .55; }
 .rooms li.gone .title { text-decoration: line-through; }
 .rooms li.empty { display: block; cursor: default; background: none; text-align: center; padding: 3rem 1.2rem; color: var(--muted); }

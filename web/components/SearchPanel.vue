@@ -53,7 +53,7 @@ function open(roomId: string, id: string) {
       <p class="muted small row note"><EyeOff :size="14" />{{ $t('只在这台设备上搜索已解密的记录，关键词不会发给服务器。已消失的消息搜不到。') }}</p>
 
       <ul id="searchResults" class="results">
-        <li v-for="h in result.hits" :key="h.room + h.id" :data-room="h.room" :data-id="h.id" @click="open(h.room, h.id)">
+        <li v-for="h in result.hits" :key="h.room + h.id" :data-room="h.room" :data-id="h.id" tabindex="0" @click="open(h.room, h.id)" @keydown.enter.prevent="open(h.room, h.id)">
           <div class="row meta small">
             <b v-if="scope === 'all' || !props.room" class="grow title">{{ h.title }}</b>
             <span class="muted" :class="{ grow: scope === 'room' && !!props.room }">{{ h.senderName }}</span>
@@ -82,6 +82,7 @@ function open(roomId: string, id: string) {
 .results { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
 .results li { padding: .55rem .7rem; border-radius: 10px; cursor: pointer; }
 .results li:hover { background: var(--side-hover); }
+.results li:focus-visible { outline: none; box-shadow: var(--ring); }
 .meta { gap: .6rem; }
 .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snippet { word-break: break-word; }

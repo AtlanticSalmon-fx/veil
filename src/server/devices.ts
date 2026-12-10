@@ -15,10 +15,15 @@
 //   GET  /api/devices/links              existing device: what is waiting for approval
 //   POST /api/devices/links/:id/approve  existing device: sign the new key
 //   POST /api/devices/links/:id/deny
+//   POST /api/devices/links/:id/nonce    existing device: its random value for the code
+//   POST /api/devices/links/:id/reveal   new browser: its random value (after the other one)
+//   POST /api/devices/links/:id/cancel   new browser: the codes did not match
 //   POST /api/devices/links/:id/poll     new browser: approved yet? (QR: also logs it in)
 //
-// Both screens show a safety code made from the new key, so a person can tell
-// that the device they approve is the one in their hand.
+// Both screens show the same safety code, and the person confirms on both.
+// The code covers the identity key, the new key and a random value from each
+// side, exchanged commit-then-reveal (shared/identity.ts linkCode). The
+// server only relays: everything that matters is checked in the browsers.
 //
 // Whenever a user's devices change, every room they are in is told (when a
 // new device has uploaded its first key packages, or when one is revoked);
@@ -26,7 +31,7 @@
 // revoked one.
 import { Hono } from "hono";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
-import { certMessage, deviceId, DEVICE_ID_RE, verify } from "../shared/identity.js";
+import { certMessage, deviceId, DEVICE_ID_RE, isLinkNonce, verify } from "../shared/identity.js";
 import { fromB64 } from "../shared/b64.js";
 import { checkStepUp, randomB64url, requireUser, sameOrigin, session, sha256b64, startSession, type AuthEnv, type C, type Vars } from "./auth.js";
 import { hit, limitByIp, tooMany } from "./ratelimit.js";
@@ -60,6 +65,16 @@ export interface DeviceRow {
 function cleanLabel(x: unknown, who: Who): string {
   const s = typeof x === "string" ? x.replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60) : "";
   return s || tr(who, "未命名设备");
+}
+
+/** SHA-256, base64: the new device's commitment. */
+function parseCommit(x: unknown): string | null {
+  if (typeof x !== "string" || x.length !== 44) return null;
+  try {
+    return fromB64(x).length === 32 ? x : null;
+  } catch {
+    return null;
+  }
 }
 
 function parseSigKey(x: unknown): Uint8Array | null {
@@ -202,42 +217,44 @@ devices.post("/devices/links", requireUser, async (c) => {
 // The new browser, not logged in, opened the link: it hands over its public
 // key and gets a secret that only it knows, to collect the result with.
 devices.post("/devices/links/:id/claim", limitByIp("link", 30), async (c) => {
-  const body = await c.req.json<{ sigKey: string; label?: string }>().catch(() => ({}) as Record<string, never>);
+  const body = await c.req.json<{ sigKey: string; label?: string; commit?: string }>().catch(() => ({}) as Record<string, never>);
   if (!parseSigKey(body.sigKey)) return c.json({ error: "bad device key" }, 400);
   const secret = randomB64url(32);
   const row = await c.env.DB.prepare(
-    `UPDATE device_links SET status='claimed', sig_key=?, label=?, secret_hash=?
+    `UPDATE device_links SET status='claimed', sig_key=?, label=?, secret_hash=?, commit_hash=?
      WHERE id=? AND kind='qr' AND status='open' AND expires_at>? RETURNING user`,
   )
-    .bind(body.sigKey, cleanLabel(body.label, c), await sha256b64(secret), c.req.param("id"), Date.now())
+    .bind(body.sigKey, cleanLabel(body.label, c), await sha256b64(secret), parseCommit(body.commit), c.req.param("id"), Date.now())
     .first<{ user: string }>();
   if (!row) return c.json({ error: tr(c, "链接无效、已被使用或已过期，请在已有设备上重新生成") }, 404);
   // The devices that can approve it hear about it now (sync.ts).
   await poke(c.env, [row.user], "links");
-  return c.json({ secret, user: row.user });
+  // The identity key goes into the new browser's code, before any approval.
+  return c.json({ secret, user: row.user, identityKey: await lookupUser(c.env.DB)(row.user) });
 });
 
 // The new browser is logged in (synced passkey) but has no identity key.
 devices.post("/devices/requests", requireUser, async (c) => {
-  const body = await c.req.json<{ sigKey: string; label?: string }>().catch(() => ({}) as Record<string, never>);
+  const body = await c.req.json<{ sigKey: string; label?: string; commit?: string }>().catch(() => ({}) as Record<string, never>);
   if (!parseSigKey(body.sigKey)) return c.json({ error: "bad device key" }, 400);
   const wait = await hit(c.env.DB, `links:${c.var.user}`, LINKS_PER_HOUR);
   if (wait !== null) return tooMany(wait, c);
   const id = randomB64url(16);
   const now = Date.now();
   await c.env.DB.prepare(
-    `INSERT INTO device_links (id, user, kind, status, sig_key, label, session_hash, created_at, expires_at)
-     VALUES (?, ?, 'request', 'claimed', ?, ?, ?, ?, ?)`,
+    `INSERT INTO device_links (id, user, kind, status, sig_key, label, session_hash, commit_hash, created_at, expires_at)
+     VALUES (?, ?, 'request', 'claimed', ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, c.var.user, body.sigKey, cleanLabel(body.label, c), c.var.sessionHash, now, now + LINK_TTL)
+    .bind(id, c.var.user, body.sigKey, cleanLabel(body.label, c), c.var.sessionHash, parseCommit(body.commit), now, now + LINK_TTL)
     .run();
   await poke(c.env, [c.var.user], "links", c.var.device);
-  return c.json({ id, expiresAt: now + LINK_TTL });
+  return c.json({ id, expiresAt: now + LINK_TTL, identityKey: await lookupUser(c.env.DB)(c.var.user) });
 });
 
 devices.get("/devices/links", requireUser, async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT id, kind, status, sig_key AS sigKey, label, created_at AS createdAt, expires_at AS expiresAt
+    `SELECT id, kind, status, sig_key AS sigKey, label, commit_hash AS "commit", nonce_a AS nonceA, nonce_b AS nonceB,
+            created_at AS createdAt, expires_at AS expiresAt
      FROM device_links WHERE user=? AND status IN ('open', 'claimed') AND expires_at>? ORDER BY created_at`,
   )
     .bind(c.var.user, Date.now())
@@ -245,16 +262,36 @@ devices.get("/devices/links", requireUser, async (c) => {
   return c.json({ links: rows.results });
 });
 
+// The approving device's random value. The first one wins; a second device
+// of mine that opens its panel at the same time sees someone else's and waits.
+devices.post("/devices/links/:id/nonce", requireUser, async (c) => {
+  const { nonce } = await c.req.json<{ nonce?: string }>().catch(() => ({}) as { nonce?: string });
+  if (!isLinkNonce(nonce)) return c.json({ error: "bad nonce" }, 400);
+  await c.env.DB.prepare(
+    `UPDATE device_links SET nonce_a=? WHERE id=? AND user=? AND status='claimed' AND commit_hash IS NOT NULL AND nonce_a IS NULL AND expires_at>?`,
+  )
+    .bind(nonce, c.req.param("id"), c.var.user, Date.now())
+    .run();
+  const row = await c.env.DB.prepare("SELECT nonce_a FROM device_links WHERE id=? AND user=?")
+    .bind(c.req.param("id"), c.var.user)
+    .first<{ nonce_a: string | null }>();
+  if (!row) return c.json({ error: tr(c, "这个请求不存在或已过期") }, 404);
+  return c.json({ nonceA: row.nonce_a });
+});
+
 devices.post("/devices/links/:id/approve", requireUser, async (c) => {
   if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   const { cert } = await c.req.json<{ cert: string }>().catch(() => ({ cert: "" }));
   const user = c.var.user;
   const link = await c.env.DB.prepare(
-    "SELECT kind, sig_key, label, session_hash FROM device_links WHERE id=? AND user=? AND status='claimed' AND expires_at>?",
+    "SELECT kind, sig_key, label, session_hash, commit_hash, nonce_b FROM device_links WHERE id=? AND user=? AND status='claimed' AND expires_at>?",
   )
     .bind(c.req.param("id"), user, Date.now())
-    .first<{ kind: string; sig_key: string; label: string; session_hash: string | null }>();
+    .first<{ kind: string; sig_key: string; label: string; session_hash: string | null; commit_hash: string | null; nonce_b: string | null }>();
   if (!link) return c.json({ error: tr(c, "这个请求不存在或已过期") }, 404);
+  // An approving page from before the new code (it compared the old code):
+  // the new device shows a different one, so stop here with a clear message.
+  if (link.commit_hash && !link.nonce_b) return c.json({ error: tr(c, "请刷新这个页面后再确认（Veil 已更新）") }, 409);
   const sig = parseSigKey(link.sig_key)!;
   if (!(await certOk(c.env.DB, user, sig, cert))) return c.json({ error: tr(c, "设备证书无效") }, 403);
   const id = deviceId(sig);
@@ -289,22 +326,70 @@ devices.post("/devices/links/:id/deny", requireUser, async (c) => {
 // The new browser asks whether it was approved. For a QR link this is also
 // where it gets logged in (once): the secret from /claim proves it is the
 // browser that handed over the key.
+interface LinkRow {
+  user: string;
+  kind: string;
+  status: string;
+  sig_key: string;
+  cert: string | null;
+  secret_hash: string | null;
+  session_hash: string | null;
+  nonce_a: string | null;
+  nonce_b: string | null;
+  expires_at: number;
+}
+
+/** The new browser's own link: QR by the secret from /claim, a request by its session. */
+async function newDevicesLink(c: unknown, id: string, secret: string | undefined): Promise<LinkRow | null> {
+  const cc = asC(c);
+  const link = await cc.env.DB.prepare(
+    "SELECT user, kind, status, sig_key, cert, secret_hash, session_hash, nonce_a, nonce_b, expires_at FROM device_links WHERE id=?",
+  )
+    .bind(id)
+    .first<LinkRow>();
+  if (!link) return null;
+  if (link.kind === "qr") {
+    if (!secret || link.secret_hash !== (await sha256b64(secret))) return null;
+  } else {
+    const s = await session(cc);
+    if (!s || s.hash !== link.session_hash) return null;
+  }
+  return link;
+}
+
+// The new browser's random value, once the approving device has sent its own.
+devices.post("/devices/links/:id/reveal", async (c) => {
+  const { secret, nonce } = await c.req.json<{ secret?: string; nonce?: string }>().catch(() => ({}) as { secret?: string; nonce?: string });
+  const id = c.req.param("id");
+  if (!isLinkNonce(nonce)) return c.json({ error: "bad nonce" }, 400);
+  const link = await newDevicesLink(c, id, secret);
+  if (!link) return c.json({ error: tr(c, "没有这个请求") }, 404);
+  await c.env.DB.prepare("UPDATE device_links SET nonce_b=? WHERE id=? AND status='claimed' AND nonce_a IS NOT NULL AND nonce_b IS NULL")
+    .bind(nonce, id)
+    .run();
+  // The approving device can show the code now.
+  await poke(c.env, [link.user], "links");
+  return c.json({ ok: true });
+});
+
+// The new browser gives up (the person saw different codes, or pressed cancel).
+devices.post("/devices/links/:id/cancel", async (c) => {
+  const { secret } = await c.req.json<{ secret?: string }>().catch(() => ({}) as { secret?: string });
+  const id = c.req.param("id");
+  const link = await newDevicesLink(c, id, secret);
+  if (!link) return c.json({ error: tr(c, "没有这个请求") }, 404);
+  await c.env.DB.prepare("UPDATE device_links SET status='denied' WHERE id=? AND status IN ('open', 'claimed')").bind(id).run();
+  await poke(c.env, [link.user], "links");
+  return c.json({ ok: true });
+});
+
 devices.post("/devices/links/:id/poll", async (c) => {
   const { secret } = await c.req.json<{ secret?: string }>().catch(() => ({}) as { secret?: string });
   const id = c.req.param("id");
-  const link = await c.env.DB.prepare(
-    "SELECT user, kind, status, sig_key, cert, secret_hash, session_hash, expires_at FROM device_links WHERE id=?",
-  )
-    .bind(id)
-    .first<{ user: string; kind: string; status: string; sig_key: string; cert: string | null; secret_hash: string | null; session_hash: string | null; expires_at: number }>();
+  const link = await newDevicesLink(c, id, secret);
   if (!link) return c.json({ error: tr(c, "没有这个请求") }, 404);
-  if (link.kind === "qr") {
-    if (!secret || link.secret_hash !== (await sha256b64(secret))) return c.json({ error: tr(c, "没有这个请求") }, 404);
-  } else {
-    const s = await session(asC(c));
-    if (!s || s.hash !== link.session_hash) return c.json({ error: tr(c, "没有这个请求") }, 404);
-  }
   if (link.status === "claimed" && link.expires_at <= Date.now()) return c.json({ status: "expired" });
+  if (link.status === "claimed") return c.json({ status: link.status, nonceA: link.nonce_a });
   if (link.status !== "approved") return c.json({ status: link.status });
   // Hand out the result exactly once.
   const took = await c.env.DB.prepare("UPDATE device_links SET status='done' WHERE id=? AND status='approved' RETURNING id").bind(id).first();

@@ -6,9 +6,11 @@
 # run.sh fails if any result differs. When you change a model or the code it
 # models, update this file and explain the change in README.md.
 
-# Q1 Q2(TOFU) Q3 Q4(linking today) Q5(fix) | reachable: AcceptLeaf LinkedAs LinkedAsFixed
-identity.pv      true false true false true  false false false
-# H1 H2(today) H3 H4(today) | reachable: AcceptHist AcceptHistDir
+# Q1 Q2(TOFU) | reachable: AcceptLeaf
+identity.pv      true false                  false
+# L1 L2 (before the fix: findings 2, 1) L3 L4 (now) L5 (control) | reachable: Approved LinkedAs ApprovedNow LinkedAsNow
+linking.pv       false false true true false false false false false
+# H1(now) H2(before the fix) H3(now) H4(before the fix) | reachable: AcceptHist AcceptHistDir
 history.pv       true false true false       false false
 # T1 T2 T3(R before removal) | reachable: AcceptedAfterRemoval
 send_token.pv    true true false             false

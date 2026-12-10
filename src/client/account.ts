@@ -11,7 +11,7 @@ import {
   type RegistrationResponseJSON,
 } from "@simplewebauthn/browser";
 import { identityFromPhrase, newRecoveryPhrase } from "../shared/recovery.js";
-import { recoverMessage, registerMessage, sign } from "../shared/identity.js";
+import { isLinkNonce, linkCode, linkCommit, linkNonce, recoverMessage, registerMessage, sign } from "../shared/identity.js";
 import { idbRequest } from "./store.js";
 import { $t } from "../shared/i18n/index.js";
 
@@ -136,22 +136,71 @@ export async function stepUp(api: AccountApi): Promise<{ flowId: string; respons
 // The existing device's side is on VeilDevice (createLink / approveLink).
 
 export type LinkResult =
-  | { status: "open" | "claimed" | "denied" | "done" | "expired" }
+  | { status: "open" | "denied" | "done" | "expired" }
+  | { status: "claimed"; nonceA?: string | null }
   | { status: "approved"; user: string; identityKey: string; cert: string; device: string };
 
 /** Not logged in: answer a QR link with this browser's (pending) device key. */
-export function claimLink(api: AccountApi, linkId: string, sigKey: string, label: string) {
-  return call<{ secret: string; user: string }>(api, `/links/${encodeURIComponent(linkId)}/claim`, { sigKey, label }, "/api/devices");
+export function claimLink(api: AccountApi, linkId: string, sigKey: string, label: string, commit?: string) {
+  return call<{ secret: string; user: string; identityKey?: string | null }>(
+    api, `/links/${encodeURIComponent(linkId)}/claim`, { sigKey, label, commit }, "/api/devices",
+  );
 }
 
 /** Logged in (passkey) but no identity key here: ask an existing device to approve. */
-export function requestApproval(api: AccountApi, sigKey: string, label: string) {
-  return call<{ id: string; expiresAt: number }>(api, "/requests", { sigKey, label }, "/api/devices");
+export function requestApproval(api: AccountApi, sigKey: string, label: string, commit?: string) {
+  return call<{ id: string; expiresAt: number; identityKey?: string | null }>(api, "/requests", { sigKey, label, commit }, "/api/devices");
 }
 
 /** Approved yet? For a QR link, the answer also logs this browser in (once). */
 export function pollLink(api: AccountApi, linkId: string, secret?: string) {
   return call<LinkResult>(api, `/links/${encodeURIComponent(linkId)}/poll`, { secret }, "/api/devices");
+}
+
+/**
+ * The new device's side of the safety code (see shared/identity.ts linkCode):
+ * a random value committed to up front, revealed only once the approving
+ * device's value has arrived. Make one per attempt.
+ */
+export class NewDeviceLink {
+  readonly nonce = linkNonce();
+  readonly commit: string;
+  /** Set by start(): the link, and the identity key the code covers. */
+  id = "";
+  secret?: string;
+  identityKey = "";
+  /** The 8 digits to show, once both random values are in. */
+  code = "";
+
+  constructor(readonly sigKey: string) {
+    this.commit = linkCommit(sigKey, this.nonce);
+  }
+
+  /**
+   * Remember the link and the account's identity key, as the server told it
+   * when this device asked. It is fixed now: the code covers it, and the
+   * certificate is checked against it, whatever a later answer says.
+   */
+  start(id: string, identityKey: string | null | undefined, secret?: string) {
+    if (!identityKey) throw new Error($t("服务器没有返回这个账号的身份密钥，请刷新后重试"));
+    Object.assign(this, { id, identityKey, secret });
+  }
+
+  /** Poll once; reveals this side's value (and sets `code`) when the other side's arrives. */
+  async poll(api: AccountApi): Promise<LinkResult> {
+    const r = await pollLink(api, this.id, this.secret);
+    if (r.status === "claimed" && r.nonceA && !this.code) {
+      if (!isLinkNonce(r.nonceA)) throw new Error("bad nonce");
+      await call(api, `/links/${encodeURIComponent(this.id)}/reveal`, { secret: this.secret, nonce: this.nonce }, "/api/devices");
+      this.code = linkCode(this.identityKey, this.sigKey, r.nonceA, this.nonce);
+    }
+    return r;
+  }
+
+  /** The person saw different codes, or gave up: the approving device stops showing it. */
+  cancel(api: AccountApi) {
+    return call(api, `/links/${encodeURIComponent(this.id)}/cancel`, { secret: this.secret }, "/api/devices");
+  }
 }
 
 export async function logout(api: AccountApi) {

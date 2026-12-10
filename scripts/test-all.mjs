@@ -75,6 +75,7 @@ const SUITES = [
   { name: "android", server: true, chrome: false },
   { name: "mobile-ui", server: true, chrome: true },
   { name: "startup", server: true, chrome: true },
+  { name: "a11y", server: true, chrome: true },
   { name: "sync-ui", server: true, chrome: true },
 ];
 // Not in test:all: latency and live measure or check a real deployment;
