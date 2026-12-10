@@ -902,6 +902,7 @@ const en: Dict = {
   "在 Veil App 里打开": "Open in the Veil app",
   "装了 Veil 安卓 App？可以在 App 里打开这个链接。": "Have the Veil Android app? Open this link there.",
   "在 App 里打开": "Open in app",
+  "这台手机上没有这个网站的 passkey，可以选「其他设备上的通行密钥」扫码，或用恢复密钥": "There's no passkey for this site on this phone. Choose a passkey on another device and scan the code, or use your recovery phrase",
   "已删除这个 passkey": "Passkey removed",
   "设备内置": "built into a device",
   "安全密钥": "security key",

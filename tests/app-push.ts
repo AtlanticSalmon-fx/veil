@@ -77,6 +77,9 @@ const FAKE_NATIVE = `(() => {
       } else if (m.op === "unsubscribe") {
         localStorage.removeItem("nativeSub");
         send({ id: m.id, ok: true, result: {} });
+      } else {
+        // As an app from before that op (VeilPush.java's default case).
+        send({ id: m.id, ok: false, error: "unknown op" });
       }
     },
   };
@@ -142,7 +145,7 @@ async function main() {
   const state = (await b.textContent("#notifyState"))?.trim() ?? "";
   const log1 = await b.evaluate(() => localStorage.getItem("nativeLog"));
   await b.click("#notifyPanel button:has-text('关闭')");
-  check("App 里：通知可以打开，向 App 要推送订阅（不用 Web Push）", canTurnOn && state.includes("推送") && log1 === "hello,subscribe,", `${state} · ${log1}`);
+  check("App 里：通知可以打开，向 App 要推送订阅（不用 Web Push）", canTurnOn && state.includes("推送") && log1?.replace(/passkey,/g, "") === "hello,subscribe,", `${state} · ${log1}`);
 
   // 2. Bob leaves the app: Alice's message goes through the relay to FCM.
   await b.goto("about:blank");

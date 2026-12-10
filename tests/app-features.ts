@@ -65,6 +65,14 @@ const FAKE_NATIVE = `(() => {
         if (m.set.lock && localStorage.getItem("nativeNoLock")) return no("no-screen-lock");
         localStorage.setItem("nativeSettings", JSON.stringify({ ...settings(), ...m.set }));
         ok(settings());
+      } else if (m.op === "passkey") {
+        // As VeilPasskey.java: WebAuthn options JSON in, response JSON out (here through Chrome's own WebAuthn).
+        log("passkey:" + m.kind);
+        const o = JSON.parse(m.options);
+        const p = m.kind === "create"
+          ? navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(o) })
+          : navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(o) });
+        p.then((c) => ok({ json: JSON.stringify(c.toJSON()) }), (e) => no(String(e && e.message)));
       } else if (m.op === "checkUpdate") {
         ok({ current: "0.2.0", latest: "0.3.0", newer: true, url: "https://github.com/x/y/releases/download/v0.3.0/veil-0.3.0.apk", page: "" });
       } else no("unknown op");
@@ -109,6 +117,10 @@ async function main() {
   const alice = await user("alice", "Alice");
   const bob = await user("bob", "Bob", true);
   const [a, b] = [alice.p, bob.p];
+
+  // 0. In the app, the passkey was made through the app (Credential Manager), not the WebView.
+  const log0 = await b.evaluate(() => localStorage.getItem("nativeLog") ?? "");
+  check("App 里注册：passkey 经 App 的密钥管理器创建", log0.includes("passkey:create"), log0);
 
   await a.click("#newRoom");
   await a.fill("#newRoomName", "App 功能群");

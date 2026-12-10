@@ -73,6 +73,10 @@ Veil 所有登录方式都要 passkey（登录、注册、用恢复密钥找回�
   信任一个 App 等于信任它的签名密钥持有人，见 [威胁模型](threat-model.zh-CN.md)。
 - 需要手机上的 Android System WebView 支持（较新的版本才有）；不支持时外壳不打开这个功能，App 里只能扫码添加设备。
   2026-12 已在真机上登录成功。
+- 2026-12 起 App 里的 passkey 改走安卓的密钥管理器（Credential Manager，`VeilPasskey.java`，页面侧
+  `web/appPasskey.ts`）：真机上 WebView 自带的 WebAuthn 能用本机的 passkey，但选「其他设备上的通行密钥」（扫码）
+  会报「未知错误」，Chrome 里同样操作正常。页面把给浏览器的同一份 WebAuthn 选项 JSON 交给 App，拿回浏览器格式的
+  结果，服务器校验不变（来源仍是 `android:apk-key-hash`）。没有这个功能的旧版 App 照旧走 WebView。
 - 已知限制：WebView 里不支持 passkey 的「自动填充式」登录（conditional UI），Veil 没用到。
 
 **iOS：内嵌窗口里做不到「任意域名」。**

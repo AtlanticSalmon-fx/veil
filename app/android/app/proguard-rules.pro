@@ -22,3 +22,9 @@
 
 # The shell's own classes: Capacitor finds plugins by reflection (VeilShellPlugin).
 -keep class chat.veil.app.** { *; }
+
+# Credential Manager finds its Play services provider by reflection (VeilPasskey).
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** {
+  *;
+}

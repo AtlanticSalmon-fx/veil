@@ -106,3 +106,6 @@ export const appSettings = () => ask<AppSettings>("settings");
 export const appSetSettings = (set: Partial<AppSettings>) => ask<AppSettings>("setSettings", { set });
 export type UpdateInfo = { current: string; latest: string; newer: boolean; url: string; page: string };
 export const appCheckUpdate = () => ask<UpdateInfo>("checkUpdate");
+/** A passkey through the app's Credential Manager (VeilPasskey.java): WebAuthn options JSON in, response JSON out. */
+export const appPasskey = (kind: "create" | "get", options: unknown) =>
+  ask<{ json: string }>("passkey", { kind, options: JSON.stringify(options) }).then((r) => JSON.parse(r.json));
