@@ -31,7 +31,7 @@ import { fromB64 } from "../shared/b64.js";
 import { checkStepUp, randomB64url, requireUser, sameOrigin, session, sha256b64, startSession, type AuthEnv, type C, type Vars } from "./auth.js";
 import { hit, limitByIp, tooMany } from "./ratelimit.js";
 import { lookupUser } from "./keypackages.js";
-import type { Room } from "./worker.js";
+import type { Room } from "./room.js";
 import { notifyRooms } from "./notify.js";
 import { dropHistoryFor } from "./history.js";
 import { tr, type Who } from "./lang.js";

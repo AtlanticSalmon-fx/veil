@@ -1,0 +1,10 @@
+# Who is asked to review what. One maintainer for now; add people or teams
+# per path as the project grows (the last matching line wins).
+*                   @AtlanticSalmon-fx
+
+# Changes here need extra care (see CONTRIBUTING.md: open an issue first).
+/src/shared/        @AtlanticSalmon-fx
+/src/client/        @AtlanticSalmon-fx
+/src/server/auth.ts @AtlanticSalmon-fx
+/migrations/        @AtlanticSalmon-fx
+/.github/workflows/ @AtlanticSalmon-fx

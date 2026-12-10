@@ -38,7 +38,7 @@ Where things are:
 | `migrations/` | D1 database schema |
 | `docs/` | Guides for people who deploy Veil, and design notes |
 
-The design notes in [docs/development.md](docs/development.md) go into much more detail. They are in Chinese for now; a browser's page translation handles them well.
+[docs/architecture.md](docs/architecture.md) explains how the parts fit together, how a message travels and where data lives. The design notes in [docs/development.md](docs/development.md) go into much more detail. They are in Chinese for now; a browser's page translation handles them well.
 
 ## Tests
 

@@ -9,7 +9,7 @@
 // The wipe runs in steps from the 15-minute cron, so a large demo cannot run
 // one invocation out of subrequests: the daily run marks it as due, and each
 // run after that does one step until nothing is left.
-import type { Room } from "./worker.js";
+import type { Room } from "./room.js";
 
 export interface DemoEnv {
   DB: D1Database;
