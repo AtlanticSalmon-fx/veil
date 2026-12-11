@@ -1,21 +1,41 @@
-// Veil service worker: lets the app open offline (installed to the home
-// screen) and shows push notifications.
+// Veil service worker: opens the app at once and offline (installed to the
+// home screen), shows push notifications and keeps the icon's unread badge.
 //
 // Pushes carry only a room id (encrypted to this browser by the server, see
 // src/server/push.ts). The text of the notification is made here: an open
 // Veil page is asked for the room's name (and a preview, if the user turned
 // that on); with no page open it says "new message" and nothing else.
-// Nothing about messages is ever cached here: /api is never touched.
+// Nothing about messages is ever cached here: /api is never touched, except
+// to renew this browser's push subscription when the browser replaced it.
 
-const CACHE = "veil-shell-v2";
-// The page writes the interface language here (web/i18n/index.ts).
+// The build writes its id and the list of its files here (vite.config.ts), so
+// every release is a new service worker that fetches the whole app before it
+// takes over. "dev": not built that way; then pages come from the network.
+const BUILD = /*VEIL_BUILD*/ { id: "dev", assets: [] };
+const CACHE = `veil-shell-${BUILD.id}`;
+// The page writes the interface language, the badge count and whether push
+// is wanted here (web/i18n/index.ts, web/notify.ts).
 const PREFS = "veil-prefs";
-/** How long a page load waits for the network before using the cached copy. */
+/** Not built: how long a page load waits for the network before using the cached copy. */
 const NAV_WAIT_MS = 3000;
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/badge-96.png", "/icons/favicon.svg"];
 
 self.addEventListener("install", (ev) => {
-  ev.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  ev.waitUntil(
+    (async () => {
+      const c = await caches.open(CACHE);
+      // The page itself must be there; a file that fails now is fetched when needed.
+      await c.add(new Request("/", { cache: "no-cache" }));
+      await Promise.all(
+        [...SHELL.slice(1), ...BUILD.assets].map((u) =>
+          fetch(u)
+            .then((res) => res.ok && c.put(u, res))
+            .catch(() => {}),
+        ),
+      );
+      await self.skipWaiting();
+    })(),
+  );
 });
 
 self.addEventListener("activate", (ev) => {
@@ -38,10 +58,17 @@ self.addEventListener("fetch", (ev) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
-  // Pages: the newest from the network; the cached copy when offline, or
-  // when the network has not answered in a few seconds (a phone with one bar
-  // can hang for much longer than that before it fails).
   if (req.mode === "navigate") {
+    // Built: the page this release cached at install, at once, with no wait
+    // for the network. A new release is a new service worker (the browser
+    // checks for one on page loads, the page also asks now and then): it
+    // caches the new page and all its files, and the next start uses them.
+    if (BUILD.id !== "dev") {
+      ev.respondWith(caches.match("/", { cacheName: CACHE }).then((hit) => hit || fetch(req)));
+      return;
+    }
+    // Not built: the newest from the network; the cached copy when offline, or
+    // when the network has not answered in a few seconds.
     const net = fetch(req).then((res) => {
       if (res.ok) keep("/", res);
       return res;
@@ -69,8 +96,8 @@ self.addEventListener("fetch", (ev) => {
     );
     return;
   }
-  // Icons, manifest: cached copy now, refreshed in the background.
-  if (SHELL.includes(url.pathname) || url.pathname.startsWith("/icons/")) {
+  // Icons, manifest, startup images: cached copy now, refreshed in the background.
+  if (SHELL.includes(url.pathname) || url.pathname.startsWith("/icons/") || url.pathname.startsWith("/splash/")) {
     ev.respondWith(
       caches.match(req).then((hit) => {
         const fresh = fetch(req)
@@ -85,6 +112,31 @@ self.addEventListener("fetch", (ev) => {
   }
 });
 
+// ---- small settings the page shares with this worker ----------------------------------
+
+async function pref(key) {
+  try {
+    const hit = await (await caches.open(PREFS)).match(key);
+    return hit ? await hit.text() : null;
+  } catch {
+    return null;
+  }
+}
+async function setPref(key, value) {
+  try {
+    await (await caches.open(PREFS)).put(key, new Response(String(value)));
+  } catch {}
+}
+
+/** The interface language the person uses in the page; the browser's when the page never said. */
+async function lang() {
+  const v = await pref("/lang");
+  if (v === "zh" || v === "en") return v;
+  return /^zh\b/i.test(self.navigator.language || "") ? "zh" : "en";
+}
+
+// ---- notifications --------------------------------------------------------------------
+
 /** Ask an open Veil page what to show for this room. */
 function ask(client, room) {
   return new Promise((resolve) => {
@@ -98,14 +150,19 @@ function ask(client, room) {
   });
 }
 
-/** The interface language the person uses in the page; the browser's when the page never said. */
-async function lang() {
-  try {
-    const saved = await (await caches.open(PREFS)).match("/lang");
-    const v = saved && (await saved.text());
-    if (v === "zh" || v === "en") return v;
-  } catch {}
-  return /^zh\b/i.test(self.navigator.language || "") ? "zh" : "en";
+/**
+ * The number on the home-screen icon. An open page knows the real unread
+ * count; with none open, each push adds one to what the page last set.
+ */
+let badgeQueue = Promise.resolve();
+function badge(fromPage) {
+  // One at a time: two pushes at once must not both count from the same number.
+  badgeQueue = badgeQueue.then(async () => {
+    const n = typeof fromPage === "number" ? fromPage : (Number(await pref("/badge")) || 0) + 1;
+    await setPref("/badge", n);
+    if (self.navigator.setAppBadge) await self.navigator.setAppBadge(n).catch(() => {});
+  });
+  return badgeQueue;
 }
 
 async function notify(room) {
@@ -116,15 +173,19 @@ async function notify(room) {
     if (note) break;
   }
   note = note || { title: "Veil", body: (await lang()) === "zh" ? "你有新消息" : "You have a new message" };
-  if (self.navigator.setAppBadge && typeof note.badge === "number") self.navigator.setAppBadge(note.badge).catch(() => {});
-  await self.registration.showNotification(note.title, {
-    body: note.body,
-    tag: room ? `room:${room}` : "veil",
-    renotify: true,
-    icon: "/icons/icon-192.png",
-    badge: "/icons/badge-96.png",
-    data: { room },
-  });
+  // Always show something: Safari stops delivering pushes to a site whose
+  // worker gets some and shows nothing.
+  await Promise.all([
+    badge(note.badge),
+    self.registration.showNotification(note.title, {
+      body: note.body,
+      tag: room ? `room:${room}` : "veil",
+      renotify: true,
+      icon: "/icons/icon-192.png",
+      badge: "/icons/badge-96.png",
+      data: { room },
+    }),
+  ]);
 }
 
 self.addEventListener("push", (ev) => {
@@ -140,13 +201,42 @@ self.addEventListener("notificationclick", (ev) => {
   ev.notification.close();
   const room = ev.notification.data?.room || "";
   ev.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (wins) => {
       const w = wins.find((c) => new URL(c.url).origin === location.origin);
       if (w) {
+        // The page may still be starting (or asleep): it also looks at the
+        // hash when it gets here, so say the room both ways.
         w.postMessage({ t: "veil:open", room });
-        return w.focus();
+        return w.focus().catch(() => self.clients.openWindow(room ? `/#${room}` : "/"));
       }
       return self.clients.openWindow(room ? `/#${room}` : "/");
     }),
   );
+});
+
+// ---- keeping the push subscription alive -------------------------------------------------
+
+const b64urlToBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
+/** Tell the server about a new subscription (made here when the browser dropped the old one). */
+async function renew(sub) {
+  if ((await pref("/push")) !== "on") return;
+  if (!sub) {
+    const r = await fetch("/api/push/key", { credentials: "same-origin" });
+    if (!r.ok) return;
+    const { publicKey } = await r.json();
+    sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(publicKey) });
+  }
+  await fetch("/api/push/subscription", {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(sub.toJSON()),
+  });
+}
+
+// Chrome and Firefox say so when they replace a subscription. Safari does
+// not: there the page checks each time it starts (web/notify.ts).
+self.addEventListener("pushsubscriptionchange", (ev) => {
+  ev.waitUntil(renew(ev.newSubscription || null).catch(() => {}));
 });

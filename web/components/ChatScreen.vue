@@ -17,12 +17,12 @@ import ShareDialog from "./ShareDialog.vue";
 import { appUi, finishShare } from "../appFeatures.js";
 import { inApp } from "../app.js";
 import RoomInvites from "./RoomInvites.vue";
-import IosInstallHint from "./IosInstallHint.vue";
+import NotifyHint from "./NotifyHint.vue";
 import GuideCard from "./GuideCard.vue";
 import { onboarding } from "../onboarding.js";
 import { backCloses } from "../nav.js";
 import { isPhone } from "../layout.js";
-import { notifyUi, setBadge } from "../notify.js";
+import { clearRoomNotifications, notifyUi, setBadge } from "../notify.js";
 import InviteDialog from "./InviteDialog.vue";
 import SafetyDialog from "./SafetyDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
@@ -76,6 +76,10 @@ const busy = ref(false);
 const list = computed(sortedRooms);
 // Unread count on the installed app's icon.
 watchEffect(() => setBadge(list.value.reduce((n, r) => n + unread(r), 0)));
+// The open room's notifications are read once it is on screen.
+const clearShown = () => document.visibilityState === "visible" && void clearRoomNotifications(ui.activeId);
+watch(() => ui.activeId, clearShown, { immediate: true });
+document.addEventListener("visibilitychange", clearShown);
 
 const create = guard(async () => {
   const name = newName.value.trim();
@@ -115,7 +119,7 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "app"
         <button id="createRoom" class="primary" :disabled="busy || !newName.trim()">{{ $t('创建') }}</button>
         <button type="button" class="icon-btn" :title="$t('取消')" @click="creating = false"><X /></button>
       </form>
-      <IosInstallHint @open="showNotify = true" />
+      <NotifyHint :guide="!onboarding.guideDone" @open="showNotify = true" />
       <GuideCard v-if="!onboarding.guideDone" @open="(p) => (p === 'notify' ? (showNotify = true) : (showProfile = true))" />
       <RoomInvites />
       <ul id="rooms" class="rooms">

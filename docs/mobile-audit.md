@@ -105,7 +105,7 @@
 - 会话改成用到就续期。
 - iOS 上没装到主屏幕时，在注册页（而不是注册之后）提示「先添加到主屏幕再创建账号」。
 
-**文件**：`web/session.ts`、`src/server/auth.ts`、`web/components/AuthScreen.vue`、`web/components/IosInstallHint.vue`
+**文件**：`web/session.ts`、`src/server/auth.ts`、`web/components/AuthScreen.vue`、`web/components/NotifyHint.vue`（原 IosInstallHint.vue）
 
 ### M5 点消息后气泡被挤窄，操作按钮小而且没文字
 
@@ -251,7 +251,7 @@
 - **现状**：群列表顶上的「添加到主屏幕才能收到通知」卡片高约 130px，不手动关就一直在（M9 的图 4）。更大的问题是它出现在注册之后，见 M4。通知面板里的三步说明本身清楚（M15 的图 4）。
 - **平台限制**：iOS 上网页不装到主屏幕就完全收不到推送，装了之后送达也不如原生 App 稳。这一点界面改不了，是做 App 外壳的主要理由。
 - **改法**：卡片压成一行，可点开；提示挪到注册之前。
-- **文件**：`web/components/IosInstallHint.vue`、`web/components/AuthScreen.vue`
+- **文件**：`web/components/NotifyHint.vue`（原 IosInstallHint.vue）、`web/components/AuthScreen.vue`
 - **需真机确认**：安卓和 iOS 各装一次，锁屏时互发消息看通知。
 
 ### M18 缺少手机上常见的手势
