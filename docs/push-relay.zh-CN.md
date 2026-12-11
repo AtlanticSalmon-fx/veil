@@ -63,7 +63,7 @@ npx wrangler secret put FCM_SERVICE_ACCOUNT -c relay/wrangler.jsonc < service-ac
 
 ### 防滥用和限额
 
-- 谁都能领中转密钥（`POST /v1/register`，每个 IP 每分钟 5 个）。密钥是用服务账号派生出的密钥算的 HMAC，
+- 谁都能领中转密钥（`POST /v1/register`，每个 IP 每分钟 5 个；从 Worker 发来的请求都来自 Cloudflare 的同一个地址，改按发起方的域名计）。密钥是用服务账号派生出的密钥算的 HMAC，
   中转什么都不用存。
 - 每个密钥每分钟最多发 600 个推送。因为密钥随便领，真正限住用量的是另外两条：同一个设备令牌每分钟最多收 30 个（不管用哪个密钥发），整个中转每分钟最多 20,000 个。Cloudflare 按机房分别计数，所以都是大约数。
 - 持有密钥的人只能发给某台 Veil 服务器从 App 那里拿到的令牌，而且 App 解不开的推送什么都不显示。最坏情况是

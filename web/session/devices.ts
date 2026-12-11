@@ -7,7 +7,7 @@ import { IdbStore, MemoryStore } from "../../src/client/store.js";
 import type { DeviceLink } from "../../src/client/device.js";
 import { $t } from "../i18n/index.js";
 import { openChat } from "../session.js";
-import { api, bump, device, mls, showError, sleep, toast, ui } from "./core.js";
+import { api, bump, device, mls, setReady, showError, sleep, toast, ui } from "./core.js";
 import { ensureRoom } from "./rooms.js";
 
 /** "Chrome · macOS", for the user's own device list. */
@@ -171,7 +171,9 @@ export async function denyDevice(link: DeviceLink) {
 // Either way this browser makes its device key first, shows a safety code
 // made from it, and waits for an existing device to approve.
 
-let linkCancelled = false;
+// The attempt on screen. Cancelling or asking again replaces it; a wait that
+// belongs to an older attempt stops quietly instead of touching the screen
+// (it once showed "declined" over a new request made right after "cancel").
 let current: account.NewDeviceLink | null = null;
 let confirmed: (() => void) | null = null;
 
@@ -179,23 +181,23 @@ let confirmed: (() => void) | null = null;
  * Wait until the existing device has approved AND the person said the codes
  * match here too. The second part is what makes the identity key this
  * device was told trustworthy: the code covers it, and only the person sees
- * both screens.
+ * both screens. Null: this attempt was cancelled or replaced.
  */
-async function waitForApproval(l: account.NewDeviceLink): Promise<account.LinkResult> {
-  linkCancelled = false;
+async function waitForApproval(l: account.NewDeviceLink): Promise<account.LinkResult | null> {
   let matched = false;
   const said = new Promise<void>((ok) => (confirmed = ok)).then(() => (matched = true));
   void said;
   let result: account.LinkResult | null = null;
   for (;;) {
-    if (linkCancelled) throw new Error($t("已取消"));
+    if (current !== l) return null;
     if (!result || result.status === "claimed") {
       // A failed request (the phone dropped the connection, the app was in the
       // background) is not the end: keep waiting. The server says when the link expires.
       const r = await l.poll(api).catch((e) => {
-        if (e instanceof account.ApiError && e.status < 500) throw e;
+        if (current === l && e instanceof account.ApiError && e.status < 500) throw e;
         return null;
       });
+      if (current !== l) return null;
       if (!r) {
         await sleep(3000);
         continue;
@@ -217,8 +219,8 @@ export function codesMatch() {
 
 /** The codes differ: stop, and tell the other device. */
 export async function codesDiffer() {
-  linkCancelled = true;
   const l = current;
+  current = null;
   Object.assign(ui.linking, { status: "mismatch", code: "" });
   await l?.cancel(api).catch(() => {});
 }
@@ -243,6 +245,7 @@ export async function linkThisBrowser(linkId: string) {
   await VeilDevice.movePendingKey(tmp, store);
   Object.assign(ui.linking, { status: "waiting", user });
   const r = await waitForApproval(l);
+  if (!r) return;
   if (r.status !== "approved") return fail(r);
   // The certificate must be from the identity key the code covered, not
   // whatever the approval answer says.
@@ -271,17 +274,29 @@ export async function requestDeviceApproval() {
   let sigKey = await VeilDevice.pendingKey(store);
   let l = (current = new account.NewDeviceLink(sigKey));
   const ask = () => account.requestApproval(api, sigKey, deviceLabel(), l.commit);
-  const { id, identityKey } = await ask().catch(async (e) => {
-    // This browser's key belonged to a device that was removed since: start over with a new one.
-    if (!(e instanceof account.ApiError && e.status === 410)) throw e;
-    await VeilDevice.wipe(store);
-    sigKey = await VeilDevice.pendingKey(store);
-    l = current = new account.NewDeviceLink(sigKey);
-    return ask();
-  });
+  const { id, identityKey } = await ask()
+    .catch(async (e) => {
+      // This browser's key belonged to a device that was removed since: start over with a new one.
+      if (!(e instanceof account.ApiError && e.status === 410)) throw e;
+      await VeilDevice.wipe(store);
+      sigKey = await VeilDevice.pendingKey(store);
+      l = current = new account.NewDeviceLink(sigKey);
+      return ask();
+    })
+    .catch((e) => {
+      // Logged out meanwhile: the session ended, or this browser was approved
+      // once (the answer got lost) and then removed, which ends its session too.
+      // Back to the login page, which leads here again.
+      if (!(e instanceof account.ApiError && e.status === 401)) throw e;
+      ui.me = null;
+      ui.view = "auth";
+      setReady("auth");
+      throw new Error($t("登录已失效，请重新登录。登录后再点「请求确认」。"));
+    });
   l.start(id, identityKey);
   Object.assign(ui.linking, { status: "waiting", code: "", user: name });
   const r = await waitForApproval(l);
+  if (!r) return;
   if (r.status !== "approved") return fail(r);
   await VeilDevice.acceptCert(store, name, l.identityKey, r.cert);
   ui.linking.status = "approved";
@@ -289,7 +304,7 @@ export async function requestDeviceApproval() {
 }
 
 export function cancelLinking() {
-  linkCancelled = true;
   current?.cancel(api).catch(() => {});
+  current = null;
   Object.assign(ui.linking, { code: "", status: "", user: "" });
 }

@@ -16,7 +16,7 @@
 //   POST /v1/send  (Bearer key)    { token, data }  -> 200 | 410 token gone
 //   GET  /                         -> what this is
 //
-// Abuse: keys are free to get (rate limited per IP), each key is rate limited,
+// Abuse: keys are free to get (rate limited per IP, or per calling Worker's zone), each key is rate limited,
 // each device token is rate limited whatever key sends to it, there is a cap
 // for the whole relay, and a key can be blocked (BLOCKED: answered with 403,
 // which Veil servers do not "fix" by fetching a new key). A pushed payload the device cannot
@@ -169,9 +169,21 @@ async function send(req: Request, env: Env): Promise<Response> {
   return json({ error: `fcm ${res.status}` }, res.status === 429 ? 429 : 502);
 }
 
-async function register(req: Request, env: Env): Promise<Response> {
+/**
+ * Who is asking for a key, for its rate limit. Veil servers run on Workers,
+ * and every Worker's request to another zone arrives from one Cloudflare
+ * address; there the zone the calling Worker belongs to (CF-Worker) tells
+ * them apart. Anyone else: their address.
+ */
+const WORKER_IP = "2a06:98c0:3600::103";
+function registerKey(req: Request): string {
   const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
-  if (env.REGISTER_LIMIT && !(await env.REGISTER_LIMIT.limit({ key: ip })).success) return json({ error: "rate limited" }, 429);
+  const zone = req.headers.get("cf-worker");
+  return ip === WORKER_IP && zone ? `w:${zone.slice(0, 255).toLowerCase()}` : `ip:${ip}`;
+}
+
+async function register(req: Request, env: Env): Promise<Response> {
+  if (env.REGISTER_LIMIT && !(await env.REGISTER_LIMIT.limit({ key: registerKey(req) })).success) return json({ error: "rate limited" }, 429);
   return json({ key: await makeKey(env) });
 }
 

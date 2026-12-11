@@ -73,6 +73,15 @@ debug.post("/rooms/:room/debug/limits", async (c) => {
   return c.json(await roomStub(c.env, c.req.param("room")).debugLimits(q("max"), q("day")));
 });
 
+// Debug only: what the server still holds of this room's attachments and group avatar.
+debug.get("/rooms/:room/debug/files", async (c) => {
+  const id = c.req.param("room");
+  const rows = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM files WHERE room=?").bind(id).first<number>("n");
+  const avatars = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM avatars WHERE scope=?").bind(`r:${id}`).first<number>("n");
+  const objects = (await c.env.FILES.list({ prefix: `${id}/` })).objects.length;
+  return c.json({ rows, avatars, objects });
+});
+
 debug.get("/rooms/:room/debug/dump", async (c) => {
   return c.json(await roomStub(c.env, c.req.param("room")).dump());
 });

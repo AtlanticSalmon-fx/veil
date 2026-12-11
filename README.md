@@ -182,7 +182,7 @@ Add these under **Settings → Secrets and variables → Actions → Variables**
 
 | Variable | Default | What it does |
 |---|---|---|
-| `VEIL_ADMINS` | (none) | Extra admin IDs, comma-separated. The first account is always admin |
+| `VEIL_ADMINS` | (none) | Extra admin IDs (existing accounts), comma-separated. The first account is always admin |
 | `VEIL_REGISTRATION` | `open` | `invite` makes sign-up invite-only |
 | `VEIL_REGISTER_PER_HOUR` | `10` | Sign-ups per IP per hour (`0` = no limit) |
 | `VEIL_TURNSTILE` | on | `off` disables the sign-up bot check |
