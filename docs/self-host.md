@@ -13,7 +13,16 @@ It is the same Veil. The server code is the same; it runs on [workerd](https://g
 
 ## Install
 
-1. Make a folder and put three files from [`selfhost/`](../selfhost) in it: `docker-compose.yml`, `Caddyfile`, and `.env.example` saved as `.env`. If you want backups, add `backup.sh` and `restore.sh` too.
+1. Make a folder and put three files from [`selfhost/`](../selfhost) in it: `docker-compose.yml`, `Caddyfile`, and `.env.example` saved as `.env`. If you want backups, add `backup.sh` and `restore.sh` too. On the server:
+
+   ```bash
+   mkdir -p /srv/veil && cd /srv/veil
+   base=https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/selfhost
+   for f in docker-compose.yml Caddyfile backup.sh restore.sh; do curl -fsSLO "$base/$f"; done
+   curl -fsSL "$base/.env.example" -o .env
+   chmod +x backup.sh restore.sh
+   ```
+
 2. In `.env`, set `VEIL_DOMAIN` to your address (for example `chat.example.com`, without `https://`).
 3. Start it:
 
@@ -92,7 +101,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Database changes run by themselves when the new version starts. Read the release's upgrade notes in [CHANGELOG.md](../CHANGELOG.md) first: they apply to both kinds of deployment unless they say otherwise. To pin a version instead of following `latest`, set `VEIL_IMAGE=ghcr.io/atlanticsalmon-fx/veil:0.3.0` in `.env`. To go back, set the previous version and run `docker compose up -d`; if a release says it cannot be undone, restore the backup instead.
+Database changes run by themselves when the new version starts. The scheduled work (every 15 minutes: alerts; once a day: expired messages and attachments, the database export) runs inside the container too; there is nothing to add to the server's crontab except `backup.sh`. Read the release's upgrade notes in [CHANGELOG.md](../CHANGELOG.md) first: they apply to both kinds of deployment unless they say otherwise. To pin a version instead of following `latest`, set `VEIL_IMAGE=ghcr.io/atlanticsalmon-fx/veil:0.3.0` in `.env`. To go back, set the previous version and run `docker compose up -d`; if a release says it cannot be undone, restore the backup instead.
 
 ## Monitoring
 

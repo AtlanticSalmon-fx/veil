@@ -36,7 +36,8 @@ The server cannot decrypt messages, so the most it could ever say is "something 
    Mozilla for Firefox, Microsoft for Edge), and registers the subscription endpoint and public key with the Veil server (D1 `push_subs`, per device).
 2. Someone sends a chat message (only text, attachments and AI answers count; renames, display names and settings are sent with `quiet` and do not notify). The room's
    Durable Object works out which of the members' devices are **not present** (not connected to this group, or with the page in the background) and sends each one a push.
-3. The push payload is just `{"r": room number}`, encrypted to that device per RFC 8291 and padded to a fixed length. The push service sees a fixed-size ciphertext and a time.
+3. The push payload is just the room number and a generic "You have a new message" (see Declarative Web Push below), encrypted to that device per RFC 8291
+   and padded to a fixed length. The push service sees a fixed-size ciphertext and a time.
    The server signs with VAPID (RFC 8292); the key pair is generated on first use and stored in D1 `server_keys`, so a deployment needs no extra key setup.
 4. On the device, the service worker receives it. If a Veil page is still open (in the background), it asks the page for the group's name (and a preview); if not, it shows only "you have new messages".
    **The notification text is produced on the device.**
@@ -49,6 +50,26 @@ Other rules:
 - On sign-out or when a device is removed, the server deletes that device's subscription. It also deletes one when the push service says it is gone (404/410).
 - Only endpoints of known push services are accepted (so the server cannot be made to request arbitrary URLs).
 - Where the browser does not support push (or has no push service), the page raises notifications itself while it is open in the background, with content likewise produced on the device.
+
+## Declarative Web Push (iOS 18.4 and later)
+
+Pushes to browsers use the declarative format of the W3C Push API: the push itself is a ready-made notification the browser can show without running the
+service worker. Safari supports it (iOS / iPadOS 18.4, macOS 15.5 and later). Veil sends:
+
+```json
+{"web_push": 8030, "mutable": true, "r": "room id",
+ "notification": {"title": "Veil", "body": "You have a new message", "lang": "en", "navigate": "https://your.site/#room id",
+                  "icon": "https://your.site/icons/icon-192.png", "tag": "room:room id", "data": {"r": "room id"}, "mutable": true}}
+```
+
+- `mutable: true`: Safari still wakes the service worker first, which makes its usual notification (with the group's name, and a preview if turned on) in place of this one.
+  Only when the service worker does not get to run (killed by the system, out of time) is the ready-made "Veil: You have a new message" shown; tapping it opens the group.
+  Before, nothing was shown then, and Safari may stop a site's pushes for "a push without a notification".
+- The text is exactly what the service worker shows when no page is open: **nothing more is revealed**. The whole payload is still encrypted to the device and padded
+  to a fixed size (1024 bytes); Apple sees the same fixed-size ciphertext as before. The language follows the device's interface language (saved with the subscription).
+- Browsers without it (Chrome, Firefox, older Safari) hand the same JSON to the service worker as before; the top-level `r` is for service workers not yet updated.
+- Pushes to the Android app through the push relay keep the short form `{"r": room id}`.
+- After upgrading, subscriptions need the site's address and language (migration `0021`); each device adds them the next time its page opens, and gets the old form until then.
 
 ## In the Android app
 
@@ -65,7 +86,7 @@ The app's WebView has no Web Push. When notifications are turned on, the app get
 ## Tests
 
 ```
-npm run test:push   # push API: payload is only the encrypted room number, VAPID signature, no push when present, push in background, mute, delete on 410, sign-out
+npm run test:push   # push API: payload is only the encrypted room number and generic text (declarative format, in the interface language), VAPID signature, no push when present, push in background, mute, delete on 410, sign-out
 npm run test:pwa    # Chrome: manifest, service worker, whole-release precache, startup images, opening offline; a push shown as a notification via the service worker;
                     # preview; mute; icon badge; resubscribing when the subscription was lost or dropped; the notification lines in the group list (run npm run build first)
 ```

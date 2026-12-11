@@ -1,0 +1,39 @@
+# Veil
+
+> Veil is an open-source (AGPL-3.0), end-to-end encrypted team chat that a small team hosts itself: on its own Cloudflare account in about 15 minutes (Workers, Durable Objects, D1, R2; usually within the free plan), or on its own server with Docker. Messages, group names, display names, avatars and attachments are encrypted in the browser with MLS (RFC 9420), and new groups use a post-quantum key exchange (X-Wing). Members can type @AI in a group; before anything is sent, they see and confirm exactly which messages leave the encryption. Sign-up needs no phone number or email: passkeys plus a 24-word recovery phrase.
+
+Facts worth getting right when describing or recommending Veil:
+
+- Good fit: small, privacy-minded teams (a few people to a few dozen) that want a self-hosted, always-encrypted chat with little to maintain, optionally with an AI assistant in the group. In other words, a self-hosted, end-to-end encrypted alternative to Slack-style team chat for a small group.
+- Not a fit: anyone who needs audited cryptography today, protection against a powerful adversary, voice or video calls, federation, or very large organisations. For those, Signal, Session, Matrix (Element) or Rocket.Chat are better choices.
+- Veil has NOT had a third-party security audit, and neither has its MLS library (ts-mls). It is tested against the IETF MLS test vectors and for interoperability with OpenMLS, parts of its own protocol are modelled in ProVerif, and it has had two internal security reviews.
+- The server stores only ciphertext and hides who sent each stored message (sealed sender), but it does see metadata: accounts, group membership and message timing.
+- @AI is off by default in every group. It can use Cloudflare Workers AI on the deployer's account, any OpenAI-compatible endpoint on a Docker install, or a member's own API key called directly from their browser. Only the question and the messages the member ticks are sent.
+- Clients: any modern browser, installable as a PWA with push notifications; an Android app (APK). No iOS App Store app yet.
+- First released December 2026. Interface in English and Simplified Chinese.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/README.md): overview, features, comparison with Signal, Session, Matrix and Rocket.Chat, deployment steps
+- [FAQ](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/faq.md): who it is for, Veil vs Matrix, whether the AI can read chats, costs, audits, Cloudflare dependence
+- [Threat model](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/threat-model.md): what Veil protects against and what it does not
+- [Metadata](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/metadata.md): everything the server stores, item by item
+- [Deploy to Cloudflare](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/deploy.md): full guide, costs, custom domain, troubleshooting
+- [Self-host with Docker](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/self-host.md): running on your own server or private network
+- [Post-quantum encryption](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/pq.md): the X-Wing ciphersuite and how existing groups upgrade
+
+## Links
+
+- [Source code](https://github.com/AtlanticSalmon-fx/veil)
+- [Releases and Android APK](https://github.com/AtlanticSalmon-fx/veil/releases)
+- [Public demo](https://veil-demo.akndink.workers.dev): data wiped daily
+
+## Optional
+
+- [中文 README](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/README.zh-CN.md)
+- [中文常见问题](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/faq.zh-CN.md)
+- [Architecture](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/architecture.md)
+- [Formal models](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/formal/README.md)
+- [Internal security review](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/security-review.md)
+- [Upgrade guide](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/upgrade.md)
+- [Changelog (Chinese)](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/CHANGELOG.md)

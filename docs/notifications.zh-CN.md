@@ -42,7 +42,8 @@ iPhone 上的 Safari 有时会悄悄丢掉推送订阅，也不发 `pushsubscrip
    Firefox 是 Mozilla，Edge 是 Microsoft）订阅，把订阅地址和公钥登记到 Veil 服务器（D1 `push_subs`，按设备）。
 2. 有人发了聊天消息（只算文字、附件、AI 回答；改名、显示名、设置这类发送时带 `quiet`，不通知）：房间的
    Durable Object 找出群成员里**不在场**的设备（没有连着这个群，或者页面在后台），给它们各发一个推送。
-3. 推送内容只有 `{"r": 群编号}`，按 RFC 8291 加密给那台设备，补齐到固定长度。推送服务只看到一段固定大小的密文和时间。
+3. 推送内容只有群编号和一句通用的「你有新消息」（见下面的 Declarative Web Push），按 RFC 8291 加密给那台设备，
+   补齐到固定长度。推送服务只看到一段固定大小的密文和时间。
    服务器用 VAPID（RFC 8292）签名，密钥对第一次用到时自动生成并存在 D1 `server_keys`，部署不需要另配密钥。
 4. 设备上的 Service Worker 收到后：如果 Veil 页面还开着（在后台），问页面要群名（和预览）；页面不在就只显示「你有新消息」。
    **通知文字在设备上生成**。
@@ -55,6 +56,26 @@ iPhone 上的 Safari 有时会悄悄丢掉推送订阅，也不发 `pushsubscrip
 - 退出登录、移除设备时，服务器删掉这台设备的订阅；推送服务说订阅失效（404/410）时也删。
 - 只接受已知推送服务的地址（防止拿服务器去请求任意网址）。
 - 浏览器不支持推送时（或没有推送服务），页面开着、在后台时由页面自己弹通知，内容同样在本机生成。
+
+## Declarative Web Push（iOS 18.4 起）
+
+给浏览器的推送用的是 W3C Push API 的 declarative 格式：推送本身就是一条现成的通知，浏览器可以不运行 Service Worker
+直接显示。Safari（iOS / iPadOS 18.4、macOS 15.5 起）支持。Veil 发的是：
+
+```json
+{"web_push": 8030, "mutable": true, "r": "群编号",
+ "notification": {"title": "Veil", "body": "你有新消息", "lang": "zh-CN", "navigate": "https://你的网址/#群编号",
+                  "icon": "https://你的网址/icons/icon-192.png", "tag": "room:群编号", "data": {"r": "群编号"}, "mutable": true}}
+```
+
+- `mutable: true`：Safari 仍然先叫醒 Service Worker，Service Worker 照旧生成带群名（和预览）的通知替换掉这条。
+  只有 Service Worker 没跑成（被系统杀掉、超时）时才显示这条现成的「Veil：你有新消息」，点开进对应的群。
+  以前这种情况什么都不显示，Safari 还会因为「收到推送却没弹通知」把网站的推送停掉。
+- 文字和 Service Worker 在没有页面开着时显示的完全一样，**没有多出任何内容**；整条仍然加密给这台设备、补齐到固定长度（1024 字节），
+  苹果看到的和以前一样只有一段固定大小的密文。语言跟着这台设备的界面语言（登记订阅时记下）。
+- 不支持的浏览器（Chrome、Firefox、旧版 Safari）把同样的 JSON 交给 Service Worker，照旧处理；顶层的 `r` 是给还没更新的旧 Service Worker 用的。
+- 安卓 App 经推送中转的推送仍是短格式 `{"r": 群编号}`。
+- 升级后，订阅里要记下网址和语言（迁移 `0021`），每台设备下次打开页面时自动补上；之前仍发旧格式。
 
 ## 安卓 App 里
 
@@ -72,7 +93,7 @@ App 的内嵌窗口没有网页推送，打开通知时由 App 向 Google 的 FC
 ## 测试
 
 ```
-npm run test:push   # 推送接口：加密内容只有群编号、VAPID 签名、在场不推、后台推、免打扰、410 删除、退出登录
+npm run test:push   # 推送接口：加密内容只有群编号和通用文字（declarative 格式、跟界面语言）、VAPID 签名、在场不推、后台推、免打扰、410 删除、退出登录
 npm run test:pwa    # Chrome：manifest、Service Worker、整版预缓存、启动画面、断网打开；推送经 Service Worker 显示为通知；预览；免打扰；
                     # 图标角标；订阅丢了或被服务器删了后自动重订；群列表顶部的通知提示（需先 npm run build）
 ```

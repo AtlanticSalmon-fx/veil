@@ -273,6 +273,8 @@ const en: Dict = {
   "你不在这个群里": "You are not in this group",
   "需要这台设备的签名才能添加 passkey，请刷新页面后重试": "Adding a passkey needs this device's signature. Reload the page and try again",
   "至少要留一个 passkey": "At least one passkey must stay",
+  // ---- push notifications (push.ts) ----
+  "你有新消息": "You have a new message",
 };
 
 export default en;
