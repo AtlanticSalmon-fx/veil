@@ -7,10 +7,26 @@ English · [简体中文](notifications.zh-CN.md)
 Veil is a PWA: it has a `manifest.webmanifest`, icons and a service worker (`web/public/sw.js`).
 
 - Android, and Chrome or Edge on desktop: the **Notifications and install** panel has an **Install Veil** button (when the browser offers an install prompt), or install from the browser's menu.
-- iPhone and iPad: Safari's Share button → **Add to Home Screen**. **iOS delivers push notifications only to web apps added to the Home Screen** (since iOS 16.4).
-- Once installed, Veil opens from its icon without an address bar, and the unread count appears on the icon where the system supports it.
-- The service worker caches only the page and the built static assets, so the interface opens even offline. **It never touches `/api/` and caches no messages**;
-  messages stay in the encrypted IndexedDB.
+- iPhone and iPad: Safari's Share button → **Add to Home Screen** (on iOS 26 the Share button is in the **···** menu next to the address bar, **Add to Home Screen** is under **View More**, and **Open as Web App** should stay on). **iOS delivers push notifications only to web apps added to the Home Screen** (since iOS 16.4). In a Safari tab, a line at the top of the group list says so and shows the steps.
+- Once installed, Veil opens from its icon without an address bar, and the unread count appears on the icon where the system supports it (including the iOS Home Screen app since 16.4, once notifications are on).
+  While no page is open, each push adds one to the number; opening the app sets the real unread count.
+- The iPhone Home Screen app shows a startup image while it opens (`web/public/splash/`, light and dark, made by `scripts/icons.mjs`), and the page draws the same logo before any script runs, so there is no blank screen. iOS stores the startup image when the app is added; an app added earlier has to be removed and added again to get it.
+- The service worker caches only the page and the built static assets. **It never touches `/api/` and caches no messages**; messages stay in the encrypted IndexedDB.
+  - Each build writes its id and the names of all its files into `sw.js` (`veil-sw-build` in `vite.config.ts`), so every release is a new service worker. It downloads the new page and all its files in the background before it takes over, then deletes the old release's cache.
+  - The app opens from the cached page at once, without waiting for the network, and offline it still opens to the group list. A new release takes effect the next time the app opens.
+    Home Screen apps are rarely restarted, so the page also checks for a new release when it comes back to the front (at most once an hour).
+  - If a still-open page needs a file the new release removed (rare), it reloads itself onto the new release.
+
+## Recovering a lost push subscription
+
+Safari on iPhone sometimes drops a push subscription without a word, and fires no `pushsubscriptionchange` event. Apple then answers the server's pushes with 404/410, the server deletes the subscription, and that device gets no more notifications until the person notices and turns them on again. Now:
+
+- The page remembers that notifications were turned on in this browser (`veil:push` in `localStorage`, cleared when they are turned off).
+- At each start, if permission is still granted and either the browser has no subscription or the server says it dropped this device's subscription (`GET /api/push/subscription` returns `null`), the page quietly subscribes again and registers the new subscription. Muted groups are no longer deleted when a push service answers 410, so they survive this.
+- When Chrome or Firefox fire `pushsubscriptionchange`, the service worker subscribes again and registers the result itself.
+- If subscribing again fails, a line at the top of the group list says **Notifications stopped. Tap to turn them back on**.
+- In the installed app with notifications not on yet (after the first-run guide), a line at the top of the group list turns them on with one tap (iOS only asks for permission from a tap). If permission was refused, that line and the notifications panel say to allow it under Settings → Notifications → Veil. Each of these lines can be dismissed.
+- Tapping a notification opens its group; opening a group clears that group's notifications.
 
 ## How notifications avoid leaking content
 
@@ -50,7 +66,8 @@ The app's WebView has no Web Push. When notifications are turned on, the app get
 
 ```
 npm run test:push   # push API: payload is only the encrypted room number, VAPID signature, no push when present, push in background, mute, delete on 410, sign-out
-npm run test:pwa    # Chrome: manifest, service worker, opening offline; a push shown as a notification via the service worker; preview; mute (run npm run build first)
+npm run test:pwa    # Chrome: manifest, service worker, whole-release precache, startup images, opening offline; a push shown as a notification via the service worker;
+                    # preview; mute; icon badge; resubscribing when the subscription was lost or dropped; the notification lines in the group list (run npm run build first)
 ```
 
 Both tests start a fake push service on the local machine (the server accepts addresses like 127.0.0.1 only with `VEIL_DEBUG=1`).

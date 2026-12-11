@@ -43,7 +43,9 @@ const doInstall = guard(install);
             <div id="notifyState" class="muted small">
               <template v-if="iosNeedsInstall">{{ $t('要先添加到主屏幕（见上方）') }}</template>
               <template v-else-if="!notifyUi.supported">{{ $t('这个浏览器不支持通知') }}</template>
+              <template v-else-if="notifyUi.permission === 'denied' && notifyUi.ios && notifyUi.installed">{{ $t('通知被关掉了：到 iPhone 的「设置 → 通知 → Veil」里打开「允许通知」，再回到这里') }}</template>
               <template v-else-if="notifyUi.permission === 'denied'">{{ $t('通知权限被拒绝了，请在浏览器的网站设置里允许') }}</template>
+              <template v-else-if="notifyUi.wanted && !notifyUi.push && notifyUi.pushSupported && notifyUi.permission === 'granted'">{{ $t('通知断开了（系统收回了推送订阅），点「打开」重新连上') }}</template>
               <template v-else-if="notifyUi.push">{{ $t('已打开（推送）：关掉页面也能收到') }}</template>
               <template v-else-if="on">{{ $t('已打开：页面开着、在后台时提醒') }}</template>
               <template v-else>{{ $t('未打开') }}</template>

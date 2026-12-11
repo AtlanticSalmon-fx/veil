@@ -20,3 +20,7 @@
 # names, so browsers may keep these for good instead of asking again each load.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# The service worker: always asked for afresh, so a new release is found.
+/sw.js
+  Cache-Control: no-cache

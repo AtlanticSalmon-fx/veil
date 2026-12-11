@@ -9,6 +9,8 @@
 // otherwise the service worker shows a generic "new message".
 //
 //   GET    /api/push/key           the server's VAPID public key
+//   GET    /api/push/subscription  this device's push endpoint, or null (dropped
+//                                  after the push service said it is gone)
 //   PUT    /api/push/subscription  this device's push subscription
 //   DELETE /api/push/subscription  ...remove it (also on logout and revoke)
 //   GET    /api/push/mutes         rooms this device muted
@@ -245,8 +247,12 @@ export async function subscriptionsFor(db: D1Database, users: string[], room: st
   return out;
 }
 
-export const dropSubscription = (db: D1Database, device: string) =>
-  db.batch([db.prepare("DELETE FROM push_subs WHERE device=?").bind(device), db.prepare("DELETE FROM push_mutes WHERE device=?").bind(device)]);
+/**
+ * The push service says this subscription is gone. The device's muted rooms
+ * stay: its page makes a new subscription the next time it starts, and the
+ * person should not have to mute everything again.
+ */
+export const dropSubscription = (db: D1Database, device: string) => db.prepare("DELETE FROM push_subs WHERE device=?").bind(device).run();
 
 // ---- routes ----------------------------------------------------------------------
 
@@ -281,8 +287,19 @@ push.put("/push/subscription", requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
+// The page asks at start: a subscription the server dropped (the push service
+// answered 404/410) is dead even if the browser still has it, so it makes a
+// new one (web/notify.ts). Only this device's own endpoint is returned.
+push.get("/push/subscription", requireUser, async (c) => {
+  if (!c.var.device) return c.json({ endpoint: null });
+  const row = await c.env.DB.prepare("SELECT endpoint FROM push_subs WHERE device=?").bind(c.var.device).first<{ endpoint: string }>();
+  return c.json({ endpoint: row?.endpoint ?? null });
+});
+
 push.delete("/push/subscription", requireUser, async (c) => {
-  if (c.var.device) await dropSubscription(c.env.DB, c.var.device);
+  // Turned off on purpose (or signing out): the muted rooms go too.
+  const db = c.env.DB, d = c.var.device;
+  if (d) await db.batch([db.prepare("DELETE FROM push_subs WHERE device=?").bind(d), db.prepare("DELETE FROM push_mutes WHERE device=?").bind(d)]);
   return c.json({ ok: true });
 });
 

@@ -8,15 +8,27 @@ import { handle } from "./incoming.js";
 
 const td = new TextDecoder();
 
+/** The promise of each socket's first backlog, for callers that ask while it is still coming. */
+const opening = new WeakMap<WebSocket, Promise<void>>();
+
 export function connect(c: VeilClient): Promise<void> {
   c.wantOpen = true;
+  // Already connecting (or connected): the same socket. Two calls close
+  // together (the group list and the open group both ask) used to open a
+  // second one and leave the first behind, still telling the server this
+  // device was looking, so it got no push while in the background.
+  const cur = c.ws;
+  if (cur && cur.readyState <= 1) {
+    const p = opening.get(cur);
+    if (p) return p;
+  }
   const url = c.api("/ws").replace(/^http/, "ws");
   // Node's WebSocket (undici) accepts extra headers; browsers send cookies.
   const ws = c.device.wsHeaders
     ? new WebSocket(url, { headers: c.device.wsHeaders() } as unknown as string[])
     : new WebSocket(url);
   c.ws = ws;
-  return new Promise((resolve, reject) => {
+  const p = new Promise<void>((resolve, reject) => {
     let backlogSeen = false;
     ws.onopen = () => {
       ws.send(JSON.stringify({ t: "hello", since: c.since, joined: !!c.state }));
@@ -48,6 +60,9 @@ export function connect(c: VeilClient): Promise<void> {
       }
     };
   });
+  opening.set(ws, p);
+  p.catch(() => {}); // the caller hears about it; a later caller may not exist
+  return p;
 }
 
 /** The socket is gone (closed by either side, or given up on): tidy up and maybe retry. */

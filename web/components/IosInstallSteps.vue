@@ -23,7 +23,7 @@ defineProps<{ thenNotify?: boolean }>();
     </li>
     <li>
       <span class="tile"><SquarePlus :size="18" /></span>
-      <span><T msg="往下滑，选{s1}，再点「添加」"><template #s1><b>{{ $t('「添加到主屏幕」') }}</b></template></T></span>
+      <span><T msg="往下滑，选{s1}，再点「添加」"><template #s1><b>{{ $t('「添加到主屏幕」') }}</b></template></T><span class="muted">{{ $t('（iOS 26 里在「查看更多」中；“网页 App”开关保持打开）') }}</span></span>
     </li>
     <li v-if="thenNotify">
       <span class="tile"><Bell :size="18" /></span>
