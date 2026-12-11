@@ -325,7 +325,7 @@ let localIdentity: CryptoKeyPair | undefined;
  */
 async function openLocal(name: string): Promise<boolean> {
   if (device) return true;
-  const [{ VeilDevice }, identityKey] = await Promise.all([mls(), account.loadIdentity(name)]);
+  const [{ VeilDevice, loadRooms }, identityKey] = await Promise.all([mls(), account.loadIdentity(name)]);
   const store = await IdbStore.open(name);
   // Added by another device: no identity key, but a certified device key
   // (start() checks it against the server's identity key before going on).
@@ -350,7 +350,7 @@ async function openLocal(name: string): Promise<boolean> {
     store.get<boolean>("ui:receipts"),
     store.get<Record<string, number>>("ui:threadSeen"),
     store.get<Record<string, number>>("ui:noticeSeen"),
-    store.list("room:"),
+    loadRooms(store),
     store.get<RoomInfo[]>("ui:rooms"),
   ]);
   ui.displayName = profile?.name ?? "";
@@ -362,7 +362,7 @@ async function openLocal(name: string): Promise<boolean> {
   // Rooms we have local history for, including ones we were removed from,
   // with what the server said about them last time (until it says again).
   const infos = new Map((known ?? []).map((i) => [i.id, i]));
-  await Promise.all(local.map(([k]) => ensureRoom(k.slice(5), infos.get(k.slice(5))).catch((e) => console.warn("room", k, e))));
+  await Promise.all([...local].map(([id, loaded]) => ensureRoom(id, infos.get(id), loaded).catch((e) => console.warn("room", id, e))));
   bump();
   return true;
 }

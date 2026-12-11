@@ -10,6 +10,7 @@ import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
 import type { Task } from "../shared/tasks.js";
 import type { Saved } from "./saved.js";
 import type { VeilClient } from "./veil.js";
+import type { Store } from "./store.js";
 import { type ChatMessage, type Notice, type Payload, type Profile, type TeamAi, cleanEditWindow, cleanTimer } from "./messages.js";
 
 export type SavedRoom = {
@@ -44,6 +45,30 @@ export type SavedRoom = {
 
 /** Where a message of the history is stored (in log order). */
 export const msgKey = (room: string, m: ChatMessage) => `msg:${room}:${String(m.seq).padStart(12, "0")}.${m.id.split(".")[1] ?? ""}`;
+
+/** A room's saved state and history, read from the store before its client starts (VeilClient.init). */
+export interface LoadedRoom {
+  saved?: SavedRoom;
+  messages: ChatMessage[];
+}
+
+/**
+ * Every room saved on this device, with its history: two reads of the store
+ * for all of them instead of two per room, so starting with many groups costs
+ * about what starting with a few does (scripts/startup-bench.ts).
+ */
+export async function loadRooms(store: Store): Promise<Map<string, LoadedRoom>> {
+  const [saved, msgs] = await Promise.all([store.list<SavedRoom>("room:"), store.list<ChatMessage>("msg:")]);
+  const out = new Map<string, LoadedRoom>(saved.map(([k, v]) => [k.slice(5), { saved: v, messages: [] }]));
+  for (const [k, m] of msgs) {
+    // msg:<room>:<seq>.<id> (msgKey); keys come sorted, so each room's history is in order.
+    const room = k.slice(4, k.lastIndexOf(":"));
+    const r = out.get(room) ?? [...out].find(([id]) => k.startsWith(`msg:${id}:`))?.[1];
+    // History imported for a room not saved here (yet): read by that room's own init().
+    r?.messages.push(m);
+  }
+  return out;
+}
 
 /** Put a saved room back into a client that is starting up. */
 export function restoreRoom(c: VeilClient, saved: SavedRoom) {

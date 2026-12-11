@@ -3,7 +3,7 @@
 // read in it; read receipts and threads. Only the rooms in use are
 // connected (lazy.ts).
 import { markRaw } from "vue";
-import type { ChatMessage, VeilClient } from "../../src/client/veil.js";
+import type { ChatMessage, LoadedRoom, VeilClient } from "../../src/client/veil.js";
 import type { RoomInfo } from "../../src/client/device.js";
 import { forgetFile } from "../fileCache.js";
 import { localNotify } from "../notify.js";
@@ -12,7 +12,8 @@ import { mentionsMe } from "./views.js";
 import { ensureDmPeers, refreshRoomInvites } from "./invites.js";
 import { noteUnread } from "./ai.js";
 import { lazy } from "./lazy.js";
-export async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry> {
+/** `loaded`: its saved state and history, when already read (openLocal reads every room's at once). */
+export async function ensureRoom(id: string, info?: RoomInfo, loaded?: LoadedRoom): Promise<RoomEntry> {
   let r = rooms.get(id);
   if (!r) {
     const { VeilClient } = await mls();
@@ -47,12 +48,13 @@ export async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry
     lazy.add(client);
     r = { id, client, info };
     rooms.set(id, r);
-    await client.init();
+    await client.init(loaded);
     if (!ui.roomIds.includes(id)) ui.roomIds.push(id);
   }
   if (info) {
     r.info = info;
-    saveRoomInfos();
+    // At start (loaded), the infos come from what was saved: nothing to save.
+    if (!loaded) saveRoomInfos();
   }
   // The room with only my own devices holds my favourites (see below).
   r.client.personal = !!r.info && r.info.dm === device!.name;

@@ -119,8 +119,9 @@ export class IdbStore implements Store {
       idbRequest<IDBValidKey[]>("data", "readonly", (st) => st.getAllKeys(range)),
       idbRequest<Sealed[]>("data", "readonly", (st) => st.getAll(range)),
     ]);
-    const out: [string, T][] = [];
-    for (let i = 0; i < keys.length; i++) out.push([(keys[i] as string).slice(this.prefix.length), await this.open<T>(vals[i])]);
-    return out;
+    // All at once: one by one, a few hundred saved messages took a noticeable
+    // part of a second on a slow phone (scripts/startup-bench.ts).
+    const opened = await Promise.all(vals.map((v) => this.open<T>(v)));
+    return keys.map((k, i) => [(k as string).slice(this.prefix.length), opened[i]] as [string, T]);
   }
 }

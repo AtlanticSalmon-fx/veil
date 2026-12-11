@@ -48,7 +48,8 @@ import {
   cleanEditWindow, cleanReaction, cleanTeamAi, cleanTimer, editWindowText, fileLabel, hasAllTag,
 } from "./messages.js";
 import { leavesOf } from "./commit.js";
-import { type SavedRoom, msgKey, restoreRoom, snapshotRoom } from "./persist.js";
+import { type LoadedRoom, type SavedRoom, msgKey, restoreRoom, snapshotRoom } from "./persist.js";
+export { loadRooms, type LoadedRoom } from "./persist.js";
 import * as socket from "./socket.js";
 import * as sealed from "./sealed.js";
 import * as membership from "./membership.js";
@@ -312,13 +313,17 @@ export class VeilClient {
     return out;
   }
 
-  /** Load saved state and history for this room (and set up the device if this client owns it). */
-  async init() {
+  /**
+   * Load saved state and history for this room (and set up the device if this
+   * client owns it). `loaded`: both already read from the store, as the web
+   * app does for every room at once when it starts (see loadRooms()).
+   */
+  async init(loaded?: LoadedRoom) {
     if (this.ownDevice) await this.device.init();
-    const saved = await this.device.store.get<SavedRoom>(`room:${this.room}`);
+    const saved = loaded ? loaded.saved : await this.device.store.get<SavedRoom>(`room:${this.room}`);
     if (saved) restoreRoom(this, saved);
     // Also history imported from another of our devices before we joined.
-    const all = (await this.device.store.list<ChatMessage>(`msg:${this.room}:`)).map(([, m]) => m);
+    const all = loaded ? loaded.messages : (await this.device.store.list<ChatMessage>(`msg:${this.room}:`)).map(([, m]) => m);
     // Whatever disappeared while the page was closed goes before anyone sees it.
     const now = Date.now();
     const gone = all.filter((m) => m.expiresAt !== undefined && m.expiresAt <= now);
