@@ -18,3 +18,5 @@ send_token.pv    true true false             false
 send_anon.pv     true
 # C1 C2 C3 C4(no check) | reachable: owner's removal, M's add
 commit_check.pv  true true true false        false false
+# W1 W2 W3(key known) W4 W5(control) W6 W7 | reachable: Shown(A) HasHook(B) Stored(D)
+hook.pv          true true false true false true true   false false false

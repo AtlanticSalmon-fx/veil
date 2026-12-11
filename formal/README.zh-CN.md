@@ -12,6 +12,7 @@ MLS（RFC 9420）已经有别人做过分析，所以这些模型把它当成理
 | [send_token.pv](send_token.pv) | 匿名发送令牌（MLS exporter 派生）；房间只收带本 epoch 令牌的消息；移除成员后旧 epoch 作废 | `src/client/sealed.ts`、`src/server/room.ts` |
 | [send_anon.pv](send_anon.pv) | 服务器分不出匿名消息是哪个成员发的（观察等价） | `src/client/sealed.ts` |
 | [commit_check.pv](commit_check.pv) | `checkCommit`：成员只应用房间允许的成员变动 | `src/client/commit.ts`、`src/client/incoming.ts`、`src/server/room.ts` |
+| [hook.pv](hook.pv) | Webhook：发送方用每个 Webhook 自己的密钥加密通知、投递令牌、成员只接受群主或管理员添加的 Webhook | `src/shared/hook.ts`、`src/client/apply.ts`、`src/client/veil.ts`、`src/server/room.ts`、`src/server/ops.ts` |
 
 工具是 [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/) 2.05。每个模型里的攻击者都是 Dolev–Yao：控制网络，而且（文件里另有说明的除外）**就是服务器**：回答所有目录查询，存取转发所有请求和数据，可以自己造用户和密钥。
 
@@ -46,6 +47,11 @@ formal/run.sh history.pv   # 只跑一个
 | send_anon | 成立 | 服务器分不出匿名消息是 A 还是 B 发的。 |
 | commit_check C1–C3 | 成立 | 成员只应用房间允许该提交者做的变动；普通成员没法让成员们执行移除；以群主名义被应用的提交确实是群主做的。 |
 | commit_check C4 | 攻击（旧漏洞） | 没有 `checkCommit` 时，成员把「移除某人」藏进加密提交、对服务器只声明「添加」。已于 2026 年 12 月修复。 |
+| hook W1、W2 | 成立 | 服务器读不了 Webhook 的通知，也写不出来，尽管它看得到每次投递、也拿得到投递令牌。 |
+| hook W3 | 攻击（已知） | 有 Webhook 密钥的人（每个成员、之后被移出的成员、承载本站报警的那个 Webhook 对应的服务器）在服务器配合时可以写它的通知。见 [webhooks.zh-CN.md](../docs/webhooks.zh-CN.md)：移人之后把 Webhook 删掉重新添加。 |
+| hook W4 | 成立 | 成员只接受群主或管理员添加的 Webhook，普通成员没法给群里塞一个自己的。 |
+| hook W5 | 攻击（对照） | 去掉这项检查就可以。 |
+| hook W6、W7 | 成立 | 房间诚实时：数据库（令牌的哈希）加上 Webhook 的密钥推不出令牌，房间只存令牌持有者投递的内容。 |
 
 ## 发现
 
@@ -93,3 +99,4 @@ formal/run.sh history.pv   # 只跑一个
 - `send_token.pv` 里「移除成员会删掉旧 epoch 的令牌」是通过「移除后房间只收 epoch 2」写进模型的。代码确实如此，但这是写进去的，不是推出来的。
 - `commit_check.pv` 和 `send_token.pv` 里服务器是诚实的，因为那里问的是成员能做什么。
 - 完全没覆盖：passkey 登录和会话、注册和用恢复密钥向服务器证明身份、邀请链接、同意入群、附件（密钥在 MLS 里传）、@AI、推送、备份。
+- `hook.pv` 没有建模代码里的三件事。重放：成员的设备对每个通知编号只显示一次（`hookSeen`），服务器把同一份密文投递两次不会多显示什么；模型里的 W2 不是单射的。时间：Webhook 的密钥没有前向保密，录下的密文在日后拿到密钥的人手里能解开（W3 是同一个局限的写入一侧）。删除：Webhook 删除后，成员按通知在日志里的位置拒绝它之后的通知，而日志顺序由服务器决定，恶意服务器可以调换。
