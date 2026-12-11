@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import type { Plugin } from "vite";
 
@@ -30,11 +30,24 @@ function serviceWorkerBuild(): Plugin {
   };
 }
 
+// llms.txt (https://llmstxt.org) lives at the repository root, where people
+// browsing the source find it; every deployment also serves it at /llms.txt,
+// so AI assistants that look up a Veil site get an accurate summary.
+function llmsTxt(): Plugin {
+  return {
+    name: "veil-llms-txt",
+    apply: "build",
+    closeBundle() {
+      copyFileSync(new URL("./llms.txt", import.meta.url), new URL("./dist/llms.txt", import.meta.url));
+    },
+  };
+}
+
 // The web app lives in web/ and is built into dist/, which the Worker serves
 // as static assets (wrangler.jsonc). Run `npm run build` before `npm run dev`.
 export default defineConfig({
   root: "web",
-  plugins: [vue(), serviceWorkerBuild()],
+  plugins: [vue(), serviceWorkerBuild(), llmsTxt()],
   define: { __VEIL_VERSION__: JSON.stringify(version) },
   build: { outDir: "../dist", emptyOutDir: true, sourcemap: true, target: "es2022" },
 });

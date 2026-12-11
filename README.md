@@ -2,8 +2,8 @@
 
 <h1 align="center">Veil</h1>
 
-<p align="center"><b>End-to-end encrypted team chat you deploy yourself, with an AI you can @ in the group.</b><br>
-Runs entirely on your own Cloudflare account. No servers to manage, no phone number needed.</p>
+<p align="center"><b>Open-source, end-to-end encrypted team chat you host yourself, with an AI you can @ in the group.</b><br>
+Runs on your own Cloudflare account in about 15 minutes, or on your own server with Docker. No phone number needed.</p>
 
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 
@@ -44,6 +44,7 @@ Small, privacy-minded teams (a few people up to a few dozen) who want:
 
 **Encryption**
 - Group messages, group names, display names, avatars and attachments are end-to-end encrypted with [MLS (RFC 9420)](https://www.rfc-editor.org/rfc/rfc9420), the IETF standard for group messaging: forward secrecy and post-compromise security, with keys rotated whenever members change.
+- Post-quantum key exchange: new groups use X-Wing (X25519 + ML-KEM-768), and existing groups upgrade themselves once every device supports it ([docs/pq.md](docs/pq.md)).
 - Sealed sender: stored messages carry no sender, the server cannot tell who wrote what. Messages are padded to size buckets.
 - Ciphertext on the server is deleted after 30 days by default (configurable). Optional disappearing messages per group.
 - Safety numbers (60 digits or a QR code) to check that nobody swapped a member's key, with alerts if a key changes.
@@ -90,28 +91,32 @@ Small, privacy-minded teams (a few people up to a few dozen) who want:
   </tr>
 </table>
 
-## Veil, Signal and Session compared
+## How Veil compares
 
-Signal and Session are mature, widely used apps. Veil is not trying to replace them; it is for a team that wants to **host its own** encrypted chat and use AI in it. An honest comparison:
+People who look at Veil usually also look at Signal, Session, Matrix (Element) and Rocket.Chat. They are mature projects with far more users, and for many teams one of them is the better choice. Veil is for a small team that wants to **host its own** encrypted chat, set up in minutes, with AI in the group on its own terms. An honest comparison (as of December 2026; corrections welcome):
 
-| | **Veil** | **Signal** | **Session** |
-|---|---|---|---|
-| Who runs the server | **You**, on your own Cloudflare account | Signal Foundation | A decentralised network of community nodes |
-| Sign-up needs | Nothing (passkey + recovery phrase) | A phone number | Nothing (recovery phrase) |
-| Group encryption | MLS (RFC 9420) | Signal Protocol | Session's own protocol |
-| Security audits | **None yet** (library unaudited too) | Extensively audited and studied | Has been audited |
-| Hides your IP from the server | No (Cloudflare sees it) | No (but stores very little) | **Yes**, onion routing |
-| Server sees who is in which group | **Yes** (the operator can) | No (private groups) | Not tied to your IP (onion routing) |
-| Apps | Web app / installable PWA | Native iOS, Android, desktop | Native iOS, Android, desktop |
-| Voice and video calls | No | Yes | Yes |
-| AI in group chats | **Yes**, opt-in and per message | No | No |
-| Retention control | You set it on your server | Disappearing messages | Disappearing messages |
-| Open source | AGPL-3.0 | AGPL-3.0 | GPL-3.0 |
+| | **Veil** | **Signal** | **Session** | **Matrix (Element)** | **Rocket.Chat** |
+|---|---|---|---|---|---|
+| Who runs the server | **You**: your Cloudflare account or your own server | Signal Foundation | A decentralised network of community nodes | Anyone: matrix.org or your own homeserver, federated | You (or their cloud) |
+| Setup for your own team | About 15 minutes, no server to manage | Not self-hostable | Not self-hostable | A server, database and reverse proxy to run | A server and MongoDB to run |
+| Sign-up needs | Nothing (passkey + recovery phrase) | A phone number | Nothing (recovery phrase) | Username and password (email on many servers) | Username and password, or SSO |
+| End-to-end encryption | **Always on**, MLS (RFC 9420), post-quantum key exchange | Always on, Signal Protocol | Always on, Session's own protocol | On by default in private chats (Olm/Megolm) | Optional, off by default |
+| Security audits | **None yet** (library unaudited too) | Extensively audited and studied | Has been audited | Encryption library audited (vodozemac, 2022) | No public audit of its E2EE that we know of |
+| Hides your IP from the server | No (the host sees it) | No (but stores very little) | **Yes**, onion routing | No | No |
+| Server sees who is in which group | Yes (the operator can) | No (private groups) | Not tied to your IP | Yes, and who sent each message | Yes, and who sent each message |
+| Apps | Web app / installable PWA, Android app | Native iOS, Android, desktop | Native iOS, Android, desktop | Native and web | Native and web |
+| Voice and video calls | No | Yes | Yes | Yes | Yes |
+| AI in group chats | **Yes**, opt-in, you see and confirm what leaves the encryption | No | No | No built-in AI | AI apps exist; bots cannot read encrypted rooms |
+| Federation, bridges, SSO | No | No | No | **Yes** | SSO and many integrations |
+| Open source | AGPL-3.0 | AGPL-3.0 | GPL-3.0 | AGPL-3.0 (Synapse, Element) | MIT (community edition) |
 
-**Choose Signal or Session instead** if you need audited cryptography, protection against a powerful adversary, calls, native apps, or (for Session) hiding who talks to whom.
-**Choose Veil** if your team wants a chat it fully controls on its own infrastructure, without phone numbers, with an AI assistant built in on your terms, and you accept the limits above.
+**Choose Signal or Session** if you need audited cryptography, protection against a powerful adversary, calls, native apps on every platform, or (for Session) hiding who talks to whom.
+**Choose Matrix or Rocket.Chat** if you are a larger organisation that needs federation, bridges to other chat networks, SSO and directory integration, calls, and mature admin tooling, and you have someone to run the servers. (Mattermost and Zulip are good self-hosted team chats too, but they have no end-to-end encryption.)
+**Choose Veil** if your team wants a chat it fully controls, that is always end-to-end encrypted, takes minutes to set up and costs nothing for a small team, needs no phone numbers, and has an AI assistant you can ask in the group, and you accept the limits above.
 
 One limit that applies to every web-based encrypted chat, Veil included: the page's code is served by the same server, so whoever controls the deployment could ship a modified page. When you deploy Veil yourself, that person is you. Details in the [threat model](docs/threat-model.md).
+
+More questions (how it compares to Matrix in detail, whether the AI can read your chats, what it costs, what happens if Cloudflare goes away): **[FAQ](docs/faq.md)**.
 
 ## Deploy to your Cloudflare account
 
