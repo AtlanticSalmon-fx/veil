@@ -166,7 +166,7 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "app"
             <span id="who"><b>{{ ui.displayName || ui.me?.name }}</b></span>
             <span id="whoId" :class="{ id: !!ui.displayName }">{{ ui.displayName ? ui.me?.name : $t('端到端加密') }}</span>
           </span>
-          <span class="gear"><Settings /><span class="sr-only">{{ $t('设置') }}</span><span v-if="waitingDevices" class="count dot">{{ waitingDevices }}</span></span>
+          <span class="gear"><Settings /><span class="sr-only">{{ $t('设置') }}</span><span v-if="waitingDevices || ui.me?.reports" class="count dot">{{ waitingDevices + (ui.me?.reports ?? 0) }}</span></span>
         </button>
         <button id="devicesBtn" class="icon-btn" :title="$t('我的设备：添加新设备、移除旧设备')" @click="showDevices = true">
           <MonitorSmartphone /><span v-if="waitingDevices" class="count dot">{{ waitingDevices }}</span>
@@ -176,7 +176,7 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "app"
         </button>
         <button id="aiSettingsBtn" class="icon-btn" :title="$t('设置 @AI 用的模型和 API Key')" @click="showAi = true"><Bot /></button>
         <button v-if="inApp" id="appSettingsBtn" class="icon-btn" :title="$t('App 设置：应用锁、截屏、更新')" @click="showApp = true"><Smartphone /></button>
-        <button v-if="ui.me?.admin" id="adminBtn" class="icon-btn" :title="$t('管理：给谁开通本站 AI')" @click="showAdmin = true"><ShieldCheck /></button>
+        <button v-if="ui.me?.admin" id="adminBtn" class="icon-btn" :title="ui.me.reports ? $t('管理：{n} 条举报待处理', { n: ui.me.reports }) : $t('管理：本站 AI、举报、停用账号')" @click="showAdmin = true"><ShieldCheck /><span v-if="ui.me.reports" class="count dot">{{ ui.me.reports }}</span></button>
         <button id="logout" class="icon-btn" :title="$t('退出登录')" @click="out"><LogOut /><span class="sr-only">{{ $t('退出') }}</span></button>
       </footer>
     </aside>

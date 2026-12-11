@@ -17,6 +17,8 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 - **Webhook 发送工具**：`notify/veil-notify.mjs`，一个没有依赖的文件（Node.js 20 以上），三种用法：GitHub Action（`uses: AtlanticSalmon-fx/veil/notify@main`，给 `status: ${{ job.status }}` 就报告成功或失败）、命令行（`node veil-notify.mjs "备份完成"`，可从标准输入读正文）、转发服务（`serve`，在本机接收 Grafana、Uptime Kuma、Sentry、GitHub 等只会发普通 Webhook 的工具，加密后转给 Veil）。通知在发送的那台机器上加密，服务器看不到内容。用法、能防什么不能防什么、怎么自己写发送程序见 [docs/webhooks.zh-CN.md](docs/webhooks.zh-CN.md)。在群里添加 Webhook 的界面还没做，随后加上。
 - **Veil 自己的报警可以发进群**：`VEIL_ALERT_WEBHOOK` 除了网址，现在也可以填 Veil 群里一个 Webhook 的配置串（`veilhook1:...`）。服务器把报警加密后发进群，Cloudflare 和自有服务器部署都支持，群也可以在另一台 Veil 服务器上。注意这是 Veil 在报告自己的问题，要紧的部署仍建议用 Veil 之外的渠道，见 [docs/monitoring.zh-CN.md](docs/monitoring.zh-CN.md)。
 
+- **封号、屏蔽和举报**：管理员可以在「管理」里停用账号：对方立刻退出登录、所有设备被吊销（各个群会把这些设备移出加密群），之后不能再登录，账号 ID 保留、别人不能再用它注册；可以恢复，恢复后对方用恢复密钥重新登记设备。每个人可以屏蔽别人（成员列表或举报时）：屏蔽的人的消息在自己的设备上不显示、不算未读、不提醒，对方也不能再发起私聊、邀请你进群，对方不会收到通知；在个人资料里可以解除。可以举报别人（消息旁的举报按钮或成员列表），举报发给本站管理员，管理员面板里处理（停用或忽略）。消息是端到端加密的，举报只带举报人自己选择附上的消息文字，界面会说明服务器无法核实这段文字。服务器为此多存的东西（屏蔽名单、举报，举报处理后 30 天删、没处理的 90 天删）见 [docs/metadata.zh-CN.md](docs/metadata.zh-CN.md) 4.1 节。数据库迁移 `0022_moderation.sql`（部署时自动执行）。
+
 ### 开发
 
 - `npm run typecheck` 现在也检查界面代码（`web/`，含 `.vue` 模板，用 vue-tsc），CI 一起跑。顺手修了查出来的 12 处类型错误，都不影响使用。

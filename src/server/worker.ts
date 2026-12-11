@@ -49,6 +49,7 @@ import { invites } from "./invites.js";
 import { admin } from "./admin.js";
 import { consent } from "./consent.js";
 import { links } from "./links.js";
+import { moderation } from "./moderation.js";
 import { sync } from "./sync.js";
 import { demoEnv, wipeDue, wipeIfDue } from "./demo.js";
 import { ops, health, countErrors, scheduled as opsScheduled } from "./ops.js";
@@ -119,6 +120,7 @@ app.route("/api/admin", ops);
 app.route("/api", health);
 app.route("/api", consent);
 app.route("/api", links);
+app.route("/api", moderation);
 app.route("/api", sync);
 app.route("/api", debug);
 app.route("/", android); // /.well-known/assetlinks.json: passkeys in the Android app

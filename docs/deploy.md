@@ -170,6 +170,8 @@ If automatic setup fails, the deployment still succeeds, just without the bot ch
 
 The **first account registered** after deployment is the admin (on deployments upgraded from an early version: the oldest account). More admins can be named with the repository variable `VEIL_ADMINS` (comma-separated IDs). Admins have a shield icon (**Admin**) in the bottom-left corner, where they can search accounts and turn the built-in AI on or off for each. Admins can see every account's ID and registration time. They cannot see any chat content.
 
+Admins also handle **reports** and can **suspend** accounts there. Anyone can report someone from a message or the member list; the report reaches the admins with a reason, an optional note, and only the message text the reporter chose to attach (the server cannot check that text, and the panel says so). Suspending an account signs it out everywhere, revokes its devices (its groups remove them from the encrypted group) and stops it signing in; its ID stays taken. It can be restored; the person then adds a device with their recovery phrase. Another admin cannot be suspended. People can also **block** each other themselves, without an admin: see [metadata.md](metadata.md) §4.1 for what the server keeps for blocks and reports.
+
 ## Custom domain (optional)
 
 By default the address is `https://<Worker name>.<account subdomain>.workers.dev`, for example `https://veil-poc.alice.workers.dev`. If that is too long, there are three ways to shorten it. **Settle on the address before anyone registers**: passkeys, the chat history in each browser and every link people have saved are tied to it, and changing it later means everyone sets up again on the new address (see [Changing the address later](#changing-the-address-later)).

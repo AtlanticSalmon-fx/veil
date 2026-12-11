@@ -5,7 +5,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { enterSends } from "../viewport.js";
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
-import { avatarOf, guard, markThreadSeen, nameOf, room, systemText, toast, ui } from "../session.js";
+import { avatarOf, guard, hiddenFrom, markThreadSeen, nameOf, room, systemText, toast, ui } from "../session.js";
 import { isAiMention } from "../../src/client/ai.js";
 import Avatar from "./Avatar.vue";
 import FileBubble from "./FileBubble.vue";
@@ -19,7 +19,8 @@ import { $t, locale } from "../i18n/index.js";
 const props = defineProps<{ id: string; root: string }>();
 const emit = defineEmits<{ close: []; open: [id: string] }>();
 const c = computed(() => (void ui.tick, room(props.id)?.client));
-const all = computed(() => (void ui.tick, [...(c.value?.messages ?? [])]));
+// Not from people I blocked (session/blocks.ts).
+const all = computed(() => (void ui.tick, (c.value?.messages ?? []).filter((m) => !hiddenFrom(m))));
 const rootMsg = computed(() => all.value.find((m) => m.id === props.root && m.kind !== "system"));
 /** Replies, and a note where one was taken back. */
 const replies = computed(() => all.value.filter((m) => m.th?.id === props.root));

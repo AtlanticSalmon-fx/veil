@@ -153,12 +153,15 @@ links.post("/dm", requireUser, async (c) => {
     ? { policy: "anyone", shared: 1 }
     : await c.env.DB.prepare(
         `SELECT u.add_policy AS policy,
-                EXISTS (SELECT 1 FROM room_members x JOIN room_members y ON y.room = x.room WHERE x.user=?1 AND y.user=?2) AS shared
+                EXISTS (SELECT 1 FROM room_members x JOIN room_members y ON y.room = x.room WHERE x.user=?1 AND y.user=?2) AS shared,
+                EXISTS (SELECT 1 FROM blocks b WHERE b.user=?2 AND b.blocked=?1) AS blocked
          FROM users u WHERE u.name=?2`,
       )
         .bind(me, user)
-        .first<{ policy: string; shared: number }>();
+        .first<{ policy: string; shared: number; blocked?: number }>();
   if (!ok) return c.json({ error: tr(c, "没有 {user} 这个账号", { user }) }, 404);
+  // They blocked me (moderation.ts). Said the same way as other refusals.
+  if (ok.blocked) return c.json({ error: tr(c, "不能和 {user} 私聊", { user }) }, 403);
   if (!ok.shared && ok.policy !== "anyone") return c.json({ error: tr(c, "只能和同在一个群里的人直接私聊") }, 403);
   const wait = await hit(c.env.DB, `dm:${me}`, DMS_PER_HOUR);
   if (wait !== null) return tooMany(wait, c);

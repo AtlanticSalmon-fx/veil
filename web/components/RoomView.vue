@@ -2,7 +2,7 @@
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import NoticeDialog from "./NoticeDialog.vue";
-import { avatarOf, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, room, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
+import { avatarOf, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, hiddenFrom, isBlocked, setBlocked, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, room, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
 import { shorten, type Quote } from "../../src/shared/chat.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
@@ -12,8 +12,9 @@ import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
 import SummaryDialog from "./SummaryDialog.vue";
 import TasksPanel from "./TasksPanel.vue";
-import { ArrowUp, Copy, Bot, CheckCheck, ListPlus, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
+import { ArrowUp, Ban, Copy, Bot, Flag, CheckCheck, ListPlus, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
 import ThreadPanel from "./ThreadPanel.vue";
+import ReportDialog from "./ReportDialog.vue";
 import PinBar from "./PinBar.vue";
 import RoomHeader from "./RoomHeader.vue";
 import SearchPanel from "./SearchPanel.vue";
@@ -90,8 +91,8 @@ const logEl = ref<HTMLElement>();
 // The input grows with its text, up to a few lines (watch below).
 const input = ref<HTMLTextAreaElement>();
 
-/** Everything in the room, thread replies included. */
-const allMessages = computed(() => (void ui.tick, [...(c.value?.messages ?? [])]));
+/** Everything in the room, thread replies included; not from people I blocked (session/blocks.ts). */
+const allMessages = computed(() => (void ui.tick, (c.value?.messages ?? []).filter((m) => !hiddenFrom(m))));
 /** Replies of each thread, by the id of the message it hangs off. */
 const threads = computed(() => {
   const t = new Map<string, typeof allMessages.value>();
@@ -403,6 +404,7 @@ const sheetActions = computed<Action[]>(() => {
   if (person && canSend.value) out.push({ key: "task", label: $t("转为待办"), icon: ListPlus });
   if (person && can("edit", m)) out.push({ key: "edit", label: $t("编辑"), icon: Pencil });
   if (can("recall", m)) out.push({ key: "recall", label: $t("撤回"), icon: MessageSquareX, danger: true });
+  if (reportable(m)) out.push({ key: "report", label: $t("举报"), icon: Flag, danger: true });
   return out;
 });
 function sheetPick(key: string) {
@@ -417,12 +419,29 @@ function sheetPick(key: string) {
   else if (key === "task") toTask(m);
   else if (key === "edit") startEdit(m);
   else if (key === "recall") recall(m);
+  else if (key === "report") report(m);
 }
 function sheetReact(emoji: string) {
   const m = sheetMsg.value;
   sheet.value = "";
   if (m) react(m, emoji);
 }
+// ---- report and block (src/server/moderation.ts) --------------------------------------
+
+/** Someone being reported, and the message it started from (if any). */
+const reporting = ref<{ user: string; name: string; message?: { text: string; ts: number } } | null>(null);
+/** Someone else's message, written by a person: it can be reported. */
+const reportable = (m: Msg) => m.kind !== "system" && m.kind !== "ai" && m.sender !== ui.me?.name;
+function report(m: Msg) {
+  tapped.value = "";
+  reporting.value = { user: m.sender, name: nameOf(c.value!, m.sender), message: m.kind === "text" && m.text ? { text: m.text, ts: m.ts } : undefined };
+}
+const peerBlocked = computed(() => (void ui.tick, !!peer.value && isBlocked(peer.value)));
+const unblockPeer = guard(async () => {
+  await setBlocked(peer.value!, false);
+  toast($t("已解除屏蔽"));
+});
+
 const copyText = guard(async (m: Msg) => {
   await navigator.clipboard.writeText(m.text);
   toast($t("已复制"));
@@ -480,6 +499,7 @@ for (const [isOpen, close] of [
   [showFiles, () => (showFiles.value = false)],
   [asking, () => (asking.value = "")],
   [sheet, () => (sheet.value = "")],
+  [reporting, () => (reporting.value = null)],
 ] as const) backCloses(isOpen, close);
 // The input grows with its text, up to a few lines.
 watch(text, async () => {
@@ -555,6 +575,9 @@ function onKey(e: KeyboardEvent) {
           <ShieldAlert class="lead" :size="14" /><span><b>{{ $t('{names} 的身份密钥出现了另一个版本', { names: listJoin(keyChanged.map((u) => nameOf(c!, u))) }) }}</b>{{ $t('，可能有人在冒充。') }}
           <a href="#" @click.prevent="ui.verify = { user: keyChanged[0] }">{{ $t('查看并核对安全码') }}</a></span>
         </div>
+        <div v-if="peerBlocked" id="blockedNotice" class="notice danger">
+          <Ban class="lead" :size="14" /><span>{{ $t('你屏蔽了 TA：TA 的消息不会显示，也不会提醒你。') }} <a href="#" @click.prevent="unblockPeer">{{ $t('解除屏蔽') }}</a></span>
+        </div>
         <div v-if="timer" id="timerNotice" class="notice">
           <Timer class="lead" :size="14" /><span>{{ $t('本群开启了消息定时消失：新消息送达 {timer}后，从所有成员的设备上删除。对方仍然可以截图或用改过的客户端保存，这一点防不住。', { timer: timerText(timer) }) }}</span>
         </div>
@@ -612,6 +635,7 @@ function onKey(e: KeyboardEvent) {
                     <button v-if="canSend" type="button" class="icon-btn act task-btn" :title="$t('转为待办')" @click="toTask(m)"><ListPlus /><span class="sr-only">{{ $t('转为待办') }}</span></button>
                     <button v-if="can('edit', m)" type="button" class="icon-btn act edit-btn" :title="$t('编辑')" @click="startEdit(m)"><Pencil /><span class="sr-only">{{ $t('编辑') }}</span></button>
                     <button v-if="can('recall', m)" type="button" class="icon-btn act recall-btn" :title="isMine(m) ? $t('撤回') : $t('撤回这条消息（群主和管理员可以）')" @click="recall(m)"><MessageSquareX /><span class="sr-only">{{ $t('撤回') }}</span></button>
+                    <button v-if="reportable(m)" type="button" class="icon-btn act report-btn" :title="$t('举报给本站管理员')" @click="report(m)"><Flag /><span class="sr-only">{{ $t('举报') }}</span></button>
                   </span>
                 </div>
                 <button v-if="threadInfo(m)" type="button" class="thread-chip" :class="{ fresh: threadInfo(m)!.fresh }" :data-thread="threadId(m)" @click="openThread(threadId(m))">
@@ -733,6 +757,7 @@ function onKey(e: KeyboardEvent) {
     <SummaryDialog v-if="showSummary" :room-id="id" :messages="mainList" @close="showSummary = false" @settings="((showSummary = false), (showAiSettings = true))" />
     <TasksPanel v-if="showTasks" :room-id="id" :from="taskFrom" @close="closeTasks" />
     <FilesPanel v-if="showFiles" :room="id" @close="showFiles = false" />
+    <ReportDialog v-if="reporting" :user="reporting.user" :name="reporting.name" :message="reporting.message" @close="reporting = null" />
     <MessageActions
       v-if="sheetMsg"
       :who="whoOf(sheetMsg.sender, sheetMsg.kind === 'ai')"

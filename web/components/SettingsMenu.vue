@@ -25,7 +25,7 @@ const emit = defineEmits<{ pick: [key: "profile" | "devices" | "notify" | "ai" |
         <li><button type="button" id="menuNotify" class="item" @click="emit('pick', 'notify')"><Bell v-if="notifyOn" /><BellOff v-else /><span class="grow">{{ $t('通知') }}</span><span class="state">{{ notifyOn ? $t('已打开') : $t('没打开') }}</span></button></li>
         <li><button type="button" id="menuAi" class="item" @click="emit('pick', 'ai')"><Bot />{{ $t('AI 设置') }}</button></li>
         <li v-if="inApp"><button type="button" id="menuApp" class="item" @click="emit('pick', 'app')"><Smartphone />{{ $t('App 设置') }}</button></li>
-        <li v-if="ui.me?.admin"><button type="button" id="menuAdmin" class="item" @click="emit('pick', 'admin')"><ShieldCheck />{{ $t('管理') }}</button></li>
+        <li v-if="ui.me?.admin"><button type="button" id="menuAdmin" class="item" @click="emit('pick', 'admin')"><ShieldCheck /><span class="grow">{{ $t('管理') }}</span><span v-if="ui.me?.reports" class="count" :title="$t('{n} 条举报待处理', { n: ui.me.reports })">{{ ui.me.reports }}</span></button></li>
       </ul>
       <ul class="list">
         <li><button type="button" id="menuLogout" class="item danger" @click="emit('pick', 'logout')"><LogOut />{{ $t('退出登录') }}</button></li>

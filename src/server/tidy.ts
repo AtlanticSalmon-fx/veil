@@ -19,7 +19,8 @@ export async function sweepRateLimits(db: D1Database, now = Date.now()): Promise
 /**
  * Once a day: expired sessions, login challenges, device links, group links,
  * history requests, invite codes (unused and expired, or used 30 days ago),
- * unanswered group invites after 30 days; rounds device "last opened" to the
+ * unanswered group invites after 30 days; reports (handled: 30 days after,
+ * open: 90 days); rounds device "last opened" to the
  * day and clears passkey last-use times.
  */
 export async function tidyMetadata(db: D1Database, now = Date.now()): Promise<Record<string, number>> {
@@ -36,6 +37,9 @@ export async function tidyMetadata(db: D1Database, now = Date.now()): Promise<Re
     ["usedInvites", db.prepare("DELETE FROM invites WHERE used_at IS NOT NULL AND used_at < ?").bind(now - 30 * DAY)],
     // Group invites nobody answered expire after 30 days (they can be sent again).
     ["roomInvites", db.prepare("DELETE FROM room_invites WHERE status = 'pending' AND created_at < ?").bind(now - 30 * DAY)],
+    // Reports (moderation.ts): handled ones 30 days after, open ones after 90.
+    ["handledReports", db.prepare("DELETE FROM reports WHERE handled_at IS NOT NULL AND handled_at < ?").bind(now - 30 * DAY)],
+    ["openReports", db.prepare("DELETE FROM reports WHERE handled_at IS NULL AND created_at < ?").bind(now - 90 * DAY)],
     // "Last opened" is kept by day (devices.ts); rounds down what older versions stored.
     ["deviceLastSeen", db.prepare("UPDATE devices SET last_seen = last_seen - (last_seen % 86400000) WHERE last_seen % 86400000 != 0")],
     // No longer written (auth.ts); clears what older versions stored.

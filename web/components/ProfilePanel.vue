@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { renderSVG } from "uqr";
-import { guard, myInviteLink, setMyAvatar, setAddPolicy, setDisplayName, setReceipts, toast, ui } from "../session.js";
+import { anyNameOf, guard, myInviteLink, setBlocked, setMyAvatar, setAddPolicy, setDisplayName, setReceipts, toast, ui } from "../session.js";
 import { RANDOM_ID_RE } from "../../src/shared/ids.js";
 import { Copy, EyeOff, KeyRound, Link2, UserRound, X } from "@lucide/vue";
 import { dismissBackupReminder, onboarding } from "../onboarding.js";
@@ -37,6 +37,10 @@ const changePolicy = guard(async (e: Event) => {
   const v = (e.target as HTMLSelectElement).value as "ask" | "anyone";
   await setAddPolicy(v);
   toast(v === "ask" ? $t("以后别人拉你进群要先经过你同意") : $t("群主和管理员可以直接把你拉进群"));
+});
+const unblock = guard(async (u: string) => {
+  await setBlocked(u, false);
+  toast($t("已解除屏蔽 {name}", { name: anyNameOf(u) }));
 });
 const toggleReceipts = guard(async () => setReceipts(!ui.receipts));
 const copy = (text: string, done: string) => navigator.clipboard?.writeText(text).then(() => toast(done));
@@ -110,6 +114,17 @@ const copy = (text: string, done: string) => navigator.clipboard?.writeText(text
         <p class="muted small">{{ $t('打开时，你看过的消息会告诉群里的成员，你也能看到自己的消息有几人已读。回执和消息一样端到端加密，服务器不知道谁读了什么。关闭后这台设备不再发送，也不显示别人的已读。') }}</p>
       </div>
 
+      <div v-if="ui.blocked.length" id="blockedList" class="field">
+        <div class="muted small">{{ $t('已屏蔽的人') }}</div>
+        <ul class="blocked">
+          <li v-for="u in ui.blocked" :key="u" class="row" :data-user="u">
+            <span class="grow">{{ anyNameOf(u) }}<span v-if="anyNameOf(u) !== u" class="muted small"> · {{ u }}</span></span>
+            <button class="small unblock" @click="unblock(u)">{{ $t('解除屏蔽') }}</button>
+          </li>
+        </ul>
+        <p class="muted small">{{ $t('他们的消息不会显示，也不能私聊你或邀请你进群。他们不会收到通知。') }}</p>
+      </div>
+
       <div class="field">
         <div class="muted small">{{ $t('界面语言') }}</div>
         <LangSwitch />
@@ -130,6 +145,9 @@ const copy = (text: string, done: string) => navigator.clipboard?.writeText(text
 .warn p { margin: .4rem 0; }
 code { font-size: 15px; word-break: break-all; }
 .ico { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; }
+.blocked { list-style: none; margin: .3rem 0 0; padding: 0; }
+.blocked li { gap: .5rem; padding: .3rem 0; }
+.blocked code, .blocked span { word-break: break-all; }
 .qr { width: 176px; margin: .6rem auto; }
 .qr :deep(svg) { width: 100%; height: auto; display: block; }
 </style>

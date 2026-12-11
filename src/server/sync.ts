@@ -5,6 +5,7 @@
 //   { t: "rooms" }    my group list changed (added, removed, role, an invitation)
 //   { t: "links" }    a new device asks to be approved, or a request was answered
 //   { t: "history" }  chat history was asked for, declined or sent to a device
+//   { t: "blocks" }   I blocked or unblocked someone on another device
 //
 //   { t: "room", r, seq, loud }  group r has entries up to seq (loud: a chat message)
 //   { t: "work", r, user }       group r waits for a member to commit (user's
@@ -30,7 +31,7 @@ import { requireUser, sameOrigin, type Vars } from "./auth.js";
 import { tr } from "./lang.js";
 import type { Env } from "./env.js";
 
-export type SyncEvent = "rooms" | "links" | "history";
+export type SyncEvent = "rooms" | "links" | "history" | "blocks";
 
 /** WebSocket close code: this device was revoked (as rooms use it, see socket.ts). */
 const REVOKED = 4010;

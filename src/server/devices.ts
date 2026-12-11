@@ -93,7 +93,7 @@ async function certOk(db: D1Database, user: string, sigKey: Uint8Array, cert: un
   return !!ik && typeof cert === "string" && (await verify(ik, cert, certMessage(user, sigKey)));
 }
 
-async function revoke(env: DevicesEnv, user: string, id: string) {
+export async function revoke(env: DevicesEnv, user: string, id: string) {
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare("UPDATE devices SET revoked_at=? WHERE id=? AND user=? AND revoked_at IS NULL").bind(now, id, user),

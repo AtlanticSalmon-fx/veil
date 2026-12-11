@@ -8,7 +8,7 @@ import type { RoomInfo } from "../../src/client/device.js";
 import { forgetFile } from "../fileCache.js";
 import { localNotify } from "../notify.js";
 import { type RoomEntry, bump, device, mls, rooms, ui } from "./core.js";
-import { mentionsMe } from "./views.js";
+import { hiddenFrom, mentionsMe } from "./views.js";
 import { ensureDmPeers, refreshRoomInvites } from "./invites.js";
 import { noteUnread } from "./ai.js";
 import { lazy } from "./lazy.js";
@@ -29,7 +29,7 @@ export async function ensureRoom(id: string, info?: RoomInfo, loaded?: LoadedRoo
       bump();
       // Someone else's new message (not one replayed from the backlog).
       // A mention gets through even when the room is muted.
-      if (m.kind !== "system" && m.sender !== client.name && m.ts > Date.now() - 60_000) localNotify(id, mentionsMe(m)).catch(() => {});
+      if (m.kind !== "system" && m.sender !== client.name && !hiddenFrom(m) && m.ts > Date.now() - 60_000) localNotify(id, mentionsMe(m)).catch(() => {});
     };
     // A new announcement is for everyone: it gets through like a mention.
     client.onNotice = () => {

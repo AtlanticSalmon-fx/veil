@@ -283,6 +283,13 @@ const en: Dict = {
   "至少要留一个 passkey": "At least one passkey must stay",
   // ---- push notifications (push.ts) ----
   "你有新消息": "You have a new message",
+  // ---- moderation (moderation.ts, admin.ts, auth.ts) ----
+  "不能停用自己的账号": "You cannot suspend your own account",
+  "不能停用管理员的账号": "An admin's account cannot be suspended",
+  "这条举报已经处理过了": "This report has already been handled",
+  "这个账号已被本站管理员停用": "This account has been suspended by this site's admin",
+  "不能和 {user} 私聊": "You cannot start a chat with {user}",
+  "最多屏蔽 {max} 个人": "You can block at most {max} people",
 };
 
 export default en;
