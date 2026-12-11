@@ -33,6 +33,7 @@ const SUITES = [
   { name: "i18n", server: false, chrome: false },
   { name: "mls-vectors", server: false, chrome: false },
   { name: "fuzz", server: false, chrome: false },
+  { name: "persist", server: false, chrome: false },
   { name: "e2e", server: true, chrome: false },
   { name: "selfhost", server: true, chrome: false, only: "workerd" },
   { name: "devices", server: true, chrome: false },

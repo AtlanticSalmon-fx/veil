@@ -10,6 +10,7 @@
     "test:all": "node scripts/test-all.mjs",
     "release:notes": "node scripts/release-notes.mjs",
     "test:devices": "tsx tests/devices.ts",
+    "test:persist": "tsx tests/persist.ts",
     "test:sync": "tsx tests/sync.ts",
     "test:sync-ui": "tsx tests/sync-ui.ts",
     "test:lazy-rooms": "tsx tests/lazy-rooms.ts",
