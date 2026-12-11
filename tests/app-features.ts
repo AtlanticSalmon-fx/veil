@@ -91,6 +91,7 @@ const FAKE_NATIVE = `(() => {
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"], headless: true });
   const errors: string[] = [];
+  const langLabels: Record<string, string> = {};
   const ready = (p: Page, v: string) => p.waitForFunction((v) => (window as any).veilReady === v || (window as any).veilError, v, { timeout: 20000 });
 
   async function user(label: string, displayName: string, inApp = false, passkeyFails = false) {
@@ -107,6 +108,7 @@ async function main() {
     p.on("console", (m) => m.type() === "error" && !m.text().includes("Failed to fetch") && errors.push(`${label}: ${m.text()}`));
     await p.goto(`${BASE}/`);
     await ready(p, "auth");
+    langLabels[label] = (await p.textContent('#langSelect option[value=""]'))?.trim() ?? "";
     await p.fill("#regDisplayName", displayName);
     await p.click("#register");
     await ready(p, "phrase");
@@ -123,6 +125,7 @@ async function main() {
   // 0. In the app, the passkey was made through the app (Credential Manager), not the WebView.
   const log0 = await b.evaluate(() => localStorage.getItem("nativeLog") ?? "");
   check("App 里注册：passkey 经 App 的密钥管理器创建", log0.includes("passkey:create"), log0);
+  check("语言选择：App 里默认项是「跟随系统」，浏览器里是「跟随浏览器」", langLabels.bob === "跟随系统" && langLabels.alice === "跟随浏览器", JSON.stringify(langLabels));
   // The phone's Credential Manager refuses the request: fall back to the WebView's WebAuthn.
   const carol = await user("carol", "Carol", true, true);
   const log1 = await carol.p.evaluate(() => localStorage.getItem("nativeLog") ?? "");
