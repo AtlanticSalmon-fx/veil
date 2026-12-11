@@ -170,6 +170,42 @@ async function main() {
   await shot(c, "receipts-setting");
   await c.click("#profilePanel button:has-text('关闭')");
 
+  // ---- an AI answer that used many messages ends in view ----
+  // Each message sent to the AI gets a "sent to AI" mark when the answer is
+  // posted. Many of them, some on screen, push the answer down by more than
+  // the "near the bottom" margin; the browser's own scroll (keeping the
+  // screen still) used to let go of the bottom then, leaving the answer below.
+  const gap = (p: Page) => p.evaluate(() => {
+    const el = document.querySelector(".scroll")!;
+    return Math.round(el.scrollHeight - el.scrollTop - el.clientHeight);
+  });
+  for (let i = 1; i <= 20; i++) await say(a, `第 ${i} 条讨论`);
+  await a.context().route("**/api/rooms/*/ai", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 200, contentType: "text/event-stream", body: `data: ${JSON.stringify({ text: "一句话总结：周三前定稿。" })}\n\ndata: [DONE]\n\n` })
+      : route.continue(),
+  );
+  await a.fill("#text", "@AI 总结一下讨论");
+  await a.press("#text", "Enter");
+  await a.waitForSelector("#aiWarning");
+  const boxes = a.locator("#aiContext li input");
+  const n = await boxes.count();
+  for (let i = Math.max(0, n - 15); i < n; i++) await boxes.nth(i).check();
+  await a.click("#aiSend");
+  for (const p of [a, b]) await p.waitForSelector("#log li.ai[data-id]:has-text('一句话总结')", { timeout: 15000 });
+  await sleep(600);
+  const marks = await a.locator("#log .shared-tag").count();
+  const gaps = [await gap(a), await gap(b)];
+  await shot(a, "ai-answer-in-view");
+  check("@AI 勾了 15 条上下文：回答发出后，提问的人和其他成员都停在最底下，看得到回答", marks >= 15 && gaps.every((g) => g <= 1), `标记 ${marks}，离底部 ${gaps.join(" / ")}px`);
+  // Someone reading older messages is not pulled down.
+  await b.evaluate(() => (document.querySelector(".scroll")!.scrollTop = 0));
+  await sleep(200);
+  await say(a, "往上翻的人不会被拉下来");
+  await sleep(400);
+  const top = await b.evaluate(() => document.querySelector(".scroll")!.scrollTop);
+  check("往上翻看旧消息时，新消息不会把人拉回底部", top < 50, `scrollTop ${top}`);
+
   // Phone width, dark.
   if (SHOTS) {
     await b.setViewportSize({ width: 390, height: 844 });

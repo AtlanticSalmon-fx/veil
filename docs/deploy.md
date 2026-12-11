@@ -25,7 +25,7 @@ All the names can be changed: see [Names and optional settings](#names-and-optio
 ## Step 1: Prepare your Cloudflare account
 
 1. Sign up or log in at [Cloudflare](https://dash.cloudflare.com/). The free plan is enough.
-2. **Open the Workers page once**: in the sidebar, **Compute (Workers) → Workers & Pages**. The first visit asks you to pick a `workers.dev` subdomain (say `alice`); your URL will then be `https://veil-poc.alice.workers.dev`. Deployment fails without a subdomain.
+2. **Open the Workers page once**: in the sidebar, **Compute (Workers) → Workers & Pages**. The first visit asks you to pick a `workers.dev` subdomain (say `alice`); your URL will then be `https://veil-poc.alice.workers.dev`. Deployment fails without a subdomain. The subdomain is shared by every Worker in the account and is awkward to change later, so pick a short one now if you care about the address (see [Custom domain](#custom-domain-optional)).
 3. **Enable R2**: in the sidebar, **R2 Object Storage**, then enable it. It costs nothing within the free allowance, but Cloudflare usually asks for a payment method first. If R2 is not enabled, the deployment stops at the R2 bucket step and tells you so.
 4. **Workers AI needs no setup**: every account has it, and the deployment binds it automatically.
 5. Note your **Account ID**: after logging in, it is the 32-character string in the address bar, `https://dash.cloudflare.com/<account-id>/...`. It is also shown on the right of the Workers & Pages overview.
@@ -86,7 +86,7 @@ It takes about 2 minutes. Open the finished run: the summary shows your URL. Vis
 2. Your ID is under your name in the bottom-left corner (the full ID is in **Profile**). To add more admins, add the variable `VEIL_ADMINS` (comma-separated IDs) under **Settings → Secrets and variables → Actions → Variables** in your repository and deploy again.
 3. Click `+` above the group list to create a group, then enter someone's ID in the members panel or send them an invite link. They need to register at the same URL first and accept the invitation.
 4. New accounts cannot use the built-in Workers AI by default. An admin enables it per account from the shield icon in the bottom-left corner (**Admin**, visible to admins only); each group's owner turns on @AI for the group in the members panel.
-5. If you want your own domain, set it up before inviting anyone: passkeys are tied to the domain (see [Custom domain](#custom-domain-optional)).
+5. If you want your own domain or a shorter address, set it up before inviting anyone: passkeys and each browser's chat history are tied to the address (see [Custom domain](#custom-domain-optional)).
 
 ## Backups and alerts
 
@@ -172,11 +172,44 @@ The **first account registered** after deployment is the admin (on deployments u
 
 ## Custom domain (optional)
 
-Cloudflare dashboard → your Worker → **Settings → Domains & Routes** → add a custom domain. The domain must be in the same Cloudflare account.
+By default the address is `https://<Worker name>.<account subdomain>.workers.dev`, for example `https://veil-poc.alice.workers.dev`. If that is too long, there are three ways to shorten it. **Settle on the address before anyone registers**: passkeys, the chat history in each browser and every link people have saved are tied to it, and changing it later means everyone sets up again on the new address (see [Changing the address later](#changing-the-address-later)).
 
-Passkeys are bound to the domain. A passkey registered at the `workers.dev` URL does not work on the new domain: each person has to choose **Lost your passkey? Recover with your recovery phrase** there and enter their 24 words, which attaches a new passkey to the account. Groups and chat history are stored in the browser and are tied to the URL as well. So **settle on the domain before you invite anyone**.
+| Way | Example | When |
+|---|---|---|
+| Your own domain (recommended) | `https://chat.example.com` | Any time. The old address keeps working |
+| A short Worker name | `https://chat.alice.workers.dev` | Only on the first deployment |
+| A short `workers.dev` subdomain | `https://veil-poc.al.workers.dev` | Before the first deployment. It changes the address of every Worker in the account |
+
+### Your own domain
+
+1. The domain has to be an active zone in the same Cloudflare account (add it to Cloudflare first if it isn't). A subdomain such as `chat.example.com` is fine, as long as it doesn't already have a CNAME record.
+2. Cloudflare dashboard → **Workers & Pages** → your Worker → **Settings → Domains & Routes → Add → Custom Domain**. Enter the hostname and click **Add Custom Domain**. Cloudflare creates the DNS record and the certificate; the address may take a few minutes to start working.
+3. Add the hostname to the repository variable `VEIL_TURNSTILE_DOMAINS` and run **Deploy to Cloudflare** once more, so the sign-up bot check works there (for a widget you made by hand, add the hostname in the dashboard instead). If you set `VEIL_URL` for the [uptime check](monitoring.md), change it to the new address.
+
+Nothing else needs changing. The server takes the passkey domain and the allowed origin from the address each request arrives at, and serves `/.well-known/assetlinks.json` (passkeys in the Android app) on every address. The deploy script doesn't manage routes, so later deployments leave the custom domain in place. It also keeps the `workers.dev` address switched on, so the old address stays as a second way in.
 
 With your own domain you can also turn on Cloudflare's free **Onion Routing** (the domain's **Network** page), so Tor Browser users reach the site through Cloudflare's onion service instead of an exit node. See [tor.md](tor.md#onion-routing-needs-your-own-domain), which also explains what does and does not work over Tor.
+
+### A short Worker name
+
+The Worker name is the first part of the address (default `veil-poc`). To get, say, `chat`, set the repository variable `VEIL_WORKER_NAME` to `chat` (or fill in the Worker name input) **before the first deployment**. Don't rename it afterwards: the groups' ciphertext lives in this Worker's Durable Objects, so a new name gives you a new, empty instance (see [Names and optional settings](#names-and-optional-settings)).
+
+### A short `workers.dev` subdomain
+
+The subdomain you picked when you first opened Workers & Pages (`alice` above) belongs to the whole account. You can change it under **Workers & Pages** → **Change** next to your subdomain, but every Worker in the account moves to the new subdomain at once, including other projects you run there, and you should not count on the old addresses continuing to work. So do this only before the first deployment, or treat it as the "old address goes away" case below. If the account also hosts something other people depend on, use your own domain instead.
+
+### Changing the address later
+
+If people already use Veil, **add the new address and keep the old one working for a while** (a custom domain does this by itself). Nobody is cut off: people carry on at the old address and each person moves when it suits them. At the new address their browser starts from nothing, as on a new device:
+
+- **Signing in.** Passkeys only work on the domain they were made for. At the new address, choose **Lost your passkey? Recover with your recovery phrase** and enter the 24 words. This adds a passkey for the new address, and the browser joins the person's groups by itself. (**Confirm with another device** needs a passkey sign-in first, so it doesn't help here.) Someone who has lost their recovery phrase cannot move and can only keep using the old address.
+- **Earlier chat history** is stored in the browser per address, so the new address starts empty; new messages arrive normally. While the old address still opens, the history can be brought over: at the new address open **My devices → Get earlier chat history from my other devices**, then open the old address in the old browser and click **Send chat history**. This is the main reason to keep the old address until everyone has moved.
+- **Notifications** belong to an address. Turn them on again at the new one (on iPhone, add the new address to the Home Screen). Once the history is sent, remove the old browser under **My devices**, or it keeps getting notifications too.
+- **Links.** Group invite links, sign-up invite links and bookmarks point to the old address. They work as long as it does; after that, make new ones.
+- **Android app.** **App settings → Change server** (or **Change server** at the bottom of the sign-in page), enter the new address and sign in as above. Nothing else to configure: the app's passkeys follow the server's address.
+- **Your settings.** Update `VEIL_TURNSTILE_DOMAINS` and `VEIL_URL` as in step 3 above.
+
+If the old address is already gone (for example after changing the `workers.dev` subdomain), everything above still applies, except that earlier chat history cannot be brought over and old links stop working. Accounts, groups and the server's data are not affected, because the Worker is the same.
 
 ## Costs
 
