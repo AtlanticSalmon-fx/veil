@@ -9,6 +9,8 @@ on:
       - "formal/**"
       - "src/shared/identity.ts"
       - "src/shared/recovery.ts"
+      - "src/shared/hook.ts"
+      - "src/client/apply.ts"
       - "src/client/history.ts"
       - "src/client/sealed.ts"
       - "src/client/commit.ts"

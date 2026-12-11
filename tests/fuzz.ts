@@ -35,6 +35,8 @@ import { makeRequest, sealHistory, openHistory } from "../src/client/history.ts"
 import { cleanAvatar, AVATAR_MAX_BYTES } from "../src/shared/avatar.ts";
 import { cleanQuote, cleanMentions, QUOTE_MAX, MENTIONS_MAX } from "../src/shared/chat.ts";
 import { cleanTaskOp, TASKS_MAX, TASK_TEXT_MAX, TASKS_SYNC_MAX } from "../src/shared/tasks.ts";
+import { HOOKS_MAX, HOOK_ID_RE, HOOK_MAX, HOOK_NAME_MAX, HOOK_TITLE_MAX, cleanHookOp, cleanNote, newHook, openNote, parseHookConfig, sealNote } from "../src/shared/hook.ts";
+import { applyHookItem } from "../src/client/apply.ts";
 import { encodeIdentity, deviceId } from "../src/shared/identity.ts";
 import { pad, unpad } from "../src/shared/pad.ts";
 import { toB64 } from "../src/shared/b64.ts";
@@ -108,6 +110,8 @@ const task = fc.record(
   { id: msgId, text: fc.string(), by: user, to: user, src: msgId, ts, done: fc.record({ by: user, ts }), expiresAt: fc.integer() },
   { requiredKeys: ["id", "text", "by", "ts"] },
 );
+const hookId = fc.oneof(fc.constantFrom("hook-0000-0000-0001", "hook-0000-0000-0002", "hook-0000-0000-0003"), fc.stringMatching(/^[A-Za-z0-9_-]{16,32}$/));
+const hookEntry = fc.record({ id: hookId, name: fc.string(), key: bytesB64(32), by: user, ts, srv: fc.boolean() }, { requiredKeys: ["id", "name", "key", "by"] });
 const team = fc.record({ provider: fc.constantFrom("anthropic", "openai", "x"), baseUrl: fc.string(), model: fc.string(), apiKey: fc.string() });
 
 /** Payloads as an honest (or not quite honest) client would build them. */
@@ -130,9 +134,12 @@ const validPayload: fc.Arbitrary<Record<string, unknown>> = fc.oneof(
   fc.record({ type: fc.constant("task"), op: fc.constant("set"), id: msgId, done: fc.boolean(), to: fc.option(user), ts }, { requiredKeys: ["type", "op", "id", "ts"] }),
   fc.record({ type: fc.constant("task"), op: fc.constant("del"), id: msgId, ts }),
   fc.record({ type: fc.constant("task"), op: fc.constant("sync"), tasks: fc.array(task, { maxLength: 5 }), ts }),
+  fc.record({ type: fc.constant("hook"), op: fc.constant("add"), id: hookId, name: fc.string(), key: bytesB64(32), srv: fc.boolean(), ts }, { requiredKeys: ["type", "op", "id", "name", "key", "ts"] }),
+  fc.record({ type: fc.constant("hook"), op: fc.constant("del"), id: hookId, ts }),
+  fc.record({ type: fc.constant("hook"), op: fc.constant("sync"), hooks: fc.array(hookEntry, { maxLength: 5 }), ts }),
 );
 
-const FIELDS = ["type", "text", "ts", "exp", "re", "at", "all", "th", "name", "avatar", "repeat", "file", "ai", "seconds", "team", "edit", "target", "by", "upTo", "emoji", "on", "item", "list", "op", "id", "to", "src", "done", "tasks"];
+const FIELDS = ["type", "text", "ts", "exp", "re", "at", "all", "th", "name", "avatar", "repeat", "file", "ai", "seconds", "team", "edit", "target", "by", "upTo", "emoji", "on", "item", "list", "op", "id", "to", "src", "done", "tasks", "key", "srv", "hooks"];
 
 /** A valid payload with some fields (or something inside them) replaced by hostile values. */
 const mutated = fc
@@ -155,7 +162,7 @@ const encodePayload = (p: unknown) => pad(te.encode(JSON.stringify(p)));
 
 // ---- what a parsed payload must look like ----------------------------------------
 
-const TYPES = new Set(["text", "meta", "file", "ai", "timer", "settings", "edit", "recall", "notice", "profile", "read", "react", "pin", "pins", "task", "unknown"]);
+const TYPES = new Set(["text", "meta", "file", "ai", "timer", "settings", "edit", "recall", "notice", "profile", "read", "react", "pin", "pins", "task", "hook", "unknown"]);
 const isNum = (x: unknown) => typeof x === "number" && Number.isFinite(x);
 const cp = (s: string) => [...s].length;
 
@@ -211,6 +218,11 @@ function payloadProblem(p: Payload): string | null {
       if (p.op === "add") return p.text && cp(p.text) <= TASK_TEXT_MAX ? null : "task text";
       if (p.op === "sync") return p.tasks.length && p.tasks.length <= TASKS_SYNC_MAX ? null : "task sync";
       return /^\d{1,15}$/.test(p.id) ? null : "task id";
+    case "hook": {
+      const ok = (h: { id: string; name?: string; key?: string }) => HOOK_ID_RE.test(h.id) && (h.name === undefined || (!!h.name && cp(h.name) <= HOOK_NAME_MAX && !BIDI.test(h.name))) && (h.key === undefined || /^[A-Za-z0-9+/]{43}=$/.test(h.key));
+      if (p.op === "sync") return p.hooks.length && p.hooks.every((h) => ok(h) && ID_RE.test(h.by) && !!h.name && !!h.key) ? null : "hook sync";
+      return ok(p) && (p.op === "del" || (!!p.name && !!p.key)) ? null : "hook";
+    }
   }
   return null;
 }
@@ -246,6 +258,7 @@ function applyProblem(c: VeilClient, seq: number, { sender, payload }: Step): st
     ai: c.aiEnabled, team: JSON.stringify(c.teamAi), edit: c.editWindow, timer: c.timer, notice: JSON.stringify(c.notice),
     avatar: c.groupAvatar?.id ?? "", msgs: new Map(c.messages.map((m) => [m.id, { text: m.text, kind: m.kind, sender: m.sender, recalled: !!m.recalled }])),
     tasks: new Map([...c.tasks].map(([id, t]) => [id, t.by])), errors: c.errors.length,
+    hooks: new Map([...c.hooks].map(([id, h]) => [id, `${h.key} ${h.gone !== undefined}`])),
   };
   let p: Payload;
   try {
@@ -281,6 +294,14 @@ function applyProblem(c: VeilClient, seq: number, { sender, payload }: Step): st
   }
   if (c.pins.length > PINS_MAX) return `${c.pins.length} pins`;
   if (c.tasks.size > TASKS_MAX) return `${c.tasks.size} tasks`;
+  if (c.hookList.length > HOOKS_MAX) return `${c.hookList.length} webhooks`;
+  for (const [id, h] of c.hooks) {
+    const was = before.hooks.get(id);
+    if (was === `${h.key} ${h.gone !== undefined}`) continue;
+    if (!manager) return `${sender} (${role}) changed the webhooks`;
+    if (was !== undefined && (!was.startsWith(`${h.key} `) || was.endsWith(" true"))) return `webhook ${id}: its key was replaced, or it came back after it was deleted`;
+  }
+  if (c.hooks.size < before.hooks.size) return "a webhook was forgotten";
   for (const [id, by] of before.tasks) if (!c.tasks.has(id) && sender !== by && !manager && p.type === "task" && p.op === "del") return `${sender} deleted ${by}'s task`;
   for (const m of c.messages) if (m.kind === "system" && /\{@zed\}/.test(m.text)) return `a typed "{@zed}" became a member token: ${m.text}`;
   for (const [u, upTo] of c.reads) if (upTo > seq) return `read receipt of ${u} points past the log (${upTo} > ${seq})`;
@@ -395,6 +416,46 @@ async function main() {
     }
   }), RUNS * 3);
 
+  // Webhook notifications: ciphertext from outside the group, opened with a
+  // key every member has. Whatever is inside (or instead of it) must not
+  // stop a device, and what comes out is cleaned.
+  const hk = newHook();
+  const hc = makeClient("carol");
+  hc.hooks.set(hk.id, { id: hk.id, name: "CI", key: toB64(hk.key), by: "alice", ts: 0, seq: 1 });
+  let hseq = 10;
+  await prop("Webhook 通知：任意字节、被篡改的密文、密文里的任意 JSON，都不抛异常；显示出来的都合规", fc.asyncProperty(
+    fc.oneof(
+      fc.uint8Array({ maxLength: 400 }).map((b) => ({ data: toB64(b) as unknown, raw: true })),
+      hostile.map((data) => ({ data: data as unknown, raw: true })),
+      fc.oneof(fc.jsonValue({ maxDepth: 2 }), fc.record({ id: fc.oneof(fc.stringMatching(/^[A-Za-z0-9_-]{8,20}$/), hostile), ts: fc.oneof(ts, hostile), title: fc.oneof(fc.string(), hostile), body: fc.oneof(fc.string(), hostile), url: fc.oneof(fc.webUrl(), hostile), level: fc.oneof(fc.constantFrom("ok", "fail", "info"), hostile) })).map((note) => ({ data: note as unknown, raw: false })),
+    ),
+    fc.constantFrom(hk.id, "hook-0000-0000-0009", "", "__proto__"),
+    async ({ data, raw }, sender) => {
+      let b64 = data as string;
+      if (!raw) {
+        // Sealed by hand, so that anything at all can be inside.
+        const plain = pad(te.encode(JSON.stringify(data) ?? "null"));
+        if (plain.length > HOOK_MAX) return;
+        const nonce = crypto.getRandomValues(new Uint8Array(12));
+        const key = await crypto.subtle.importKey("raw", hk.key as Uint8Array<ArrayBuffer>, "AES-GCM", false, ["encrypt"]);
+        const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: te.encode(`veil-hook-v1\nfuzzroom\n${hk.id}`) }, key, plain as Uint8Array<ArrayBuffer>));
+        b64 = toB64(new Uint8Array([...nonce, ...ct]));
+      }
+      const before = hc.messages.length;
+      await applyHookItem(hc, { seq: ++hseq, sender, data: b64, at: Date.now() });
+      if (hc.errors.length) throw new Error(`client error: ${hc.errors[0]}`);
+      if (hc.hookStash.length > 20 || hc.hookSeen.length > 500) throw new Error("stash or seen list grew past its limit");
+      for (const m of hc.messages.slice(before)) {
+        if (m.kind !== "hook" || m.sender !== "" || m.at || m.all || !m.text || m.hook?.id !== hk.id) throw new Error(`bad notification ${JSON.stringify(m)}`);
+        if (cp(m.hook.title) > HOOK_TITLE_MAX || BIDI.test(m.text) || (m.hook.url !== undefined && !/^https?:/.test(m.hook.url))) throw new Error(`unclean notification ${JSON.stringify(m)}`);
+        if (sender !== hk.id) throw new Error("a notification was shown under a webhook it did not come through");
+      }
+      JSON.parse(stored(hc));
+    },
+  ));
+  const rt = await sealNote({ room: "fuzzroom", hook: hk.id, key: hk.key }, { title: "t", body: "b" });
+  if (!(await openNote(hk.key, "fuzzroom", hk.id, rt))) throw new Error("sealNote/openNote round trip");
+
   await prop("其他清洗函数（附件、头像、引用、@、收藏/置顶、待办、unpad）：任意输入不抛异常，结果合规", fc.property(
     fc.oneof(hostile, fileRef, avatar, quote, savedDraft, savedEntry, task, fc.record({ op: fc.constantFrom("add", "set", "del", "sync"), text: hostile, id: hostile, to: hostile, tasks: fc.array(fc.oneof(task, hostile)) })),
     fc.uint8Array({ maxLength: 64 }),
@@ -409,6 +470,14 @@ async function main() {
       cleanSavedEntry(v);
       const op = cleanTaskOp(v);
       if (op?.op === "sync" && op.tasks.some((t) => !t.text || cp(t.text) > TASK_TEXT_MAX)) throw new Error("task sync");
+      cleanHookOp(v);
+      const n = cleanNote(v);
+      if (n && (cp(n.title) > HOOK_TITLE_MAX || cp(n.body) > HOOK_MAX || (!n.title && !n.body) || BIDI.test(n.title + n.body) || (n.url !== undefined && !/^https?:/.test(n.url)))) throw new Error("note");
+      try {
+        parseHookConfig(v as string);
+      } catch (e) {
+        if (!/not a Veil webhook configuration string/.test(String(e))) throw e;
+      }
       const u = unpad(bytes);
       if (u.length > bytes.length) throw new Error("unpad");
       if (unpad(pad(bytes)).length !== bytes.length) throw new Error("pad/unpad round trip");
@@ -423,17 +492,18 @@ async function main() {
   const req = await makeRequest(impl, "newdev", signer.signKey);
   const historyMsg = fc.record(
     {
-      id: fc.oneof(msgId, hostile), seq: fc.oneof(fc.nat(), hostile), kind: fc.constantFrom("text", "system", "file", "ai", "x"),
+      id: fc.oneof(msgId, hostile), seq: fc.oneof(fc.nat(), hostile), kind: fc.constantFrom("text", "system", "file", "ai", "hook", "x"),
       sender: fc.oneof(user, hostile), text: fc.oneof(fc.string(), hostile), epoch: fc.oneof(fc.nat(), hostile), ts: fc.oneof(ts, hostile),
       expiresAt: fc.oneof(fc.integer(), hostile), ttl: hostile, recv: hostile, edited: hostile, re: fc.oneof(quote, hostile),
       at: fc.oneof(fc.array(user), hostile), file: fc.oneof(fileRef, hostile), ai: fc.oneof(fc.record({ model: hostile, question: hostile, shared: fc.oneof(fc.array(hostile), hostile) }), hostile),
+      hook: fc.oneof(fc.record({ id: fc.oneof(hookId, hostile), title: fc.oneof(fc.string(), hostile), sent: fc.oneof(ts, hostile), level: hostile, url: fc.oneof(fc.webUrl(), hostile) }), hostile),
     },
     { requiredKeys: ["id", "seq", "kind"] },
   );
   await prop("历史同步：解开后的内容随便怎么写都不抛异常，结果合规", fc.asyncProperty(
     fc.record({
       from: hostile,
-      rooms: fc.oneof(hostile, fc.array(fc.record({ id: fc.oneof(fc.stringMatching(/^[A-Za-z0-9_-]{1,64}$/), hostile), name: hostile, messages: fc.oneof(fc.array(historyMsg, { maxLength: 6 }), hostile), profiles: fc.oneof(fc.array(fc.tuple(user, fc.oneof(fc.string(), hostile), fc.oneof(avatar, hostile))), hostile), avatar: fc.oneof(avatar, hostile) }), { maxLength: 3 })),
+      rooms: fc.oneof(hostile, fc.array(fc.record({ id: fc.oneof(fc.stringMatching(/^[A-Za-z0-9_-]{1,64}$/), hostile), name: hostile, messages: fc.oneof(fc.array(historyMsg, { maxLength: 6 }), hostile), profiles: fc.oneof(fc.array(fc.tuple(user, fc.oneof(fc.string(), hostile), fc.oneof(avatar, hostile))), hostile), avatar: fc.oneof(avatar, hostile), hooks: fc.oneof(fc.array(fc.oneof(hookEntry, hookEntry.map((h) => ({ ...h, gone: true })), hostile), { maxLength: 4 }), hostile) }), { maxLength: 3 })),
       verified: fc.oneof(hostile, fc.array(fc.tuple(fc.oneof(user, hostile), fc.oneof(bytesB64(32), hostile)))),
     }),
     async (payload) => {
@@ -449,6 +519,12 @@ async function main() {
         if (!Number.isSafeInteger(m.seq) || typeof m.id !== "string" || !m.id || typeof m.text !== "string" || !isNum(m.ts) || !isNum(m.epoch) || (m.recv !== undefined && !isNum(m.recv)) || (m.edited !== undefined && !isNum(m.edited))) {
           throw new Error(`message ${JSON.stringify(m).slice(0, 300)}`);
         }
+        if ((m.kind === "hook") !== !!m.hook || (m.hook && (m.sender !== "" || !HOOK_ID_RE.test(m.hook.id) || !isNum(m.hook.sent) || !m.text.startsWith(m.hook.title) || (m.hook.url !== undefined && !/^https?:/i.test(m.hook.url))))) {
+          throw new Error(`notification ${JSON.stringify(m).slice(0, 300)}`);
+        }
+      }
+      for (const r of h.rooms) for (const k of r.hooks ?? []) {
+        if (!HOOK_ID_RE.test(k.id) || !k.name || !/^[A-Za-z0-9+/]{43}=$/.test(k.key) || !ID_RE.test(k.by) || (k.gone !== undefined && k.gone !== true)) throw new Error(`webhook ${JSON.stringify(k)}`);
       }
     },
   ), Math.max(30, Math.floor(RUNS / 3)));

@@ -14,6 +14,7 @@ which nobody else has looked at:
 | [send_token.pv](send_token.pv) | Sealed-sender tokens from the MLS exporter; the room accepts a post only with the epoch's token; removal closes older epochs | `src/client/sealed.ts`, `src/server/room.ts` |
 | [send_anon.pv](send_anon.pv) | The server cannot tell which member made a sealed post (observational equivalence) | `src/client/sealed.ts` |
 | [commit_check.pv](commit_check.pv) | `checkCommit`: members apply only membership changes the room allowed | `src/client/commit.ts`, `src/client/incoming.ts`, `src/server/room.ts` |
+| [hook.pv](hook.pv) | Webhooks: notifications encrypted by the sender under a per-webhook key, the delivery token, members taking a webhook only from the owner or an admin | `src/shared/hook.ts`, `src/client/apply.ts`, `src/client/veil.ts`, `src/server/room.ts`, `src/server/ops.ts` |
 
 The tool is [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/) 2.05.
 The attacker in every model is Dolev–Yao: it controls the network, and
@@ -60,6 +61,11 @@ otherwise a "true" could just mean the honest run never finishes.
 | send_anon | holds | The server cannot tell whether A or B made a sealed post. |
 | commit_check C1–C3 | hold | Members apply only what the room allowed that committer; an ordinary member cannot get a removal applied; commits applied as the owner's were made by the owner. |
 | commit_check C4 | attack (the old bug) | Without `checkCommit`, a member hides "remove X" in its encrypted commit and declares an add. Fixed in December 2026. |
+| hook W1, W2 | hold | The server cannot read a webhook's notifications and cannot write one, although it sees every delivery and has the delivery token. |
+| hook W3 | attack (known) | Whoever has a webhook's key (every member, a member removed later, the server for the webhook that carries its own alerts) can write its notifications when the server helps. In [webhooks.md](../docs/webhooks.md): delete and re-add webhooks after removing someone. |
+| hook W4 | holds | Members take a webhook only from the owner or an admin, so an ordinary member cannot give the group one of its own. |
+| hook W5 | attack (control) | Without that check it can. |
+| hook W6, W7 | hold | With an honest room: the database (the token's hash) and the webhook's key do not give the token, and the room stores only what the token's holder posted. |
 
 ## Findings
 
@@ -148,3 +154,9 @@ the key the safety code covered (L4).
   member can do.
 - Not covered at all: passkey sign-in and sessions, registration and recovery against the server,
   invite links, consent, attachments (keys travel inside MLS), @AI, push, backups.
+- `hook.pv` does not model three things the code does. Replay: a member's device shows a
+  notification id once (`hookSeen`), so the server delivering the same ciphertext twice shows nothing
+  new; the model's W2 is not injective. Time: a webhook's key has no forward secrecy, so recorded
+  ciphertext opens for whoever gets the key later (W3 is the write side of the same limit).
+  Deletion: after a webhook is deleted, members refuse its later notifications by their place in the
+  log, which a malicious server orders.

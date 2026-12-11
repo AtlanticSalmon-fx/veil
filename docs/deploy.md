@@ -132,7 +132,7 @@ Add these as repository variables on the **Variables** tab (not Secrets):
 | `VEIL_URL` | Your Veil URL. When set, the uptime workflow checks every 30 minutes that the site is up |
 | `VEIL_AUTO_DEPLOY` | `true` deploys on every push to `main` |
 
-One more goes on the **Secrets** tab: `VEIL_ALERT_WEBHOOK`, the webhook URL alerts are sent to (Slack, Discord, Feishu/Lark, WeCom, ntfy and others). See [monitoring.md](monitoring.md).
+One more goes on the **Secrets** tab: `VEIL_ALERT_WEBHOOK`, the webhook URL alerts are sent to (Slack, Discord, Feishu/Lark, WeCom, ntfy and others), or the configuration string of a webhook in a Veil group. See [monitoring.md](monitoring.md).
 
 Names may only contain lowercase letters, digits and hyphens. The inputs you fill in when running the workflow by hand take precedence over these variables, which is handy for deploying a temporary test instance.
 

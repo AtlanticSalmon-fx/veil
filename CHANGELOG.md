@@ -11,6 +11,12 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 合并到 `main`、还没归入某个版本的改动写在这里。
 
+### 新增
+
+- **Webhook（加密投递）的协议和服务器部分**：群外的程序（CI、监控脚本）以后可以往群里发通知，而且读不到聊天。每个 Webhook 有一把加密密钥（群成员经 MLS 拿到）和一个投递令牌（只在配置串里，服务器只存它的 SHA-256）；发送方自己加密，服务器只转发密文，成员的设备解密。这一步只有协议、服务器接口（`POST /api/rooms/<群>/hooks/<编号>`）和客户端的收发逻辑，界面里还没有添加 Webhook 的入口，发送用的命令行工具和 GitHub Action 也在后面的版本里。服务器为此多存的东西见 [docs/metadata.zh-CN.md](docs/metadata.zh-CN.md) 4.2 节。没有数据库迁移。升级前就开着的旧页面不受影响：它们收不到通知，刷新后正常。
+- **Webhook 发送工具**：`notify/veil-notify.mjs`，一个没有依赖的文件（Node.js 20 以上），三种用法：GitHub Action（`uses: AtlanticSalmon-fx/veil/notify@main`，给 `status: ${{ job.status }}` 就报告成功或失败）、命令行（`node veil-notify.mjs "备份完成"`，可从标准输入读正文）、转发服务（`serve`，在本机接收 Grafana、Uptime Kuma、Sentry、GitHub 等只会发普通 Webhook 的工具，加密后转给 Veil）。通知在发送的那台机器上加密，服务器看不到内容。用法、能防什么不能防什么、怎么自己写发送程序见 [docs/webhooks.zh-CN.md](docs/webhooks.zh-CN.md)。在群里添加 Webhook 的界面还没做，随后加上。
+- **Veil 自己的报警可以发进群**：`VEIL_ALERT_WEBHOOK` 除了网址，现在也可以填 Veil 群里一个 Webhook 的配置串（`veilhook1:...`）。服务器把报警加密后发进群，Cloudflare 和自有服务器部署都支持，群也可以在另一台 Veil 服务器上。注意这是 Veil 在报告自己的问题，要紧的部署仍建议用 Veil 之外的渠道，见 [docs/monitoring.zh-CN.md](docs/monitoring.zh-CN.md)。
+
 ### 开发
 
 - `npm run typecheck` 现在也检查界面代码（`web/`，含 `.vue` 模板，用 vue-tsc），CI 一起跑。顺手修了查出来的 12 处类型错误，都不影响使用。

@@ -49,9 +49,25 @@ Supported destinations (the format is detected from the hostname; just paste the
 | Feishu / Lark group | Group settings → Bots → Add Bot → Custom Bot, copy the webhook URL (for security choose "custom keywords" and enter `Veil`; do not choose signature verification) |
 | WeCom group | Top right of the group → Add group bot, copy the webhook URL |
 | DingTalk group | Group settings → Bots → Custom; for security choose "custom keywords" and enter `Veil`; copy the webhook |
+| A Veil group | In the group, add a webhook for alerts and paste its configuration string (`veilhook1:...`) as the secret's value. See [below](#alerts-into-a-veil-group) |
 | Anything else | Any URL that accepts a JSON `POST`. It receives `{"text": "...", "kind": "errors" \| "ai" \| "backup", "site": "<worker name>"}` |
 
 Want email? ntfy, Slack and Feishu can all forward messages to email, and the uptime check and budget alert below send email on their own.
+
+### Alerts into a Veil group
+
+The alert address can also be a [Veil webhook](webhooks.md): the Worker then encrypts each alert itself and posts it into the group, where it shows up as a notification card. Nothing leaves Veil, and what is stored is ciphertext like any other notification.
+
+1. In the group that should get the alerts, the owner or an admin adds a webhook and says that it is for this server's alerts (members then see that its notifications are sent by the server). Copy the configuration string.
+2. Save it as the `VEIL_ALERT_WEBHOOK` secret in place of a URL, and deploy.
+3. **Admin** → **Send a test alert**.
+
+Two things to know before choosing this:
+
+- **Veil is reporting on itself.** An alert about failed requests has to get through the same server that is failing. For "is it up at all", keep the uptime check below, which runs outside Veil. For a deployment that matters, a channel outside Veil is the safer place for alerts.
+- **The server holds this webhook's configuration string**, so the server (whoever runs it) can write notifications under this webhook's name and read them. That is all it can do with it: it cannot read the group's chat. Use a webhook made only for this, and consider a small group of admins.
+
+The group can be on another Veil server: the alert is then delivered over HTTPS, encrypted the same way.
 
 A message looks like this: `[veil-poc] 25 requests failed (5xx) in the last 30 minutes. Threshold: 20.`
 

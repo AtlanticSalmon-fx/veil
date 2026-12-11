@@ -265,7 +265,7 @@ docker compose up -d
 9. **阅后即焚。** 成员面板里「消息定时消失」选一个时长（5 分钟到 4 周，群主和管理员可设）。之后的新消息到时间会从所有设备和服务器上删除。防不住对方截图或抄下来。
 10. **搜索。** 群列表上方的放大镜搜所有群，群标题栏的放大镜只搜当前群。搜索只在你这台设备上已解密的记录里进行，不经过服务器。
 
-更多细节：[通知与安装](docs/notifications.zh-CN.md)、[消息定时消失](docs/vanish.zh-CN.md)、[多设备等设计说明](docs/development.md)。
+更多细节：[通知与安装](docs/notifications.zh-CN.md)、[让 CI 和监控往群里发通知（Webhook）](docs/webhooks.zh-CN.md)、[消息定时消失](docs/vanish.zh-CN.md)、[多设备等设计说明](docs/development.md)。
 
 ## 安全
 

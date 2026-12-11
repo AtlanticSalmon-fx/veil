@@ -8,7 +8,7 @@ import { $t } from "../shared/i18n/index.js";
 import type { VeilClient } from "./veil.js";
 import { type Leaf, type Role, parsePayload, timerText } from "./messages.js";
 import { type CommitChanges, checkCommit } from "./commit.js";
-import { applyPayload, noteMembership } from "./apply.js";
+import { applyHookItem, applyPayload, noteMembership } from "./apply.js";
 import { finishUpgrade, joinNewGroup, scheduleTakeover, suspended } from "./upgrade.js";
 
 export async function handle(c: VeilClient, msg: any) {
@@ -192,6 +192,15 @@ export async function handleLogItem(c: VeilClient, item: {
 }) {
   if (item.seq <= c.since) return;
   if (!c.state || c.removed) return; // not a member (yet / anymore)
+  if (item.kind !== "commit" && item.kind !== "app") {
+    // A webhook's notification: not MLS, so it does not wait for anything
+    // the group is in the middle of. Any other kind is from a newer server:
+    // skipped, so this device does not stop here.
+    if (item.kind === "hook") await applyHookItem(c, item);
+    c.since = item.seq;
+    c.save();
+    return;
+  }
   const ours = item.kind === "commit" && item.id ? c.pending.get(item.id) : undefined;
   if (ours?.newGroup) {
     // We started the group a ReInit announced (upgrade.ts).

@@ -130,7 +130,7 @@
 | `VEIL_URL` | 你的 Veil 网址。设了以后「Uptime check」工作流每 30 分钟看一次网站是否在线 |
 | `VEIL_AUTO_DEPLOY` | `true`：push 到 main 自动部署 |
 
-还有一个放在 **Secrets** 标签页的：`VEIL_ALERT_WEBHOOK`，报警发到哪（飞书、企业微信、Slack、ntfy 等的 Webhook 地址），见 [monitoring.md](monitoring.zh-CN.md)。
+还有一个放在 **Secrets** 标签页的：`VEIL_ALERT_WEBHOOK`，报警发到哪（飞书、企业微信、Slack、ntfy 等的 Webhook 地址，或者 Veil 群里一个 Webhook 的配置串），见 [monitoring.md](monitoring.zh-CN.md)。
 
 名字只能用小写字母、数字和连字符。手动运行时填的三个输入框优先于这些变量，方便临时部署一个测试实例。
 
