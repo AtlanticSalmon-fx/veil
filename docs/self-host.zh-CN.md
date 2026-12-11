@@ -13,7 +13,16 @@
 
 ## 安装
 
-1. 建一个文件夹，放进 [`selfhost/`](../selfhost) 里的三个文件：`docker-compose.yml`、`Caddyfile`，以及把 `.env.example` 另存为 `.env`。要备份的话把 `backup.sh` 和 `restore.sh` 也放进去。
+1. 建一个文件夹，放进 [`selfhost/`](../selfhost) 里的三个文件：`docker-compose.yml`、`Caddyfile`，以及把 `.env.example` 另存为 `.env`。要备份的话把 `backup.sh` 和 `restore.sh` 也放进去。在服务器上：
+
+   ```bash
+   mkdir -p /srv/veil && cd /srv/veil
+   base=https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/selfhost
+   for f in docker-compose.yml Caddyfile backup.sh restore.sh; do curl -fsSLO "$base/$f"; done
+   curl -fsSL "$base/.env.example" -o .env
+   chmod +x backup.sh restore.sh
+   ```
+
 2. 在 `.env` 里把 `VEIL_DOMAIN` 设成你的地址（例如 `chat.example.com`，不带 `https://`）。
 3. 启动：
 
@@ -92,7 +101,7 @@ docker compose pull
 docker compose up -d
 ```
 
-数据库变更会在新版本启动时自动执行。升级前先看 [CHANGELOG.md](../CHANGELOG.md) 里这一版的「升级须知」，没特别说明的话对两种部署都适用。想固定版本而不是跟着 `latest`，在 `.env` 里设 `VEIL_IMAGE=ghcr.io/atlanticsalmon-fx/veil:0.3.0`。要退回，就改回上一个版本再 `docker compose up -d`；如果某一版说明不能退回，就用备份恢复。
+数据库变更会在新版本启动时自动执行。定时任务（每 15 分钟检查报警；每天一次清理过期消息和附件、导出数据库）也在容器里自己跑，服务器的 crontab 里除了 `backup.sh` 不用加别的。升级前先看 [CHANGELOG.md](../CHANGELOG.md) 里这一版的「升级须知」，没特别说明的话对两种部署都适用。想固定版本而不是跟着 `latest`，在 `.env` 里设 `VEIL_IMAGE=ghcr.io/atlanticsalmon-fx/veil:0.3.0`。要退回，就改回上一个版本再 `docker compose up -d`；如果某一版说明不能退回，就用备份恢复。
 
 ## 监控
 

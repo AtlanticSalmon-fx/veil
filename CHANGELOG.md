@@ -39,6 +39,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 - 手机上（含安卓 App）不再显示右侧的滚动条。
 - 安卓 App 里语言选择的默认项叫「跟随系统」，不再是「跟随浏览器」。
 - `/.well-known/assetlinks.json` 同时声明 `handle_all_urls` 和 `get_login_creds`（Google 的 Credential Manager 示例就是这样写的）。只写后者时，安卓 App 用系统密钥管理器登录可能报「The incoming request cannot be validated」。
+- 自有服务器部署：[docs/self-host.md](docs/self-host.zh-CN.md) 加了一段在服务器上直接下载配置文件的命令，并说明定时任务（报警检查、每日清理、数据库导出）在容器里自己跑、已实测按时触发。构建时会检查编译出的配置里有定时任务、Docker 镜像里的 workerd 和 package.json 是同一版本，防止升级 workerd 后悄悄失效。
 
 ### 升级须知
 
