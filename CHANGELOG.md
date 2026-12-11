@@ -18,6 +18,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 ### 改进
 
+- 部署文档新增「缩短网址」：绑定自己的域名、第一次部署时起短的 Worker 名、换 `workers.dev` 子域各自的做法和影响，以及有人在用之后再换网址时每个人要做什么（用恢复密钥登录、从旧网址搬聊天记录、重开通知、安卓 App 更换服务器）。见 [docs/deploy.zh-CN.md](docs/deploy.zh-CN.md#绑定自己的域名可选)。
 - README 和安卓浏览器登录页的「下载安卓 App」直接下载 APK，不再跳到 GitHub Release 页面：每个 Release 另附一份同样的 `veil.apk`，链接是 `releases/latest/download/veil.apk`。
 - 安卓 App 里的 passkey：系统密钥管理器拒绝请求时（真机上出现过「The incoming request cannot be validated」），自动改用 App 内置网页自己的 passkey，不再直接报错。
 - 手机上（含安卓 App）不再显示右侧的滚动条。
