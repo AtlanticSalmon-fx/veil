@@ -49,7 +49,7 @@ export const ui = reactive({
   /** A registration invite (#join=<code>) was opened: the code, until used. */
   joinCode: "",
   /** What registering here needs (registration.ts on the server). */
-  registration: { mode: "open" as "open" | "invite", needInvite: false, turnstile: null as string | null, demo: false as boolean | undefined },
+  registration: { mode: "open", needInvite: false, turnstile: null, demo: false } as { mode: "open" | "invite"; needInvite: boolean; turnstile: string | null; demo?: boolean },
   /** The ID of an account just registered (shown with the recovery key). */
   newId: "",
   error: "",

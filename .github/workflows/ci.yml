@@ -42,7 +42,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
+      - name: 类型检查（服务端 tsc + 界面 vue-tsc）
+        run: npm run typecheck
       - run: npm run build
       - name: "@AI 单元测试"
         run: node scripts/test-all.mjs ai
