@@ -17,6 +17,7 @@
 #   selfhost-config.py <in.bin> <out.bin> --schema <workerd.capnp> --imports <dir>
 #       --data-dir <dir> --listen <addr> --vars NAME,NAME,...
 import argparse
+import json
 import os
 import sys
 
@@ -72,6 +73,18 @@ for name in filter(None, a.vars.split(",")):
         continue
     env = name if name.startswith("VEIL_") else f"VEIL_{name}"
     worker.setdefault("bindings", []).append({"name": name, "fromEnvironment": env})
+
+# Cron triggers (wrangler.jsonc "triggers"): workerd runs them with its bundled
+# /workerd/cron.js Worker, a Durable Object whose alarm calls the app's
+# scheduled() handler. Without it the daily cleanup, backups and alerts never run
+# and nothing else would notice, so refuse to build.
+crons = [
+    s for s in services
+    if "worker" in s and any(m.get("bundled") == "/workerd/cron.js" for m in s["worker"].get("modules", []))
+]
+cron_specs = [json.loads(b["json"]) for s in crons for b in s["worker"].get("bindings", []) if b["name"] == "CRONS"]
+if len(crons) != 1 or not any(any(v) for spec in cron_specs for v in spec.values()):
+    sys.exit("selfhost-config: no cron trigger service (/workerd/cron.js with CRONS) in the compiled config; workerd changed, check this script")
 
 # The default outbound of every Worker is the service named "internet".
 services.append({"name": "internet", "network": {"allow": ["public", "private"], "tlsOptions": {"trustBrowserCas": True}}})

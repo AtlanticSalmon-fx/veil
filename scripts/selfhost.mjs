@@ -95,7 +95,21 @@ function writeConfig(target, data, addr) {
   if (r.status !== 0) fail("patching the workerd config failed");
 }
 
+/**
+ * The config is compiled by the workerd in node_modules and run by the one in the
+ * Docker image: they must be the same version. Dependabot moves only package.json,
+ * so a version bump fails here (in CI) until the Dockerfile follows.
+ */
+function checkDockerWorkerd() {
+  const file = join(root, "Dockerfile");
+  if (!existsSync(file)) return;
+  const tag = readFileSync(file, "utf8").match(/^FROM\s+\S*cloudflare\/workerd:(\S+)/m)?.[1];
+  const have = JSON.parse(readFileSync(require.resolve("workerd/package.json"), "utf8")).version;
+  if (tag !== have) fail(`the Dockerfile runs workerd ${tag ?? "(no cloudflare/workerd FROM line)"} but node_modules has ${have}: change the last FROM line of the Dockerfile to cloudflare/workerd:${have}`);
+}
+
 async function build() {
+  checkDockerWorkerd();
   const app = join(out, "app");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(app, { recursive: true });
