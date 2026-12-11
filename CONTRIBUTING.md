@@ -43,7 +43,7 @@ Where things are:
 ## Tests
 
 ```bash
-npm run typecheck
+npm run typecheck                # server (tsc) and the browser app, .vue templates included (vue-tsc)
 npm run test:all                 # everything, the way CI runs it; takes several minutes
 npm run test:all -- node         # only the suites that do not need Chrome
 npm run test:all -- e2e links    # only the suites you name

@@ -40,7 +40,7 @@ export async function refreshLinks() {
   device.forgetLinks(links.map((l) => l.id)).catch(() => {});
   const fresh = ui.pendingLinks.filter((l) => l.status === "claimed" && !before.has(l.id));
   // Where it can be approved, the devices panel opens by itself (ChatScreen).
-  if (fresh.length && !device.canApprove) toast($t("有新设备请求加入：「{label}」。请在输入过恢复密钥的设备上确认。", { label: fresh[0].label }));
+  if (fresh.length && !device.canApprove) toast($t("有新设备请求加入：「{label}」。请在输入过恢复密钥的设备上确认。", { label: fresh[0].label ?? "" }));
   await refreshHistoryRequests();
 }
 
@@ -64,7 +64,7 @@ export async function refreshHistoryRequests() {
   const before = new Set(ui.historyRequests.map((r) => r.device));
   ui.historyRequests = reqs.filter((r) => !auto.includes(r.device));
   const fresh = ui.historyRequests.filter((r) => !before.has(r.device));
-  if (fresh.length) toast($t("你的新设备「{label}」想要这台设备上的聊天记录。在「设备」里确认。", { label: fresh[0].label }));
+  if (fresh.length) toast($t("你的新设备「{label}」想要这台设备上的聊天记录。在「设备」里确认。", { label: fresh[0].label ?? "" }));
 }
 
 export async function sendHistoryTo(r: { device: string; label: string; pub: string; pub2?: string }) {
@@ -190,7 +190,7 @@ async function waitForApproval(l: account.NewDeviceLink): Promise<account.LinkRe
   let result: account.LinkResult | null = null;
   for (;;) {
     if (current !== l) return null;
-    if (!result || result.status === "claimed") {
+    if (!result) {
       // A failed request (the phone dropped the connection, the app was in the
       // background) is not the end: keep waiting. The server says when the link expires.
       const r = await l.poll(api).catch((e) => {

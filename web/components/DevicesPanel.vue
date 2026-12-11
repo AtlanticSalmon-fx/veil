@@ -94,7 +94,7 @@ const approve = (l: DeviceLink) =>
   run(async () => {
     await approveDevice(l, withHistory.value);
     if (link.value?.id === l.id) link.value = null;
-    toast($t("已添加「{label}」。它会自动加入你所在的群，但看不到之前的消息。", { label: l.label }));
+    toast($t("已添加「{label}」。它会自动加入你所在的群，但看不到之前的消息。", { label: l.label ?? "" }));
   });
 const sendHistory = (r: { device: string; label: string; pub: string }) => run(() => sendHistoryTo(r));
 const declineHistory = (r: { device: string }) => run(() => declineHistoryTo(r));
@@ -118,7 +118,7 @@ const deny = (l: DeviceLink) =>
       </p>
 
       <div v-for="l in waiting" :key="l.id" class="pending" :data-link="l.id">
-        <b>{{ $t('新设备请求加入：{label}', { label: l.label }) }}</b>
+        <b>{{ $t('新设备请求加入：{label}', { label: l.label ?? "" }) }}</b>
         <p v-if="!ui.devices.canApprove" class="small err">
           {{ $t('这台设备是由别的设备添加的，没有恢复密钥，不能批准新设备。请在输入过恢复密钥的设备上确认。') }}
         </p>
