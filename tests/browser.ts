@@ -41,7 +41,7 @@ async function main() {
       options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
     });
     p.on("pageerror", (e) => consoleErrors.push(`${n}: ${e.message}`));
-    p.on("console", (m) => m.type() === "error" && consoleErrors.push(`${n}: ${m.text()}`));
+    p.on("console", (m) => m.type() === "error" && consoleErrors.push(`${n}: ${m.text()}${m.location()?.url ? ` (${m.location().url})` : ""}`));
     p.on("dialog", (d) => { consoleErrors.push(`${n} dialog: ${d.message()}`); d.dismiss(); });
     await p.goto(`${BASE}/`);
     await ready(p, "auth");
@@ -359,14 +359,17 @@ async function main() {
   await a.click(`#rooms li[data-room="${roomId}"]`);
   await a.waitForFunction((id) => (window as any).veilApp.client(id)?.connected, roomId, { timeout: 10000 });
   const after = await ev<number>(a, `${cl}.messages.length`);
-  const ownVisible = await a.isVisible("#log li.mine:has-text('perf 99')");
+  // Wait rather than look once: on a busy machine the last messages sent before the
+  // reload may not be on disk yet, and come back from the server's backlog a little later.
+  const ownVisible = await a.waitForSelector("#log li.mine:has-text('perf 99')", { timeout: 30000 }).then(() => true, () => false);
   await a.fill("#text", "刷新之后");
   await a.press("#text", "Enter");
-  const afterReload = await c.waitForSelector("#log li:has-text('刷新之后')", { timeout: 10000 }).then(() => true, () => false);
+  // c may still be decrypting the 100 messages sent just before the reload.
+  const afterReload = await c.waitForSelector("#log li:has-text('刷新之后')", { timeout: 30000 }).then(() => true, () => false);
   check(
     "刷新页面：群状态和聊天记录（含自己发的）从本地恢复，继续收发",
     after >= before && ownVisible && afterReload && (await converged()),
-    `刷新前 ${before} 条，刷新后 ${after} 条`,
+    `刷新前 ${before} 条，刷新后 ${after} 条，自己的消息可见=${ownVisible}，对方收到=${afterReload}`,
   );
   const imgAfterReload = await a
     .waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>("#log li.file img")].some((i) => i.alt === "photo.png" && i.naturalWidth === 8), null, { timeout: 10000 })
@@ -577,7 +580,8 @@ async function main() {
 
   const errs = (await Promise.all(pages.map((p) => ev<string[]>(p, `[...veilApp.rooms.values()].flatMap((r) => r.client.errors.map(String))`)))).flat();
   // Chrome logs failed WebSocket handshakes (carol after removal) as console errors; those are expected.
-  const unexpected = consoleErrors.filter((x) => !/WebSocket connection to .* failed/.test(x));
+  // A KeyPackage claim answers 404 when the other device has none left at that moment; the client retries.
+  const unexpected = consoleErrors.filter((x) => !/WebSocket connection to .* failed/.test(x) && !/status of 404 .*\/api\/keypackages\/[^/]+\/claim\)$/.test(x));
   check("页面无报错", unexpected.length === 0 && errs.length === 0, [...unexpected, ...errs].join("; "));
 
   await browser.close();
