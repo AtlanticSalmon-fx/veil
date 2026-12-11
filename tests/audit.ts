@@ -8,6 +8,8 @@
 //   - oversized key packages and non-JSON bodies are refused (400/413, not 500)
 //   - group links count registrations on invite-only deployments
 //   - passkeys: adding needs the device's signature, removing a passkey confirmation
+//   - a username listed in ADMINS cannot be registered
+//   - a room given up takes its attachments with it
 // Run: npm run dev  (in another shell), then npm run test:audit
 import { createCommit, encode, mlsMessageEncoder } from "ts-mls";
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
@@ -162,6 +164,31 @@ async function main() {
     "passkey：只有 cookie 不能添加；能列出；删除要 passkey 确认；最后一个不能删",
     noSig === "403" && two.length === 2 && plain.status === 403 && one.length === 1 && one[0].id === two[1].id && last === "409",
     `${noSig} ${two.length} ${plain.status} ${one.length} ${last}`,
+  );
+
+  // 10. A username listed in ADMINS cannot be registered (whoever took it first would be an admin).
+  const reserved = `boss-${Math.random().toString(36).slice(2, 8)}`;
+  const adminsHdr = { "x-veil-admins": `someone-else,${reserved}` };
+  const regAs = async (name: string, hdr: Record<string, string>) => {
+    const h = browserLikeFetch(BASE);
+    const f: typeof fetch = (url, init) => h.fetch(url, { ...init, headers: { ...((init?.headers as Record<string, string>) ?? {}), ...hdr } });
+    return account.register({ baseUrl: BASE, fetch: f, authenticator: new SoftAuthenticator(BASE) }, name).then((r) => r.name, (e) => String(e?.status ?? e));
+  };
+  const taken = await regAs(reserved, adminsHdr);
+  const otherName = await regAs(`${reserved}-x`, adminsHdr);
+  check("ADMINS 里写的用户名不能注册；别的用户名照常", taken === "409" && otherName === `${reserved}-x`, `${taken} ${otherName}`);
+
+  // 11. My own room, given up (all my devices lost): its attachments go with it.
+  const self = await json(a.http.fetch, "/api/dm", "POST", { user: a.name });
+  const selfRoom = String(self.body.id ?? "");
+  const up = await a.http.fetch(`${BASE}/api/rooms/${selfRoom}/files`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array(1000) });
+  const before = await json(fetch, `/api/rooms/${selfRoom}/debug/files`);
+  const fresh = await json(a.http.fetch, "/api/dm", "POST", { user: a.name, fresh: true });
+  const after = await json(fetch, `/api/rooms/${selfRoom}/debug/files`);
+  check(
+    "放弃的房间：附件（D1 记录和 R2 对象）随房间删除",
+    up.status === 200 && before.body.rows === 1 && before.body.objects === 1 && fresh.body.id !== selfRoom && after.body.rows === 0 && after.body.objects === 0,
+    `${up.status} ${JSON.stringify(before.body)} ${fresh.status} ${JSON.stringify(after.body)}`,
   );
 
   for (const x of [A, B, C]) x.disconnect();

@@ -23,7 +23,7 @@ import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { addPasskeyMessage, recoverMessage, registerMessage, verify } from "../shared/identity.js";
 import { clientIp, hit, ipKey, limitByIp, tooMany } from "./ratelimit.js";
 import { checkUsername, randomId } from "../shared/ids.js";
-import { isAdmin, newAccountFlags, newAccountPolicy } from "./accounts.js";
+import { isAdmin, listedAdmin, newAccountFlags, newAccountPolicy } from "./accounts.js";
 import { checkInvite, checkTurnstile, registerPerHour, registrationInfo, releaseInvite, takeInvite } from "./registration.js";
 import { tr } from "./lang.js";
 import { androidOrigins } from "./android.js";
@@ -249,7 +249,8 @@ auth.post("/register/options", async (c) => {
   if (wanted) {
     const bad = checkUsername(wanted);
     if (bad) return c.json({ error: bad }, 400);
-    if (await userExists(c, wanted)) return c.json({ error: tr(c, "用户名已被占用") }, 409);
+    // A name listed in ADMINS is spoken for: whoever took it first would be an admin.
+    if (listedAdmin(c.env, wanted, c) || (await userExists(c, wanted))) return c.json({ error: tr(c, "用户名已被占用") }, 409);
     name = wanted;
   } else {
     // 100 random bits: a clash is practically impossible, but check anyway.
@@ -270,6 +271,8 @@ auth.post("/register/verify", async (c) => {
   if (!(await verify(body.identityKey, body.sig, registerMessage(name, body.identityKey)))) {
     return c.json({ error: "bad proof of possession" }, 400);
   }
+  // ADMINS may have changed since /options.
+  if (listedAdmin(c.env, name, c)) return c.json({ error: tr(c, "用户名已被占用") }, 409);
   const cred = await verifyNewPasskey(c, flow.challenge, body.response);
   if (!cred) return c.json({ error: tr(c, "passkey 验证失败") }, 400);
   // New accounts per IP per hour: counted only when one is really made.

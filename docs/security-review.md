@@ -118,6 +118,9 @@ Fixed in a follow-up change:
 | 25 | Someone holding only a session cookie could add a passkey of their own, keeping a way into the account; there was no way to see or remove passkeys | Medium | Fixed: adding a passkey must be signed with the key of the device the session belongs to; the Devices panel lists passkeys, removing one needs a passkey confirmation (and signs out sessions not yet bound to a device) |
 | 26 | iOS app: Capacitor answered native calls from any page in the window, including the team's server page (for example native HTTP requests without CORS) | Low | Fixed: only the bundled launcher's main frame may call native code |
 | 27 | Backups held the server's push keys (Web Push signing key, relay key) | Info | Fixed: left out of backups and made again after a restore; browsers renew their subscription when the key changed |
+| 28 | Admin IDs in `ADMINS` were not checked at registration | Low | Fixed: a username listed in `ADMINS` cannot be registered; list IDs of existing accounts |
+| 29 | Attachments of a room that was given up were not deleted with it | Info | Fixed: deleted together with the room; the daily cleanup also removes attachments of rooms that no longer exist |
+| 30 | Push relay: the per-IP limit for getting a key did not tell Veil servers on Workers apart | Low | Fixed: requests from Workers count per calling zone; the server gets its key when the app turns on notifications, not at the first push |
 
 ## Recommended around a public release
 

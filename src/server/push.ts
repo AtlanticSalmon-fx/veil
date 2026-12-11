@@ -278,6 +278,11 @@ push.put("/push/subscription", requireUser, async (c) => {
   )
     .bind(c.var.device, c.var.user, endpoint, p256dh, auth, Date.now())
     .run();
+  // The relay key now, not at the first push: a busy relay then only delays this.
+  if (endpoint.startsWith(FCM_PREFIX)) {
+    const relay = await relayUrl(c.env);
+    if (relay) await relayKey(c.env.DB, relay).catch((e) => console.warn("push relay", String(e)));
+  }
   return c.json({ ok: true });
 });
 
