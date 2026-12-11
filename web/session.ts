@@ -413,12 +413,6 @@ export async function openChat(name: string, identityKey: CryptoKeyPair | undefi
   await Promise.all([loadAiSettings(), refreshRooms(listed?.catch(() => device!.listRooms()))]);
   const fromHash = location.hash.slice(1);
   if (fromHash && rooms.has(fromHash)) select(fromHash);
-  // A notification Safari showed by itself (a declarative push) opens /#room,
-  // which in a page already open only changes the hash.
-  window.addEventListener("hashchange", () => {
-    const r = location.hash.slice(1);
-    if (r && rooms.has(r) && ui.activeId !== r) select(r);
-  });
   // Back from the background (phones freeze the page and its sockets), or back
   // online: reconnect now instead of waiting for a retry timer. A sync socket
   // that has to reconnect refreshes everything once it is back.
