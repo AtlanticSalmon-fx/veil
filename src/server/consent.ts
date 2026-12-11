@@ -22,6 +22,7 @@ import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import type { Room } from "./room.js";
 import { tr } from "./lang.js";
+import { blocks } from "./moderation.js";
 import { poke, type SyncEnv } from "./sync.js";
 
 export interface ConsentEnv extends AuthEnv, SyncEnv {
@@ -72,6 +73,8 @@ consent.post("/rooms/:room/invite", requireUser, async (c) => {
   if (!target) return c.json({ error: tr(c, "没有 {user} 这个账号", { user }) }, 404);
   if (await role(c.env.DB, room, user)) return c.json({ error: tr(c, "{user} 已经在群里", { user }) }, 409);
   if (await c.env.DB.prepare("SELECT 1 AS x FROM dms WHERE room=?").bind(room).first("x")) return c.json({ error: tr(c, "私聊不能加人") }, 409);
+  // They blocked me (moderation.ts): nothing happens, and I am not told.
+  if (await blocks(c.env.DB, user, c.var.user)) return c.json({ pending: true });
   if (target.policy === "anyone") return c.json({ direct: true });
   const wait = await hit(c.env.DB, `room-invite:${c.var.user}`, INVITES_PER_HOUR);
   if (wait !== null) return tooMany(wait, c);

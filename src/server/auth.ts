@@ -119,7 +119,10 @@ export async function session(c: C): Promise<Session | null> {
   if (!token) return null;
   const hash = await sha256b64(token);
   const now = Date.now();
-  const row = await c.env.DB.prepare("SELECT user, device, expires_at FROM sessions WHERE token_hash=? AND expires_at>?")
+  // A suspended account (moderation.ts) has no sessions left; the join also covers a request that raced the suspension.
+  const row = await c.env.DB.prepare(
+    "SELECT s.user, s.device, s.expires_at FROM sessions s JOIN users u ON u.name = s.user WHERE s.token_hash=? AND s.expires_at>? AND u.suspended_at IS NULL",
+  )
     .bind(hash, now)
     .first<{ user: string; device: string | null; expires_at: number }>();
   if (!row) return null;
@@ -143,6 +146,10 @@ export const sameOrigin: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars 
   if ((unsafe || ws) && origin && origin !== rp(c).origin) return c.json({ error: "cross-origin request refused" }, 403);
   await next();
 };
+
+/** An admin suspended this account (moderation.ts): it may not sign in. */
+const suspended = async (c: C, user: string) =>
+  !!(await c.env.DB.prepare("SELECT suspended_at FROM users WHERE name=?").bind(user).first<number | null>("suspended_at"));
 
 /** Requires a valid session; sets c.var.user. */
 export const requireUser: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars }> = async (c, next) => {
@@ -348,6 +355,7 @@ auth.post("/login/verify", async (c) => {
   if (!flow) return c.json({ error: tr(c, "登录流程已过期，请重试") }, 400);
   const r = await verifyAssertion(c, flow.challenge, response);
   if ("error" in r) return c.json({ error: r.error }, 400);
+  if (await suspended(c, r.user)) return c.json({ error: tr(c, "这个账号已被本站管理员停用"), suspended: true }, 403);
   await startSession(c, r.user);
   return c.json({ name: r.user });
 });
@@ -401,7 +409,8 @@ auth.post("/recover/options", async (c) => {
     const wait = await hit(c.env.DB, `recover:${name.slice(0, 64)}:ip:${await ipKey(c.req.raw)}`, RECOVER_PER_NAME);
     if (wait !== null) return tooMany(wait, c);
   }
-  const u = await c.env.DB.prepare("SELECT user_handle FROM users WHERE name=?").bind(name).first<{ user_handle: string | null }>();
+  const u = await c.env.DB.prepare("SELECT user_handle, suspended_at FROM users WHERE name=?").bind(name).first<{ user_handle: string | null; suspended_at: number | null }>();
+  if (u?.suspended_at) return c.json({ error: tr(c, "这个账号已被本站管理员停用"), suspended: true }, 403);
   // Same answer for unknown names and PoC accounts without a handle, so this
   // endpoint does not reveal which names exist beyond what /api/users does.
   if (!u?.user_handle) return c.json({ error: tr(c, "无法找回这个账号") }, 404);
@@ -421,6 +430,7 @@ auth.post("/recover/verify", async (c) => {
   if (!ik || !(await verify(ik, body.sig, recoverMessage(name, flow.challenge)))) {
     return c.json({ error: tr(c, "恢复密钥不对") }, 403);
   }
+  if (await suspended(c, name)) return c.json({ error: tr(c, "这个账号已被本站管理员停用"), suspended: true }, 403);
   const cred = await verifyNewPasskey(c, flow.challenge, body.response);
   if (!cred) return c.json({ error: tr(c, "passkey 验证失败") }, 400);
   await insertPasskey(c, name, cred).run();
@@ -494,7 +504,10 @@ auth.get("/me", async (c) => {
   const s = await session(c);
   if (!s) return c.json({ user: null });
   const u = await c.env.DB.prepare("SELECT identity_key, add_policy FROM users WHERE name=?").bind(s.user).first<{ identity_key: string; add_policy: string }>();
-  return c.json({ user: { name: s.user, identityKey: u?.identity_key ?? null, device: s.device, admin: await isAdmin(c.env, s.user, c), addPolicy: u?.add_policy ?? "ask" } });
+  const admin = await isAdmin(c.env, s.user, c);
+  // Admins: how many reports wait (moderation.ts), for the badge on the admin button.
+  const reports = admin ? ((await c.env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE handled_at IS NULL").first<number>("n")) ?? 0) : undefined;
+  return c.json({ user: { name: s.user, identityKey: u?.identity_key ?? null, device: s.device, admin, addPolicy: u?.add_policy ?? "ask", reports } });
 });
 
 auth.post("/logout", async (c) => {

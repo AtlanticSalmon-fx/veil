@@ -288,10 +288,12 @@ export async function subscriptionsFor(db: D1Database, users: string[], room: st
       .prepare(
         `SELECT s.device, s.user, s.endpoint, s.p256dh, s.auth, s.lang, s.origin FROM push_subs s
          JOIN devices d ON d.id = s.device AND d.revoked_at IS NULL
-         WHERE s.user IN (${part.map(() => "?").join(",")})
-           AND NOT EXISTS (SELECT 1 FROM push_mutes m WHERE m.device = s.device AND m.room = ?)`,
+         WHERE s.user IN (${part.map((_, i) => `?${i + 2}`).join(",")})
+           AND NOT EXISTS (SELECT 1 FROM push_mutes m WHERE m.device = s.device AND m.room = ?1)
+           -- A one-to-one chat with someone this user blocked (moderation.ts): it is them writing.
+           AND NOT EXISTS (SELECT 1 FROM dms x JOIN blocks b ON b.user = s.user AND b.blocked = (CASE WHEN x.a = s.user THEN x.b ELSE x.a END) WHERE x.room = ?1)`,
       )
-      .bind(...part, room)
+      .bind(room, ...part)
       .all<PushSub & { user: string }>();
     out.push(...rows.results);
   }

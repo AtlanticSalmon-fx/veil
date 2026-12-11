@@ -11,8 +11,9 @@ import { select } from "./rooms.js";
 import { isSelf } from "./favorites.js";
 import { anyNameOf, nameOf } from "./people.js";
 import { dmPeer } from "./invites.js";
+import { isBlocked } from "./blocks.js";
 
-export const mentionsMe = (m: ChatMessage) => !!ui.me && m.kind === "text" && m.sender !== ui.me.name && (!!m.at?.includes(ui.me.name) || !!m.all);
+export const mentionsMe = (m: ChatMessage) => !!ui.me && m.kind === "text" && m.sender !== ui.me.name && !isBlocked(m.sender) && (!!m.at?.includes(ui.me.name) || !!m.all);
 
 /** An unread message in this room mentions me ("me"), or everyone ("all"). */
 export function unreadMention(r: RoomEntry): "" | "me" | "all" {
@@ -59,7 +60,7 @@ export function describeRoom(id: string, preview: boolean): { title: string; bod
   if (unseenNotice(r) && !at) return { title, body: preview ? $t("群公告：{text}", { text: shorten(r.client.notice!.text, 120) }) : $t("有新的群公告") };
   const atText = at === "all" ? $t("有人@所有人") : $t("有人提到了你");
   if (!preview) return { title, body: at ? (n > 1 ? $t("{atText}（{n} 条新消息）", { atText, n }) : atText) : n > 1 ? $t("{n} 条新消息", { n }) : $t("有新消息") };
-  const m = [...r.client.messages].reverse().find((x) => x.kind !== "system" && x.sender !== r.client.name);
+  const m = [...r.client.messages].reverse().find((x) => x.kind !== "system" && x.sender !== r.client.name && !(x.kind !== "ai" && isBlocked(x.sender)));
   if (!m) return { title, body: $t("有新消息") };
   const who = nameOf(r.client, m.sender);
   const what = m.kind === "file" ? fileLabel(m) : m.kind === "ai" ? `[AI] ${m.text}` : m.text;
@@ -68,7 +69,9 @@ export function describeRoom(id: string, preview: boolean): { title: string; bod
 }
 
 export function lastText(r: RoomEntry): ChatMessage | undefined {
-  return r.client.messages.at(-1);
+  const msgs = r.client.messages;
+  for (let i = msgs.length; i-- > 0; ) if (!hiddenFrom(msgs[i])) return msgs[i];
+  return undefined;
 }
 
 export function unread(r: RoomEntry): number {
@@ -78,9 +81,12 @@ export function unread(r: RoomEntry): number {
   const markSeq = mark ? parseInt(mark, 10) : -1;
   let i = msgs.length;
   let n = 0;
-  while (i-- > 0 && msgs[i].id !== mark && msgs[i].seq > markSeq) if (msgs[i].kind !== "system" && msgs[i].sender !== r.client.name) n++;
+  while (i-- > 0 && msgs[i].id !== mark && msgs[i].seq > markSeq) if (msgs[i].kind !== "system" && msgs[i].sender !== r.client.name && !hiddenFrom(msgs[i])) n++;
   return n;
 }
+
+/** A message from someone I blocked: not shown, not counted, no notification (AI answers are shown). */
+export const hiddenFrom = (m: ChatMessage) => m.kind !== "system" && m.kind !== "ai" && isBlocked(m.sender);
 
 /** Search the chat history on this device: all rooms, or one. */
 export function search(query: string, roomId?: string) {

@@ -10,6 +10,7 @@ import { device } from "./core.js";
 import { collectHistory, refreshHistoryRequests, refreshLinks } from "./devices.js";
 import { refreshRooms } from "./rooms.js";
 import { lazy } from "./lazy.js";
+import { loadBlocks } from "./blocks.js";
 
 /** Poll this often while the sync socket is down. */
 const FALLBACK_MS = 120_000;
@@ -30,6 +31,7 @@ const refresh: Record<SyncEvent, () => void> = {
     quiet(refreshHistoryRequests());
     quiet(collectHistory());
   },
+  blocks: () => quiet(loadBlocks()),
 };
 
 /** Everything at once: after a reconnect, and while polling. */
@@ -37,6 +39,7 @@ export function refreshAll() {
   quiet(refreshRooms());
   quiet(refreshLinks());
   quiet(collectHistory());
+  quiet(loadBlocks());
   quiet(lazy.check());
 }
 

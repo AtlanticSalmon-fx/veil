@@ -74,7 +74,9 @@
     "test:selfhost": "tsx tests/selfhost.ts",
     "build:selfhost": "vite build && node scripts/selfhost.mjs build",
     "build:notify": "node scripts/build-notify.mjs",
-    "test:notify": "tsx tests/notify.ts"
+    "test:notify": "tsx tests/notify.ts",
+    "test:moderation": "tsx tests/moderation.ts",
+    "test:moderation-ui": "tsx tests/moderation-ui.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",

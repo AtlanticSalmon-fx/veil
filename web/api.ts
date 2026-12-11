@@ -42,12 +42,34 @@ export interface AdminUser {
   createdAt: number;
   admin: boolean;
   ai: boolean;
+  /** Set while suspended (src/server/moderation.ts). */
+  suspendedAt: number | null;
+  /** Open reports that name this account. */
+  reports: number;
+}
+
+/** A report to the admins (src/server/moderation.ts). `messages` is what the reporter chose to attach. */
+export interface AdminReport {
+  id: string;
+  reporter: string;
+  reported: string;
+  reason: "spam" | "harassment" | "illegal" | "other";
+  note: string | null;
+  messages: { text: string; at: number }[];
+  createdAt: number;
+  handledAt: number | null;
+  outcome: "dismissed" | "suspended" | null;
+  /** The reported account is suspended now. */
+  suspended: boolean;
 }
 
 const adminApi = <T>(method: string, path: string, body?: unknown) => callApi<T>(method, `/admin${path}`, body);
 
 export const adminUsers = (q = "") => adminApi<{ total: number; users: AdminUser[] }>("GET", `/users?q=${encodeURIComponent(q)}`);
 export const setUserAi = (name: string, ai: boolean) => adminApi("PUT", `/users/${encodeURIComponent(name)}`, { ai });
+export const setUserSuspended = (name: string, suspended: boolean) => adminApi("PUT", `/users/${encodeURIComponent(name)}`, { suspended });
+export const adminReports = (handled = false) => adminApi<{ open: number; reports: AdminReport[] }>("GET", `/reports${handled ? "?handled=1" : ""}`);
+export const dismissReport = (id: string) => adminApi("PUT", `/reports/${encodeURIComponent(id)}`, { outcome: "dismissed" });
 
 /** Backups and alerts (src/server/ops.ts). Counts only. */
 export interface OpsBackup {

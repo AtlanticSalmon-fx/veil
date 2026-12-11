@@ -29,7 +29,9 @@ export const api = { baseUrl: location.origin, authenticator: appAuthenticator }
 export const ui = reactive({
   view: "loading" as View,
   /** me.name is the account's ID (random by default, or a chosen username). */
-  me: null as { name: string; identityKey: string; admin?: boolean; addPolicy?: "ask" | "anyone" } | null,
+  me: null as { name: string; identityKey: string; admin?: boolean; addPolicy?: "ask" | "anyone"; reports?: number } | null,
+  /** People I blocked (session/blocks.ts): their messages are not shown. */
+  blocked: [] as string[],
   /** Invitations to groups, waiting for my answer. */
   roomInvites: [] as RoomInvite[],
   /** My display name (only group members see it). Empty = they see my ID. */

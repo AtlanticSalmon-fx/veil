@@ -81,7 +81,7 @@ Items marked **changed** have been done (including what used to be open items A 
 
 | Table | What | Why | Deleted when | Verdict |
 |---|---|---|---|---|
-| `users` | ID, identity public key, sign-up time, admin/AI/add settings | Sign-in, key lookup, admin panel | With the account | Needed |
+| `users` | ID, identity public key, sign-up time, admin/AI/add settings, when an admin suspended it (if they did) | Sign-in, key lookup, admin panel | With the account | Needed |
 | `passkeys` | Passkey public key, counter, creation time | Verifying sign-ins | With the account | **Changed**: "last used" is no longer written (nothing read it); old values are cleared daily |
 | `sessions` | SHA-256 of the session token, account, device, created/expiry | Being signed in | On sign-out or device revocation | **Changed**: expired sessions are deleted daily (they used to stay) |
 | `auth_flows` | Passkey challenges valid for 5 minutes | Sign-in, sign-up | When the next ceremony starts | **Changed**: also swept daily |
@@ -99,8 +99,12 @@ Items marked **changed** have been done (including what used to be open items A 
 | `avatars` | Avatar ID, whose/which group, uploader, time | Replacing, quota | Old ones on replacement | Needed |
 | `push_subs`, `push_mutes` | Push endpoint (with the push service's device token), the device's interface language and this site's address (for the generic text of declarative pushes), muted groups per device | Notifications | On turning notifications off, sign-out, revocation | Needed |
 | `rate_limits` | Counters per account or per IP | Abuse limits | Used to be swept on 2% of requests only, so on a quiet server they stayed | **Changed**: IPs stored only as a hash; per-IP counters deleted within the hour, others within a day (every 15 minutes) |
+| `blocks` | Who blocked whom (no time) | The blocked person cannot open a direct chat, invite, or add the blocker; no push from their direct chat | On unblocking | Needed (added with blocking, see below) |
+| `reports` | Reporter, reported account, reason, optional note, and only the message text the reporter chose to attach; time | Admins handle reports | Handled ones 30 days after, open ones after 90 days | Needed. No group is recorded; the attached text is a copy from the reporter's device and cannot be checked |
 | `ops_counters` | Error and AI-call counts per 15 minutes (numbers only) | Alerts | 8 days | Needed, nothing personal |
 | `ops_state`, `server_keys` | The server's own state and keys | Backups, push | — | Nothing personal |
+
+Blocking hides the blocked person's messages on the blocker's own devices: the server does not know who sent a message (sealed sender), so it cannot filter them. What it keeps (`blocks`) is only what it has to enforce itself. A blocked person is not told; a refused direct chat says "cannot start a chat", and an invitation looks sent but goes nowhere.
 
 The IP hash does not resist brute force (there are only about four billion IPv4 addresses); it only keeps them from being read at a glance. What protects them is that they are gone within an hour.
 

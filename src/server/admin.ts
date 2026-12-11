@@ -10,15 +10,24 @@
 // listed in ADMINS (comma separated). Admins see account IDs and when they
 // were made, nothing else: no names, rooms or messages.
 //
-//   GET /api/admin/users?q=     accounts (newest first, 200 at most), with their AI permission
-//   PUT /api/admin/users/:name  { ai: true | false }
+// Admins also handle reports (moderation.ts) and suspend accounts: a
+// suspended account cannot sign in, and loses its sessions and devices.
+// Another admin cannot be suspended (take them out of ADMINS first).
+//
+//   GET /api/admin/users?q=     accounts (newest first, 200 at most), with their AI permission,
+//                               whether suspended, and how many open reports name them
+//   PUT /api/admin/users/:name  { ai?: true | false, suspended?: true | false }
+//   GET /api/admin/reports      ?handled=1 for handled ones too: { open, reports }
+//   PUT /api/admin/reports/:id  { outcome: "dismissed" }  (suspending closes them too)
 import { Hono, type MiddlewareHandler } from "hono";
 import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { isAdmin, listedAdmin as listed, type AccountsEnv } from "./accounts.js";
 import { tr } from "./lang.js";
+import { suspend, unsuspend } from "./moderation.js";
+import type { DevicesEnv } from "./devices.js";
 export { aiAllowed } from "./accounts.js";
 
-export interface AdminEnv extends AuthEnv, AccountsEnv {}
+export interface AdminEnv extends AuthEnv, AccountsEnv, DevicesEnv {}
 
 const requireAdmin: MiddlewareHandler<{ Bindings: AdminEnv; Variables: Vars }> = async (c, next) => {
   if (!(await isAdmin(c.env, c.var.user, c))) return c.json({ error: tr(c, "只有管理员能做这件事") }, 403);
@@ -31,23 +40,65 @@ admin.use("*", sameOrigin, requireUser, requireAdmin);
 admin.get("/users", async (c) => {
   const q = (c.req.query("q") ?? "").trim().toLowerCase().slice(0, 64);
   const rows = await c.env.DB.prepare(
-    `SELECT name, created_at AS createdAt, admin, ai_allowed AS ai FROM users
-     WHERE (?1 = '' OR instr(name, ?1) > 0) ORDER BY created_at DESC LIMIT 200`,
+    `SELECT u.name, u.created_at AS createdAt, u.admin, u.ai_allowed AS ai, u.suspended_at AS suspendedAt,
+            (SELECT COUNT(*) FROM reports r WHERE r.reported = u.name AND r.handled_at IS NULL) AS reports
+     FROM users u
+     WHERE (?1 = '' OR instr(u.name, ?1) > 0) ORDER BY u.created_at DESC LIMIT 200`,
   )
     .bind(q)
-    .all<{ name: string; createdAt: number; admin: number; ai: number }>();
+    .all<{ name: string; createdAt: number; admin: number; ai: number; suspendedAt: number | null; reports: number }>();
   const total = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<number>("n");
   return c.json({
     total,
-    users: rows.results.map((r) => ({ name: r.name, createdAt: r.createdAt, admin: !!r.admin || listed(c.env, r.name, c), ai: !!r.ai || !!r.admin || listed(c.env, r.name, c) })),
+    users: rows.results.map((r) => ({
+      name: r.name,
+      createdAt: r.createdAt,
+      admin: !!r.admin || listed(c.env, r.name, c),
+      ai: !!r.ai || !!r.admin || listed(c.env, r.name, c),
+      suspendedAt: r.suspendedAt,
+      reports: r.reports,
+    })),
   });
 });
 
 admin.put("/users/:name", async (c) => {
   const name = c.req.param("name");
-  const body = await c.req.json<{ ai?: unknown }>().catch(() => ({}) as { ai?: unknown });
-  if (typeof body.ai !== "boolean") return c.json({ error: "bad request" }, 400);
-  const r = await c.env.DB.prepare("UPDATE users SET ai_allowed=? WHERE name=? RETURNING name").bind(body.ai ? 1 : 0, name).first("name");
-  if (!r) return c.json({ error: tr(c, "没有这个账号") }, 404);
+  const body = await c.req.json<{ ai?: unknown; suspended?: unknown }>().catch(() => ({}) as { ai?: unknown; suspended?: unknown });
+  const okType = (v: unknown) => v === undefined || typeof v === "boolean";
+  if (!okType(body.ai) || !okType(body.suspended) || (body.ai === undefined && body.suspended === undefined)) return c.json({ error: "bad request" }, 400);
+  const u = await c.env.DB.prepare("SELECT admin FROM users WHERE name=?").bind(name).first<{ admin: number }>();
+  if (!u) return c.json({ error: tr(c, "没有这个账号") }, 404);
+  if (body.suspended === true) {
+    if (name === c.var.user) return c.json({ error: tr(c, "不能停用自己的账号") }, 409);
+    if (u.admin || listed(c.env, name, c)) return c.json({ error: tr(c, "不能停用管理员的账号") }, 409);
+    await suspend(c.env, name);
+  } else if (body.suspended === false) await unsuspend(c.env.DB, name);
+  if (typeof body.ai === "boolean") await c.env.DB.prepare("UPDATE users SET ai_allowed=? WHERE name=?").bind(body.ai ? 1 : 0, name).run();
+  return c.json({ ok: true });
+});
+
+// ---- reports (moderation.ts) ---------------------------------------------------
+
+admin.get("/reports", async (c) => {
+  const all = c.req.query("handled") === "1";
+  const rows = await c.env.DB.prepare(
+    `SELECT r.id, r.reporter, r.reported, r.reason, r.note, r.messages, r.created_at AS createdAt, r.handled_at AS handledAt, r.outcome,
+            u.suspended_at AS suspendedAt
+     FROM reports r LEFT JOIN users u ON u.name = r.reported
+     ${all ? "" : "WHERE r.handled_at IS NULL"}
+     ORDER BY (r.handled_at IS NOT NULL), r.created_at DESC LIMIT 200`,
+  ).all<{ messages: string | null; suspendedAt: number | null }>();
+  const open = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE handled_at IS NULL").first<number>("n");
+  return c.json({
+    open: open ?? 0,
+    reports: rows.results.map((r) => ({ ...r, messages: r.messages ? (JSON.parse(r.messages) as { text: string; at: number }[]) : [], suspended: !!r.suspendedAt, suspendedAt: undefined })),
+  });
+});
+
+admin.put("/reports/:id", async (c) => {
+  const body = await c.req.json<{ outcome?: unknown }>().catch(() => ({}) as { outcome?: unknown });
+  if (body.outcome !== "dismissed") return c.json({ error: "bad request" }, 400);
+  const r = await c.env.DB.prepare("UPDATE reports SET handled_at=?, outcome='dismissed' WHERE id=? AND handled_at IS NULL RETURNING id").bind(Date.now(), c.req.param("id")).first("id");
+  if (!r) return c.json({ error: tr(c, "这条举报已经处理过了") }, 404);
   return c.json({ ok: true });
 });

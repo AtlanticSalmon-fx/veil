@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { anyAvatarOf, avatarOf, setRoomAvatar, dmPeer, guard, invitedText, nameOf, recheckKeys, room, roomInvitesOf, startDm, toast, trustOf, ui } from "../session.js";
+import { anyAvatarOf, avatarOf, setRoomAvatar, dmPeer, guard, isBlocked, setBlocked, invitedText, nameOf, recheckKeys, room, roomInvitesOf, startDm, toast, trustOf, ui } from "../session.js";
 import GroupLinks from "./GroupLinks.vue";
+import ReportDialog from "./ReportDialog.vue";
 import { parseInvite } from "../../src/shared/ids.js";
 import { EDIT_WINDOW_CHOICES, TIMER_CHOICES, editWindowText, timerText, type Role } from "../../src/client/veil.js";
 import AiSettings from "./AiSettings.vue";
@@ -36,6 +37,15 @@ const fold = (k: string) => (open.value = open.value === k ? "" : k);
 
 const newName = ref("");
 const busy = ref(false);
+
+// Block and report (session/blocks.ts).
+const reporting = ref<{ user: string; name: string } | null>(null);
+const toggleBlock = (u: string, name: string) =>
+  busyRun(async () => {
+    const on = !isBlocked(u);
+    await setBlocked(u, on);
+    toast(on ? $t("已屏蔽 {name}：TA 的消息不再显示，也不能再私聊你", { name }) : $t("已解除屏蔽 {name}", { name }));
+  });
 
 const roleLabel = (r: Role) => (r === "owner" ? $t("群主") : r === "admin" ? $t("管理员") : "");
 const members = computed(() => {
@@ -209,6 +219,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
           <span class="member-name" :class="{ 'is-id': m.name === m.user }">{{ m.name }}</span><span v-if="m.user === ui.me?.name" class="muted">{{ $t('（我）') }}</span>
           <ShieldCheck v-if="m.trust === 'verified'" class="trust-ico ok" :size="14" :aria-label="$t('已核对安全码')" />
           <ShieldAlert v-else-if="m.trust === 'changed'" class="trust-ico bad" :size="14" :aria-label="$t('身份密钥异常')" />
+          <span v-if="isBlocked(m.user)" class="badge blocked-badge">{{ $t('已屏蔽') }}</span>
           <span v-if="m.devices > 1" class="muted small devices" :title="$t('{devices} 台设备都在群里，各有各的密钥', { devices: m.devices })"> {{ $t('· {devices} 台设备', { devices: m.devices }) }}</span>
           <div v-if="m.name !== m.user" class="muted small member-id">ID {{ m.user }}</div>
         </span>
@@ -227,6 +238,8 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
             :disabled="busy"
             @click="setRole(m.user, m.role === 'admin' ? 'member' : 'admin')"
           >{{ m.role === "admin" ? $t('取消管理员') : $t('设为管理员') }}</button>
+          <button v-if="m.user !== ui.me?.name" class="link small block-btn" :class="{ danger: !isBlocked(m.user) }" :disabled="busy" :title="isBlocked(m.user) ? '' : $t('不再显示 TA 的消息，TA 也不能再私聊你或邀请你进群。TA 不会收到通知。')" @click="toggleBlock(m.user, m.name)">{{ isBlocked(m.user) ? $t('解除屏蔽') : $t('屏蔽') }}</button>
+          <button v-if="m.user !== ui.me?.name" class="link small danger report-btn" :disabled="busy" @click="reporting = { user: m.user, name: m.name }">{{ $t('举报') }}</button>
           <button v-if="canRemove(m.user, m.role) && active && !dm" class="link small danger remove" :disabled="busy" @click="remove(m.user)">
             {{ confirmRemove === m.user ? $t('确认移出') : $t('移出') }}
           </button>
@@ -328,6 +341,7 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
       <code id="fingerprint">{{ c.fingerprint }}</code>
       <button v-if="active" id="rotate" class="small" :disabled="busy" @click="rotate">{{ $t('更新我的密钥') }}</button>
     </SettingSection>
+    <ReportDialog v-if="reporting" :user="reporting.user" :name="reporting.name" @close="reporting = null" />
   </aside>
 </template>
 

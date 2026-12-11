@@ -32,6 +32,7 @@ import { setDisplayName } from "./session/people.js";
 import { clearAiKey, loadAiSettings } from "./session/ai.js";
 import { resumeSync, setSyncAway, startSync, stopSync } from "./session/sync.js";
 import { lazy } from "./session/lazy.js";
+import { loadBlocks } from "./session/blocks.js";
 
 export * from "./session/core.js";
 export * from "./session/devices.js";
@@ -41,6 +42,7 @@ export * from "./session/views.js";
 export * from "./session/people.js";
 export * from "./session/invites.js";
 export * from "./session/ai.js";
+export * from "./session/blocks.js";
 export { syncLive } from "./session/sync.js";
 
 let pendingAccount: account.Account | undefined;
@@ -413,7 +415,7 @@ export async function openChat(name: string, identityKey: CryptoKeyPair | undefi
   document.addEventListener("visibilitychange", () => ui.activeId && queueReceipt(ui.activeId));
   const listed = roomsSoon;
   roomsSoon = undefined;
-  await Promise.all([loadAiSettings(), refreshRooms(listed?.catch(() => device!.listRooms()))]);
+  await Promise.all([loadAiSettings(), refreshRooms(listed?.catch(() => device!.listRooms())), loadBlocks().catch((e) => console.warn("blocks", e))]);
   const fromHash = location.hash.slice(1);
   if (fromHash && rooms.has(fromHash)) select(fromHash);
   // Back from the background (phones freeze the page and its sockets), or back
