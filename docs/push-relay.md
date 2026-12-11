@@ -68,7 +68,8 @@ npx wrangler secret put FCM_SERVICE_ACCOUNT -c relay/wrangler.jsonc < service-ac
 
 ### Abuse and limits
 
-- Anyone can get a relay key (`POST /v1/register`, 5 per minute per IP address). A key is an HMAC made with a key
+- Anyone can get a relay key (`POST /v1/register`, 5 per minute per IP address; requests from Workers, which all
+  arrive from one Cloudflare address, count per calling zone instead). A key is an HMAC made with a key
   derived from the service account, so the relay stores nothing.
 - Each key may send 600 pushes a minute. Because keys are free, two more limits are what really bound use:
   30 pushes a minute to any one device token (whichever key sends them), and 20,000 a minute for the whole relay.
