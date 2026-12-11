@@ -22,10 +22,18 @@ import { isAdmin, type AccountsEnv } from "./accounts.js";
 import { backupD1, backupsOn, keepDays, listBackups, type BackupEnv, type BackupResult } from "./backup.js";
 import { deployLang, langOf, tr } from "./lang.js";
 import type { Lang } from "../shared/i18n/index.js";
+import { HOOK_PREFIX, HOOK_TITLE_MAX, hookBearer, parseHookConfig, sealNote, type HookConfig, type HookNote } from "../shared/hook.js";
+import { toB64 } from "../shared/b64.js";
+import type { Room } from "./room.js";
 
 export interface OpsEnv extends AuthEnv, AccountsEnv, BackupEnv {
-  /** Where alerts go (a secret). Slack, Discord, Feishu/Lark, WeCom, DingTalk, Telegram, ntfy, or any URL that takes JSON. */
+  /**
+   * Where alerts go (a secret). Slack, Discord, Feishu/Lark, WeCom, DingTalk, Telegram, ntfy, or any URL that takes JSON;
+   * or the configuration string of a Veil webhook ("veilhook1:..."), to put alerts into a Veil group, encrypted.
+   */
   ALERT_WEBHOOK?: string;
+  /** Alerts into a group on this server go straight to its room. */
+  ROOM?: DurableObjectNamespace<Room>;
   /** Failed requests within 30 minutes that raise an alert. Default 20; 0 = never. */
   ALERT_ERRORS?: string;
   /** Workers AI calls within 24 hours that raise an alert. Default 500; 0 = never. */
@@ -144,11 +152,50 @@ export function webhookRequest(url: string, text: string, extra: Record<string, 
   return json({ text, ...extra }); // Slack and generic
 }
 
+/**
+ * An alert into a Veil group, through a webhook of that group
+ * (docs/webhooks.md). The Worker is the sender here: it encrypts the alert
+ * with the webhook's key from the configuration string, and only ciphertext
+ * is stored, as for any other sender. A group on this server gets it straight
+ * from its room (a Worker cannot always fetch its own address); a group on
+ * another Veil server gets it over HTTPS.
+ */
+async function alertToGroup(env: OpsEnv, cfg: HookConfig, note: Partial<HookNote>, lang: Lang): Promise<{ sent: boolean; error?: string }> {
+  const data = await sealNote(cfg, note);
+  const local = env.ROOM && !!(await env.DB.prepare("SELECT 1 AS x FROM rooms WHERE id=?").bind(cfg.room).first("x"));
+  let status: number;
+  if (local) {
+    status = ((await env.ROOM!.get(env.ROOM!.idFromName(cfg.room)).hook({ hook: cfg.hook, token: hookBearer(cfg.token), data: toB64(data), lang })) as unknown as { status: number }).status;
+  } else {
+    const res = await fetch(`${cfg.url}/api/rooms/${cfg.room}/hooks/${cfg.hook}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${hookBearer(cfg.token)}`, "content-type": "application/octet-stream" },
+      body: data as Uint8Array<ArrayBuffer>,
+      signal: AbortSignal.timeout(10_000),
+    });
+    status = res.status;
+  }
+  if (status === 200) return { sent: true };
+  if (status === 403) return { sent: false, error: tr(lang, "群里的这个 Webhook 已经删除，或者配置串不对") };
+  return { sent: false, error: tr(lang, "报警地址返回 {status}", { status }) };
+}
+
 export async function sendAlert(env: OpsEnv, text: string, extra: Record<string, unknown> = {}, lang: Lang = deployLang(env)): Promise<{ sent: boolean; error?: string }> {
   const url = env.ALERT_WEBHOOK?.trim();
   if (!url) return { sent: false, error: tr(lang, "没有配置报警地址（ALERT_WEBHOOK）") };
   const site = env.SITE_NAME?.trim() || "Veil";
   try {
+    if (url.startsWith(HOOK_PREFIX)) {
+      let cfg: HookConfig;
+      try {
+        cfg = parseHookConfig(url);
+      } catch {
+        return { sent: false, error: tr(lang, "ALERT_WEBHOOK 里的 Webhook 配置串不完整") };
+      }
+      const title = `[${site}] ${text}`;
+      const fits = [...title].length <= HOOK_TITLE_MAX;
+      return await alertToGroup(env, cfg, { title: fits ? title : site, body: fits ? "" : text, level: extra.kind === "test" ? "info" : "fail" }, lang);
+    }
     const req = webhookRequest(url, `[${site}] ${text}`, { site, ...extra });
     const res = await fetch(req.url, { ...req.init, signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return { sent: false, error: tr(lang, "报警地址返回 {status}", { status: res.status }) };

@@ -7,6 +7,7 @@
 //     plain member's "webhook" are all refused (by the room or by devices)
 //   - pages from before webhooks get an entry they skip instead
 // Run: npm run dev  (in another shell), then npm run test:hooks
+import { createServer } from "node:http";
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
@@ -335,6 +336,54 @@ async function main() {
   const okN = results.filter((s) => s === 200).length;
   check("限流：一个 Webhook 每分钟最多 30 条，超过的回 429", okN === 30 && results.slice(30).every((s) => s === 429), `${okN} 条通过`);
   await sleep(300);
+
+  // 15. The server's own alerts (src/server/ops.ts) into a group: ALERT_WEBHOOK holds a
+  // webhook's configuration string, and the Worker encrypts like any other sender.
+  const ops = (q: string) => fetch(`${BASE}/api/debug/ops?${q}`, { method: "POST" }).then((r) => r.json() as Promise<any>);
+  const alertConfig = await A.addHook("Veil 报警", { server: true });
+  const alertCfg = parseHookConfig(alertConfig);
+  await waitFor(() => !!B2.hooks.get(alertCfg.hook));
+  check("添加时标明「由本站服务器发送」，成员都看得到这个标记", A.hooks.get(alertCfg.hook)?.srv === true && B2.hooks.get(alertCfg.hook)?.srv === true);
+  await ops(`reset=1&errors=25&run=1&backup=off&webhook=${encodeURIComponent(alertConfig)}`);
+  const isAlert = (m: { hook?: { id: string } }) => m.hook?.id === alertCfg.hook;
+  await waitFor(() => notes(B2).some(isAlert));
+  const al = notes(B2).find(isAlert);
+  const alRow = (await dump(ROOM)).log.at(-1);
+  check(
+    "报警发进群：成员收到（标成失败、带数字），服务器日志里只有密文",
+    !!al && al.hook!.level === "fail" && al.hook!.title.includes("25") && alRow.kind === "hook" && alRow.sender === alertCfg.hook && !JSON.stringify(alRow).includes("25 "),
+    al?.hook?.title,
+  );
+  await ops(`run=1&backup=off&webhook=${encodeURIComponent(alertConfig)}`);
+  await sleep(300);
+  check("同一种报警不会马上重复", notes(B2).filter(isAlert).length === 1);
+  // A group on another Veil server: delivered over HTTP, in the same format.
+  const far: { path: string; auth: string; body: Buffer }[] = [];
+  const farServer = createServer((req, res) => {
+    const parts: Buffer[] = [];
+    req.on("data", (d) => parts.push(d));
+    req.on("end", () => {
+      far.push({ path: req.url ?? "", auth: req.headers.authorization ?? "", body: Buffer.concat(parts) });
+      res.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
+    });
+  });
+  await new Promise<void>((r) => farServer.listen(0, "127.0.0.1", r));
+  const farHook = newHook();
+  const farCfg = { url: `http://127.0.0.1:${(farServer.address() as { port: number }).port}`, room: "RoomOnAnotherServer_1", hook: farHook.id, key: farHook.key, token: farHook.token };
+  await ops(`reset=1&ai=600&run=1&backup=off&webhook=${encodeURIComponent(formatHookConfig(farCfg))}`);
+  const farNote = far[0] && (await openNote(farHook.key, farCfg.room, farCfg.hook, new Uint8Array(far[0].body)));
+  check(
+    "群在另一台 Veil 服务器上：经 HTTP 投递，格式和别的发送方一样",
+    far.length === 1 && far[0].path === `/api/rooms/${farCfg.room}/hooks/${farCfg.hook}` && far[0].auth === `Bearer ${hookBearer(farHook.token)}` && !!farNote && farNote.title.includes("600") && farNote.level === "fail",
+    JSON.stringify(farNote),
+  );
+  farServer.close();
+  // Deleted, or not a configuration string at all: nothing arrives and nothing breaks.
+  await A.removeHook(alertCfg.hook);
+  const gone = await ops(`reset=1&errors=25&run=1&backup=off&webhook=${encodeURIComponent(alertConfig)}`);
+  const broken = await ops(`reset=1&errors=25&run=1&backup=off&webhook=${encodeURIComponent("veilhook1:AAAA")}`);
+  await sleep(300);
+  check("Webhook 删掉后、或配置串残缺时：发不出去，但定时检查照常跑完", gone.ok === true && broken.ok === true && notes(B2).filter(isAlert).length === 1);
 
   const errs = [A, B, B2, C].flatMap((x) => x.errors);
   check("客户端无异常", errs.length === 0, errs.map(String).join("; "));

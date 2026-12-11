@@ -29,7 +29,8 @@
 //   VEIL_BACKUP             optional, "off" = no daily D1 backup into the R2 bucket (docs/backup.md)
 //   VEIL_BACKUP_KEEP_DAYS   optional, days to keep backups (default 30)
 //   VEIL_ALERT_WEBHOOK      optional (a secret), where alerts go: Slack / Discord / Feishu / WeCom / DingTalk /
-//                           Telegram / ntfy or any URL that takes JSON (docs/monitoring.md). "off" removes it
+//                           Telegram / ntfy or any URL that takes JSON, or a Veil webhook's configuration
+//                           string "veilhook1:..." (docs/monitoring.md). "off" removes it
 //   VEIL_ALERT_ERRORS       optional, failed requests within 30 minutes that raise an alert (default 20, 0 = never)
 //   VEIL_ALERT_AI_PER_DAY   optional, Workers AI calls within 24 hours that raise an alert (default 500, 0 = never)
 //   VEIL_ANDROID_APPS       optional, Android apps whose passkeys this server accepts (default: the official app;
@@ -269,9 +270,11 @@ function setUpAlerts() {
     run("npx", ["--no-install", "wrangler", "secret", "delete", "ALERT_WEBHOOK", "-c", OUT], { quiet: true, allowFail: true, input: "y\n" });
     return { on: false, note: "The alert address is removed (VEIL_ALERT_WEBHOOK=off)." };
   }
-  if (!/^https:\/\//i.test(v)) return { on: false, note: "VEIL_ALERT_WEBHOOK must be an address starting with https://. It was ignored." };
+  const group = v.startsWith("veilhook1:");
+  if (!group && !/^https:\/\//i.test(v)) return { on: false, note: "VEIL_ALERT_WEBHOOK must be an address starting with https://, or a Veil webhook's configuration string (veilhook1:...). It was ignored." };
   const r = putSecret("ALERT_WEBHOOK", v);
   if (!r.ok) return { on: false, note: `Could not save the alert address.\n${hint(r.out)}` };
+  if (group) return { on: true, note: "On: problems are posted into your Veil group, encrypted. After deploying you can press \"Send a test alert\" in the Admin panel." };
   return { on: true, note: "On: problems are sent to your webhook. After deploying you can press \"Send a test alert\" in the Admin panel." };
 }
 

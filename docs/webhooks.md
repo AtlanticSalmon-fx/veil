@@ -137,6 +137,8 @@ Two things are weaker than for chat messages, by design:
 - **No forward secrecy.** A webhook's key stays the same until the webhook is deleted. Chat messages are protected by keys that change all the time; notifications are not. Someone who records ciphertext and later obtains the key can read that webhook's old notifications.
 - **The sender is a program holding a long-lived secret**, usually on a CI system or a server. A notification is as trustworthy as the place that string is kept. Do not put anything in a notification that the systems sending it should not know.
 
+**The server's own alerts.** A deployer can have Veil's alerts (failed requests, a late backup) posted into a group: see [monitoring.md](monitoring.md#alerts-into-a-veil-group). For that one webhook the server itself is the sender and holds the configuration string, so it can write and read that webhook's notifications, and nothing else. Whoever adds the webhook marks it as such, and members see that its notifications are sent by the server.
+
 More in the [threat model](threat-model.md) and in [what the server stores](metadata.md).
 
 ## Writing your own sender
