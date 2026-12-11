@@ -13,6 +13,7 @@
     "test:sync": "tsx tests/sync.ts",
     "test:sync-ui": "tsx tests/sync-ui.ts",
     "test:device-request": "tsx tests/device-request.ts",
+    "test:device-join": "tsx tests/device-join.ts",
     "test:ids": "tsx tests/ids.ts",
     "test:metadata": "tsx tests/metadata.ts",
     "test:browser": "tsx tests/browser.ts",
