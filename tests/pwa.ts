@@ -269,12 +269,46 @@ async function main() {
   check("每个群只连一条线（多出的会挡住推送）", [...open.values()].every((n) => n <= 1), JSON.stringify([...open.values()]));
   const SECRET = "周五下午三点开会";
   const r1 = await roundTrip(SECRET);
-  check("服务器推送：只带加密的群编号，消息内容不经过推送服务", !!r1.raw && r1.data === JSON.stringify({ r: room }) && !Buffer.from(r1.raw).includes(Buffer.from(SECRET)), r1.data);
+  const d1 = (() => {
+    try {
+      return JSON.parse(r1.data);
+    } catch {
+      return null;
+    }
+  })();
+  check(
+    "服务器推送：declarative 格式，只带加密的群编号和通用文字，消息内容不经过推送服务",
+    !!r1.raw && d1?.web_push === 8030 && d1.mutable === true && d1.r === room && d1.notification?.body === "你有新消息" &&
+      d1.notification?.navigate === `${BASE}/#${room}` && !r1.data.includes(SECRET) && !Buffer.from(r1.raw).includes(Buffer.from(SECRET)),
+    r1.data,
+  );
   check(
     "通知由设备生成：显示群名和「有新消息」，默认不显示内容",
     r1.note?.title === "PWA 测试群" && r1.note.body === "有新消息" && r1.note.tag === `room:${room}`,
     JSON.stringify(r1.note),
   );
+
+  // 4b. Safari with a declarative push hands the worker the proposed
+  // notification (its data says the room) and maybe no data; the worker
+  // finds the room in each shape a push can have.
+  const bobSw = bob.ctx.serviceWorkers().find((w) => w.url().startsWith(BASE));
+  const shapes = bobSw
+    ? // A string, so the test runner adds nothing to it that the worker lacks.
+      await bobSw.evaluate(`(() => {
+        const r = ${JSON.stringify(room)};
+        const data = (v) => ({ json: () => v });
+        const f = self.roomOfPush;
+        return [
+          f({ notification: { data: { r } }, data: null }),
+          f({ notification: { data: JSON.stringify({ r }) } }),
+          f({ data: data({ web_push: 8030, notification: { data: { r } } }) }),
+          f({ data: data({ r }) }),
+          f({ data: data({ r: "../x" }) }),
+          f({ data: { json: () => { throw new Error("not JSON"); } } }),
+        ];
+      })()`)
+    : [];
+  check("Safari 的 declarative 推送（mutable）：service worker 从预备通知里拿到群编号", JSON.stringify(shapes) === JSON.stringify([room, room, room, room, "", ""]), JSON.stringify(shapes));
 
   // 5. Previews on.
   await b.click("#notifyBtn");

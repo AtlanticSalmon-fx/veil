@@ -5,6 +5,9 @@
 // src/server/push.ts). The text of the notification is made here: an open
 // Veil page is asked for the room's name (and a preview, if the user turned
 // that on); with no page open it says "new message" and nothing else.
+// Pushes to browsers are also "declarative" (Safari 18.4+): a ready-made
+// "new message" the browser shows itself when this worker cannot run. It is
+// "mutable", so when this worker does run, what it shows replaces that one.
 // Nothing about messages is ever cached here: /api is never touched, except
 // to renew this browser's push subscription when the browser replaced it.
 
@@ -188,13 +191,32 @@ async function notify(room) {
   ]);
 }
 
-self.addEventListener("push", (ev) => {
-  let room = "";
+/**
+ * The room a push is about. Three shapes: Safari with a declarative push
+ * gives the proposed notification (`ev.notification`, its data says the room)
+ * and may give no data; other browsers give the declarative JSON as data
+ * (`r` at the top); servers before declarative pushes send just `{ r }`.
+ */
+function roomOfPush(ev) {
+  let room;
   try {
-    room = String(ev.data?.json()?.r ?? "");
+    let d = ev.notification?.data;
+    if (typeof d === "string") d = JSON.parse(d);
+    room = d?.r;
   } catch {}
-  if (!/^[A-Za-z0-9_-]{0,64}$/.test(room)) room = "";
-  ev.waitUntil(notify(room));
+  if (room == null) {
+    try {
+      const j = ev.data?.json();
+      room = j?.r ?? j?.notification?.data?.r;
+    } catch {}
+  }
+  room = String(room ?? "");
+  return /^[A-Za-z0-9_-]{0,64}$/.test(room) ? room : "";
+}
+
+self.addEventListener("push", (ev) => {
+  // Showing a notification here also replaces Safari's proposed one.
+  ev.waitUntil(notify(roomOfPush(ev)));
 });
 
 self.addEventListener("notificationclick", (ev) => {
