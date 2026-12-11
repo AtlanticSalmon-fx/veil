@@ -68,6 +68,7 @@ const FAKE_NATIVE = `(() => {
       } else if (m.op === "passkey") {
         // As VeilPasskey.java: WebAuthn options JSON in, response JSON out (here through Chrome's own WebAuthn).
         log("passkey:" + m.kind);
+        if (localStorage.getItem("nativePasskeyFail")) return no("The incoming request cannot be validated");
         const o = JSON.parse(m.options);
         const p = m.kind === "create"
           ? navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(o) })
@@ -92,8 +93,9 @@ async function main() {
   const errors: string[] = [];
   const ready = (p: Page, v: string) => p.waitForFunction((v) => (window as any).veilReady === v || (window as any).veilError, v, { timeout: 20000 });
 
-  async function user(label: string, displayName: string, inApp = false) {
+  async function user(label: string, displayName: string, inApp = false, passkeyFails = false) {
     const ctx = await browser.newContext({ locale: "zh-CN", ...(inApp ? { userAgent: APP_UA, viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true } : {}) });
+    if (passkeyFails) await ctx.addInitScript(`localStorage.setItem("nativePasskeyFail", "1")`);
     if (inApp) await ctx.addInitScript(FAKE_NATIVE);
     const p = await ctx.newPage();
     const cdp = await ctx.newCDPSession(p);
@@ -121,6 +123,11 @@ async function main() {
   // 0. In the app, the passkey was made through the app (Credential Manager), not the WebView.
   const log0 = await b.evaluate(() => localStorage.getItem("nativeLog") ?? "");
   check("App 里注册：passkey 经 App 的密钥管理器创建", log0.includes("passkey:create"), log0);
+  // The phone's Credential Manager refuses the request: fall back to the WebView's WebAuthn.
+  const carol = await user("carol", "Carol", true, true);
+  const log1 = await carol.p.evaluate(() => localStorage.getItem("nativeLog") ?? "");
+  check("App 的密钥管理器拒绝请求时，改用 WebView 自己的 passkey，注册照样成功", log1.includes("passkey:create") && !!carol.id, log1);
+  await carol.ctx.close();
 
   await a.click("#newRoom");
   await a.fill("#newRoomName", "App 功能群");

@@ -21,7 +21,12 @@ async function viaApp<T>(kind: "create" | "get", options: unknown, fallback: () 
     }
     if (m === "cancelled") throw new Error($t("已取消"));
     if (m === "none") throw new Error($t("这台手机上没有这个网站的 passkey，可以选「其他设备上的通行密钥」扫码，或用恢复密钥"));
-    throw e;
+    // Anything else is Credential Manager refusing the request itself (on a real phone:
+    // "The incoming request cannot be validated"). The WebView's own WebAuthn worked
+    // there for passkeys on this phone, so use that from now on in this page.
+    console.warn("app passkey", m);
+    native = false;
+    return fallback();
   }
 }
 
