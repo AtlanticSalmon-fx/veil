@@ -726,6 +726,7 @@ const en: Dict = {
   "没有找到。只能搜到这台设备上有的记录：加入群之前的消息、没有同步到这台设备的历史记录搜不到。":
     "Nothing found. Only history on this device is searched: messages from before you joined, or history never synced here, can't be found.",
   "结果太多，只显示最新的 200 条。加个关键词缩小范围。": "Too many results: showing the newest 200. Add a keyword to narrow it down.",
+  "正在读取这台设备上更早的记录…": "Reading the earlier history on this device…",
 
   // ---- AI summary ----
   "没有发到群里：{message}": "Not posted to the group: {message}",

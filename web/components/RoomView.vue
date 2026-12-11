@@ -78,10 +78,11 @@ const toggleFav = guard(async (m: Msg) => {
   toast(on ? $t("已收藏：只有你自己的设备看得到") : $t("已取消收藏"));
 });
 /** Scroll to a message; one inside a thread opens the thread. */
-function goTo(id: string) {
+async function goTo(id: string) {
+  await reveal([id]);
   const m = byId.value.get(id);
   if (!m) return toast($t("原消息不在这台设备上：它可能已经消失，或者早于你加入"));
-  if (m.th && !messages.value.includes(m)) return openThread(m.th.id);
+  if (m.th && !mainList.value.includes(m)) return openThread(m.th.id);
   showShared([id]);
 }
 const scroller = ref<HTMLElement>();
@@ -94,7 +95,12 @@ const allMessages = computed(() => (void ui.tick, [...(c.value?.messages ?? [])]
 /** Replies of each thread, by the id of the message it hangs off. */
 const threads = computed(() => {
   const t = new Map<string, typeof allMessages.value>();
-  for (const m of allMessages.value) if (m.th && m.kind !== "system") t.set(m.th.id, [...(t.get(m.th.id) ?? []), m]);
+  for (const m of allMessages.value) {
+    if (!m.th || m.kind === "system") continue;
+    const list = t.get(m.th.id);
+    if (list) list.push(m);
+    else t.set(m.th.id, [m]);
+  }
   return t;
 });
 /**
@@ -102,7 +108,7 @@ const threads = computed(() => {
  * thread hangs off is not on this device (I joined later), its first reply
  * stands in for it here, so the thread can still be found.
  */
-const messages = computed(() => {
+const mainList = computed(() => {
   const all = allMessages.value;
   // (A recalled message is no longer there to hang a thread off.)
   const ids = new Set(all.filter((m) => m.kind !== "system").map((m) => m.id));
@@ -113,6 +119,66 @@ const messages = computed(() => {
     return !(dm && m.kind === "system" && /邀请 .+ 加入了群聊$| invited .+ to the group$/.test(m.text));
   });
 });
+/**
+ * What is drawn: the newest part of the main chat. Scrolling to the top
+ * draws more, reading older messages from the device when all in memory
+ * are drawn (loadOlder). Drawing thousands at once made opening a long
+ * chat, and every new message in it, take seconds on a phone
+ * (scripts/history-bench.ts).
+ */
+const SHOW_STEP = 60;
+const shown = ref(SHOW_STEP);
+const messages = computed(() => mainList.value.slice(-shown.value));
+/** Older ones to draw: in memory, or still to be read. */
+const moreAbove = computed(() => (void ui.tick, mainList.value.length > shown.value || !!c.value?.hasOlder));
+const loadingOlder = ref(false);
+// New messages at the bottom. Reading further up: the ones on screen stay
+// drawn (what is being read must not move). At the bottom: the oldest drawn
+// make way, so a long session does not draw ever more.
+watch(
+  () => [mainList.value.length, mainList.value.at(-1)?.id] as const,
+  ([n, last], before) => {
+    const el = scroller.value;
+    const atBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (before && last !== before[1] && n > before[0] && !atBottom) shown.value += n - before[0];
+  },
+);
+/** Draw more above, keeping what is on screen where it is. */
+async function showMore() {
+  const el = scroller.value;
+  if (loadingOlder.value || !el || !moreAbove.value) return;
+  loadingOlder.value = true;
+  try {
+    if (mainList.value.length <= shown.value) await c.value?.loadOlder();
+    const fromBottom = el.scrollHeight - el.scrollTop;
+    shown.value += SHOW_STEP;
+    await nextTick();
+    el.scrollTop = el.scrollHeight - fromBottom;
+  } catch (e) {
+    console.warn("older messages", e);
+  } finally {
+    loadingOlder.value = false;
+  }
+}
+function onScroll() {
+  if (scroller.value && scroller.value.scrollTop < 400) void showMore();
+}
+/** Make sure these messages are read and drawn (a quote, a search result, a pin...). */
+async function reveal(ids: string[]) {
+  const cl = c.value;
+  if (!cl) return;
+  for (const id of ids) if (!cl.messages.some((m) => m.id === id) && cl.has(id)) await cl.loadBack(id).catch((e) => console.warn("older messages", e));
+  await nextTick();
+  const list = mainList.value;
+  let first = list.length;
+  for (const id of ids) {
+    const i = list.findIndex((m) => m.id === id);
+    if (i >= 0 && i < first) first = i;
+  }
+  // A few above it too, for context.
+  if (first < list.length - shown.value) shown.value = list.length - first + 10;
+  await nextTick();
+}
 /** Members whose identity key showed up in another version (see SafetyDialog). */
 const keyChanged = computed(() => (void ui.tick, (c.value?.members ?? []).filter((u) => trustOf(u) === "changed")));
 const outbox = computed(() => (void ui.tick, c.value?.outbox ?? []));
@@ -198,9 +264,9 @@ watch(() => ui.jump, (id) => id && jump());
 async function jump() {
   const id = ui.jump;
   ui.jump = "";
-  await nextTick();
+  await reveal([id]);
   const m = byId.value.get(id);
-  if (m?.th && !messages.value.includes(m)) return openThread(m.th.id);
+  if (m?.th && !mainList.value.includes(m)) return openThread(m.th.id);
   if (!document.querySelector(`#log li[data-id="${CSS.escape(id)}"]`)) return scrollDown(true);
   showShared([id]);
 }
@@ -282,7 +348,9 @@ function quoteOf(q: Quote) {
   const o = byId.value.get(q.id);
   if (o?.recalled) return { who: whoOf(o.sender), text: $t("消息已撤回"), here: true };
   if (o && o.kind !== "system") return { who: whoOf(o.sender, o.kind === "ai"), text: shorten(o.kind === "file" ? fileLabel(o) : o.text, 140), here: true };
-  return { who: whoOf(q.sender, q.ai), text: q.text ?? $t("原消息不在这台设备上"), here: false };
+  // Further back than what has been read so far: still here, a tap away.
+  const here = !!c.value?.has(q.id);
+  return { who: whoOf(q.sender, q.ai), text: q.text ?? (here ? "…" : $t("原消息不在这台设备上")), here };
 }
 const replying = computed(() => {
   const m = replyTo.value && byId.value.get(replyTo.value);
@@ -391,7 +459,8 @@ function mentionAi() {
   document.getElementById("text")?.focus();
 }
 
-function showShared(ids: string[]) {
+async function showShared(ids: string[]) {
+  await reveal(ids);
   highlight.value = ids;
   const first = ids.map((id) => document.querySelector(`#log li[data-id="${CSS.escape(id)}"]`)).find(Boolean);
   first?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -478,7 +547,7 @@ function onKey(e: KeyboardEvent) {
           <button type="button" class="x" :title="$t('不用了')" @click="dismissUnread(id)"><X :size="14" /><span class="sr-only">{{ $t('不用了') }}</span></button>
         </div>
       </div>
-      <div ref="scroller" class="scroll">
+      <div ref="scroller" class="scroll" @scroll.passive="onScroll">
         <div class="notice" id="preJoinNotice">
           <LockKeyhole class="lead" :size="14" /><span><T msg="消息在成员的设备上加密，服务器只转发密文。{s1}，那些消息不是加密给它们的。"><template #s1><b>{{ $t('新成员和新设备看不到加入之前的消息') }}</b></template></T></span>
         </div>
@@ -658,10 +727,10 @@ function onKey(e: KeyboardEvent) {
     <MembersPanel v-if="showMembers" :id="id" @close="showMembers = false" @notice="showNotice = true" />
     <ThreadPanel v-else-if="thread" :key="thread" :id="id" :root="thread" @close="thread = ''" @open="goTo" />
     <NoticeDialog v-if="showNotice" :id="id" @close="showNotice = false" />
-    <AiConfirm v-if="asking" :room-id="id" :typed="asking" :messages="messages" @close="asking = ''" @confirm="askAi" @settings="openAiSettings" />
+    <AiConfirm v-if="asking" :room-id="id" :typed="asking" :messages="mainList" @close="asking = ''" @confirm="askAi" @settings="openAiSettings" />
     <AiSettings v-if="showAiSettings" @close="showAiSettings = false" />
     <SearchPanel v-if="showSearch" :room="id" @close="showSearch = false" />
-    <SummaryDialog v-if="showSummary" :room-id="id" :messages="messages" @close="showSummary = false" @settings="((showSummary = false), (showAiSettings = true))" />
+    <SummaryDialog v-if="showSummary" :room-id="id" :messages="mainList" @close="showSummary = false" @settings="((showSummary = false), (showAiSettings = true))" />
     <TasksPanel v-if="showTasks" :room-id="id" :from="taskFrom" @close="closeTasks" />
     <FilesPanel v-if="showFiles" :room="id" @close="showFiles = false" />
     <MessageActions

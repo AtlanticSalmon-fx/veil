@@ -9,6 +9,7 @@ import type { VeilClient } from "./veil.js";
 import { type Leaf, type Role, parsePayload, timerText } from "./messages.js";
 import { type CommitChanges, checkCommit } from "./commit.js";
 import { applyPayload, noteMembership } from "./apply.js";
+import { readFor } from "./older.js";
 import { finishUpgrade, joinNewGroup, scheduleTakeover, suspended } from "./upgrade.js";
 
 export async function handle(c: VeilClient, msg: any) {
@@ -242,6 +243,7 @@ export async function handleLogItem(c: VeilClient, item: {
     if (app) {
       c.pendingApp.delete(item.id);
       c.since = item.seq;
+      await readFor(c, app.payload).catch((e) => c.log(`[${c.name}/${c.room}] older history: ${e}`));
       applyPayload(c, item.seq, item.epoch, c.name, app.payload, item.at);
       c.save();
       return;
@@ -322,7 +324,10 @@ export async function handleLogItem(c: VeilClient, item: {
       // The group state has already moved past this message: whatever is
       // inside it must not stop us from recording that (and saving).
       try {
-        applyPayload(c, item.seq, item.epoch, leaf.user, parsePayload(res.message), item.at);
+        const p = parsePayload(res.message);
+        // A change to an older message not read yet: read it first.
+        await readFor(c, p);
+        applyPayload(c, item.seq, item.epoch, leaf.user, p, item.at);
       } catch (e) {
         c.log(`[${c.name}/${c.room}] ignoring message #${item.seq}: ${e}`);
       }

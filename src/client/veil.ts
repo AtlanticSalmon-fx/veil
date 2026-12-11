@@ -48,7 +48,8 @@ import {
   cleanEditWindow, cleanReaction, cleanTeamAi, cleanTimer, editWindowText, fileLabel, hasAllTag,
 } from "./messages.js";
 import { leavesOf } from "./commit.js";
-import { type LoadedRoom, type SavedRoom, msgKey, restoreRoom, snapshotRoom } from "./persist.js";
+import { type LoadedRoom, type SavedRoom, loadHistory, msgKey, restoreRoom, snapshotRoom } from "./persist.js";
+import * as older from "./older.js";
 export { loadRooms, type LoadedRoom } from "./persist.js";
 import * as socket from "./socket.js";
 import * as sealed from "./sealed.js";
@@ -125,7 +126,21 @@ export class VeilClient {
   onExpire?: (gone: ChatMessage[]) => void;
   /** Highest log seq applied; used to resume after reconnect. */
   since = 0;
+  /**
+   * The newest part of the history, in log order; the rest is still in the
+   * store (`older`), read back by loadOlder() / loadBack() / loadAll().
+   */
   messages: ChatMessage[] = [];
+  /** @internal Store keys of older messages not read yet, in log order (older.ts). */
+  older: string[] = [];
+  /** @internal Deadlines of disappearing messages among `older`, by key. */
+  olderExp = new Map<string, number>();
+  /** @internal Older messages read for a look only (pinned ones), not part of `messages`. */
+  peeked = new Map<string, ChatMessage>();
+  /** @internal */
+  olderWork: Promise<void> = Promise.resolve();
+  /** @internal The store may hold messages that disappear (undefined: not known yet). */
+  timed?: boolean;
   /** Server-side roles (who may add / remove). */
   roles = new Map<string, Role>();
   /** Display names members announced in this group (encrypted; the server never sees them). */
@@ -322,14 +337,55 @@ export class VeilClient {
     if (this.ownDevice) await this.device.init();
     const saved = loaded ? loaded.saved : await this.device.store.get<SavedRoom>(`room:${this.room}`);
     if (saved) restoreRoom(this, saved);
-    // Also history imported from another of our devices before we joined.
-    const all = loaded ? loaded.messages : (await this.device.store.list<ChatMessage>(`msg:${this.room}:`)).map(([, m]) => m);
+    // Only the newest part of the history (also history imported from
+    // another of our devices before we joined); the rest is read when wanted.
+    const hist = loaded ?? (await loadHistory(this.device.store, this.room));
+    const all = hist.messages;
+    this.older = hist.older ?? [];
     // Whatever disappeared while the page was closed goes before anyone sees it.
     const now = Date.now();
     const gone = all.filter((m) => m.expiresAt !== undefined && m.expiresAt <= now);
     for (const m of gone) await this.device.store.del(msgKey(this.room, m));
     this.messages = all.filter((m) => !gone.includes(m));
+    await older.peekPins(this);
+    // Older ones that disappear: found in the background, after starting.
+    if (this.older.length && this.timed !== false) {
+      const t = setTimeout(() => older.scanOlder(this).catch((e) => this.log(`[${this.name}/${this.room}] older history: ${e}`)), 3000);
+      (t as { unref?: () => void }).unref?.();
+    }
     this.scheduleSweep();
+  }
+
+  // ---- older history (older.ts) ---------------------------------------------------
+
+  /** Older messages are still in the store, not read yet. */
+  get hasOlder(): boolean {
+    return this.older.length > 0;
+  }
+
+  /** Read the next page of older messages into `messages`. Returns how many came in. */
+  loadOlder(n?: number): Promise<number> {
+    return older.loadOlder(this, n);
+  }
+
+  /** Read back as far as message `id` (if it is an older one), and everything after it. */
+  loadBack(id: string): Promise<number> {
+    return older.loadBack(this, id);
+  }
+
+  /** Read the whole history into `messages` (search, the room's files). */
+  loadAll(): Promise<number> {
+    return older.loadAll(this);
+  }
+
+  /** The message is on this device, read into `messages` or not yet. */
+  has(id: string): boolean {
+    return older.stored(this, id);
+  }
+
+  /** This device's copy of a message: in `messages`, or an older pinned one read for a look. */
+  peek(id: string): ChatMessage | undefined {
+    return this.messages.find((m) => m.id === id) ?? this.peeked.get(id);
   }
 
   // ---- disappearing messages ----------------------------------------------------
@@ -338,6 +394,7 @@ export class VeilClient {
   scheduleSweep() {
     let due = Infinity;
     for (const m of [...this.messages, ...this.pins]) if (m.expiresAt !== undefined && m.expiresAt < due) due = m.expiresAt;
+    for (const t of this.olderExp.values()) if (t < due) due = t;
     for (const t of this.tasks.values()) if (t.expiresAt !== undefined && t.expiresAt < due) due = t.expiresAt;
     if (due === this.sweepDue && this.sweepTimer) return;
     if (this.sweepTimer) clearTimeout(this.sweepTimer);
@@ -360,6 +417,8 @@ export class VeilClient {
    */
   sweep(now = Date.now()): number {
     const gone = this.messages.filter((m) => m.expiresAt !== undefined && m.expiresAt <= now);
+    // Older ones, not read yet, go from the store.
+    const goneOlder = older.sweepOlder(this, now);
     if (gone.length) {
       const ids = new Set(gone.map((m) => m.id));
       this.messages = this.messages.filter((m) => !ids.has(m.id));
@@ -387,7 +446,7 @@ export class VeilClient {
       this.onChange?.();
     }
     this.scheduleSweep();
-    return gone.length;
+    return gone.length + goneOlder;
   }
 
   /**
@@ -410,6 +469,8 @@ export class VeilClient {
    */
   async importHistory(msgs: ChatMessage[], name: string, fromLabel: string, profiles: HistoryProfile[] = [], avatar?: AvatarRef): Promise<number> {
     return this.enqueue(async () => {
+      // Merged with the whole history (what is here, and where the rest goes).
+      await this.loadAll();
       // Display names and avatars my other device knew; ones announced here win.
       for (const [u, n, a] of profiles) {
         if (!this.profiles.has(u)) this.profiles.set(u, { name: n, seq: 0, ts: 0, ...(a ? { avatar: a } : {}) });
@@ -441,6 +502,7 @@ export class VeilClient {
       this.messages = [...this.messages, ...add].sort((a, b) => key(a)[0] - key(b)[0] || key(a)[1] - key(b)[1]);
       if (!this.groupName && name) this.groupName = name;
       this.unsaved.push(...add);
+      if (add.some((m) => m.expiresAt !== undefined)) this.timed = true;
       this.save();
       this.scheduleSweep();
       this.onChange?.();
@@ -609,6 +671,7 @@ export class VeilClient {
     if (this.messages.some((x) => x.id === m.id)) return;
     this.messages.push(m);
     this.unsaved.push(m);
+    if (m.expiresAt !== undefined) this.timed = true;
     this.save();
     if (m.expiresAt !== undefined && m.expiresAt < this.sweepDue) this.scheduleSweep();
     this.onMessage?.(m);

@@ -15,6 +15,10 @@ export interface Store {
   del(key: string): Promise<void>;
   /** All entries whose key starts with `prefix`, in key order. */
   list<T>(prefix: string): Promise<[string, T][]>;
+  /** Just the keys that start with `prefix`, in key order: nothing is read or decrypted. */
+  keys(prefix: string): Promise<string[]>;
+  /** The entries with keys from `from` to `to` (both included), in key order. */
+  range<T>(from: string, to: string): Promise<[string, T][]>;
 }
 
 export class MemoryStore implements Store {
@@ -32,6 +36,15 @@ export class MemoryStore implements Store {
   async list<T>(prefix: string) {
     return [...this.m.keys()]
       .filter((k) => k.startsWith(prefix))
+      .sort()
+      .map((k) => [k, JSON.parse(this.m.get(k)!) as T] as [string, T]);
+  }
+  async keys(prefix: string) {
+    return [...this.m.keys()].filter((k) => k.startsWith(prefix)).sort();
+  }
+  async range<T>(from: string, to: string) {
+    return [...this.m.keys()]
+      .filter((k) => k >= from && k <= to)
       .sort()
       .map((k) => [k, JSON.parse(this.m.get(k)!) as T] as [string, T]);
   }
@@ -114,7 +127,20 @@ export class IdbStore implements Store {
   }
 
   async list<T>(prefix: string) {
+    return this.read<T>(IDBKeyRange.bound(this.prefix + prefix, this.prefix + prefix + "￿"));
+  }
+
+  async keys(prefix: string) {
     const range = IDBKeyRange.bound(this.prefix + prefix, this.prefix + prefix + "￿");
+    const keys = await idbRequest<IDBValidKey[]>("data", "readonly", (st) => st.getAllKeys(range));
+    return keys.map((k) => (k as string).slice(this.prefix.length));
+  }
+
+  async range<T>(from: string, to: string) {
+    return this.read<T>(IDBKeyRange.bound(this.prefix + from, this.prefix + to));
+  }
+
+  private async read<T>(range: IDBKeyRange) {
     const [keys, vals] = await Promise.all([
       idbRequest<IDBValidKey[]>("data", "readonly", (st) => st.getAllKeys(range)),
       idbRequest<Sealed[]>("data", "readonly", (st) => st.getAll(range)),

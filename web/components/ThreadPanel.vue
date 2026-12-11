@@ -43,7 +43,9 @@ async function bottom() {
   await nextTick();
   if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight;
 }
-onMounted(() => {
+onMounted(async () => {
+  // The message it hangs off may be further back than read so far (the replies come after it).
+  if (c.value && !c.value.messages.some((m) => m.id === props.root)) await c.value.loadBack(props.root).catch((e) => console.warn("older messages", e));
   bottom();
   markThreadSeen(props.id, props.root);
   if (!window.matchMedia("(hover: none)").matches) input.value?.focus();

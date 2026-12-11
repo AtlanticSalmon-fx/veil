@@ -17,8 +17,8 @@ const pins = computed(() => (void ui.tick, [...(c.value?.pins ?? [])].reverse())
 const open = ref(false);
 
 const who = (u: string, fallback?: string) => (u === ui.me?.name ? $t("你") : c.value && c.value.displayName(u) !== u ? nameOf(c.value, u) : fallback ?? u);
-/** This device's copy of the message, if it has one. */
-const local = (p: Saved) => c.value?.messages.find((m) => m.id === p.id);
+/** This device's copy of the message, if it has one (also one further back than read so far). */
+const local = (p: Saved) => c.value?.peek(p.id);
 const textOf = (p: Saved) => local(p)?.text ?? p.text;
 /**
  * Who wrote it. The copy that came with the pin says so, but whoever pinned

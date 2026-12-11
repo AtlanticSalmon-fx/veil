@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { jumpTo, room, roomTitle, search, ui } from "../session.js";
 import { highlightParts, terms } from "../../src/client/search.js";
 import { Bot, EyeOff, Paperclip, Search, X } from "@lucide/vue";
@@ -13,6 +13,19 @@ const q = ref("");
 const scope = ref<"room" | "all">(props.room ? "room" : "all");
 const input = ref<HTMLInputElement>();
 onMounted(() => input.value?.focus());
+// Search covers the whole history on this device: read what is not read yet.
+const reading = ref(false);
+watch(
+  scope,
+  async (s) => {
+    const list = (s === "room" && props.room ? [props.room] : [...ui.roomIds]).map((id) => room(id)?.client).filter((x) => x?.hasOlder);
+    if (!list.length) return;
+    reading.value = true;
+    await Promise.all(list.map((x) => x!.loadAll().catch((e) => console.warn("older messages", e))));
+    reading.value = false;
+  },
+  { immediate: true },
+);
 
 const roomName = computed(() => {
   const r = props.room ? room(props.room) : undefined;
@@ -66,7 +79,8 @@ function open(roomId: string, id: string) {
           </div>
         </li>
       </ul>
-      <p v-if="words.length && !result.hits.length" id="searchEmpty" class="muted small">{{ $t('没有找到。只能搜到这台设备上有的记录：加入群之前的消息、没有同步到这台设备的历史记录搜不到。') }}</p>
+      <p v-if="reading" id="searchReading" class="muted small">{{ $t('正在读取这台设备上更早的记录…') }}</p>
+      <p v-else-if="words.length && !result.hits.length" id="searchEmpty" class="muted small">{{ $t('没有找到。只能搜到这台设备上有的记录：加入群之前的消息、没有同步到这台设备的历史记录搜不到。') }}</p>
       <p v-if="result.more" class="muted small">{{ $t('结果太多，只显示最新的 200 条。加个关键词缩小范围。') }}</p>
     </section>
   </div>

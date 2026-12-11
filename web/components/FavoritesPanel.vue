@@ -19,7 +19,7 @@ const live = (f: Saved) => {
   const r = from(f);
   return r && r.info && !r.client.removed ? r : undefined;
 };
-const here = (f: Saved) => !!from(f)?.client.messages.some((m) => m.id === f.id);
+const here = (f: Saved) => !!from(f)?.client.has(f.id);
 const title = (f: Saved) => (from(f) ? roomTitle(from(f)!) : f.roomName || $t("已不在的群"));
 function who(f: Saved) {
   if (f.kind === "ai") return "AI";

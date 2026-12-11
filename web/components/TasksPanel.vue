@@ -45,7 +45,7 @@ const toggle = guard(async (t: Task) => c.value!.setTask(t.id, { done: !t.done }
 const assign = guard(async (t: Task, u: string) => c.value!.setTask(t.id, { to: u || null }));
 const remove = guard(async (t: Task) => c.value!.delTask(t.id));
 const canRemove = (t: Task) => t.by === me.value || !!c.value?.canManage;
-const hasSrc = (t: Task) => !!t.src && !!c.value?.messages.some((m) => m.id === t.src);
+const hasSrc = (t: Task) => !!t.src && !!c.value?.has(t.src);
 
 function openSrc(t: Task) {
   jumpTo(props.roomId, t.src!);
