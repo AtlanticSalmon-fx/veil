@@ -236,7 +236,14 @@ devices.post("/devices/links/:id/claim", limitByIp("link", 30), async (c) => {
 // The new browser is logged in (synced passkey) but has no identity key.
 devices.post("/devices/requests", requireUser, async (c) => {
   const body = await c.req.json<{ sigKey: string; label?: string; commit?: string }>().catch(() => ({}) as Record<string, never>);
-  if (!parseSigKey(body.sigKey)) return c.json({ error: "bad device key" }, 400);
+  const sig = parseSigKey(body.sigKey);
+  if (!sig) return c.json({ error: "bad device key" }, 400);
+  // This key was a device of mine that got removed: it can never come back.
+  // The page makes a new key and asks again (web/session/devices.ts).
+  const old = await c.env.DB.prepare("SELECT user, revoked_at FROM devices WHERE id=?")
+    .bind(deviceId(sig))
+    .first<{ user: string; revoked_at: number | null }>();
+  if (old?.revoked_at) return c.json({ error: tr(c, "这台设备已被吊销"), revoked: true }, 410);
   const wait = await hit(c.env.DB, `links:${c.var.user}`, LINKS_PER_HOUR);
   if (wait !== null) return tooMany(wait, c);
   const id = randomB64url(16);
@@ -295,14 +302,20 @@ devices.post("/devices/links/:id/approve", requireUser, async (c) => {
   const sig = parseSigKey(link.sig_key)!;
   if (!(await certOk(c.env.DB, user, sig, cert))) return c.json({ error: tr(c, "设备证书无效") }, 403);
   const id = deviceId(sig);
-  const existing = await c.env.DB.prepare("SELECT user FROM devices WHERE id=?").bind(id).first<{ user: string }>();
-  if (existing) return c.json({ error: tr(c, "这台设备已经登记过") }, 409);
+  const existing = await c.env.DB.prepare("SELECT user, cert, revoked_at FROM devices WHERE id=?")
+    .bind(id)
+    .first<{ user: string; cert: string; revoked_at: number | null }>();
+  // Already one of my devices: an earlier approval went through but the new
+  // device never got the answer (its connection dropped), and it asked again
+  // with the same key. Hand it the certificate it already has on file.
+  const again = !!existing && existing.user === user && !existing.revoked_at;
+  if (existing && !again) return c.json({ error: tr(c, "这台设备已经登记过") }, 409);
   // Claim the approval first, so two devices approving at once add it once.
   const won = await c.env.DB.prepare("UPDATE device_links SET status='approved', cert=? WHERE id=? AND status='claimed' RETURNING id")
-    .bind(cert, c.req.param("id"))
+    .bind(again ? existing!.cert : cert, c.req.param("id"))
     .first();
   if (!won) return c.json({ error: tr(c, "这个请求已经处理过了") }, 409);
-  const err = await addDevice(c.env.DB, user, id, link.sig_key, cert, link.label, c);
+  const err = again ? null : await addDevice(c.env.DB, user, id, link.sig_key, cert, link.label, c);
   if (err) {
     await c.env.DB.prepare("UPDATE device_links SET status='denied' WHERE id=?").bind(c.req.param("id")).run();
     return c.json({ error: err }, 409);
@@ -390,8 +403,16 @@ devices.post("/devices/links/:id/poll", async (c) => {
   if (!link) return c.json({ error: tr(c, "没有这个请求") }, 404);
   if (link.status === "claimed" && link.expires_at <= Date.now()) return c.json({ status: "expired" });
   if (link.status === "claimed") return c.json({ status: link.status, nonceA: link.nonce_a });
+  // Once handed out the link is "done", but the answer can get lost on the way
+  // (a phone dropping the connection): until the link expires, the same new
+  // device (it proved that above) can ask again and gets the same answer.
+  if (link.status === "done" && link.cert && link.expires_at > Date.now()) {
+    const device = deviceId(fromB64(link.sig_key));
+    if (link.kind === "qr") await startSession(asC(c), link.user, device);
+    const identityKey = await lookupUser(c.env.DB)(link.user);
+    return c.json({ status: "approved", user: link.user, identityKey, cert: link.cert, device });
+  }
   if (link.status !== "approved") return c.json({ status: link.status });
-  // Hand out the result exactly once.
   const took = await c.env.DB.prepare("UPDATE device_links SET status='done' WHERE id=? AND status='approved' RETURNING id").bind(id).first();
   if (!took) return c.json({ status: "done" });
   const device = deviceId(fromB64(link.sig_key));

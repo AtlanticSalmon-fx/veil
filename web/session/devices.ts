@@ -190,7 +190,16 @@ async function waitForApproval(l: account.NewDeviceLink): Promise<account.LinkRe
   for (;;) {
     if (linkCancelled) throw new Error($t("已取消"));
     if (!result || result.status === "claimed") {
-      const r = await l.poll(api);
+      // A failed request (the phone dropped the connection, the app was in the
+      // background) is not the end: keep waiting. The server says when the link expires.
+      const r = await l.poll(api).catch((e) => {
+        if (e instanceof account.ApiError && e.status < 500) throw e;
+        return null;
+      });
+      if (!r) {
+        await sleep(3000);
+        continue;
+      }
       if (l.code && !ui.linking.code) Object.assign(ui.linking, { code: l.code, status: "compare" });
       if (r.status !== "claimed") result = r;
     }
@@ -259,9 +268,17 @@ export async function requestDeviceApproval() {
   const { VeilDevice } = await mls();
   const name = ui.me!.name;
   const store = await IdbStore.open(name);
-  const sigKey = await VeilDevice.pendingKey(store);
-  const l = (current = new account.NewDeviceLink(sigKey));
-  const { id, identityKey } = await account.requestApproval(api, sigKey, deviceLabel(), l.commit);
+  let sigKey = await VeilDevice.pendingKey(store);
+  let l = (current = new account.NewDeviceLink(sigKey));
+  const ask = () => account.requestApproval(api, sigKey, deviceLabel(), l.commit);
+  const { id, identityKey } = await ask().catch(async (e) => {
+    // This browser's key belonged to a device that was removed since: start over with a new one.
+    if (!(e instanceof account.ApiError && e.status === 410)) throw e;
+    await VeilDevice.wipe(store);
+    sigKey = await VeilDevice.pendingKey(store);
+    l = current = new account.NewDeviceLink(sigKey);
+    return ask();
+  });
   l.start(id, identityKey);
   Object.assign(ui.linking, { status: "waiting", code: "", user: name });
   const r = await waitForApproval(l);

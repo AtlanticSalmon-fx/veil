@@ -188,8 +188,9 @@ async function main() {
   const res = await nl3.poll(apiA3);
   const twice = await account.pollLink(apiA3, link.id, claim.secret);
   check(
-    "确认前新设备拿不到结果；确认后拿到证书并登录（只给一次）",
-    before.status === "claimed" && wrongSecret === 404 && res.status === "approved" && twice.status === "done" &&
+    "确认前新设备拿不到结果；确认后拿到证书并登录（答复丢了可以再取一次，结果相同）",
+    before.status === "claimed" && wrongSecret === 404 && res.status === "approved" && twice.status === "approved" &&
+      res.status === "approved" && twice.cert === res.cert &&
       (await account.me(apiA3))?.name === alice.name,
     `确认前 ${before.status}，错误 secret → ${wrongSecret}，第二次 → ${twice.status}`,
   );
@@ -240,6 +241,21 @@ async function main() {
     `请求 → ${r4.status}，另一个 → ${denied.status}；未登记设备连房间 → ${unregistered}`,
   );
   if (r4.status !== "approved") throw new Error("request not approved");
+  // The answer never reached the new device and it asks again with the same key:
+  // approving it again is not "already registered", it gets the same certificate.
+  const nl4b = new account.NewDeviceLink(keyA4);
+  const reqB = await account.requestApproval(apiA4, keyA4, "Work PC", nl4b.commit);
+  nl4b.start(reqB.id, reqB.identityKey);
+  await a2.linkCode(await linkOf(a2, reqB.id));
+  await nl4b.poll(apiA4);
+  await a2.linkCode(await linkOf(a2, reqB.id));
+  const againOk = await a2.approveLink(await linkOf(a2, reqB.id)).then(() => "ok", (e) => String(e.message));
+  const r4b = await nl4b.poll(apiA4);
+  check(
+    "新设备没收到「已批准」又请求一次：再确认不报「已经登记过」，拿到同一张证书",
+    againOk === "ok" && r4b.status === "approved" && r4b.cert === r4.cert,
+    `再确认 → ${againOk}，结果 ${r4b.status}`,
+  );
   await VeilDevice.acceptCert(storeA4, alice.name, nl4.identityKey, r4.cert);
   const a4 = device(alice, httpA4, { identity: false, store: storeA4 });
   await a4.init();
@@ -353,6 +369,13 @@ async function main() {
     `群 1 alice 剩 ${B1.deviceCount(alice.name)} 台；群 2 剩 ${C1.deviceCount(alice.name)} 台`,
   );
   check("不能吊销正在用的这台设备，也不能吊销别人的设备", self === "400" && other === "404", `自己 → ${self}，别人的 → ${other}`);
+  // The removed device's key asks to be approved again: refused up front
+  // (the page then makes a new key), not left to fail at "already registered".
+  const httpRe = await loggedIn(alice);
+  const reAsk = await account
+    .requestApproval({ baseUrl: BASE, fetch: httpRe.fetch }, keyA3, "Tablet", new account.NewDeviceLink(keyA3).commit)
+    .then(() => 200, (e) => e.status);
+  check("被移除设备的密钥不能再请求确认（410，页面会换新密钥）", reAsk === 410, `→ ${reAsk}`);
   const httpA3b = await loggedIn(alice);
   const back = await device(alice, httpA3b, { identity: false, store: storeA3 })
     .init()
