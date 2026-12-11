@@ -114,10 +114,11 @@ The IP hash does not resist brute force (there are only about four billion IPv4 
 | `members` | Account, role, joined | On leaving | Needed |
 | `send_tokens` | Hashes of send tokens | Old epochs at once | Needed |
 | `push_sent` | When each device was last pushed for this group | When the device comes back | Needed (no duplicate pushes) |
+| `work` | Which member's devices changed, or who agreed to join, with no commit for it yet; when it was noted | Once someone commits it; after 1 day at most | Needed (when nobody is connected to the group, this is how a device that connects later knows to commit) |
 
 Kept only in memory, never written: which account and device each WebSocket belongs to, whether it is in the background, its language.
 
-**Each user's Sync Durable Object** (`sync.ts`) stores nothing. It holds the user's open sockets, tagged by device, and forwards bare "something changed" events (`rooms`, `links`, `history`) without content. It tells the server which of a user's devices have a page open, which the rooms already knew from their own sockets.
+**Each user's Sync Durable Object** (`sync.ts`) stores nothing. It holds the user's open sockets, tagged by device, and forwards bare "something changed" events without content (`rooms`, `links`, `history`, and from groups `room`: which group, its latest sequence number, whether it was a chat message; `work`: which group waits for a commit, about which member). The groups knew all of this already. Each socket also carries a "page is in the background" flag used to decide about push, which used to be kept on every group's socket instead. It tells the server which of a user's devices have a page open, which the rooms already knew from their own sockets. Now that a device connects only to the groups in use, the server can also tell from the connections which group a device has open right now and which few it used recently; with every group connected it could not.
 
 ### 4.3 R2
 
