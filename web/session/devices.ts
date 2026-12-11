@@ -190,7 +190,16 @@ async function waitForApproval(l: account.NewDeviceLink): Promise<account.LinkRe
   for (;;) {
     if (linkCancelled) throw new Error($t("已取消"));
     if (!result || result.status === "claimed") {
-      const r = await l.poll(api);
+      // A failed request (the phone dropped the connection, the app was in the
+      // background) is not the end: keep waiting. The server says when the link expires.
+      const r = await l.poll(api).catch((e) => {
+        if (e instanceof account.ApiError && e.status < 500) throw e;
+        return null;
+      });
+      if (!r) {
+        await sleep(3000);
+        continue;
+      }
       if (l.code && !ui.linking.code) Object.assign(ui.linking, { code: l.code, status: "compare" });
       if (r.status !== "claimed") result = r;
     }
