@@ -85,6 +85,7 @@ A member can see every message in the group; that is what a chat is for. They ca
 - **An AI key shared by the owner** is sent to all members over MLS, so any member can obtain the key.
 - When a member ticks messages to send to @AI, those messages leave the end-to-end encryption (see §2.6). AI summaries are the same; with "only for me" chosen, other members do not learn which messages went to the AI ([tasks.md](tasks.md), in Chinese).
 - **Tasks**: any member can create one, mark it done, or change its assignee. Deletion is accepted only from its creator, the owner and admins.
+- **Webhooks**: only the owner and admins can add or delete one (members' devices ignore webhook changes from anyone else, and the server refuses to register them). Every member holds each webhook's key, though not its delivery token. See [webhooks.md](webhooks.md).
 
 ### 2.4 A stolen device, or someone else using the browser
 
@@ -159,6 +160,9 @@ A member can see every message in the group; that is what a chat is for. They ca
 10. **Reactions** are ordinary MLS application messages (sealed sender, padded length). The server cannot see the emoji, the target message or who reacted,
     but like any chat message a reaction leaves the trace "this group had a message at this moment".
 11. **Passkeys do not work in Tor Browser**: it can only be an extra device of an existing account, added again after every restart (§2.5, [tor.md](tor.md)). Veil has no `.onion` address of its own; Onion Routing uses one that Cloudflare assigns, so traffic still goes through Cloudflare.
+12. **Webhook notifications are encrypted by the sender, with weaker guarantees than chat messages** ([webhooks.md](webhooks.md)). The server sees ciphertext only and cannot write a notification.
+    But a webhook's key stays the same until the webhook is deleted (no forward secrecy), a removed member still knows the keys of webhooks added before they left
+    (delete and re-add them after removing someone), and whoever holds a webhook's configuration string can post into that group under its name. Notifications never load images or link previews, and cannot mention members.
 
 ## 5. Reporting security issues
 

@@ -146,7 +146,11 @@ in `RoomHeader.vue` and its pieces of logic in `web/room/`.
    `hook` and fans it out like a chat message. Clients open it in
    `applyHookItem` (`src/client/apply.ts`). A client says in its `hello` which
    kinds of log entry it knows beyond commits and chat messages (`caps`);
-   pages from before webhooks get an entry they skip instead.
+   pages from before webhooks get an entry they skip instead. The sender
+   people use is `notify/`: `notify/src` is bundled with `src/shared/hook.ts`
+   into the committed single file `notify/veil-notify.mjs`
+   (`npm run build:notify`; `tests/notify.ts` fails when it is stale), which is
+   at once a GitHub Action (`notify/action.yml`), a command and a converter.
 
 ## Where data lives
 

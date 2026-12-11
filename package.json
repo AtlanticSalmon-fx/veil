@@ -21,7 +21,7 @@
     "test:browser": "tsx tests/browser.ts",
     "test:latency": "tsx tests/latency.ts",
     "test:ai": "tsx tests/ai.ts",
-    "typecheck": "tsc -p . && npm run typecheck:web",
+    "typecheck": "tsc -p . && tsc -p tsconfig.notify.json && npm run typecheck:web",
     "typecheck:web": "node scripts/typecheck-web.cjs",
     "deploy": "wrangler d1 migrations apply veil --remote && vite build && wrangler deploy",
     "deploy:auto": "node scripts/deploy.mjs",
@@ -70,7 +70,9 @@
     "test:fuzz-server": "tsx tests/fuzz-server.ts",
     "backup": "node scripts/backup.mjs",
     "test:selfhost": "tsx tests/selfhost.ts",
-    "build:selfhost": "vite build && node scripts/selfhost.mjs build"
+    "build:selfhost": "vite build && node scripts/selfhost.mjs build",
+    "build:notify": "node scripts/build-notify.mjs",
+    "test:notify": "tsx tests/notify.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",

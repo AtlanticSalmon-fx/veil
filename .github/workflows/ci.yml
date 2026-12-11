@@ -51,6 +51,21 @@ jobs:
         run: node scripts/test-all.mjs mls-vectors
       - name: 模糊测试（解析别人发来的负载、提交检查、历史同步）
         run: node scripts/test-all.mjs fuzz
+      # notify/ 作为 GitHub Action 在真实 runner 上跑一次（action.yml、runner 自带的 Node）：
+      # 发给本机的假服务器，再解密核对。工具本身的行为由 tests/notify.ts 测。
+      - name: Webhook 发送工具：起一个本机接收端
+        id: receiver
+        run: |
+          npx tsx tests/notify-action.ts listen > "$RUNNER_TEMP/receiver.log" 2>&1 &
+          for i in $(seq 1 50); do grep -q '^config=' "$GITHUB_OUTPUT" && break; sleep 0.2; done
+          grep -q '^config=' "$GITHUB_OUTPUT"
+      - name: Webhook 发送工具：作为 Action 运行
+        uses: ./notify
+        with:
+          config: ${{ steps.receiver.outputs.config }}
+          status: ${{ job.status }}
+      - name: Webhook 发送工具：收到的通知能解开、内容对
+        run: npx tsx tests/notify-action.ts check
       - name: package.json 的版本在 CHANGELOG.md 里有记录
         run: node scripts/release-notes.mjs --check > /dev/null
       # 别人的部署已经跑过这些迁移：改动或删除旧文件，他们升级时不会重跑，表结构就对不上了。
