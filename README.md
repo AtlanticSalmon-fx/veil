@@ -267,7 +267,7 @@ Once you have deployed and registered, this is how day-to-day use works. The bot
 9. **Disappearing messages.** In the members panel, set **Disappearing messages** to a duration (5 minutes to 4 weeks; owners and admins can set it). New messages are then deleted from every device and the server after that time. This cannot stop someone from taking a screenshot.
 10. **Search.** The magnifier above the group list searches all groups; the one in a group's title bar searches that group. Search runs only on your device, over messages it has already decrypted.
 
-More detail: [notifications and installing](docs/notifications.md), [disappearing messages](docs/vanish.md), [design notes](docs/development.md) (in Chinese).
+More detail: [notifications and installing](docs/notifications.md), [webhooks from CI and monitoring](docs/webhooks.md), [disappearing messages](docs/vanish.md), [design notes](docs/development.md) (in Chinese).
 
 ## Security
 

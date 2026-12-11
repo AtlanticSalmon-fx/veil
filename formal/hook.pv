@@ -1,0 +1,202 @@
+(* Veil: webhooks, one-way encrypted notifications from outside a group.
+ *
+ * Code this models:
+ *   src/shared/hook.ts     sealNote / openNote: AES-256-GCM under the webhook's key K, with the
+ *                          group and webhook ids as additional data; the configuration string
+ *                          (K and the delivery token T) is all a sender has
+ *   src/client/veil.ts     addHook: the owner or an admin makes K and T, registers SHA-256(T)
+ *                          with the room, and sends K to the members inside MLS (payload "hook")
+ *   src/client/apply.ts    applyHookOp: members take a webhook only from the owner or an admin;
+ *                          applyHookItem: a notification is shown if it opens under that key
+ *   src/server/room.ts     hook(): store a delivery iff SHA-256(token) is the registered hash;
+ *                          setHook(): only the owner or an admin registers a hash
+ *   src/server/ops.ts      the server as a sender of its own alerts: the same as scenario 2
+ *
+ * MLS is an ideal black box: a private channel per group, on which every
+ * message carries its real sender (MLS signs application messages).
+ *
+ * Three scenarios in one file, each with its own webhook:
+ *
+ *   1. Group 1 (the owner and an honest member), webhook A. The attacker is
+ *      the server: it sees every delivery, and it has the delivery token tA
+ *      (TLS ends at the server), not only its hash. Senders also send text
+ *      the attacker chose (commit messages, alert text).
+ *
+ *   2. Group 2 has a malicious ordinary member "mal" next to the owner and an
+ *      honest member, and the server is malicious too. mal reads everything in
+ *      the group, so it has webhook B's key kB (as does a member who was
+ *      removed later, or the server itself for the webhook that carries its
+ *      alerts), and it can send any payload under its own name.
+ *
+ *   3. Webhook D, an honest room. Someone has D's key kD (a member) and the
+ *      room's database (the hash of tD), but not tD. The sender's TLS is an
+ *      encryption to the server's key.
+ *)
+
+free c: channel.
+free mls1: channel [private].
+free mls2: channel [private].
+
+type key.
+type nonce.
+type id.
+type skey.
+type pkey.
+
+fun pk(skey): pkey.
+fun aenc(bitstring, pkey, bitstring): bitstring.
+reduc forall m: bitstring, k: skey, r: bitstring; adec(aenc(m, pk(k), r), k) = m.
+
+(* AES-256-GCM: key, nonce, additional data, plaintext. The nonce travels in clear. *)
+fun aead(key, nonce, bitstring, bitstring): bitstring.
+reduc forall k: key, n: nonce, a: bitstring, m: bitstring; gcmopen(aead(k, n, a, m), k, n, a) = m.
+
+fun h(bitstring): bitstring.                     (* SHA-256 *)
+
+free owner: id.
+free mal: id.
+free room1: bitstring.
+free room2: bitstring.
+free hA: bitstring.
+free hB: bitstring.
+free hD: bitstring.
+
+free kA: key [private].
+free kB: key [private].                          (* given to the attacker below *)
+free kD: key [private].                          (* given to the attacker below *)
+free tA: bitstring [private].                    (* given to the attacker below *)
+free tB: bitstring [private].                    (* given to the attacker below *)
+free tD: bitstring [private].
+free skS: skey [private].
+free secretNote: bitstring [private].
+
+table hooks1(bitstring, key).                    (* what group 1's honest member knows *)
+table hooks2(bitstring, key).                    (* what group 2's honest member knows *)
+table hashes(bitstring, bitstring).              (* the honest room: webhook id, SHA-256(token) *)
+
+event OwnerAdded(bitstring, key).
+event HasHook(bitstring, key).
+event HasHookNoCheck(bitstring, key).
+event Sent(bitstring, bitstring).
+event Shown(bitstring, bitstring).
+event Posted(bitstring, bitstring).
+event Stored(bitstring, bitstring).
+
+(* W1. The server cannot read a notification. Expected: true. *)
+query attacker(secretNote).
+
+(* W2. The server cannot write one, although it has the delivery token: what
+ * an honest member shows under webhook A, A's sender sent. The additional
+ * data also keeps it under that webhook of that group. Expected: true. *)
+query m: bitstring; event(Shown(hA, m)) ==> event(Sent(hA, m)).
+
+(* W3. Known limit: whoever has a webhook's key (a member, a removed member)
+ * can write its notifications if the server helps or is the same party.
+ * Expected: false. *)
+query m: bitstring; event(Shown(hB, m)) ==> event(Sent(hB, m)).
+
+(* W4. An ordinary member cannot give the others a webhook: a member takes
+ * one only from the owner. Expected: true. *)
+query hid: bitstring, k: key; event(HasHook(hid, k)) ==> event(OwnerAdded(hid, k)).
+
+(* W5. Control: without that check mal's own webhook is taken.
+ * Expected: false. *)
+query hid: bitstring, k: key; event(HasHookNoCheck(hid, k)) ==> event(OwnerAdded(hid, k)).
+
+(* W6. The room's database and the webhook's key do not give the delivery
+ * token. Expected: true. *)
+query attacker(tD).
+
+(* W7. An honest room stores only what the holder of the token posted, also
+ * when someone else has the webhook's key. Expected: true. *)
+query x: bitstring; event(Stored(hD, x)) ==> event(Posted(hD, x)).
+
+(* Sanity: the honest runs finish. Expected: each "not event ..." is false. *)
+query m: bitstring; event(Shown(hA, m)).
+query k: key; event(HasHook(hB, k)).
+query x: bitstring; event(Stored(hD, x)).
+
+(* A sender: everything it needs is in the configuration string. *)
+let Sender(room: bitstring, hid: bitstring, k: key, m: bitstring) =
+  new n: nonce;
+  event Sent(hid, m);
+  out(c, (hid, n, aead(k, n, (room, hid), m))).
+
+(* Group 1. *)
+let Member1Add =
+  in(mls1, (who: id, hid: bitstring, k: key));
+  if who = owner then
+  event HasHook(hid, k);
+  insert hooks1(hid, k).
+
+let Member1Show =
+  in(c, (hid: bitstring, n: nonce, x: bitstring));
+  get hooks1(=hid, k: key) in
+  let m = gcmopen(x, k, n, (room1, hid)) in
+  event Shown(hid, m).
+
+(* Group 2. *)
+let Member2Add =
+  in(mls2, (who: id, hid: bitstring, k: key));
+  if who = owner then
+  event HasHook(hid, k);
+  insert hooks2(hid, k).
+
+let Member2AddNoCheck =
+  in(mls2, (who: id, hid: bitstring, k: key));
+  event HasHookNoCheck(hid, k).
+
+let Member2Show =
+  in(c, (hid: bitstring, n: nonce, x: bitstring));
+  get hooks2(=hid, k: key) in
+  let m = gcmopen(x, k, n, (room2, hid)) in
+  event Shown(hid, m).
+
+(* mal sends what it likes in group 2, under its own name. *)
+let MalSends =
+  in(c, (hid: bitstring, k: key));
+  out(mls2, (mal, hid, k)).
+
+(* Scenario 3: the sender's delivery over TLS, and the honest room. *)
+let SenderD =
+  in(c, m: bitstring);
+  new n: nonce;
+  new r: bitstring;
+  let ct = (n, aead(kD, n, (room1, hD), m)) in
+  event Posted(hD, ct);
+  out(c, aenc((hD, tD, ct), pk(skS), r)).
+
+let Room =
+  in(c, x: bitstring);
+  let (hid: bitstring, tok: bitstring, ct: bitstring) = adec(x, skS) in
+  get hashes(=hid, hh: bitstring) in
+  if h(tok) = hh then
+  event Stored(hid, ct).
+
+process
+  out(c, pk(skS)) |
+
+  (* 1 *)
+  out(c, tA) |
+  (event OwnerAdded(hA, kA); out(mls1, (owner, hA, kA))) |
+  !Member1Add |
+  !Member1Show |
+  Sender(room1, hA, kA, secretNote) |
+  !(in(c, m: bitstring); Sender(room1, hA, kA, m)) |
+
+  (* 2 *)
+  out(c, tB) |
+  out(c, kB) |
+  (event OwnerAdded(hB, kB); out(mls2, (owner, hB, kB))) |
+  !Member2Add |
+  !Member2AddNoCheck |
+  !Member2Show |
+  !MalSends |
+  !(in(c, m: bitstring); Sender(room2, hB, kB, m)) |
+
+  (* 3 *)
+  out(c, kD) |
+  out(c, h(tD)) |
+  (insert hashes(hD, h(tD)); 0) |
+  !SenderD |
+  !Room

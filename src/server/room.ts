@@ -5,6 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { decode, mlsMessageDecoder, wireformats, contentTypes } from "ts-mls";
 import { fromB64, toB64 } from "../shared/b64.js";
+import { HOOKS_MAX, HOOK_ID_RE, hookBearerBytes, hookTokenHash } from "../shared/hook.js";
 import { isDeviceId } from "./devices.js";
 import { sendPush, subscriptionsFor, dropSubscription } from "./push.js";
 import { mayAdd } from "./consent.js";
@@ -38,6 +39,8 @@ const MAX_CHANGES = 50;
 const MAX_NEW_GROUP = 2000;
 /** Sealed sends one room accepts per minute (no user to count them against). */
 const SEALED_PER_MINUTE = 600;
+/** Notifications one webhook may deliver per minute (counted per webhook, not per sender address). */
+const HOOK_PER_MINUTE = 30;
 const MB = 1024 * 1024;
 /** Most a room's storage may grow to, MB (ROOM_MAX_MB overrides). Ciphertext expires with retention. */
 const ROOM_MAX_MB = 100;
@@ -114,8 +117,12 @@ export type CommitChanges = {
 };
 
 type ClientMsg =
-  /** joined: whether this device is already in the MLS group (has state). */
-  | { t: "hello"; since: number; joined?: boolean }
+  /**
+   * joined: whether this device is already in the MLS group (has state).
+   * caps: what this client understands beyond commits and chat messages
+   * ("hook": webhook notifications in the log).
+   */
+  | { t: "hello"; since: number; joined?: boolean; caps?: string[] }
   | {
       t: "commit";
       id: string;
@@ -146,12 +153,23 @@ type ClientMsg =
   | { t: "retention"; id: string; days: number | null }
   /** Owner or admin: disappearing-message timer in seconds (0 = off). */
   | { t: "vanish"; id: string; seconds: number }
+  /** Owner or admin: register a webhook's delivery token (its SHA-256, hex), or with null delete the webhook. */
+  | { t: "hook"; id: string; hook: string; hash: string | null }
   /** This device's page went to the background (true) or came back. Away devices get push notifications. */
   | { t: "away"; away: boolean };
 
 export type SealedResult = { status: number; body: { ok?: boolean; seq?: number; error?: string; reason?: string; epoch?: number } };
 
-type Attachment = { user: string; device: string; ready: boolean; away?: boolean; lang?: Lang };
+type Attachment = { user: string; device: string; ready: boolean; away?: boolean; lang?: Lang; /** Understands log entries of kind "hook". */ hooks?: boolean };
+
+type LogRow = { seq: number; kind: string; epoch: number; sender: string; device: string | null; data: string; id: string | null; at: number; changes: string | null };
+/**
+ * A webhook notification, for a page from before webhooks: such a page
+ * stops at a log entry of a kind it does not know. It gets an entry it
+ * skips without a word instead (a chat message "from before it joined"),
+ * so its place in the log still moves on.
+ */
+const hookShim = (r: Pick<LogRow, "seq" | "at">) => ({ seq: r.seq, kind: "app", epoch: -1, sender: "", device: null, data: "", id: "", at: r.at });
 
 export class Room extends DurableObject<Env> {
   sql: SqlStorage;
@@ -173,9 +191,9 @@ export class Room extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS info (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS log (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        kind TEXT NOT NULL,          -- 'commit' | 'app'
+        kind TEXT NOT NULL,          -- 'commit' | 'app' | 'hook' (a webhook notification)
         epoch INTEGER NOT NULL,      -- epoch the message was built on
-        sender TEXT NOT NULL,
+        sender TEXT NOT NULL,        -- 'hook': the webhook's id
         data TEXT NOT NULL           -- base64 MLSMessage (ciphertext / signed commit)
       );
       CREATE TABLE IF NOT EXISTS welcome (user TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL);
@@ -229,6 +247,10 @@ export class Room extends DurableObject<Env> {
       -- owner or an admin adds them). Devices that are not connected to this
       -- room learn it from head() and from their Sync object.
       CREATE TABLE IF NOT EXISTS work (user TEXT NOT NULL, admins INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user, admins));
+      -- Webhooks (shared/hook.ts): who may deliver notifications. The room
+      -- has the SHA-256 of each delivery token; never the token, the key
+      -- that encrypts the notifications, the webhook's name or who added it.
+      CREATE TABLE IF NOT EXISTS hooks (id TEXT PRIMARY KEY, hash TEXT NOT NULL, at INTEGER NOT NULL);
       INSERT OR IGNORE INTO meta VALUES ('quiet_poked', 0);
       INSERT OR IGNORE INTO meta VALUES ('quiet_due', 0);
     `);
@@ -283,7 +305,7 @@ export class Room extends DurableObject<Env> {
   }
 
   /**
-   * Delete chat messages older than the retention period. Commits stay (see
+   * Delete chat messages and notifications older than the retention period. Commits stay (see
    * docs/metadata.md), but who sent them is forgotten after commitIdentityAge().
    */
   private prune(now = Date.now()) {
@@ -291,9 +313,9 @@ export class Room extends DurableObject<Env> {
     const age = this.maxAge();
     if (!age) return;
     const cutoff = now - age;
-    const max = this.sql.exec<{ m: number | null }>("SELECT MAX(seq) AS m FROM log WHERE kind='app' AND at < ?", cutoff).one().m;
+    const max = this.sql.exec<{ m: number | null }>("SELECT MAX(seq) AS m FROM log WHERE kind IN ('app','hook') AND at < ?", cutoff).one().m;
     if (max === null) return;
-    this.sql.exec("DELETE FROM log WHERE kind='app' AND at < ?", cutoff);
+    this.sql.exec("DELETE FROM log WHERE kind IN ('app','hook') AND at < ?", cutoff);
     if (max > this.metaGet("pruned")) this.sql.exec("UPDATE meta SET v=? WHERE k='pruned'", max);
   }
 
@@ -317,7 +339,7 @@ export class Room extends DurableObject<Env> {
   /** Make sure an alarm fires when the oldest message expires. */
   private async scheduleExpiry() {
     const age = this.maxAge();
-    const oldest = age ? this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind='app'").one().a : null;
+    const oldest = age ? this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind IN ('app','hook')").one().a : null;
     // Commits whose sender is still on record.
     const named = this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind='commit' AND sender != ''").one().a;
     // A quiet entry that members' Sync objects have not been told about yet.
@@ -398,6 +420,66 @@ export class Room extends DurableObject<Env> {
     this.changed(!m.quiet);
     await this.scheduleExpiry();
     return { status: 200, body: { ok: true, seq } };
+  }
+
+  private hookWindows = new Map<string, { start: number; n: number }>();
+
+  /**
+   * A notification delivered to a webhook (shared/hook.ts): ciphertext only
+   * members can open, authorised by the webhook's delivery token. It is not
+   * tied to an MLS epoch, so the sender need not follow the group. Stored
+   * and expired like a chat message. `token`: as in the Authorization
+   * header; `data`: base64.
+   */
+  async hook(m: { hook: string; token: string; data: string; lang?: Lang }): Promise<SealedResult> {
+    const lang = m.lang ?? "zh";
+    // One answer for "no such group", "no such webhook" and "wrong token".
+    const refuse: SealedResult = { status: 403, body: { error: "unknown webhook or wrong token" } };
+    if (!this.infoGet("id")) return refuse;
+    const hash = await hookTokenHash(hookBearerBytes(m.token));
+    const want = () => this.sql.exec<{ hash: string }>("SELECT hash FROM hooks WHERE id=?", m.hook).toArray()[0]?.hash;
+    if (want() !== hash) return refuse;
+    const now = Date.now();
+    let w = this.hookWindows.get(m.hook);
+    if (!w || now - w.start > 60_000) this.hookWindows.set(m.hook, (w = { start: now, n: 0 }));
+    if (++w.n > HOOK_PER_MINUTE) return { status: 429, body: { error: tr(lang, "发得太快了") } };
+    const full = await this.admit(m.data.length, lang);
+    if (full) return { status: 429, body: { error: full } };
+    // admit() may have waited: the webhook may be gone.
+    if (want() !== hash) return refuse;
+    const seq = this.sql
+      .exec<{ seq: number }>("INSERT INTO log (kind, epoch, sender, device, data, cid, at) VALUES ('hook', ?, ?, NULL, ?, '', ?) RETURNING seq", this.epoch, m.hook, m.data, now)
+      .one().seq;
+    const item = { t: "msg", seq, kind: "hook", epoch: this.epoch, sender: m.hook, data: m.data, at: now };
+    const old = JSON.stringify({ t: "msg", ...hookShim(item) });
+    const cur = JSON.stringify(item);
+    for (const ws of this.sockets()) {
+      try {
+        ws.send((ws.deserializeAttachment() as Attachment).hooks ? cur : old);
+      } catch {}
+    }
+    this.changed(true);
+    await this.scheduleExpiry();
+    return { status: 200, body: { ok: true } };
+  }
+
+  /** Owner or admin: add a webhook (the hash of its delivery token), or delete one. */
+  private setHook(ws: WebSocket, myRole: Role, msg: { id: string; hook: unknown; hash: unknown }) {
+    const lang = this.langOf(ws);
+    const id = typeof msg.hook === "string" && HOOK_ID_RE.test(msg.hook) ? msg.hook : "";
+    const have = id ? this.sql.exec<{ hash: string }>("SELECT hash FROM hooks WHERE id=?", id).toArray()[0]?.hash : undefined;
+    const err =
+      myRole === "member" ? tr(lang, "只有群主和管理员能管理 Webhook")
+      : !id || (msg.hash !== null && (typeof msg.hash !== "string" || !HEX64.test(msg.hash))) ? "bad webhook"
+      : msg.hash !== null && have !== undefined && have !== msg.hash ? "webhook exists"
+      : msg.hash !== null && have === undefined && this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM hooks").one().n >= HOOKS_MAX ? tr(lang, "一个群最多 {n} 个 Webhook", { n: HOOKS_MAX })
+      : null;
+    if (err) return this.send(ws, { t: "error", id: msg.id, error: err });
+    if (msg.hash === null) {
+      this.sql.exec("DELETE FROM hooks WHERE id=?", id);
+      this.hookWindows.delete(id);
+    } else this.sql.exec("INSERT OR IGNORE INTO hooks VALUES (?, ?, ?)", id, msg.hash as string, Date.now());
+    this.send(ws, { t: "ok", id: msg.id });
   }
 
   /** Bytes taken in since the last step billed to the owner (in memory; a little is lost when the room sleeps). */
@@ -637,6 +719,7 @@ export class Room extends DurableObject<Env> {
       members: this.memberList(),
       log: this.sql.exec("SELECT seq, kind, epoch, sender, device, data, at FROM log ORDER BY seq").toArray(),
       tokens: this.sql.exec("SELECT epoch, hash FROM send_tokens ORDER BY epoch").toArray(),
+      hooks: this.sql.exec("SELECT id, hash, at FROM hooks ORDER BY at, id").toArray(),
       pruned: this.metaGet("pruned"),
       retention: this.retentionInfo(),
       welcome: this.sql
@@ -721,7 +804,7 @@ export class Room extends DurableObject<Env> {
     const members = this.memberList();
     if (members.length !== 1 || members[0].user !== user) return false;
     for (const ws of this.ctx.getWebSockets()) ws.close(4011, "room closed");
-    this.sql.exec("DELETE FROM log; DELETE FROM welcome; DELETE FROM welcome_data; DELETE FROM send_tokens; DELETE FROM work; DELETE FROM members; UPDATE meta SET v=0 WHERE k='epoch';");
+    this.sql.exec("DELETE FROM log; DELETE FROM welcome; DELETE FROM welcome_data; DELETE FROM send_tokens; DELETE FROM hooks; DELETE FROM work; DELETE FROM members; UPDATE meta SET v=0 WHERE k='epoch';");
     await this.mirror();
     const id = this.infoGet("id");
     if (id) {
@@ -800,6 +883,7 @@ export class Room extends DurableObject<Env> {
     if (msg.t === "role") return this.setRole(ws, user, me.role, msg);
     if (msg.t === "retention") return this.setRetention(ws, me.role, msg);
     if (msg.t === "vanish") return this.setVanish(ws, me.role, msg);
+    if (msg.t === "hook") return this.setHook(ws, me.role, msg);
     if (msg.t === "token") {
       // Normally the committer registers the token with its commit; this is
       // for epoch 0 and for rooms from before sealed sender. First one wins.
@@ -846,7 +930,8 @@ export class Room extends DurableObject<Env> {
   /** A device (re)connected: who is here, pending Welcomes, then what it missed. */
   private async onHello(ws: WebSocket, att: Attachment, me: { role: Role; joined_seq: number }, msg: Extract<ClientMsg, { t: "hello" }>) {
     const { user, device } = att;
-    ws.serializeAttachment({ ...att, ready: true } satisfies Attachment);
+    const hooks = Array.isArray(msg.caps) && msg.caps.includes("hook");
+    ws.serializeAttachment({ ...att, ready: true, hooks } satisfies Attachment);
     // Back online: the next message may notify again.
     this.sql.exec("DELETE FROM push_sent WHERE device=?", device);
     this.send(ws, { t: "members", members: this.memberList() });
@@ -872,9 +957,9 @@ export class Room extends DurableObject<Env> {
         ? welcomes.length ? welcomes[0].seq : Number.MAX_SAFE_INTEGER
         : Math.max(typeof msg.since === "number" ? msg.since || 0 : 0, me.joined_seq);
     const backlog = this.sql
-      .exec("SELECT seq, kind, epoch, sender, device, data, cid AS id, at, changes FROM log WHERE seq > ? ORDER BY seq", from)
+      .exec<LogRow>("SELECT seq, kind, epoch, sender, device, data, cid AS id, at, changes FROM log WHERE seq > ? ORDER BY seq", from)
       .toArray()
-      .map(({ changes, ...r }) => (typeof changes === "string" ? { ...r, changes: JSON.parse(changes) } : r));
+      .map(({ changes, ...r }) => (r.kind === "hook" && !hooks ? hookShim(r) : typeof changes === "string" ? { ...r, changes: JSON.parse(changes) } : r));
     // Messages this device should have got but that expired meanwhile.
     const expired = msg.joined !== false && from < this.metaGet("pruned");
     this.send(ws, { t: "backlog", epoch: this.epoch, items: backlog, expired });

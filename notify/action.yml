@@ -1,0 +1,36 @@
+name: Veil notify
+description: Send an end-to-end encrypted notification into a Veil group. The Veil server only sees ciphertext.
+author: Veil
+branding:
+  icon: bell
+  color: gray-dark
+inputs:
+  config:
+    description: >-
+      The webhook's configuration string ("veilhook1:..."), shown once when the webhook is added in the group.
+      Store it as a secret and pass it as secrets.VEIL_WEBHOOK.
+    required: true
+  status:
+    description: >-
+      Result to report, normally job.status. "success" is shown as passed, "failure" as failed.
+      Used for the default title when no title is given.
+    required: false
+  title:
+    description: First line of the notification. Default is the workflow name and result.
+    required: false
+  body:
+    description: Text under the title. Default is the repository, branch, commit and who started the run.
+    required: false
+  url:
+    description: Link opened from the notification. Default is this workflow run.
+    required: false
+  level:
+    description: ok, fail or info. Default follows status.
+    required: false
+  lang:
+    description: Language of the default text, en or zh.
+    required: false
+    default: en
+runs:
+  using: node24
+  main: veil-notify.mjs
