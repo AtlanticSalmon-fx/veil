@@ -236,7 +236,14 @@ devices.post("/devices/links/:id/claim", limitByIp("link", 30), async (c) => {
 // The new browser is logged in (synced passkey) but has no identity key.
 devices.post("/devices/requests", requireUser, async (c) => {
   const body = await c.req.json<{ sigKey: string; label?: string; commit?: string }>().catch(() => ({}) as Record<string, never>);
-  if (!parseSigKey(body.sigKey)) return c.json({ error: "bad device key" }, 400);
+  const sig = parseSigKey(body.sigKey);
+  if (!sig) return c.json({ error: "bad device key" }, 400);
+  // This key was a device of mine that got removed: it can never come back.
+  // The page makes a new key and asks again (web/session/devices.ts).
+  const old = await c.env.DB.prepare("SELECT user, revoked_at FROM devices WHERE id=?")
+    .bind(deviceId(sig))
+    .first<{ user: string; revoked_at: number | null }>();
+  if (old?.revoked_at) return c.json({ error: tr(c, "这台设备已被吊销"), revoked: true }, 410);
   const wait = await hit(c.env.DB, `links:${c.var.user}`, LINKS_PER_HOUR);
   if (wait !== null) return tooMany(wait, c);
   const id = randomB64url(16);

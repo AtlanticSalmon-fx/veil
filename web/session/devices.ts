@@ -268,9 +268,17 @@ export async function requestDeviceApproval() {
   const { VeilDevice } = await mls();
   const name = ui.me!.name;
   const store = await IdbStore.open(name);
-  const sigKey = await VeilDevice.pendingKey(store);
-  const l = (current = new account.NewDeviceLink(sigKey));
-  const { id, identityKey } = await account.requestApproval(api, sigKey, deviceLabel(), l.commit);
+  let sigKey = await VeilDevice.pendingKey(store);
+  let l = (current = new account.NewDeviceLink(sigKey));
+  const ask = () => account.requestApproval(api, sigKey, deviceLabel(), l.commit);
+  const { id, identityKey } = await ask().catch(async (e) => {
+    // This browser's key belonged to a device that was removed since: start over with a new one.
+    if (!(e instanceof account.ApiError && e.status === 410)) throw e;
+    await VeilDevice.wipe(store);
+    sigKey = await VeilDevice.pendingKey(store);
+    l = current = new account.NewDeviceLink(sigKey);
+    return ask();
+  });
   l.start(id, identityKey);
   Object.assign(ui.linking, { status: "waiting", code: "", user: name });
   const r = await waitForApproval(l);

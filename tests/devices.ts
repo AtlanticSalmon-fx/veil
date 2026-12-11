@@ -369,6 +369,13 @@ async function main() {
     `群 1 alice 剩 ${B1.deviceCount(alice.name)} 台；群 2 剩 ${C1.deviceCount(alice.name)} 台`,
   );
   check("不能吊销正在用的这台设备，也不能吊销别人的设备", self === "400" && other === "404", `自己 → ${self}，别人的 → ${other}`);
+  // The removed device's key asks to be approved again: refused up front
+  // (the page then makes a new key), not left to fail at "already registered".
+  const httpRe = await loggedIn(alice);
+  const reAsk = await account
+    .requestApproval({ baseUrl: BASE, fetch: httpRe.fetch }, keyA3, "Tablet", new account.NewDeviceLink(keyA3).commit)
+    .then(() => 200, (e) => e.status);
+  check("被移除设备的密钥不能再请求确认（410，页面会换新密钥）", reAsk === 410, `→ ${reAsk}`);
   const httpA3b = await loggedIn(alice);
   const back = await device(alice, httpA3b, { identity: false, store: storeA3 })
     .init()
