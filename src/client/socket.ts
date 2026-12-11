@@ -8,20 +8,12 @@ import { handle } from "./incoming.js";
 
 const td = new TextDecoder();
 
-/** The promise of each socket's first backlog, for callers that ask while it is still coming. */
-const opening = new WeakMap<WebSocket, Promise<void>>();
-
 export function connect(c: VeilClient): Promise<void> {
+  // Already connecting: everyone waits for the same backlog. Already
+  // connected: nothing to do (a second socket would never be closed).
+  if (c.opening) return c.opening;
+  if (c.connected && c.ws?.readyState === 1) return Promise.resolve();
   c.wantOpen = true;
-  // Already connecting (or connected): the same socket. Two calls close
-  // together (the group list and the open group both ask) used to open a
-  // second one and leave the first behind, still telling the server this
-  // device was looking, so it got no push while in the background.
-  const cur = c.ws;
-  if (cur && cur.readyState <= 1) {
-    const p = opening.get(cur);
-    if (p) return p;
-  }
   const url = c.api("/ws").replace(/^http/, "ws");
   // Node's WebSocket (undici) accepts extra headers; browsers send cookies.
   const ws = c.device.wsHeaders
@@ -30,6 +22,8 @@ export function connect(c: VeilClient): Promise<void> {
   c.ws = ws;
   const p = new Promise<void>((resolve, reject) => {
     let backlogSeen = false;
+    // The socket went before the backlog came (dropped() below).
+    c.openFailed = () => backlogSeen || reject(new Error(`cannot connect to room ${c.room}`));
     ws.onopen = () => {
       ws.send(JSON.stringify({ t: "hello", since: c.since, joined: !!c.state }));
       if (c.away) ws.send(JSON.stringify({ t: "away", away: true }));
@@ -43,6 +37,7 @@ export function connect(c: VeilClient): Promise<void> {
       if (ev.data === "pong") return; // answer to a heartbeat, see probe()
       const msg = JSON.parse(typeof ev.data === "string" ? ev.data : td.decode(ev.data as ArrayBuffer));
       c.enqueue(() => handle(c, msg)).catch((e) => c.fail(e));
+      if (msg.t === "msg") c.onActivity?.();
       if (msg.t === "backlog" && !backlogSeen) {
         backlogSeen = true;
         c.retryMs = 1000;
@@ -60,8 +55,9 @@ export function connect(c: VeilClient): Promise<void> {
       }
     };
   });
-  opening.set(ws, p);
-  p.catch(() => {}); // the caller hears about it; a later caller may not exist
+  c.opening = p;
+  const done = () => c.opening === p && (c.opening = undefined);
+  p.then(done, done);
   return p;
 }
 
@@ -70,6 +66,8 @@ export function dropped(c: VeilClient, ws: WebSocket, code: number) {
   if (c.ws !== ws) return;
   c.ws = undefined;
   c.connected = false;
+  c.openFailed?.();
+  c.openFailed = undefined;
   stopBeat(c);
   for (const [, op] of c.pendingOps) op.reject(new Error($t("连接断开")));
   c.pendingOps.clear();

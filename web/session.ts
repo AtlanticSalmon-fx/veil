@@ -30,7 +30,8 @@ import { ensureRoom, queueReceipt, refreshRooms, select } from "./session/rooms.
 import { describeRoom, unread } from "./session/views.js";
 import { setDisplayName } from "./session/people.js";
 import { clearAiKey, loadAiSettings } from "./session/ai.js";
-import { resumeSync, startSync, stopSync } from "./session/sync.js";
+import { resumeSync, setSyncAway, startSync, stopSync } from "./session/sync.js";
+import { lazy } from "./session/lazy.js";
 
 export * from "./session/core.js";
 export * from "./session/devices.js";
@@ -44,7 +45,13 @@ export { syncLive } from "./session/sync.js";
 
 let pendingAccount: account.Account | undefined;
 
-w.veilApp = { ui, rooms, get device() { return device; }, account, refreshRooms: () => refreshRooms(), collectHistory: () => collectHistory(), refreshLinks: () => refreshLinks(), client: (id: string) => rooms.get(id)?.client };
+/** The page went to the background with push on, or came back: the server then pushes to this device, or stops. */
+function setAway(away: boolean) {
+  rooms.forEach((r) => r.client.setAway(away));
+  setSyncAway(away);
+}
+
+w.veilApp = { ui, rooms, lazy, setAway, get device() { return device; }, account, refreshRooms: () => refreshRooms(), collectHistory: () => collectHistory(), refreshLinks: () => refreshLinks(), client: (id: string) => rooms.get(id)?.client };
 
 // ---- account -----------------------------------------------------------------
 
@@ -426,7 +433,7 @@ export async function openChat(name: string, identityKey: CryptoKeyPair | undefi
     describe: describeRoom,
     open: (id) => rooms.has(id) && select(id),
     unreadTotal: () => [...rooms.values()].reduce((n, r) => n + unread(r), 0),
-    setAway: (away) => rooms.forEach((r) => r.client.setAway(away)),
+    setAway,
     load: () => store.get<{ preview?: boolean }>("ui:notify"),
     save: (v) => store.put("ui:notify", v),
   }).catch((e) => console.warn("notifications", e));

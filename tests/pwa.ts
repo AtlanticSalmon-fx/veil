@@ -237,15 +237,13 @@ async function main() {
 
   /** Alice sends; the server pushes to "us"; we give it to Bob's service worker. */
   async function roundTrip(text: string) {
-    // Only a connected socket can tell the server (a group just joined may still be connecting).
-    await b.waitForFunction((r) => (window as any).veilApp.client(r)?.ws?.readyState === 1, room, { timeout: 10000 });
     // Away, then back (the server forgets when it last pushed), then away again.
-    await b.evaluate((r) => (window as any).veilApp.client(r).setAway(true), room);
+    await b.evaluate(() => (window as any).veilApp.setAway(true));
     await sleep(100);
-    await b.evaluate((r) => (window as any).veilApp.client(r).setAway(false), room);
+    await b.evaluate(() => (window as any).veilApp.setAway(false));
     await sleep(150);
     // Bob's page goes to the background (on a phone: the app is closed or switched away).
-    await b.evaluate((r) => (window as any).veilApp.client(r).setAway(true), room);
+    await b.evaluate(() => (window as any).veilApp.setAway(true));
     await sleep(150);
     const n = pushes.length;
     await a.fill("#text", text);

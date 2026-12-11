@@ -1,6 +1,8 @@
 // The device's one connection to its user's Sync Durable Object (server:
 // src/server/sync.ts). The server says when the group list, device requests
 // or history requests changed; the caller then asks the API for details.
+// It also says when a group has new entries or waits for a commit, which is
+// what lets a device connect only to the groups it has open (lazy.ts).
 //
 // Reconnects with backoff, and finds sockets a phone froze without closing
 // with the same "ping"/"pong" heartbeat as the rooms (socket.ts). Whenever it
@@ -16,6 +18,10 @@ const td = new TextDecoder();
 
 export interface SyncHandlers {
   onEvent: (t: SyncEvent) => void;
+  /** Group `room` has entries up to `seq` (sent to devices not connected to it). */
+  onRoom?: (room: string, seq: number, loud: boolean) => void;
+  /** Group `room` waits for a member to commit: `user`'s devices changed, or `user` agreed to join. */
+  onWork?: (room: string, user: string) => void;
   /** Connected (again): refresh what may have changed meanwhile. */
   onOpen?: () => void;
   /** Lost the connection (a reconnect is already scheduled). */
@@ -31,11 +37,25 @@ export class SyncSocket {
   private beatTimer?: ReturnType<typeof setInterval>;
   private probeTimer?: ReturnType<typeof setTimeout>;
   private heardAt = 0;
+  private away = false;
 
+  /**
+   * `lazy`: this device connects only to the groups it has open, and relies
+   * on this socket to hear about the others. The server then also goes by
+   * this socket (not the groups') to tell whether the device needs a push.
+   */
   constructor(
     private device: Pick<VeilDevice, "baseUrl" | "wsHeaders" | "onRevoked" | "log">,
     private h: SyncHandlers,
+    private lazy = false,
   ) {}
+
+  /** This page went to the background (with push on) or came back: see VeilClient.away. */
+  setAway(away: boolean) {
+    if (this.away === away) return;
+    this.away = away;
+    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: "away", away }));
+  }
 
   start() {
     this.want = true;
@@ -64,7 +84,8 @@ export class SyncSocket {
   }
 
   private open() {
-    const url = `${this.device.baseUrl}/api/sync/ws`.replace(/^http/, "ws");
+    const sent = this.away;
+    const url = `${this.device.baseUrl}/api/sync/ws${this.lazy ? `?lazy=1&away=${sent ? 1 : 0}` : ""}`.replace(/^http/, "ws");
     // Node's WebSocket (undici) accepts extra headers; browsers send cookies.
     const ws = this.device.wsHeaders ? new WebSocket(url, { headers: this.device.wsHeaders() } as unknown as string[]) : new WebSocket(url);
     this.ws = ws;
@@ -73,6 +94,7 @@ export class SyncSocket {
       this.retryMs = 1000;
       this.heardAt = Date.now();
       this.startBeat();
+      if (this.away !== sent) ws.send(JSON.stringify({ t: "away", away: this.away }));
       this.h.onOpen?.();
     };
     ws.onclose = (ev) => this.drop(ws, ev.code);
@@ -81,8 +103,10 @@ export class SyncSocket {
       this.heardAt = Date.now();
       if (ev.data === "pong") return;
       try {
-        const msg = JSON.parse(typeof ev.data === "string" ? ev.data : td.decode(ev.data as ArrayBuffer)) as { t?: string };
+        const msg = JSON.parse(typeof ev.data === "string" ? ev.data : td.decode(ev.data as ArrayBuffer)) as { t?: string; r?: unknown; seq?: unknown; loud?: unknown; user?: unknown };
         if (msg.t === "rooms" || msg.t === "links" || msg.t === "history") this.h.onEvent(msg.t);
+        else if (msg.t === "room" && typeof msg.r === "string") this.h.onRoom?.(msg.r, Number(msg.seq) || 0, msg.loud === true);
+        else if (msg.t === "work" && typeof msg.r === "string") this.h.onWork?.(msg.r, String(msg.user ?? ""));
       } catch {}
     };
   }

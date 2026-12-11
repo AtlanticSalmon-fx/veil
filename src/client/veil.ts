@@ -41,6 +41,7 @@ const te = new TextEncoder();
 export * from "./messages.js";
 export { checkCommit, type CommitChanges } from "./commit.js";
 export { SyncSocket, type SyncEvent, type SyncHandlers } from "./sync.js";
+export { LazyRooms, type LazyOptions } from "./lazy.js";
 import {
   type AiMeta, type ChatMessage, type Leaf, type Notice, type OutgoingItem, type Payload, type Profile, type Role, type TeamAi,
   AI_QUESTION_MAX, AI_SHARED_MAX, EDIT_WINDOW_DEFAULT, NOTICE_MAX,
@@ -57,7 +58,11 @@ import { type Built, type Pending, removeProposal } from "./membership.js";
 export type VeilClientOptions = {
   room: string;
   log?: (...a: unknown[]) => void;
-  /** Reconnect after the socket drops (browser UI). Default false. */
+  /**
+   * Reconnect after the socket drops, and connect by itself when something
+   * is to be sent while the room is not connected (browser UI, where most
+   * rooms are only connected while they are in use: lazy.ts). Default false.
+   */
   autoReconnect?: boolean;
   /**
    * How long to wait before adding a member's new device (or removing a
@@ -165,6 +170,12 @@ export class VeilClient {
   ws: WebSocket | undefined;
   /** @internal */
   wantOpen = false;
+  /** @internal connect() in progress: resolves once the backlog is in (socket.ts). */
+  opening?: Promise<void>;
+  /** @internal */
+  openFailed?: () => void;
+  /** An entry arrived over the socket (lazy.ts: this room is in use). */
+  onActivity?: () => void;
   /** @internal */
   autoReconnect: boolean;
   /** @internal */
@@ -383,7 +394,7 @@ export class VeilClient {
     if (!this.canManage) throw new Error($t("只有群主和管理员能设置定时消失"));
     const s = cleanTimer(seconds);
     await this.op({ t: "vanish", seconds: s });
-    await this.enqueue(() => this.sendAppNow({ type: "timer", seconds: s, ts: Date.now() }));
+    await this.post({ type: "timer", seconds: s, ts: Date.now() });
   }
 
   /**
@@ -474,6 +485,40 @@ export class VeilClient {
     return socket.connect(this);
   }
 
+  /** Whether the room's socket is meant to be open (connected, connecting or about to reconnect). */
+  get open(): boolean {
+    return this.wantOpen;
+  }
+
+  /**
+   * @internal Before anything is sent: a room that is not connected (lazy.ts
+   * leaves most of them so) connects and catches up first. Sending from an
+   * old epoch would only be bounced.
+   */
+  ready(): Promise<void> {
+    if (this.connected || !this.autoReconnect || this.removed) return Promise.resolve();
+    return this.connect().catch(() => {
+      throw new Error($t("没有连上服务器"));
+    });
+  }
+
+  /** @internal Encrypt a payload and send it to the group, connecting first if need be. */
+  post(payload: Payload, tries = 0): Promise<void> {
+    return this.ready().then(() => this.enqueue(() => this.sendAppNow(payload, tries)));
+  }
+
+  /**
+   * Something is under way that needs the connection: a send or commit not
+   * confirmed yet, an upload, a device sync about to run. (lazy.ts does not
+   * disconnect a room while this is true.)
+   */
+  get busy(): boolean {
+    return (
+      this.pending.size > 0 || this.pendingApp.size > 0 || this.uploading.size > 0 || this.pendingOps.size > 0 || this.addingAccepted.size > 0 ||
+      !!this.opening || !!this.syncTimer || !!this.syncing || !!this.profileTimer || !!this.takeoverTimer || this.upgrading
+    );
+  }
+
   /**
    * The page is in front again, or the network is back: reconnect now, or
    * check that the socket that looks open is alive (socket.ts).
@@ -496,6 +541,9 @@ export class VeilClient {
     this.ws?.close();
     this.ws = undefined;
     this.connected = false;
+    // Whoever waits for a connect() that was under way.
+    this.openFailed?.();
+    this.openFailed = undefined;
   }
 
   /** Wait until everything received so far has been processed. */
@@ -563,7 +611,7 @@ export class VeilClient {
 
   /** @internal Tell the group the timer again, unchanged (new members cannot read the earlier one). */
   resendTimer(): Promise<void> {
-    return this.enqueue(() => this.sendAppNow({ type: "timer", seconds: this.timer, ts: Date.now(), repeat: true }));
+    return this.post({ type: "timer", seconds: this.timer, ts: Date.now(), repeat: true });
   }
 
   /** @internal Settings differ from what a new member's client assumes, so they need telling. */
@@ -574,7 +622,7 @@ export class VeilClient {
   /** @internal */
   resendNotice(): Promise<void> {
     const n = this.notice!;
-    return this.enqueue(() => this.sendAppNow({ type: "notice", text: n.text, ts: n.ts, by: n.by, repeat: true }));
+    return this.post({ type: "notice", text: n.text, ts: n.ts, by: n.by, repeat: true });
   }
 
   // ---- outgoing ------------------------------------------------------------
@@ -627,7 +675,7 @@ export class VeilClient {
     const th = root?.th ?? (opts.th ? this.quote(opts.th) ?? this.messages.find((m) => m.th?.id === opts.th)?.th : undefined);
     if (opts.th && !th) return Promise.reject(new Error($t("这条消息已经不在了")));
     if (th) p.th = th;
-    return this.enqueue(() => this.sendAppNow(p));
+    return this.post(p);
   }
 
   /** @internal Whether `by` (owner or admin) may take back a message of `author`. */
@@ -680,7 +728,7 @@ export class VeilClient {
       return Promise.reject(new Error(this.personal ? $t("收藏最多 {max} 条，先删掉几条", { max }) : $t("一个群最多置顶 {max} 条，先取消几条", { max })));
     }
     const { by: _by, seq: _seq, ...draft } = item as Saved;
-    return this.enqueue(() => this.sendAppNow({ type: "pin", on, item: draft, ts: Date.now() }));
+    return this.post({ type: "pin", on, item: draft, ts: Date.now() });
   }
 
   /** @internal Tell the group the pins again (new members and devices cannot read the earlier ones). */
@@ -688,7 +736,7 @@ export class VeilClient {
     // A few at a time: a favourite can hold a long text.
     for (let i = 0; i < this.pins.length; i += 8) {
       const list = this.pins.slice(i, i + 8);
-      await this.enqueue(() => this.sendAppNow({ type: "pins", list, ts: Date.now() }));
+      await this.post({ type: "pins", list, ts: Date.now() });
     }
   }
 
@@ -709,14 +757,14 @@ export class VeilClient {
     // Made from a message that will disappear: the to-do goes when it does.
     const left = this.messages.find((m) => m.id === opts.src)?.expiresAt;
     const exp = left ? { exp: Math.max(30, Math.ceil((left - Date.now()) / 1000)) } : {};
-    return this.enqueue(() => this.sendAppNow({ type: "task", ts: Date.now(), ...exp, ...op }));
+    return this.post({ type: "task", ts: Date.now(), ...exp, ...op });
   }
 
   /** Tick or untick a to-do, or give it to someone (`to: null` = nobody). */
   setTask(id: string, change: { done?: boolean; to?: string | null }): Promise<void> {
     const op = cleanTaskOp({ op: "set", id, ...change });
     if (!op || !this.tasks.has(id)) return Promise.reject(new Error($t("这条待办已经不在了")));
-    return this.enqueue(() => this.sendAppNow({ type: "task", ts: Date.now(), ...op }));
+    return this.post({ type: "task", ts: Date.now(), ...op });
   }
 
   /** Remove a to-do (its creator, the owner or an admin). */
@@ -724,7 +772,7 @@ export class VeilClient {
     const t = this.tasks.get(id);
     if (!t) return Promise.reject(new Error($t("这条待办已经不在了")));
     if (t.by !== this.name && !this.canManage) return Promise.reject(new Error($t("只有创建人、群主和管理员能删除待办")));
-    return this.enqueue(() => this.sendAppNow({ type: "task", ts: Date.now(), op: "del", id }));
+    return this.post({ type: "task", ts: Date.now(), op: "del", id });
   }
 
   /** Hand the open to-dos to members who just joined (they cannot read the messages that created them). */
@@ -732,7 +780,7 @@ export class VeilClient {
     let tasks = this.taskList.filter((t) => !t.done).slice(-TASKS_SYNC_MAX);
     while (tasks.length > 1 && JSON.stringify(tasks).length > 30_000) tasks = tasks.slice(1);
     if (!tasks.length) return;
-    await this.enqueue(() => this.sendAppNow({ type: "task", ts: Date.now(), op: "sync", tasks }));
+    await this.post({ type: "task", ts: Date.now(), op: "sync", tasks });
   }
 
   // ---- edit, recall, announcement ------------------------------------------------
@@ -754,7 +802,7 @@ export class VeilClient {
     const p: Extract<Payload, { type: "edit" }> = { type: "edit", target, text, ts: Date.now() };
     const ids = cleanMentions(at);
     if (ids.length) p.at = ids;
-    return this.enqueue(() => this.sendAppNow(p));
+    return this.post(p);
   }
 
   /** Take a message back: every device that has it replaces it with a note. */
@@ -764,7 +812,7 @@ export class VeilClient {
     if (!this.can("recall", m)) {
       return Promise.reject(new Error(m.sender === this.name ? $t("发出超过 {limit}的消息不能再撤回", { limit: editWindowText(this.editWindow) }) : $t("只有群主和管理员能撤回别人的消息")));
     }
-    return this.enqueue(() => this.sendAppNow({ type: "recall", target, ts: Date.now() }));
+    return this.post({ type: "recall", target, ts: Date.now() });
   }
 
   /** Owner or admin: post the group's announcement (empty text takes it down). */
@@ -772,7 +820,7 @@ export class VeilClient {
     if (!this.canManage) return Promise.reject(new Error($t("只有群主和管理员能发群公告")));
     const t = text.trim();
     if ([...t].length > NOTICE_MAX) return Promise.reject(new Error($t("群公告最多 {n} 字", { n: NOTICE_MAX })));
-    return this.enqueue(() => this.sendAppNow({ type: "notice", text: t, ts: Date.now() }));
+    return this.post({ type: "notice", text: t, ts: Date.now() });
   }
 
   /** Owner only: how long authors may edit or recall their messages (seconds; 0 = no limit). */
@@ -795,7 +843,7 @@ export class VeilClient {
     const before = this.readSent;
     this.readSent = upTo;
     try {
-      await this.enqueue(() => this.sendAppNow({ type: "read", upTo, ts: Date.now() }));
+      await this.post({ type: "read", upTo, ts: Date.now() });
     } catch (e) {
       this.readSent = before;
       throw e;
@@ -814,7 +862,7 @@ export class VeilClient {
   sendAiAnswer(text: string, ai: AiMeta): Promise<void> {
     if (!this.aiEnabled) return Promise.reject(new Error($t("群主没有开启本群的 @AI")));
     const meta: AiMeta = { model: ai.model.slice(0, 100), question: ai.question.slice(0, AI_QUESTION_MAX), shared: ai.shared.slice(0, AI_SHARED_MAX) };
-    return this.enqueue(() => this.sendAppNow({ type: "ai", text, ai: meta, ts: Date.now() }));
+    return this.post({ type: "ai", text, ai: meta, ts: Date.now() });
   }
 
   /**
@@ -839,7 +887,7 @@ export class VeilClient {
       if (!res.ok || !body.id) throw new HttpError(res.status, body.error ?? $t("上传失败（HTTP {status}）", { status: res.status }));
       const file: FileRef = { id: body.id, name, mime, size: data.byteLength, key: enc.key, iv: enc.iv };
       if (voice) file.voice = voice;
-      await this.enqueue(() => this.sendAppNow({ type: "file", file, ts: Date.now() }));
+      await this.post({ type: "file", file, ts: Date.now() });
       return file;
     } finally {
       this.uploading.delete(tmp);
@@ -869,7 +917,7 @@ export class VeilClient {
     if (!e) return Promise.reject(new Error($t("这不是一个表情")));
     const m = this.messages.find((x) => x.id === target);
     if (!m || m.kind === "system") return Promise.reject(new Error($t("这条消息已经不在了")));
-    return this.enqueue(() => this.sendAppNow({ type: "react", target, emoji: e, on, ts: Date.now() }));
+    return this.post({ type: "react", target, emoji: e, on, ts: Date.now() });
   }
 
   /** Tell the room whether this device counts as away (see `away`). */
@@ -881,9 +929,7 @@ export class VeilClient {
 
   /** Rename the group. The name is encrypted like any message. */
   rename(name: string): Promise<void> {
-    return this.enqueue(async () => {
-      await this.sendAppNow({ type: "meta", name, ts: Date.now() });
-    });
+    return this.post({ type: "meta", name, ts: Date.now() });
   }
 
   /**
@@ -894,15 +940,13 @@ export class VeilClient {
   async setGroupAvatar(picture: Uint8Array | null): Promise<void> {
     if (!this.canManage) throw new Error($t("只有群主和管理员能换群头像"));
     const avatar = picture ? await this.device.uploadAvatar(picture, this.room) : null;
-    await this.enqueue(() => this.sendAppNow({ type: "meta", name: this.groupName, ts: Date.now(), avatar }));
+    await this.post({ type: "meta", name: this.groupName, ts: Date.now(), avatar });
     if (!avatar) await this.device.deleteAvatar(this.room).catch((e) => this.log(`[${this.name}] avatar: ${e}`));
   }
 
   /** @internal The group's name and avatar again, for members and devices that just joined. */
   resendMeta(): Promise<void> {
-    return this.enqueue(() =>
-      this.sendAppNow({ type: "meta", name: this.groupName, ts: Date.now(), repeat: true, ...(this.canManage ? { avatar: this.groupAvatar } : {}) }),
-    );
+    return this.post({ type: "meta", name: this.groupName, ts: Date.now(), repeat: true, ...(this.canManage ? { avatar: this.groupAvatar } : {}) });
   }
 
   /** A member's avatar as last announced in this group, if they have one. */
@@ -911,7 +955,8 @@ export class VeilClient {
   }
 
   /** @internal Send a request over the socket and wait for its "ok". */
-  op(msg: Record<string, unknown>): Promise<void> {
+  async op(msg: Record<string, unknown>): Promise<void> {
+    await this.ready();
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID();
       this.pendingOps.set(id, { resolve, reject });
@@ -1022,7 +1067,7 @@ export class VeilClient {
     const before = this.profileSent;
     this.profileSent = Math.max(this.profileSent, p.ts);
     try {
-      await this.enqueue(() => this.sendAppNow({ type: "profile", name: p.name, ts: p.ts, ...(p.avatar ? { avatar: p.avatar } : {}) }));
+      await this.post({ type: "profile", name: p.name, ts: p.ts, ...(p.avatar ? { avatar: p.avatar } : {}) });
     } catch (e) {
       this.profileSent = before; // not sent: try again on the next connect
       throw e;
@@ -1103,7 +1148,7 @@ export class VeilClient {
     if (this.role !== "owner") return Promise.reject(new Error($t("只有群主能改这项设置")));
     const team = change.team === undefined ? this.teamAi : change.team && cleanTeamAi(change.team);
     if (change.team && !team) return Promise.reject(new Error($t("共享 Key 的设置不完整")));
-    return this.enqueue(() => this.sendAppNow({ type: "settings", ai: change.ai ?? this.aiEnabled, team, ts: Date.now(), edit: change.edit ?? this.editWindow }));
+    return this.post({ type: "settings", ai: change.ai ?? this.aiEnabled, team, ts: Date.now(), edit: change.edit ?? this.editWindow });
   }
 
   /** Remove a member: every one of their devices. */

@@ -94,7 +94,7 @@ const dmTried = new Map<string, number>();
 async function addDmPeer(r: RoomEntry, quiet = true) {
   const c = r.client;
   const peer = dmPeer(r);
-  if (!peer || c.role !== "owner" || !c.state || c.removed || !c.connected || c.members.includes(peer)) return;
+  if (!peer || c.role !== "owner" || !c.state || c.removed || c.members.includes(peer)) return;
   if (quiet && Date.now() - (dmTried.get(r.id) ?? 0) < 60_000) return;
   dmTried.set(r.id, Date.now());
   await c.add(peer);

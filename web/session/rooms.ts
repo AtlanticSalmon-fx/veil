@@ -1,6 +1,7 @@
 // The rooms of this device (see ../session.ts): one VeilClient per room,
 // kept in step with the server's list; which room is open and what has been
-// read in it; read receipts and threads.
+// read in it; read receipts and threads. Only the rooms in use are
+// connected (lazy.ts).
 import { markRaw } from "vue";
 import type { ChatMessage, VeilClient } from "../../src/client/veil.js";
 import type { RoomInfo } from "../../src/client/device.js";
@@ -10,6 +11,7 @@ import { type RoomEntry, bump, device, mls, rooms, ui } from "./core.js";
 import { mentionsMe } from "./views.js";
 import { ensureDmPeers, refreshRoomInvites } from "./invites.js";
 import { noteUnread } from "./ai.js";
+import { lazy } from "./lazy.js";
 export async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry> {
   let r = rooms.get(id);
   if (!r) {
@@ -42,6 +44,7 @@ export async function ensureRoom(id: string, info?: RoomInfo): Promise<RoomEntry
     };
     // Disappearing messages: their decrypted attachments go with them.
     client.onExpire = (gone) => gone.forEach((m) => m.file && forgetFile(m.file.id));
+    lazy.add(client);
     r = { id, client, info };
     rooms.set(id, r);
     await client.init();
@@ -71,8 +74,11 @@ export async function refreshRooms(listed?: Promise<RoomInfo[]>) {
   const list = await (listed ?? device.listRooms());
   const ids = new Set(list.map((r) => r.id));
   for (const info of list) {
+    const isNew = !rooms.has(info.id);
     const r = await ensureRoom(info.id, info);
-    if (!r.client.connected && !r.client.removed) r.client.connect().catch(() => {});
+    // A group this device is not in yet (just added, or a new device):
+    // connect for the Welcome. The others connect when they have news.
+    if (isNew && !r.client.state) lazy.wake(info.id);
   }
   for (const r of rooms.values()) {
     if (!ids.has(r.id)) r.info = undefined;
@@ -97,6 +103,7 @@ export async function createRoom(name: string) {
 export function select(id: string) {
   if (id) noteUnread(id);
   ui.activeId = id;
+  lazy.setActive(id);
   history.replaceState(history.state, "", id ? `#${id}` : location.pathname + location.search);
   markRead(id);
 }
