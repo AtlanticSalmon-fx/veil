@@ -799,6 +799,7 @@ const en: Dict = {
     "Cancelled: the two safety numbers are different, so someone may have tampered with the connection. You can ask again; if they differ again, use your recovery phrase instead.",
   "那台设备必须是注册时用的，或输入过恢复密钥的；否则请改用下面的「用恢复密钥」。": "That device must be the one you signed up on, or one where you entered the recovery phrase. Otherwise use “Use recovery phrase” below.",
   "请求被拒绝了。": "The request was declined.",
+  "登录已失效，请重新登录。登录后再点「请求确认」。": "You have been signed out. Sign in again, then tap “Request confirmation” again.",
   "请求已过期，请重试。": "The request expired. Try again.",
   "适合你的 passkey 已经同步到这台设备，但手边没有恢复密钥的情况。需要一台输入过恢复密钥的设备在线。":
     "For when your passkey has synced to this device but you don't have the recovery phrase at hand. A device where you entered the recovery phrase needs to be online.",
