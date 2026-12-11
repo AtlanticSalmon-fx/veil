@@ -11,6 +11,13 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 合并到 `main`、还没归入某个版本的改动写在这里。
 
+### 改进
+
+- README 和安卓浏览器登录页的「下载安卓 App」直接下载 APK，不再跳到 GitHub Release 页面：每个 Release 另附一份同样的 `veil.apk`，链接是 `releases/latest/download/veil.apk`。
+- 安卓 App 里的 passkey：系统密钥管理器拒绝请求时（真机上出现过「The incoming request cannot be validated」），自动改用 App 内置网页自己的 passkey，不再直接报错。
+- 手机上（含安卓 App）不再显示右侧的滚动条。
+- 安卓 App 里语言选择的默认项叫「跟随系统」，不再是「跟随浏览器」。
+
 ## [0.3.0] - 2026-12-10
 
 安卓 App 能用了：GitHub Release 里附正式签名的 APK，可以用 passkey 登录、收推送、在通知里回复、分享图片文件进来、用指纹解锁。另外：新群用抗量子加密（X-Wing）、老群自动升级，还有头像、英文界面、两轮安全修复和自托管（workerd、Docker）。**升级前请看下面的「升级须知」**，有几个数据库迁移，添加设备的流程也改了。

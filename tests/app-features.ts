@@ -68,6 +68,7 @@ const FAKE_NATIVE = `(() => {
       } else if (m.op === "passkey") {
         // As VeilPasskey.java: WebAuthn options JSON in, response JSON out (here through Chrome's own WebAuthn).
         log("passkey:" + m.kind);
+        if (localStorage.getItem("nativePasskeyFail")) return no("The incoming request cannot be validated");
         const o = JSON.parse(m.options);
         const p = m.kind === "create"
           ? navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(o) })
@@ -90,10 +91,12 @@ const FAKE_NATIVE = `(() => {
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"], headless: true });
   const errors: string[] = [];
+  const langLabels: Record<string, string> = {};
   const ready = (p: Page, v: string) => p.waitForFunction((v) => (window as any).veilReady === v || (window as any).veilError, v, { timeout: 20000 });
 
-  async function user(label: string, displayName: string, inApp = false) {
+  async function user(label: string, displayName: string, inApp = false, passkeyFails = false) {
     const ctx = await browser.newContext({ locale: "zh-CN", ...(inApp ? { userAgent: APP_UA, viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true } : {}) });
+    if (passkeyFails) await ctx.addInitScript(`localStorage.setItem("nativePasskeyFail", "1")`);
     if (inApp) await ctx.addInitScript(FAKE_NATIVE);
     const p = await ctx.newPage();
     const cdp = await ctx.newCDPSession(p);
@@ -105,6 +108,7 @@ async function main() {
     p.on("console", (m) => m.type() === "error" && !m.text().includes("Failed to fetch") && errors.push(`${label}: ${m.text()}`));
     await p.goto(`${BASE}/`);
     await ready(p, "auth");
+    langLabels[label] = (await p.textContent('#langSelect option[value=""]'))?.trim() ?? "";
     await p.fill("#regDisplayName", displayName);
     await p.click("#register");
     await ready(p, "phrase");
@@ -121,6 +125,12 @@ async function main() {
   // 0. In the app, the passkey was made through the app (Credential Manager), not the WebView.
   const log0 = await b.evaluate(() => localStorage.getItem("nativeLog") ?? "");
   check("App 里注册：passkey 经 App 的密钥管理器创建", log0.includes("passkey:create"), log0);
+  check("语言选择：App 里默认项是「跟随系统」，浏览器里是「跟随浏览器」", langLabels.bob === "跟随系统" && langLabels.alice === "跟随浏览器", JSON.stringify(langLabels));
+  // The phone's Credential Manager refuses the request: fall back to the WebView's WebAuthn.
+  const carol = await user("carol", "Carol", true, true);
+  const log1 = await carol.p.evaluate(() => localStorage.getItem("nativeLog") ?? "");
+  check("App 的密钥管理器拒绝请求时，改用 WebView 自己的 passkey，注册照样成功", log1.includes("passkey:create") && !!carol.id, log1);
+  await carol.ctx.close();
 
   await a.click("#newRoom");
   await a.fill("#newRoomName", "App 功能群");
@@ -234,7 +244,7 @@ async function main() {
   check("安卓浏览器打开群链接：提供「在 App 里打开」，带着原链接",
     href.startsWith("intent://open?url=" + encodeURIComponent(LINK) + "#Intent;scheme=veilapp;package=chat.veil.app;") && href.includes("S.browser_fallback_url="), href);
   const dl = await cp.waitForSelector("#androidApp a", { timeout: 10000 }).then((e) => e.getAttribute("href"), () => null);
-  check("安卓浏览器的登录页：有「下载安卓 App」，指向最新版本", dl === "https://github.com/AtlanticSalmon-fx/veil/releases/latest", String(dl));
+  check("安卓浏览器的登录页：有「下载安卓 App」，指向最新版本", dl === "https://github.com/AtlanticSalmon-fx/veil/releases/latest/download/veil.apk", String(dl));
   await cp.goto(`${BASE}/`);
   await cp.reload();
   await sleep(500);

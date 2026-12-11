@@ -123,6 +123,9 @@ body {
 }
 ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+/* Phones (and the Android app): no scroll bars, as in native apps. Setting their colour above
+   turns Android's fading overlay bars into ones that stay on screen. */
+@media (pointer: coarse) { * { scrollbar-width: none; } }
 h1, h2, h3 { letter-spacing: -.01em; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }

@@ -5,7 +5,8 @@ Veil 的「轻量」说的是**服务器**：一个 Cloudflare Worker，点一�
 签名和上架的要求与费用）。
 
 状态（2026-12）：**安卓可以装来用**，iOS 还是骨架。工程在 [`app/`](../app/)。每个版本的
-[GitHub Release](https://github.com/AtlanticSalmon-fx/veil/releases) 附一个正式签名的安卓 APK（`veil-<版本>.apk`），
+[GitHub Release](https://github.com/AtlanticSalmon-fx/veil/releases) 附一个正式签名的安卓 APK（`veil-<版本>.apk`，另有同一个文件的 `veil.apk`，
+[releases/latest/download/veil.apk](https://github.com/AtlanticSalmon-fx/veil/releases/latest/download/veil.apk) 总是直接下载最新版），
 服务器提供 `assetlinks.json` 让 App 里能用 passkey 登录；iOS 只编模拟器版。启动页和服务器这一侧有自动测试，
 原生部分凡是标「待真机验证」的都是按官方文档和 Capacitor 源码推出来的。
 
@@ -179,7 +180,7 @@ App（`VeilShare.java`）先把文件复制到自己的缓存（别的 App 给�
 别名默认 `veil`，用别的别名就设仓库变量 `VEIL_ANDROID_KEY_ALIAS`。
 
 - **发版时自动附 APK**：`release.yml` 打完 tag、建好 Release 后启动 App 流程，几分钟后 Release 里出现
-  `veil-<版本>.apk` 和它的 `.sha256`。没设 Secret 就跳过，不影响发布。补发某个版本：Actions →「App」→ Run workflow，
+  `veil-<版本>.apk`、它的 `.sha256`，以及内容相同的 `veil.apk`（README 和登录页的下载按钮直接指向最新版的它）。没设 Secret 就跳过，不影响发布。补发某个版本：Actions →「App」→ Run workflow，
   `release` 填 tag（如 `v0.3.0`）。
 - **试某个分支**：Run workflow 选分支、`release` 留空，签名 APK 在那次运行的 Artifacts 里。
 - 流程会核对 APK 的签名证书和 `src/server/android.ts` 里的官方指纹，不一致就失败（fork 里只给警告）。

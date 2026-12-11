@@ -33,6 +33,7 @@ const en: Dict = {
   "语言": "Language",
   "界面语言": "Language",
   "跟随浏览器": "Same as browser",
+  "跟随系统": "Same as phone",
 
   // ---- before signing in (App, AuthScreen, PhraseScreen, UnlockScreen, LinkScreen) ----
   "演示站：所有数据每天清空，请不要存放真实内容": "Demo: everything is wiped daily. Don't put anything real here",

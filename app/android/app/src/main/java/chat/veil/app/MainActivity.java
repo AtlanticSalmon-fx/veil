@@ -29,6 +29,9 @@ public class MainActivity extends BridgeActivity {
         // Passkeys (WebAuthn) inside the WebView. Android only allows this for
         // sites that name this app in /.well-known/assetlinks.json, see docs/app.md.
         WebSettings settings = getBridge().getWebView().getSettings();
+        // No scroll bar along the right edge (the page scrolls inside its own panes anyway).
+        getBridge().getWebView().setVerticalScrollBarEnabled(false);
+        getBridge().getWebView().setHorizontalScrollBarEnabled(false);
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
             WebSettingsCompat.setWebAuthenticationSupport(settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP);
         }

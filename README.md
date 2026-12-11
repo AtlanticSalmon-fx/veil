@@ -10,7 +10,7 @@ Runs entirely on your own Cloudflare account. No servers to manage, no phone num
 <p align="center">
   <a href="#deploy-to-your-cloudflare-account"><img src="https://img.shields.io/badge/Deploy_to_your_Cloudflare-about_15_minutes-2f6bf6?style=for-the-badge&logo=cloudflare&logoColor=white" alt="Deploy to your Cloudflare account, about 15 minutes"></a>
   <a href="https://veil-demo.akndink.workers.dev"><img src="https://img.shields.io/badge/Try_the_demo-data_wiped_daily-5b6472?style=for-the-badge" alt="Try the demo, data wiped daily"></a>
-  <a href="https://github.com/AtlanticSalmon-fx/veil/releases/latest"><img src="https://img.shields.io/badge/Android_app-download_APK-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Download the Android app (APK)"></a>
+  <a href="https://github.com/AtlanticSalmon-fx/veil/releases/latest/download/veil.apk"><img src="https://img.shields.io/badge/Android_app-download_APK-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Download the Android app (APK)"></a>
 </p>
 
 <p align="center">
