@@ -9,7 +9,7 @@ import { isDeviceId } from "./devices.js";
 import { sendPush, subscriptionsFor, dropSubscription } from "./push.js";
 import { mayAdd } from "./consent.js";
 import { SUITE_PQ } from "./keypackages.js";
-import { poke } from "./sync.js";
+import { poke, syncStub } from "./sync.js";
 import { langOf, tr } from "./lang.js";
 import { hit } from "./ratelimit.js";
 import { DAY, serverRetentionDays, maxAgeMs, effectiveRetention } from "./retention.js";
@@ -55,6 +55,15 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const PUSH_DELAY_MS = 800;
 /** A device that was pushed for a room is not pushed again for it this soon (unless it came back). */
 const PUSH_GAP_MS = 60_000;
+/**
+ * Entries nobody needs a notification for (read receipts, names, settings)
+ * are announced to members' Sync objects at most this often.
+ */
+const QUIET_GAP_MS = 30_000;
+/** Members' Sync objects are called this many at a time. */
+const POKE_BATCH = 50;
+/** A request for someone to commit (work table) is forgotten after this long: whoever connects checks anyway. */
+const WORK_MAX_AGE = DAY;
 
 /** Longest disappearing-message timer, seconds (as the client's TIMER_MAX). */
 const VANISH_MAX = 365 * 86400;
@@ -215,6 +224,13 @@ export class Room extends DurableObject<Env> {
       -- One MLS Welcome covers every device a commit adds: stored once, by
       -- the commit's seq. welcome rows then say who it is for (data '').
       CREATE TABLE IF NOT EXISTS welcome_data (seq INTEGER PRIMARY KEY, data TEXT NOT NULL);
+      -- Something waits for a member to commit it: a member's devices changed
+      -- (admins 0: any member may), or someone agreed to join (admins 1: the
+      -- owner or an admin adds them). Devices that are not connected to this
+      -- room learn it from head() and from their Sync object.
+      CREATE TABLE IF NOT EXISTS work (user TEXT NOT NULL, admins INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user, admins));
+      INSERT OR IGNORE INTO meta VALUES ('quiet_poked', 0);
+      INSERT OR IGNORE INTO meta VALUES ('quiet_due', 0);
     `);
     // Before sealed sender, chat messages were stored with their sender.
     // Forget it: nobody needs it (members read the sender from MLS).
@@ -304,7 +320,9 @@ export class Room extends DurableObject<Env> {
     const oldest = age ? this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind='app'").one().a : null;
     // Commits whose sender is still on record.
     const named = this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind='commit' AND sender != ''").one().a;
-    const dues = [oldest === null ? null : oldest + age, named === null ? null : named + this.commitIdentityAge()].filter((x): x is number => x !== null);
+    // A quiet entry that members' Sync objects have not been told about yet.
+    const quiet = this.metaGet("quiet_due") || null;
+    const dues = [oldest === null ? null : oldest + age, named === null ? null : named + this.commitIdentityAge(), quiet].filter((x): x is number => x !== null);
     if (!dues.length) return;
     const due = Math.max(Math.min(...dues), Date.now() + 1000);
     const cur = await this.ctx.storage.getAlarm();
@@ -328,6 +346,8 @@ export class Room extends DurableObject<Env> {
   }
 
   async alarm() {
+    const quiet = this.metaGet("quiet_due");
+    if (quiet && quiet <= Date.now() + 1000) await this.announce(false).catch((e) => console.error("poke", e));
     this.prune();
     await this.pruneFiles().catch((e) => console.error("vanish files", e));
     await this.scheduleExpiry();
@@ -375,7 +395,7 @@ export class Room extends DurableObject<Env> {
       )
       .one().seq;
     this.broadcast({ t: "msg", seq, kind: "app", epoch: m.epoch, data: m.data, id: m.id, at: now });
-    if (!m.quiet) this.queuePush();
+    this.changed(!m.quiet);
     await this.scheduleExpiry();
     return { status: 200, body: { ok: true, seq } };
   }
@@ -414,33 +434,99 @@ export class Room extends DurableObject<Env> {
     return tr(lang, "这个群主名下的群今天收发的数据太多了，请明天再试");
   }
 
-  private pushQueued = false;
+  private announceQueued = false;
+  private loudQueued = false;
+
+  /**
+   * A new entry is in the log. Devices connected here already have it. For
+   * the others, a moment later (so a burst is one round):
+   *
+   *  - every member's Sync object is told "this room is at seq N" (sync.ts),
+   *    so their devices that keep no connection to this room (lazy.ts on the
+   *    client) connect, catch up and leave again;
+   *  - for a chat message (`loud`), devices that are not in front of anyone
+   *    get a push notification.
+   *
+   * Entries nobody is notified about (read receipts, names, settings) are
+   * announced at once only if none was in the last QUIET_GAP_MS; otherwise
+   * the alarm does it when that time is up. Commits are not held back
+   * (`soon`): a device may be waiting for the Welcome that came with one.
+   */
+  private changed(loud: boolean, soon = loud) {
+    if (loud) this.loudQueued = true;
+    if (!soon && !this.announceQueued) {
+      const now = Date.now();
+      const last = this.metaGet("quiet_poked");
+      if (now - last < QUIET_GAP_MS) {
+        // scheduleExpiry() (every caller runs it next) sets the alarm.
+        if (!this.metaGet("quiet_due")) this.sql.exec("UPDATE meta SET v=? WHERE k='quiet_due'", last + QUIET_GAP_MS);
+        return;
+      }
+    }
+    if (this.announceQueued) return;
+    this.announceQueued = true;
+    const run = new Promise((r) => setTimeout(r, PUSH_DELAY_MS))
+      .then(() => {
+        this.announceQueued = false;
+        const loud = this.loudQueued;
+        this.loudQueued = false;
+        return this.announce(loud);
+      })
+      .catch((e) => console.error("announce", e))
+      .finally(() => (this.announceQueued = false));
+    this.ctx.waitUntil(run);
+  }
+
+  /** Tell members' Sync objects where the log is now, then push (for a chat message). */
+  private async announce(loud: boolean) {
+    const id = this.infoGet("id");
+    if (!id) return;
+    this.sql.exec("UPDATE meta SET v=? WHERE k='quiet_poked'", Date.now());
+    this.sql.exec("UPDATE meta SET v=0 WHERE k='quiet_due'");
+    const seq = this.sql.exec<{ m: number | null }>("SELECT MAX(seq) AS m FROM log").one().m ?? 0;
+    const present = await this.tellSync(this.memberList().map((m) => m.user), (stub, here) => stub.room(id, seq, loud, here));
+    if (loud) await this.pushNow(id, present);
+  }
+
+  /**
+   * Call the Sync object of each of these users, with the user's devices
+   * that are connected here (they need no telling). Returns the devices the
+   * Sync objects say are in front of someone right now.
+   */
+  private async tellSync(users: string[], call: (stub: ReturnType<typeof syncStub>, here: string[]) => Promise<string[]>): Promise<Set<string>> {
+    const here = new Map<string, string[]>();
+    for (const ws of this.sockets()) {
+      const a = ws.deserializeAttachment() as Attachment;
+      here.set(a.user, [...(here.get(a.user) ?? []), a.device]);
+    }
+    const present = new Set<string>();
+    for (let i = 0; i < users.length; i += POKE_BATCH) {
+      await Promise.all(
+        users.slice(i, i + POKE_BATCH).map((u) =>
+          call(syncStub(this.env, u), here.get(u) ?? [])
+            .then((p) => p.forEach((d) => present.add(d)))
+            .catch((e) => console.log(`sync room: ${(e as Error)?.message ?? e}`)),
+        ),
+      );
+    }
+    return present;
+  }
 
   /**
    * Someone posted a chat message: send a push to members' devices that are
-   * not here (no open page, or the page is in the background). A short pause
-   * folds a burst into one push. The push carries only this room's id,
+   * not in front of anyone: no page open, or the page is in the background.
+   * A page is "here" when it is connected to this room and not away, or when
+   * its user's Sync object says so (`present`; devices that only connect to
+   * the rooms they have open). The push carries only this room's id,
    * encrypted to the device (push.ts); a device that was pushed is left
    * alone for PUSH_GAP_MS unless it comes back in between. The server does
    * not know who sent the message (sealed sender), so the sender's own
    * other devices are notified too, if they are away.
    */
-  private queuePush() {
-    if (this.pushQueued) return;
-    this.pushQueued = true;
-    const run = new Promise((r) => setTimeout(r, PUSH_DELAY_MS))
-      .then(() => this.pushNow())
-      .catch((e) => console.error("push", e))
-      .finally(() => (this.pushQueued = false));
-    this.ctx.waitUntil(run);
-  }
-
-  private async pushNow() {
-    const id = this.infoGet("id");
-    if (!id) return;
+  private async pushNow(id: string, present: Set<string>) {
     const users = this.memberList().map((m) => m.user);
     const here = new Set(this.sockets((a) => !a.away).map((ws) => (ws.deserializeAttachment() as Attachment).device));
-    const subs = (await subscriptionsFor(this.env.DB, users, id)).filter((s) => !here.has(s.device));
+    const subs = (await subscriptionsFor(this.env.DB, users, id)).filter((s) => !here.has(s.device) && !present.has(s.device));
     const now = Date.now();
     const due = subs.filter((s) => {
       const last = this.sql.exec<{ at: number }>("SELECT at FROM push_sent WHERE device=?", s.device).toArray()[0]?.at;
@@ -456,6 +542,44 @@ export class Room extends DurableObject<Env> {
           .catch((e) => console.warn("push send", e)),
       ),
     );
+  }
+
+  /**
+   * Where this room's log is, for a member's device that is not connected:
+   * it connects if `seq` is past what it has, or if `work` (when something
+   * last started waiting for a commit this user may make) is news to it.
+   */
+  async head(user: string): Promise<{ seq: number; work: number } | null> {
+    const me = this.member(user);
+    if (!me) return null;
+    const seq = this.sql.exec<{ m: number | null }>("SELECT MAX(seq) AS m FROM log").one().m ?? 0;
+    return { seq, work: this.workFor(me.role) };
+  }
+
+  private workFor(role: Role): number {
+    return (
+      this.sql
+        .exec<{ m: number | null }>("SELECT MAX(at) AS m FROM work WHERE at > ? AND (admins = 0 OR ?)", Date.now() - WORK_MAX_AGE, role === "member" ? 0 : 1)
+        .one().m ?? 0
+    );
+  }
+
+  /**
+   * Something needs a commit from a member (see the work table), and maybe
+   * none of those who could make it is connected. Note it, and tell the Sync
+   * objects of `users`; their devices connect and do it (one commit wins,
+   * the others find nothing left to do).
+   */
+  private async needsWork(about: string, admins: boolean, users: string[]) {
+    const id = this.infoGet("id");
+    if (!id) return;
+    this.sql.exec("DELETE FROM work WHERE at <= ?", Date.now() - WORK_MAX_AGE);
+    this.sql.exec("INSERT OR REPLACE INTO work VALUES (?, ?, ?)", about, admins ? 1 : 0, Date.now());
+    await this.tellSync([...new Set(users)], (stub, here) => stub.work(id, about, here));
+  }
+
+  private managers(): string[] {
+    return this.memberList().filter((m) => m.role !== "member").map((m) => m.user);
   }
 
   get epoch(): number {
@@ -583,6 +707,9 @@ export class Room extends DurableObject<Env> {
       }
     }
     this.broadcast({ t: "devices", user });
+    // Their own other devices go first, then the owner and admins (as
+    // defaultSyncDelay on the client); anyone else does it when they connect.
+    if (this.member(user)) await this.needsWork(user, false, [user, ...this.managers()]);
   }
 
   /**
@@ -594,7 +721,7 @@ export class Room extends DurableObject<Env> {
     const members = this.memberList();
     if (members.length !== 1 || members[0].user !== user) return false;
     for (const ws of this.ctx.getWebSockets()) ws.close(4011, "room closed");
-    this.sql.exec("DELETE FROM log; DELETE FROM welcome; DELETE FROM welcome_data; DELETE FROM send_tokens; DELETE FROM members; UPDATE meta SET v=0 WHERE k='epoch';");
+    this.sql.exec("DELETE FROM log; DELETE FROM welcome; DELETE FROM welcome_data; DELETE FROM send_tokens; DELETE FROM work; DELETE FROM members; UPDATE meta SET v=0 WHERE k='epoch';");
     await this.mirror();
     const id = this.infoGet("id");
     if (id) await this.env.DB.prepare("DELETE FROM rooms WHERE id=?").bind(id).run();
@@ -608,6 +735,7 @@ export class Room extends DurableObject<Env> {
       const m = this.member(a.user);
       if (m && m.role !== "member") this.send(ws, { t: "accepted", user, by });
     }
+    await this.needsWork(user, true, this.managers());
   }
 
   /** Who owns these devices, and are they revoked (D1). */
@@ -884,6 +1012,8 @@ export class Room extends DurableObject<Env> {
     }
     for (const r of removeDevices) this.sql.exec("DELETE FROM welcome WHERE user=? AND device=?", r.user, r.device);
     this.dropUnusedWelcomes();
+    // Whatever waited for a commit about these users has had one.
+    for (const u of new Set([...adds, ...removeDevices].map((r) => r.user).concat(removes))) this.sql.exec("DELETE FROM work WHERE user=?", u);
     this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, device, data: msg.data, id: cid(msg.id), changes });
     for (const a of adds) {
       for (const s of this.sockets((x) => x.user === a.user && x.device === a.device)) this.send(s, { t: "welcome", seq, data: msg.welcome });
@@ -901,6 +1031,7 @@ export class Room extends DurableObject<Env> {
     if (newUsers.size) {
       await this.env.DB.batch([...newUsers].map((u) => this.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND user=?").bind(roomId, u)));
     }
+    this.changed(false, true);
     // So the room forgets who sent this commit in time.
     await this.scheduleExpiry();
   }
@@ -937,7 +1068,7 @@ export class Room extends DurableObject<Env> {
       )
       .one().seq;
     this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, data: msg.data, id: cid(msg.id), at });
-    this.queuePush();
+    this.changed(true);
     await this.scheduleExpiry();
   }
 

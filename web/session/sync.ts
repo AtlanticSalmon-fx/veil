@@ -3,10 +3,13 @@
 // (src/client/sync.ts, src/server/sync.ts) says when one of them changed;
 // only then does the page ask the API. While that socket is down, the page
 // polls every 2 minutes instead, and after a reconnect it refreshes once.
+// The same socket says when a group this page is not connected to has
+// something new (lazy.ts).
 import { SyncSocket, type SyncEvent } from "../../src/client/sync.js";
 import { device } from "./core.js";
 import { collectHistory, refreshHistoryRequests, refreshLinks } from "./devices.js";
 import { refreshRooms } from "./rooms.js";
+import { lazy } from "./lazy.js";
 
 /** Poll this often while the sync socket is down. */
 const FALLBACK_MS = 120_000;
@@ -34,6 +37,7 @@ export function refreshAll() {
   quiet(refreshRooms());
   quiet(refreshLinks());
   quiet(collectHistory());
+  quiet(lazy.check());
 }
 
 /** The sync socket is up: changes arrive as they happen, no need to poll. */
@@ -58,12 +62,17 @@ export function startSync() {
       // A reconnect may have missed events. The first time, openChat() is
       // loading everything anyway, but its group list may have been asked
       // for before this socket was there.
-      if (first) refresh.rooms();
+      if (first) (refresh.rooms(), quiet(lazy.check()));
       else refreshAll();
       first = false;
     },
-  });
+    onRoom: (room, seq) => lazy.roomEvent(room, seq),
+    onWork: (room, user) => lazy.workEvent(room, user),
+  }, true);
   sock.start();
+  lazy.start();
+  // The socket is not coming up (offline, or blocked): do not wait for the first poll.
+  setTimeout(() => sock && first && quiet(lazy.check()), 3000);
   fallback = setInterval(() => sock?.connected || refreshAll(), FALLBACK_MS);
 }
 
@@ -72,7 +81,13 @@ export function resumeSync() {
   sock?.resume();
 }
 
+/** The page went to the background with push on, or came back (the server pushes to devices that are away). */
+export function setSyncAway(away: boolean) {
+  sock?.setAway(away);
+}
+
 export function stopSync() {
+  lazy.stop();
   sock?.stop();
   sock = undefined;
   if (fallback) clearInterval(fallback);

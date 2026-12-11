@@ -47,7 +47,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 |---|---|
 | `worker.ts` | 入口：路由、安全响应头、建群和群列表、匿名发送接口、WebSocket 升级、定时任务 |
 | `room.ts` | `Room` Durable Object：成员和角色、提交排序、密文记录、广播、到期删除、触发推送 |
-| `sync.ts` | `Sync` Durable Object（同步），每个用户一个：每台设备连它一条，群列表、新设备请求、聊天记录请求有变化时收到 `rooms`、`links`、`history`，不用轮询。它不存东西；设备重连后整体刷新一次，连接断开时网页每 2 分钟查一次 |
+| `sync.ts` | `Sync` Durable Object（同步），每个用户一个：每台设备连它一条，群列表、新设备请求、聊天记录请求有变化时收到 `rooms`、`links`、`history`，不用轮询。群有新记录、或者等人去提交（成员的设备变了、有人同意进群）时，群把 `room`、`work` 发到成员的同步对象，设备因此只需连正在用的群（客户端 `src/client/lazy.ts`：当前群常连，最近用过的最多 4 个保持 10 分钟，其他群有动静时连上补齐、空闲 60 秒断开）。它不存东西；设备启动和重连时问一次每个群的进度（`GET /api/rooms/heads`），连接断开时网页每 2 分钟查一次。设备是否在前台（要不要推送）也由这条连接判断 |
 | `env.ts` | Worker 拿到的全部绑定和设置 |
 | `retention.ts` | 密文保留多久；定时任务里的附件清理 |
 | `auth.ts`、`registration.ts`、`invites.ts`、`accounts.ts`、`admin.ts` | Passkey 账号和会话；谁能注册；管理员 |

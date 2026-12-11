@@ -452,6 +452,14 @@ export class VeilDevice {
     return this.json<{ rooms: RoomInfo[] }>("GET", "/api/rooms").then((r) => r.rooms);
   }
 
+  /**
+   * Where each of my rooms' logs is on the server (`seq`), and when something
+   * in it last started waiting for a commit I may make (`work`, 0 = nothing).
+   */
+  roomHeads(): Promise<Record<string, { seq: number; work: number }>> {
+    return this.json<{ heads: Record<string, { seq: number; work: number }> }>("GET", "/api/rooms/heads").then((r) => r.heads);
+  }
+
   /** New empty room on the server; we are its owner. */
   async createRoom(): Promise<string> {
     return (await this.json<{ id: string }>("POST", "/api/rooms")).id;

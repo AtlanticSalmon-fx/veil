@@ -156,6 +156,32 @@ app.get("/api/rooms", requireUser, async (c) => {
   return c.json({ rooms: rows.results });
 });
 
+// Where each of my rooms' logs is (and whether one waits for a commit I may
+// make): a device that keeps no connection to most rooms (src/client/lazy.ts)
+// asks when it starts and when it reconnects, and connects to those that
+// moved. One request here, one call to each room.
+app.get("/api/rooms/heads", requireUser, async (c) => {
+  const rows = await c.env.DB.prepare("SELECT room FROM room_members WHERE user=? LIMIT 900").bind(c.var.user).all<{ room: string }>();
+  const heads: Record<string, { seq: number; work: number }> = {};
+  await Promise.all(
+    rows.results.map(async ({ room: id }) => {
+      const h = await room(c.env, id).head(c.var.user).catch(() => null);
+      if (h) heads[id] = h;
+    }),
+  );
+  // Someone agreed to join a room I am owner or admin of, and nobody has
+  // added them: however long ago that was, it is work for me.
+  const waiting = await c.env.DB.prepare(
+    `SELECT DISTINCT i.room FROM room_invites i JOIN room_members m ON m.room = i.room AND m.user = ?1
+     WHERE i.status = 'accepted' AND m.role != 'member'`,
+  )
+    .bind(c.var.user)
+    .all<{ room: string }>();
+  const now = Date.now();
+  for (const { room: id } of waiting.results) if (heads[id]) heads[id].work = now;
+  return c.json({ heads });
+});
+
 // Sealed sender: post a chat message without logging in. The body carries a
 // send token derived from the group's MLS exporter secret, which proves
 // "some current member" without saying which. The browser sends this with

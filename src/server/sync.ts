@@ -6,13 +6,24 @@
 //   { t: "links" }    a new device asks to be approved, or a request was answered
 //   { t: "history" }  chat history was asked for, declined or sent to a device
 //
-// An event says only what kind of thing changed; the device then asks the
-// usual API for the details. Nothing is stored here: a device that was not
-// connected asks for everything when it (re)connects, and the web client
-// falls back to polling every 2 minutes while this socket is down.
+//   { t: "room", r, seq, loud }  group r has entries up to seq (loud: a chat message)
+//   { t: "work", r, user }       group r waits for a member to commit (user's
+//                                devices changed, or user agreed to join)
 //
-// Design: "Veil 只连活跃群的连接方式" (step 1 of 4). Later steps add per-room
-// pokes so a device can stay connected to its active groups only.
+// An event says only what kind of thing changed; the device then asks the
+// usual API for the details, or connects to the group. Nothing is stored
+// here: a device that was not connected asks for everything when it
+// (re)connects, and the web client falls back to polling every 2 minutes
+// while this socket is down.
+//
+// "room" and "work" are what lets a device stay connected only to the groups
+// it has open (src/client/lazy.ts): a group tells its members' Sync objects
+// where its log is (room.ts, announce), and a device that is behind connects
+// to that group for a moment. Such a device says so when it connects
+// (?lazy=1), and tells this object, not each group, when its page goes to
+// the background ({ t: "away" }); groups then ask here whether to push.
+//
+// Design: "Veil 只连活跃群的连接方式".
 import { DurableObject } from "cloudflare:workers";
 import { Hono } from "hono";
 import { requireUser, sameOrigin, type Vars } from "./auth.js";
@@ -24,7 +35,8 @@ export type SyncEvent = "rooms" | "links" | "history";
 /** WebSocket close code: this device was revoked (as rooms use it, see socket.ts). */
 const REVOKED = 4010;
 
-type Attachment = { device: string };
+/** lazy: connects only to the groups it has open. away: its page is in the background (push instead). */
+type Attachment = { device: string; lazy?: boolean; away?: boolean };
 
 export class Sync extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -37,9 +49,10 @@ export class Sync extends DurableObject<Env> {
     // Only reachable through the worker, which sets these from the session.
     const device = req.headers.get("x-veil-device");
     if (!device) return new Response("no device", { status: 401 });
+    const q = new URL(req.url).searchParams;
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], [device]);
-    pair[1].serializeAttachment({ device } satisfies Attachment);
+    pair[1].serializeAttachment({ device, lazy: q.get("lazy") === "1", away: q.get("away") === "1" } satisfies Attachment);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -52,6 +65,38 @@ export class Sync extends DurableObject<Env> {
         ws.send(s);
       } catch {}
     }
+  }
+
+  /** Send to every connected device except those in `skip`. */
+  private tell(msg: unknown, skip: string[]) {
+    const s = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (skip.includes((ws.deserializeAttachment() as Attachment | null)?.device ?? "")) continue;
+      try {
+        ws.send(s);
+      } catch {}
+    }
+  }
+
+  /**
+   * Group `r` has entries up to `seq` (room.ts). `here`: this user's devices
+   * that are connected to the group, which have them already. Returns the
+   * devices that are in front of someone right now and so need no push:
+   * those that rely on this object for it (lazy) and are not away.
+   */
+  async room(r: string, seq: number, loud: boolean, here: string[]): Promise<string[]> {
+    this.tell({ t: "room", r, seq, loud }, here);
+    return this.ctx
+      .getWebSockets()
+      .map((ws) => ws.deserializeAttachment() as Attachment | null)
+      .filter((a) => a?.lazy && !a.away)
+      .map((a) => a!.device);
+  }
+
+  /** Group `r` waits for a member to commit something about `user` (room.ts, needsWork). */
+  async work(r: string, user: string, here: string[]): Promise<string[]> {
+    this.tell({ t: "work", r, user }, here);
+    return [];
   }
 
   /** A device was revoked: drop its connection, and it does not come back (its sessions are gone). */
@@ -68,8 +113,19 @@ export class Sync extends DurableObject<Env> {
     return this.ctx.getWebSockets().length;
   }
 
-  // Devices send nothing but the heartbeat (answered above); ignore anything else.
-  async webSocketMessage() {}
+  // Besides the heartbeat (answered above), a device only says when its page
+  // goes to the background or comes back.
+  async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
+    if (typeof raw !== "string" || raw.length > 100) return;
+    let msg: { t?: unknown; away?: unknown };
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const a = ws.deserializeAttachment() as Attachment | null;
+    if (a && msg?.t === "away") ws.serializeAttachment({ ...a, away: msg.away === true } satisfies Attachment);
+  }
 
   async webSocketClose(ws: WebSocket, code: number) {
     try {

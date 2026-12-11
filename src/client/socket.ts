@@ -9,6 +9,10 @@ import { handle } from "./incoming.js";
 const td = new TextDecoder();
 
 export function connect(c: VeilClient): Promise<void> {
+  // Already connecting: everyone waits for the same backlog. Already
+  // connected: nothing to do (a second socket would never be closed).
+  if (c.opening) return c.opening;
+  if (c.connected && c.ws?.readyState === 1) return Promise.resolve();
   c.wantOpen = true;
   const url = c.api("/ws").replace(/^http/, "ws");
   // Node's WebSocket (undici) accepts extra headers; browsers send cookies.
@@ -16,8 +20,10 @@ export function connect(c: VeilClient): Promise<void> {
     ? new WebSocket(url, { headers: c.device.wsHeaders() } as unknown as string[])
     : new WebSocket(url);
   c.ws = ws;
-  return new Promise((resolve, reject) => {
+  const p = new Promise<void>((resolve, reject) => {
     let backlogSeen = false;
+    // The socket went before the backlog came (dropped() below).
+    c.openFailed = () => backlogSeen || reject(new Error(`cannot connect to room ${c.room}`));
     ws.onopen = () => {
       ws.send(JSON.stringify({ t: "hello", since: c.since, joined: !!c.state }));
       if (c.away) ws.send(JSON.stringify({ t: "away", away: true }));
@@ -31,6 +37,7 @@ export function connect(c: VeilClient): Promise<void> {
       if (ev.data === "pong") return; // answer to a heartbeat, see probe()
       const msg = JSON.parse(typeof ev.data === "string" ? ev.data : td.decode(ev.data as ArrayBuffer));
       c.enqueue(() => handle(c, msg)).catch((e) => c.fail(e));
+      if (msg.t === "msg") c.onActivity?.();
       if (msg.t === "backlog" && !backlogSeen) {
         backlogSeen = true;
         c.retryMs = 1000;
@@ -48,6 +55,10 @@ export function connect(c: VeilClient): Promise<void> {
       }
     };
   });
+  c.opening = p;
+  const done = () => c.opening === p && (c.opening = undefined);
+  p.then(done, done);
+  return p;
 }
 
 /** The socket is gone (closed by either side, or given up on): tidy up and maybe retry. */
@@ -55,6 +66,8 @@ export function dropped(c: VeilClient, ws: WebSocket, code: number) {
   if (c.ws !== ws) return;
   c.ws = undefined;
   c.connected = false;
+  c.openFailed?.();
+  c.openFailed = undefined;
   stopBeat(c);
   for (const [, op] of c.pendingOps) op.reject(new Error($t("连接断开")));
   c.pendingOps.clear();

@@ -37,6 +37,7 @@ export const removeProposal = (leafIndex: number) => ({ proposalType: defaultPro
  */
 export function commit(c: VeilClient, build: (s: ClientState) => Promise<Built | null>, startsGroup = false) {
   const run = async () => {
+    await c.ready();
     for (let attempt = 0; attempt < 50; attempt++) {
       const { done } = await c.enqueue(async () => {
         if (!c.state || c.removed) throw new Error("not in a group");
