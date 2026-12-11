@@ -535,7 +535,7 @@ export class Room extends DurableObject<Env> {
     for (const s of due) this.sql.exec("INSERT OR REPLACE INTO push_sent VALUES (?, ?)", s.device, now);
     await Promise.all(
       due.map((s) =>
-        sendPush(this.env, s, { r: id })
+        sendPush(this.env, s, id)
           .then(async (ok) => {
             if (!ok) await dropSubscription(this.env.DB, s.device);
           })

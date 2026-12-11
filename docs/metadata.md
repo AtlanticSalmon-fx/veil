@@ -97,7 +97,7 @@ Items marked **changed** have been done (including what used to be open items A 
 | `dms` | The two people in a direct chat | Not creating duplicates | When the group is gone | Needed (the member table holds the same relation) |
 | `files` | Attachment ID, group, uploader, padded size, time | Per-person quota | With the group's retention | Needed |
 | `avatars` | Avatar ID, whose/which group, uploader, time | Replacing, quota | Old ones on replacement | Needed |
-| `push_subs`, `push_mutes` | Push endpoint (with the push service's device token), muted groups per device | Notifications | On turning notifications off, sign-out, revocation | Needed |
+| `push_subs`, `push_mutes` | Push endpoint (with the push service's device token), the device's interface language and this site's address (for the generic text of declarative pushes), muted groups per device | Notifications | On turning notifications off, sign-out, revocation | Needed |
 | `rate_limits` | Counters per account or per IP | Abuse limits | Used to be swept on 2% of requests only, so on a quiet server they stayed | **Changed**: IPs stored only as a hash; per-IP counters deleted within the hour, others within a day (every 15 minutes) |
 | `ops_counters` | Error and AI-call counts per 15 minutes (numbers only) | Alerts | 8 days | Needed, nothing personal |
 | `ops_state`, `server_keys` | The server's own state and keys | Backups, push | — | Nothing personal |

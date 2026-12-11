@@ -16,6 +16,16 @@
 //   GET    /api/push/mutes         rooms this device muted
 //   PUT    /api/push/mutes/:room   { muted: boolean }
 //
+// Declarative Web Push (W3C Push API; Safari 18.4+ on iPhone, iPad and Mac):
+// a push to a browser is also a notification the browser can show by itself,
+// "Veil: You have a new message" and a link to the room, with "mutable" set so
+// the service worker still runs first and puts the room name in. If the
+// worker cannot run (iOS killed it, it ran out of time), Safari shows the
+// ready-made one instead of nothing, and does not hold it against the site.
+// The text is the same generic line the worker shows with no page open; the
+// whole thing is still encrypted to the browser, padded to one fixed size.
+// Browsers without it hand the same JSON to the worker as before.
+//
 // The VAPID key pair is made on first use and kept in D1, so a fresh
 // deployment needs no extra secrets.
 //
@@ -27,8 +37,8 @@
 // VEIL_PUSH_RELAY (default: the official app's relay; "off": none). This
 // server gets its relay key on first use and keeps it in D1.
 import { Hono } from "hono";
-import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
-import { tr } from "./lang.js";
+import { requireUser, rp, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { langOf, tr } from "./lang.js";
 
 export interface PushEnv extends AuthEnv {
   VEIL_DEBUG?: string;
@@ -62,7 +72,15 @@ export async function relayUrl(env: { DB: D1Database; PUSH_RELAY?: string; VEIL_
 const FCM_PREFIX = "fcm:";
 const FCM_TOKEN_RE = /^[A-Za-z0-9_:.-]{20,1000}$/;
 
-export type PushSub = { device: string; endpoint: string; p256dh: string; auth: string };
+export type PushSub = {
+  device: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  /** The device's interface language and the site's address, for declarative pushes (null: not known yet). */
+  lang?: string | null;
+  origin?: string | null;
+};
 
 const te = new TextEncoder();
 const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -145,13 +163,44 @@ async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, len: nu
 
 /** Fixed size for every payload, so they all look alike on the wire. */
 const PAYLOAD_SIZE = 96;
+/** The same for declarative pushes (longest: a 200-character address and a 64-character room id). */
+export const DECLARATIVE_SIZE = 1024;
+const ORIGIN_MAX = 200;
 
-export async function encryptPayload(p256dh: string, authSecret: string, data: unknown): Promise<Uint8Array> {
+/**
+ * A declarative push for this room (see the top of this file), or null when
+ * the subscription does not say where the site is yet. `r` is for the
+ * service worker; Safari ignores members it does not know. `mutable` is also
+ * inside `notification`, where Safari 18.4 looked for it (webkit.org/b/297389).
+ */
+export function declarative(sub: Pick<PushSub, "lang" | "origin">, room: string): Record<string, unknown> | null {
+  const origin = sub.origin;
+  if (!origin || origin.length > ORIGIN_MAX || !/^https?:\/\/[^/]+$/.test(origin) || !ROOM_RE.test(room)) return null;
+  const lang = sub.lang === "en" ? "en" : "zh";
+  return {
+    web_push: 8030,
+    mutable: true,
+    r: room,
+    notification: {
+      title: "Veil",
+      body: tr(lang, "你有新消息"),
+      lang: lang === "zh" ? "zh-CN" : "en",
+      // Safari reads these as absolute URLs, with no base.
+      navigate: `${origin}/#${room}`,
+      icon: `${origin}/icons/icon-192.png`,
+      tag: `room:${room}`,
+      data: { r: room },
+      mutable: true,
+    },
+  };
+}
+
+export async function encryptPayload(p256dh: string, authSecret: string, data: unknown, size = PAYLOAD_SIZE): Promise<Uint8Array> {
   const uaPub = fromB64url(p256dh);
   const auth = fromB64url(authSecret);
   const json = te.encode(JSON.stringify(data));
-  if (json.length > PAYLOAD_SIZE - 1) throw new Error("push payload too large");
-  const plain = new Uint8Array(PAYLOAD_SIZE);
+  if (json.length > size - 1) throw new Error("push payload too large");
+  const plain = new Uint8Array(size);
   plain.set(json);
   plain[json.length] = 2; // last-record delimiter; the zeros after it are padding
 
@@ -206,12 +255,14 @@ async function sendViaRelay(env: PushEnv, sub: PushSub, body: Uint8Array): Promi
   return true;
 }
 
-/** Send one push. Returns false if the subscription is gone (delete it). */
-export async function sendPush(env: PushEnv, sub: PushSub, data: unknown): Promise<boolean> {
+/** Send one push about this room. Returns false if the subscription is gone (delete it). */
+export async function sendPush(env: PushEnv, sub: PushSub, room: string): Promise<boolean> {
   const db = env.DB;
-  if (sub.endpoint.startsWith(FCM_PREFIX)) return sendViaRelay(env, sub, await encryptPayload(sub.p256dh, sub.auth, data));
+  // The Android app decrypts and shows pushes itself (VeilMessagingService): the short form.
+  if (sub.endpoint.startsWith(FCM_PREFIX)) return sendViaRelay(env, sub, await encryptPayload(sub.p256dh, sub.auth, { r: room }));
   const v = await vapid(db);
-  const body = await encryptPayload(sub.p256dh, sub.auth, data);
+  const decl = declarative(sub, room);
+  const body = decl ? await encryptPayload(sub.p256dh, sub.auth, decl, DECLARATIVE_SIZE) : await encryptPayload(sub.p256dh, sub.auth, { r: room });
   const res = await fetch(sub.endpoint, {
     method: "POST",
     headers: {
@@ -235,7 +286,7 @@ export async function subscriptionsFor(db: D1Database, users: string[], room: st
     const part = users.slice(i, i + 50);
     const rows = await db
       .prepare(
-        `SELECT s.device, s.user, s.endpoint, s.p256dh, s.auth FROM push_subs s
+        `SELECT s.device, s.user, s.endpoint, s.p256dh, s.auth, s.lang, s.origin FROM push_subs s
          JOIN devices d ON d.id = s.device AND d.revoked_at IS NULL
          WHERE s.user IN (${part.map(() => "?").join(",")})
            AND NOT EXISTS (SELECT 1 FROM push_mutes m WHERE m.device = s.device AND m.room = ?)`,
@@ -279,10 +330,12 @@ push.put("/push/subscription", requireUser, async (c) => {
     return c.json({ error: "bad subscription keys" }, 400);
   }
   await c.env.DB.prepare(
-    `INSERT INTO push_subs (device, user, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(device) DO UPDATE SET endpoint=excluded.endpoint, p256dh=excluded.p256dh, auth=excluded.auth, created_at=excluded.created_at`,
+    `INSERT INTO push_subs (device, user, endpoint, p256dh, auth, created_at, lang, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(device) DO UPDATE SET endpoint=excluded.endpoint, p256dh=excluded.p256dh, auth=excluded.auth, created_at=excluded.created_at,
+       lang=excluded.lang, origin=excluded.origin`,
   )
-    .bind(c.var.device, c.var.user, endpoint, p256dh, auth, Date.now())
+    // The page saves its subscription each time it starts, so a change of language gets here then.
+    .bind(c.var.device, c.var.user, endpoint, p256dh, auth, Date.now(), langOf(c.req.raw), rp(c).origin)
     .run();
   // The relay key now, not at the first push: a busy relay then only delays this.
   if (endpoint.startsWith(FCM_PREFIX)) {

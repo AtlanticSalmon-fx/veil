@@ -1,5 +1,6 @@
 // Push notifications (src/server/push.ts).
-//   - the push carries only the room id, encrypted to the device (RFC 8291);
+//   - the push carries only the room id and a generic "new message" in the
+//     declarative format (Safari 18.4+), encrypted to the device (RFC 8291);
 //     the push service sees neither the text nor the room
 //   - VAPID signature checks out
 //   - no push while the device has the room open; a push once it is away
@@ -106,6 +107,13 @@ const call = (p: Person, method: string, path: string, body?: unknown) =>
   p.http.fetch(`${BASE}${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }).then(
     async (r) => ({ status: r.status, body: (await r.json().catch(() => ({}))) as any }),
   );
+/** Save the subscription from a page whose interface is in English (the veil_lang cookie). */
+async function p_en(p: Person, keys: unknown) {
+  p.http.jar.set("veil_lang", "en");
+  const r = await call(p, "PUT", "/api/push/subscription", { endpoint: `${PUSH}/b`, keys });
+  p.http.jar.delete("veil_lang");
+  return r.status;
+}
 const texts = (c: VeilClient) => c.messages.filter((m) => m.kind === "text").map((m) => m.text);
 
 /** Pushes that arrive within `ms` (they come ~0.8 s after the message). */
@@ -157,15 +165,37 @@ async function main() {
   if (away.length) {
     const p = away[0];
     const data = await decrypt(p.body).catch((e) => String(e));
-    check("推送内容只有群编号，且只有这台设备解得开（RFC 8291）", JSON.stringify(data) === JSON.stringify({ r: ROOM }), JSON.stringify(data));
+    // Declarative Web Push (Safari 18.4+): a generic notification the browser
+    // can show by itself, mutable so the service worker replaces it.
+    const d = data as any;
+    const n = d?.notification ?? {};
+    check(
+      "推送是 declarative 格式：只有群编号和通用文字「你有新消息」，且只有这台设备解得开（RFC 8291）",
+      d?.web_push === 8030 && d.mutable === true && n.mutable === true && d.r === ROOM && n.data?.r === ROOM && n.tag === `room:${ROOM}` &&
+        n.title === "Veil" && n.body === "你有新消息" && n.navigate === `${BASE}/#${ROOM}` && n.icon === `${BASE}/icons/icon-192.png` &&
+        Object.keys(d).sort().join() === "mutable,notification,r,web_push" &&
+        Object.keys(n).sort().join() === "body,data,icon,lang,mutable,navigate,tag,title",
+      JSON.stringify(data),
+    );
     const raw = Buffer.from(p.body).toString("latin1");
     check(
       "推送服务看到的是密文：没有群编号、没有消息内容",
       !raw.includes(ROOM) && !Buffer.from(p.body).includes(Buffer.from(SECRET)) && p.headers["content-encoding"] === "aes128gcm",
     );
     check("VAPID 签名有效，aud 是推送服务", await verifyVapid(String(p.headers.authorization), vapidPub, PUSH));
-    check("推送大小固定（看不出内容长短）", p.body.length === 16 + 4 + 1 + 65 + 96 + 16, String(p.body.length));
+    check("推送大小固定（看不出内容长短）", p.body.length === 16 + 4 + 1 + 65 + 1024 + 16, String(p.body.length));
   }
+
+  // 3b. The generic text is in the device's interface language (saved with the subscription).
+  const enSub = await p_en(b, keys);
+  B.setAway(false);
+  await sleep(200);
+  B.setAway(true);
+  await sleep(200);
+  const en = await pushesAfter(() => A.sendText("英文界面"));
+  const enData = en.length ? ((await decrypt(en[0].body).catch(() => null)) as any) : null;
+  check("通用文字跟着设备的界面语言（英文界面：You have a new message）", enSub === 200 && enData?.notification?.body === "You have a new message" && enData?.notification?.lang === "en", JSON.stringify(enData?.notification));
+  await call(b, "PUT", "/api/push/subscription", { endpoint: `${PUSH}/b`, keys });
 
   // 4. More messages right after: no second push (a burst is one).
   const burst = await pushesAfter(async () => {
