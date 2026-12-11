@@ -344,13 +344,16 @@ async function openLocal(name: string): Promise<boolean> {
   };
   setAvatarFetcher((ref) => d.fetchAvatar(ref));
   d.onTrust = bump;
+  const lastReadSoon = store.get<Record<string, string>>("ui:lastRead");
+  // Each room's newest messages, and all those not read yet (for the counts).
+  const readUpTo = lastReadSoon.then((r) => Object.fromEntries(Object.entries(r ?? {}).map(([id, m]) => [id, parseInt(m, 10)])), () => ({}));
   const [profile, lastRead, receipts, threadSeen, noticeSeen, local, known] = await Promise.all([
     store.get<{ name: string; avatar?: AvatarRef }>("profile"),
-    store.get<Record<string, string>>("ui:lastRead"),
+    lastReadSoon,
     store.get<boolean>("ui:receipts"),
     store.get<Record<string, number>>("ui:threadSeen"),
     store.get<Record<string, number>>("ui:noticeSeen"),
-    loadRooms(store),
+    loadRooms(store, readUpTo),
     store.get<RoomInfo[]>("ui:rooms"),
   ]);
   ui.displayName = profile?.name ?? "";

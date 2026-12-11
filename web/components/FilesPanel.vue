@@ -25,8 +25,11 @@ const TABS: { id: Tab; label: () => string }[] = [
   { id: "files", label: () => $t("文件") },
   { id: "links", label: () => $t("链接") },
 ];
-// Open on the first tab that has something.
-onMounted(() => (tab.value = TABS.find((t) => shared.value[t.id].length)?.id ?? "images"));
+// Open on the first tab that has something, once the whole history is read.
+onMounted(async () => {
+  await c.value?.loadAll().catch((e) => console.warn("older messages", e));
+  tab.value = TABS.find((t) => shared.value[t.id].length)?.id ?? "images";
+});
 
 const who = (u: string) => (u === ui.me?.name ? $t("你") : c.value ? nameOf(c.value, u) : u);
 function when(ts: number) {

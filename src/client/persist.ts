@@ -42,6 +42,8 @@ export type SavedRoom = {
   tasks?: Task[];
   editWindow?: number;
   notice?: Notice | null;
+  /** The history may hold messages that disappear (absent: not known; older.ts looks). */
+  timed?: boolean;
   /** Webhooks (with their keys), ids of notifications already shown, and notifications that wait for a key. */
   hooks?: Hook[];
   hookSeen?: string[];
@@ -51,27 +53,81 @@ export type SavedRoom = {
 /** Where a message of the history is stored (in log order). */
 export const msgKey = (room: string, m: ChatMessage) => `msg:${room}:${String(m.seq).padStart(12, "0")}.${m.id.split(".")[1] ?? ""}`;
 
-/** A room's saved state and history, read from the store before its client starts (VeilClient.init). */
+/**
+ * How many messages of a room's history are read when it starts, and each
+ * time the person scrolls further back (VeilClient.loadOlder). Reading and
+ * decrypting the whole history at every start got slower with every message
+ * kept (scripts/history-bench.ts).
+ */
+export const HISTORY_PAGE = 150;
+/** More are read at start when that many are unread, up to this many. */
+export const HISTORY_START_MAX = 1000;
+
+/** A room's saved state and the newest part of its history, read from the store before its client starts (VeilClient.init). */
 export interface LoadedRoom {
   saved?: SavedRoom;
+  /** The newest messages, in log order. */
   messages: ChatMessage[];
+  /** Store keys of the older messages, not read yet, in log order. */
+  older?: string[];
+}
+
+/** The log seq in a message's store key (msgKey). */
+export const keySeq = (k: string) => parseInt(k.slice(k.lastIndexOf(":") + 1), 10);
+/** The room in a message's store key (room ids may contain ":"; the seq part never does). */
+const keyRoom = (k: string) => k.slice(4, k.lastIndexOf(":"));
+
+/**
+ * Of a room's message keys (in order), read the newest: a page, or more
+ * when more than that came after `readUpTo` (the last seq read here), so
+ * the unread count and the summary of what is new see them all.
+ */
+export async function readTail(store: Store, keys: string[], readUpTo?: number): Promise<{ messages: ChatMessage[]; older: string[] }> {
+  let i = Math.max(0, keys.length - HISTORY_PAGE);
+  if (readUpTo !== undefined && readUpTo >= 0) {
+    const floor = Math.max(0, keys.length - HISTORY_START_MAX);
+    while (i > floor && keySeq(keys[i - 1]) > readUpTo) i--;
+  }
+  if (i >= keys.length) return { messages: [], older: keys };
+  const want = new Set(keys.slice(i));
+  // One read for the lot. (Only keys listed: one written meanwhile is already in memory.)
+  const got = await store.range<ChatMessage>(keys[i], keys[keys.length - 1]);
+  return { messages: got.filter(([k]) => want.has(k)).map(([, m]) => m), older: keys.slice(0, i) };
+}
+
+/** One room's saved history: the newest part, and the keys of the rest. */
+export async function loadHistory(store: Store, room: string, readUpTo?: number) {
+  const keys = (await store.keys(`msg:${room}:`)).filter((k) => keyRoom(k) === room);
+  return readTail(store, keys, readUpTo);
 }
 
 /**
- * Every room saved on this device, with its history: two reads of the store
- * for all of them instead of two per room, so starting with many groups costs
- * about what starting with a few does (scripts/startup-bench.ts).
+ * Every room saved on this device, with the newest part of its history:
+ * the keys of all messages in one read (nothing decrypted), then one read
+ * per room of just its newest messages. So starting costs about the same
+ * with a few groups or many (scripts/startup-bench.ts), and with a short
+ * history or a long one (scripts/history-bench.ts). `readUpTo`: per room,
+ * the last seq read on this device.
  */
-export async function loadRooms(store: Store): Promise<Map<string, LoadedRoom>> {
-  const [saved, msgs] = await Promise.all([store.list<SavedRoom>("room:"), store.list<ChatMessage>("msg:")]);
-  const out = new Map<string, LoadedRoom>(saved.map(([k, v]) => [k.slice(5), { saved: v, messages: [] }]));
-  for (const [k, m] of msgs) {
-    // msg:<room>:<seq>.<id> (msgKey); keys come sorted, so each room's history is in order.
-    const room = k.slice(4, k.lastIndexOf(":"));
-    const r = out.get(room) ?? [...out].find(([id]) => k.startsWith(`msg:${id}:`))?.[1];
-    // History imported for a room not saved here (yet): read by that room's own init().
-    r?.messages.push(m);
+export async function loadRooms(store: Store, readUpTo?: Record<string, number> | Promise<Record<string, number>>): Promise<Map<string, LoadedRoom>> {
+  const [saved, keys] = await Promise.all([store.list<SavedRoom>("room:"), store.keys("msg:")]);
+  const byRoom = new Map<string, string[]>();
+  for (const k of keys) {
+    const room = keyRoom(k);
+    const list = byRoom.get(room);
+    if (list) list.push(k);
+    else byRoom.set(room, [k]);
   }
+  const marks = (await readUpTo) ?? {};
+  const out = new Map<string, LoadedRoom>(saved.map(([k, v]) => [k.slice(5), { saved: v, messages: [] }]));
+  // History imported for a room not saved here (yet) is read by that room's own init().
+  await Promise.all(
+    [...out].map(async ([id, r]) => {
+      const { messages, older } = await readTail(store, byRoom.get(id) ?? [], marks[id]);
+      r.messages = messages;
+      r.older = older;
+    }),
+  );
   return out;
 }
 
@@ -100,6 +156,7 @@ export function restoreRoom(c: VeilClient, saved: SavedRoom) {
   c.tasks = new Map((saved.tasks ?? []).filter((t) => !(t.expiresAt && t.expiresAt <= nowT)).map((t) => [t.id, t]));
   c.editWindow = cleanEditWindow(saved.editWindow);
   c.notice = saved.notice ?? null;
+  c.timed = saved.timed;
   c.hooks = new Map((saved.hooks ?? []).map((h) => [h.id, h]));
   c.hookSeen = saved.hookSeen ?? [];
   c.hookStash = saved.hookStash ?? [];
@@ -130,6 +187,7 @@ export function snapshotRoom(c: VeilClient): SavedRoom {
     tasks: [...c.tasks.values()],
     editWindow: c.editWindow,
     notice: c.notice,
+    timed: c.timed,
     hooks: [...c.hooks.values()],
     hookSeen: c.hookSeen,
     hookStash: c.hookStash,

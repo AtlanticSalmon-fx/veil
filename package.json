@@ -11,6 +11,8 @@
     "release:notes": "node scripts/release-notes.mjs",
     "test:devices": "tsx tests/devices.ts",
     "test:persist": "tsx tests/persist.ts",
+    "test:older": "tsx tests/older.ts",
+    "test:older-ui": "tsx tests/older-ui.ts",
     "test:sync": "tsx tests/sync.ts",
     "test:sync-ui": "tsx tests/sync-ui.ts",
     "test:lazy-rooms": "tsx tests/lazy-rooms.ts",

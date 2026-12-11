@@ -358,7 +358,8 @@ async function main() {
   await ready(a, "chat");
   await a.click(`#rooms li[data-room="${roomId}"]`);
   await a.waitForFunction((id) => (window as any).veilApp.client(id)?.connected, roomId, { timeout: 10000 });
-  const after = await ev<number>(a, `${cl}.messages.length`);
+  // Only the newest part of the history is read at start; the rest is a scroll away (older.ts).
+  const after = await ev<number>(a, `${cl}.messages.length + ${cl}.older.length`);
   // Wait rather than look once: on a busy machine the last messages sent before the
   // reload may not be on disk yet, and come back from the server's backlog a little later.
   const ownVisible = await a.waitForSelector("#log li.mine:has-text('perf 99')", { timeout: 30000 }).then(() => true, () => false);
@@ -371,6 +372,11 @@ async function main() {
     after >= before && ownVisible && afterReload && (await converged()),
     `刷新前 ${before} 条，刷新后 ${after} 条，自己的消息可见=${ownVisible}，对方收到=${afterReload}`,
   );
+  // The picture and the AI answer are further up than what a room draws when it opens: scroll up.
+  for (let i = 0; i < 20 && !(await a.$("#log li.ai:has-text('模拟回答')")); i++) {
+    await a.evaluate(() => (document.querySelector<HTMLElement>("#log")!.closest<HTMLElement>(".scroll")!.scrollTop = 0));
+    await a.waitForTimeout(200);
+  }
   const imgAfterReload = await a
     .waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>("#log li.file img")].some((i) => i.alt === "photo.png" && i.naturalWidth === 8), null, { timeout: 10000 })
     .then(() => true, () => false);
@@ -479,10 +485,11 @@ async function main() {
     for (let i = 0; i < 60 && !synced; i++) {
       await ev(a, "veilApp.refreshLinks()");
       await ev(d, "veilApp.collectHistory()");
-      synced = !!(await d.locator("#log li:has-text('来自 bob 浏览器的消息')").count());
+      // In the history (it is further up than a room draws when it opens).
+      synced = await ev<boolean>(d, `${cl}.messages.some((m) => m.text.includes("来自 bob 浏览器的消息"))`);
       if (!synced) await sleep(250);
     }
-    const note = await d.locator("#log li:has-text('来自你的另一台设备')").count();
+    const note = await ev<number>(d, `${cl}.messages.filter((m) => m.text.includes("来自你的另一台设备")).length`);
     if (process.env.VEIL_SHOTS) await d.screenshot({ path: `${process.env.VEIL_SHOTS}/device-history.png` });
     check("确认时勾选了「同时发送聊天记录」：新设备收到之前的聊天记录（端到端加密传输）", synced && note === 1);
     await d.fill("#text", "来自 alice 第二台设备");
