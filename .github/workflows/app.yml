@@ -206,5 +206,8 @@ jobs:
       - name: 附到 GitHub Release
         if: inputs.release != ''
         run: |
-          gh release upload "$RELEASE" veil-*.apk veil-*.apk.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          # Also as plain veil.apk, so that releases/latest/download/veil.apk always downloads
+          # the newest APK directly (README, the login page in an Android browser).
+          cp veil-*.apk veil.apk
+          gh release upload "$RELEASE" veil-*.apk veil-*.apk.sha256 veil.apk --repo "$GITHUB_REPOSITORY" --clobber
           echo "已附到 https://github.com/${GITHUB_REPOSITORY}/releases/tag/$RELEASE" >> "$GITHUB_STEP_SUMMARY"

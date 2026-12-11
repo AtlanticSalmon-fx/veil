@@ -139,7 +139,7 @@ const androidBrowser = !inApp && /\bAndroid\b/.test(navigator.userAgent);
       </div>
     </details>
     <p v-if="androidBrowser" id="androidApp" class="small muted aside">
-      {{ $t('安卓手机也可以用 App：') }}<a :href="APP_DOWNLOAD" target="_blank" rel="noopener">{{ $t('下载安卓 App') }}</a>
+      {{ $t('安卓手机也可以用 App：') }}<a :href="APP_DOWNLOAD">{{ $t('下载安卓 App') }}</a>
     </p>
     <p v-if="inApp" id="appServer" class="small muted aside">
       {{ $t('当前服务器：{serverHost}。', { serverHost }) }}<a id="changeServer" :href="CHANGE_SERVER_URL">{{ $t('更换服务器') }}</a>

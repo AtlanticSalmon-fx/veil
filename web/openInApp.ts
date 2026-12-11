@@ -5,13 +5,13 @@
 // the way apps claim their own website (verified App Links need the address
 // built into the app). Instead this page offers a button that hands the link
 // to the app: veilapp://open?url=<this link>, through Chrome's intent: URL so
-// that a phone without the app gets the download page instead of an error.
+// that a phone without the app downloads the APK instead of getting an error.
 // The app opens it on its server, or asks before switching to this one
 // (app/android MainActivity, app/www/launcher.js).
 import { inApp } from "./app.js";
 
 export const APP_PACKAGE = "chat.veil.app";
-export const APP_DOWNLOAD = "https://github.com/AtlanticSalmon-fx/veil/releases/latest";
+export const APP_DOWNLOAD = "https://github.com/AtlanticSalmon-fx/veil/releases/latest/download/veil.apk";
 
 /** Taken when the page loads, before the link's # is cleared (session.ts). */
 const opened = location.href;
