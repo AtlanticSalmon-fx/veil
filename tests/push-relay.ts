@@ -1,5 +1,6 @@
 // Android app pushes through the push relay (src/server/push.ts, relay/).
 //   - the relay hands out server keys and refuses forged or blocked ones
+//   - getting a key is limited per IP, or per calling zone for Workers
 //   - the Veil server gets its key by itself, encrypts the push to the device
 //     (RFC 8291, as for Web Push) and the relay passes it to FCM as data only:
 //     FCM sees the token and ciphertext, never the room or the text
@@ -10,6 +11,7 @@
 // sending to a fake FCM here too. Needs a local Worker with VEIL_DEBUG=1 (npm run dev).
 // Run: npm run dev  (in another shell), then npm run test:push-relay
 import { startRelay } from "./fake-relay.ts";
+import relayMod from "../relay/src/index.ts";
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
@@ -111,6 +113,15 @@ async function main() {
   const blocked = await relayPost("/v1/send", msg, key);
   relayEnv.BLOCKED = "";
   const badBody = await relayPost("/v1/send", { token: "short", data: "!!" }, key);
+  // Key limit: per IP, but Workers (all from Cloudflare's one address) per calling zone.
+  const seen: string[] = [];
+  const regEnv = { ...relayEnv, REGISTER_LIMIT: { limit: async ({ key }: { key: string }) => (seen.push(key), { success: true }) } } as typeof relayEnv;
+  const regFrom = (h: Record<string, string>) => relayMod.fetch(new Request("http://relay/v1/register", { method: "POST", headers: h, body: "{}" }), regEnv);
+  await regFrom({ "cf-connecting-ip": "2a06:98c0:3600::103", "cf-worker": "team-a.example" });
+  await regFrom({ "cf-connecting-ip": "2a06:98c0:3600::103", "cf-worker": "Team-B.example" });
+  await regFrom({ "cf-connecting-ip": "198.51.100.7", "cf-worker": "spoofed.example" });
+  check("领密钥的限流：Worker 按发起方域名分开计，其他按 IP（自称 Worker 不算）",
+    seen.join(" ") === "w:team-a.example w:team-b.example ip:198.51.100.7", seen.join(" "));
   check("没有密钥、伪造的密钥都发不了（401）；被封的密钥 403（服务器不会重领）；格式不对也拒绝", noKey.status === 401 && bad.status === 401 && blocked.status === 403 && badBody.status === 400,
     `${noKey.status} ${bad.status} ${blocked.status} ${badBody.status}`);
   const direct = await fcmAfter(() => relayPost("/v1/send", msg, key), 0);
@@ -141,15 +152,17 @@ async function main() {
   check("服务器告诉 App 可以用中转推送", pk.status === 200 && pk.body.relay === true, JSON.stringify(pk.body));
   const keys = { p256dh: b64url(uaPub), auth: b64url(authSecret) };
   const badTok = await call(b, "PUT", "/api/push/subscription", { endpoint: "fcm:has spaces", keys });
+  R.state.calls.length = 0;
   const sub = await call(b, "PUT", "/api/push/subscription", { endpoint: `fcm:${TOKEN}`, keys });
-  check("App 登记 FCM 令牌（格式不对的拒绝）", sub.status === 200 && badTok.status === 400, `${sub.status} ${badTok.status}`);
+  check("App 登记 FCM 令牌（格式不对的拒绝）；服务器这时就领好中转密钥", sub.status === 200 && badTok.status === 400 && R.state.calls.includes("POST /v1/register"),
+    `${sub.status} ${badTok.status} ${R.state.calls.join(", ")}`);
 
   B.setAway(true);
   await sleep(200);
   R.state.calls.length = 0;
   const SECRET = "这句话不能出现在推送里";
   const away = await fcmAfter(() => A.sendText(SECRET));
-  check("App 到后台后：经中转发出一个推送，服务器自己领了密钥", away.length === 1 && R.state.calls.includes("POST /v1/register") && R.state.calls.includes("POST /v1/send"),
+  check("App 到后台后：经中转发出一个推送，用的是已领好的密钥", away.length === 1 && !R.state.calls.includes("POST /v1/register") && R.state.calls.includes("POST /v1/send"),
     `${away.length} 个推送；${R.state.calls.join(", ")}`);
   if (away.length) {
     const m = away[0].msg.message;

@@ -12,7 +12,7 @@ import { SUITE_PQ } from "./keypackages.js";
 import { poke } from "./sync.js";
 import { langOf, tr } from "./lang.js";
 import { hit } from "./ratelimit.js";
-import { DAY, serverRetentionDays, maxAgeMs, effectiveRetention } from "./retention.js";
+import { DAY, dropRoomFiles, serverRetentionDays, maxAgeMs, effectiveRetention } from "./retention.js";
 import type { Env } from "./env.js";
 import type { Lang } from "../shared/i18n/index.js";
 
@@ -597,7 +597,11 @@ export class Room extends DurableObject<Env> {
     this.sql.exec("DELETE FROM log; DELETE FROM welcome; DELETE FROM welcome_data; DELETE FROM send_tokens; DELETE FROM members; UPDATE meta SET v=0 WHERE k='epoch';");
     await this.mirror();
     const id = this.infoGet("id");
-    if (id) await this.env.DB.prepare("DELETE FROM rooms WHERE id=?").bind(id).run();
+    if (id) {
+      await this.env.DB.prepare("DELETE FROM rooms WHERE id=?").bind(id).run();
+      // Its attachments too: nobody can read them, and they count against the uploader.
+      await dropRoomFiles(this.env, id);
+    }
     return true;
   }
 

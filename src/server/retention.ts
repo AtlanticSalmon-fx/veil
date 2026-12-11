@@ -31,6 +31,22 @@ export function effectiveRetention(server: number, room: number | null): number 
   return server === 0 ? room : Math.min(room, server);
 }
 
+/** Delete every attachment and group avatar of a room that is gone (room.ts abandon). */
+export async function dropRoomFiles(env: { DB: D1Database; FILES: R2Bucket }, room: string): Promise<number> {
+  let n = 0;
+  for (;;) {
+    const rows = await env.DB.prepare("SELECT id FROM files WHERE room=? LIMIT 500").bind(room).all<{ id: string }>();
+    if (!rows.results.length) break;
+    await env.FILES.delete(rows.results.map((r) => `${room}/${r.id}`));
+    await env.DB.batch(rows.results.map((r) => env.DB.prepare("DELETE FROM files WHERE id=?").bind(r.id)));
+    n += rows.results.length;
+    if (rows.results.length < 500) break;
+  }
+  const av = await env.DB.prepare("DELETE FROM avatars WHERE scope=? RETURNING id").bind(`r:${room}`).all<{ id: string }>();
+  if (av.results.length) await env.FILES.delete(av.results.map((r) => `avatars/${r.id}`));
+  return n;
+}
+
 /** Attachments follow their room's retention (the message that holds their key is gone by then too). */
 export async function expireFiles(env: Env, now = Date.now()): Promise<{ files: number; history: number }> {
   const server = serverRetentionDays(env);
@@ -59,6 +75,14 @@ export async function expireFiles(env: Env, now = Date.now()): Promise<{ files: 
     files += rows.results.length;
     if (rows.results.length < 500) break;
   }
+  // Rooms that no longer exist (no row, no members): nothing can read their files.
+  const gone = await env.DB.prepare(
+    `SELECT DISTINCT f.room FROM files f
+     WHERE NOT EXISTS (SELECT 1 FROM rooms r WHERE r.id = f.room)
+       AND NOT EXISTS (SELECT 1 FROM room_members m WHERE m.room = f.room)
+     LIMIT 50`,
+  ).all<{ room: string }>();
+  for (const r of gone.results) files += await dropRoomFiles(env, r.room);
   const old = await env.DB.prepare("DELETE FROM history_blobs WHERE created_at < ? RETURNING id, to_device")
     .bind(now - HISTORY_KEEP_MS)
     .all<{ id: string; to_device: string }>();

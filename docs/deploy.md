@@ -123,7 +123,7 @@ Add these as repository variables on the **Variables** tab (not Secrets):
 | `VEIL_ADD_POLICY` | `anyone` lets new accounts be added to groups directly. Default `ask` (they must agree first) |
 | `VEIL_ANDROID_APPS` | Android apps that may sign in to this server with passkeys. Default: the official app only; `none` trusts no app; for an app you built and signed yourself add `package=SHA256-of-signing-cert`, comma separated (see [app.md](app.md)) |
 | `VEIL_PQ` | `off` keeps new groups on the original MLS cipher suite and does not upgrade old ones. On by default: post-quantum key exchange (X-Wing), see [pq.md](pq.md) |
-| `VEIL_ADMINS` | Extra admin IDs, comma-separated. The first registered account is always an admin |
+| `VEIL_ADMINS` | Extra admin IDs, comma-separated: IDs of accounts that already exist (a username listed here cannot be registered). The first registered account is always an admin |
 | `VEIL_BACKUP` | `off` disables the daily D1 backup. On by default; see [backup.md](backup.md) |
 | `VEIL_BACKUP_KEEP_DAYS` | Days to keep backups. Default 30 |
 | `VEIL_ALERT_ERRORS` | Alert when this many requests fail within 30 minutes. Default 20; `0` never alerts. See [monitoring.md](monitoring.md) |
