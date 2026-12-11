@@ -43,7 +43,7 @@ npm run dev        # 本地服务 http://localhost:8787
 ## 测试
 
 ```bash
-npm run typecheck
+npm run typecheck                # 服务端（tsc）和界面，含 .vue 模板（vue-tsc）
 npm run test:all                 # 全部，和 CI 跑的一样，要几分钟
 npm run test:all -- node         # 只跑不需要 Chrome 的
 npm run test:all -- e2e links    # 只跑点名的几套

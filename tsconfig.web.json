@@ -1,0 +1,10 @@
+{
+  // The browser app (web/, plus the src/client code it imports). Checked by
+  // `npm run typecheck` through vue-tsc, which also checks .vue templates.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["web"]
+}

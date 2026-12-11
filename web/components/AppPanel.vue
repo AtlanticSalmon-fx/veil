@@ -72,7 +72,7 @@ const lockAfter = (e: Event) => set({ lockAfter: Number((e.target as HTMLSelectE
       <template v-else-if="s">
         <div class="field">
           <label class="row check">
-            <input id="appLock" type="checkbox" :checked="s.lock" :disabled="busy || (!s.canLock && !s.lock)" @change="(e) => set({ lock: !s.lock }, e)" />
+            <input id="appLock" type="checkbox" :checked="s.lock" :disabled="busy || (!s.canLock && !s.lock)" @change="(e) => set({ lock: !s!.lock }, e)" />
             <span class="grow row"><Fingerprint :size="16" />{{ $t('打开 Veil 时验证指纹、面容或锁屏密码') }}</span>
           </label>
           <p v-if="error" id="appError" class="err small" role="alert">{{ error }}</p>
@@ -90,12 +90,12 @@ const lockAfter = (e: Event) => set({ lockAfter: Number((e.target as HTMLSelectE
 
         <div class="field">
           <label class="row check">
-            <input id="appHideRecents" type="checkbox" :checked="s.hideRecents || s.lock" :disabled="busy || s.lock" @change="(e) => set({ hideRecents: !s.hideRecents }, e)" />
+            <input id="appHideRecents" type="checkbox" :checked="s.hideRecents || s.lock" :disabled="busy || s.lock" @change="(e) => set({ hideRecents: !s!.hideRecents }, e)" />
             <span class="grow">{{ $t('在最近任务里隐藏聊天内容') }}</span>
           </label>
           <p v-if="s.lock" class="muted small">{{ $t('打开应用锁时总是隐藏。') }}</p>
           <label class="row check">
-            <input id="appNoShots" type="checkbox" :checked="s.noScreenshots" :disabled="busy" @change="(e) => set({ noScreenshots: !s.noScreenshots }, e)" />
+            <input id="appNoShots" type="checkbox" :checked="s.noScreenshots" :disabled="busy" @change="(e) => set({ noScreenshots: !s!.noScreenshots }, e)" />
             <span class="grow">{{ $t('禁止截屏和录屏') }}</span>
           </label>
           <p class="muted small">{{ $t('安卓 12 及更早的版本上，隐藏最近任务里的内容也会禁止截屏。') }}</p>
@@ -105,7 +105,7 @@ const lockAfter = (e: Event) => set({ lockAfter: Number((e.target as HTMLSelectE
           <b>{{ $t('更新') }}</b>
           <template v-if="s.canUpdate">
             <label class="row check">
-              <input id="appUpdates" type="checkbox" :checked="s.updates" :disabled="busy" @change="(e) => set({ updates: !s.updates }, e)" />
+              <input id="appUpdates" type="checkbox" :checked="s.updates" :disabled="busy" @change="(e) => set({ updates: !s!.updates }, e)" />
               <span class="grow">{{ $t('每天检查一次有没有新版本') }}</span>
             </label>
             <p class="muted small">{{ $t('向 GitHub 查询最新发布的版本，不带任何账号或聊天信息。有新版本时提示下载，安卓只接受同一签名的更新。') }}</p>

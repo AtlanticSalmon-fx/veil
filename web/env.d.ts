@@ -6,3 +6,6 @@ declare module "*.vue" {
   const component: DefineComponent<object, object, unknown>;
   export default component;
 }
+
+/** Stylesheets imported for their side effect (main.ts); Vite bundles them. */
+declare module "*.css";
