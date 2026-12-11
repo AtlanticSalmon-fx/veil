@@ -91,7 +91,7 @@ const ROUTES: [string, string][] = [
   ["POST", "/api/rooms/:room/invite"], ["PUT", "/api/me/add-policy"],
   ["GET", "/api/room-links/:code"], ["GET", "/api/rooms/:room/links"], ["POST", "/api/rooms/:room/links"], ["DELETE", "/api/rooms/:room/links/:id"],
   ["POST", "/api/dm"], ["POST", "/api/room-links/join"],
-  ["GET", "/api/rooms"], ["POST", "/api/rooms"], ["GET", "/api/users/:name"], ["POST", "/api/rooms/:room/send"],
+  ["GET", "/api/rooms"], ["POST", "/api/rooms"], ["GET", "/api/users/:name"], ["POST", "/api/rooms/:room/send"], ["POST", "/api/rooms/:room/hooks/:hook"],
   ["GET", "/.well-known/assetlinks.json"],
 ];
 
@@ -235,9 +235,9 @@ async function main() {
     ws.send(JSON.stringify({ t: "hello", since: 1e15, joined: true }));
   };
   await open();
-  const T = ["hello", "away", "role", "retention", "vanish", "token", "commit", "app", "x", "", "__proto__"];
+  const T = ["hello", "away", "role", "retention", "vanish", "token", "hook", "commit", "app", "x", "", "__proto__"];
   const frame = fc.oneof(
-    { weight: 6, arbitrary: fc.record({ t: fc.constantFrom(...T), rest: fc.dictionary(fc.constantFrom("id", "epoch", "data", "user", "role", "days", "seconds", "since", "joined", "away", "hash", "token", "welcome", "adds", "removes", "removeDevices"), fc.oneof(hostile, fc.constantFrom(a.name, b.name, m.name, "admin", "owner", A.epoch), fc.array(fc.record({ user: fc.constantFrom(a.name, b.name, m.name, "nobody"), device: fc.string() }), { maxLength: 3 }), fc.array(fc.constantFrom(a.name, b.name, m.name), { maxLength: 3 }))) }).map(({ t, rest }) => JSON.stringify({ ...rest, t })) },
+    { weight: 6, arbitrary: fc.record({ t: fc.constantFrom(...T), rest: fc.dictionary(fc.constantFrom("id", "epoch", "data", "user", "role", "days", "seconds", "since", "joined", "away", "hash", "hook", "caps", "token", "welcome", "adds", "removes", "removeDevices"), fc.oneof(hostile, fc.constantFrom("hook-0000-0000-0001", "a".repeat(64)), fc.constantFrom(a.name, b.name, m.name, "admin", "owner", A.epoch), fc.array(fc.record({ user: fc.constantFrom(a.name, b.name, m.name, "nobody"), device: fc.string() }), { maxLength: 3 }), fc.array(fc.constantFrom(a.name, b.name, m.name), { maxLength: 3 }))) }).map(({ t, rest }) => JSON.stringify({ ...rest, t })) },
     { weight: 1, arbitrary: fc.oneof(fc.string({ maxLength: 100 }), fc.constantFrom("null", "[]", "1", '"x"', "{}", "{", '{"t":null}', '{"t":{"toString":1}}')) },
   );
   let sent = 0;
@@ -257,6 +257,8 @@ async function main() {
   check("WebSocket：服务器处理每个帧都没有出错（没有 internal error）", !replies["error:internal error"], `${replies["error:internal error"]} 次`);
   console.log(`      服务器回复：${Object.entries(replies).sort((x, y) => y[1] - x[1]).slice(0, 12).map(([k, n]) => `${k}×${n}`).join("  ")}`);
   check("WebSocket 之后保留期限和定时消失设置没被普通成员改掉", JSON.stringify(A.retention) === retentionBefore, `${retentionBefore} → ${JSON.stringify(A.retention)}`);
+  const hooksNow = ((await (await fetch(`${BASE}/api/rooms/${ROOM}/debug/dump`)).json()) as { hooks: unknown[] }).hooks;
+  check("WebSocket 之后普通成员没能登记 Webhook", hooksNow.length === 0, JSON.stringify(hooksNow));
   await stillWorks("随机 WebSocket 帧");
 
   // 4. Well-framed MLS messages with garbage inside, at the current epoch.

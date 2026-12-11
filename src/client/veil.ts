@@ -24,7 +24,7 @@ import { toB64 } from "../shared/b64.js";
 import { VeilDevice, HttpError, PQ_CIPHERSUITE, SUITE_ID, type VeilDeviceOptions } from "./device.js";
 import { type FileRef, type VoiceInfo, encryptFile, decryptFile } from "./files.js";
 import { type AvatarRef } from "../shared/avatar.js";
-import type { HistoryProfile } from "./history.js";
+import type { HistoryHook, HistoryProfile } from "./history.js";
 import { type Quote, QUOTE_MAX, cleanMentions, shorten } from "../shared/chat.js";
 import { type Saved, type SavedDraft, FAVS_MAX, PINS_MAX, PIN_TEXT_MAX, cut, savedKey } from "./saved.js";
 
@@ -34,6 +34,8 @@ export type { Quote } from "../shared/chat.js";
 export type { Saved } from "./saved.js";
 export type { Task } from "../shared/tasks.js";
 import { cleanTaskOp, sortTasks, TASKS_SYNC_MAX, type Task } from "../shared/tasks.js";
+import { type Hook, HOOKS_MAX, cleanHookName, formatHookConfig, hookTokenHash, newHook } from "../shared/hook.js";
+export type { Hook, HookLevel, HookNote } from "../shared/hook.js";
 import { $t } from "../shared/i18n/index.js";
 
 const te = new TextEncoder();
@@ -48,6 +50,7 @@ import {
   cleanEditWindow, cleanReaction, cleanTeamAi, cleanTimer, editWindowText, fileLabel, hasAllTag,
 } from "./messages.js";
 import { leavesOf } from "./commit.js";
+import { retryHookStash } from "./apply.js";
 import { type LoadedRoom, type SavedRoom, msgKey, restoreRoom, snapshotRoom } from "./persist.js";
 export { loadRooms, type LoadedRoom } from "./persist.js";
 import * as socket from "./socket.js";
@@ -147,6 +150,16 @@ export class VeilClient {
   joinSeq = 0;
   /** The group's to-dos, by id (the log seq that created each). */
   tasks = new Map<string, Task>();
+  /**
+   * The group's webhooks, by id, with the keys that open their
+   * notifications (shared/hook.ts). Deleted ones stay, marked `gone`, so
+   * their earlier notifications keep a name. See hookList.
+   */
+  hooks = new Map<string, Hook>();
+  /** @internal Ids of notifications already shown (a replayed copy is dropped). */
+  hookSeen: string[] = [];
+  /** @internal Notifications whose webhook this device has not heard of yet. */
+  hookStash: { seq: number; sender: string; data: string; at?: number }[] = [];
   /** Another device of mine read up to here (log seq). */
   onSelfRead?: (upTo: number) => void;
   /** @internal */
@@ -408,8 +421,17 @@ export class VeilClient {
    * we already have are skipped; the other device's own notes only fill the
    * time before our first message. Returns how many were added.
    */
-  async importHistory(msgs: ChatMessage[], name: string, fromLabel: string, profiles: HistoryProfile[] = [], avatar?: AvatarRef): Promise<number> {
+  async importHistory(msgs: ChatMessage[], name: string, fromLabel: string, profiles: HistoryProfile[] = [], avatar?: AvatarRef, hooks: HistoryHook[] = []): Promise<number> {
     return this.enqueue(async () => {
+      // Webhooks my other device knew: what the group says here wins. One it
+      // saw deleted stays deleted (seq 0: nothing after it is shown).
+      let learned = false;
+      for (const { gone, ...h } of hooks) {
+        if (this.hooks.has(h.id)) continue;
+        this.hooks.set(h.id, { ...h, seq: 0, ...(gone ? { gone: 0 } : {}) });
+        learned = true;
+      }
+      if (learned && this.hookStash.length) this.enqueue(() => retryHookStash(this)).catch((e) => this.fail(e));
       // Display names and avatars my other device knew; ones announced here win.
       for (const [u, n, a] of profiles) {
         if (!this.profiles.has(u)) this.profiles.set(u, { name: n, seq: 0, ts: 0, ...(a ? { avatar: a } : {}) });
@@ -422,7 +444,7 @@ export class VeilClient {
       const now = Date.now();
       const add = msgs.filter((m) => !have.has(m.id) && (m.kind !== "system" || m.seq < firstSeq) && !(m.expiresAt !== undefined && m.expiresAt <= now));
       if (!add.length) {
-        if (profiles.length || avatar) (this.save(), this.onChange?.());
+        if (profiles.length || avatar || learned) (this.save(), this.onChange?.());
         return 0;
       }
       const lastSeq = Math.max(...add.map((m) => m.seq));
@@ -695,6 +717,7 @@ export class VeilClient {
     if (!orig) return undefined;
     const q: Quote = { id: orig.id, sender: orig.sender };
     if (orig.kind === "ai") q.ai = true;
+    if (orig.kind === "hook") q.hook = true;
     // With a timer on, the quote would keep the text past its time: id only.
     if (!this.timer && !orig.expiresAt) q.text = shorten(orig.kind === "file" ? fileLabel(orig) : orig.text, QUOTE_MAX);
     return q;
@@ -705,7 +728,8 @@ export class VeilClient {
   /** A message of this room as the copy that gets pinned (or kept as a favourite). */
   copyOf(id: string, max = PIN_TEXT_MAX): SavedDraft | undefined {
     const m = this.messages.find((x) => x.id === id && x.kind !== "system");
-    if (!m || m.kind === "system") return undefined;
+    // (A notification is nobody's message: not pinned or kept.)
+    if (!m || m.kind === "system" || m.kind === "hook") return undefined;
     const d: SavedDraft = { id: m.id, sender: m.sender, kind: m.kind, text: cut(m.text, max), ts: m.ts };
     const name = this.displayName(m.sender);
     if (name !== m.sender) d.name = name;
@@ -786,6 +810,53 @@ export class VeilClient {
     while (tasks.length > 1 && JSON.stringify(tasks).length > 30_000) tasks = tasks.slice(1);
     if (!tasks.length) return;
     await this.post({ type: "task", ts: Date.now(), op: "sync", tasks });
+  }
+
+  // ---- webhooks ----------------------------------------------------------------
+
+  /** The group's webhooks (not the deleted ones), oldest first. */
+  get hookList(): Hook[] {
+    return [...this.hooks.values()].filter((h) => h.gone === undefined).sort((a, b) => a.seq - b.seq);
+  }
+
+  /**
+   * Owner or admin: add a webhook, so that a program outside the group can
+   * send notifications into it (shared/hook.ts). The room gets the hash of
+   * its delivery token; members get its name and key inside MLS. Returns the
+   * configuration string for the sender: it is not kept anywhere, so this is
+   * the only time it can be read. `server`: it is meant for this Veil
+   * server's own alerts, which members are told (the server can then read
+   * and write this webhook's notifications).
+   */
+  async addHook(name: string, opts: { server?: boolean } = {}): Promise<string> {
+    if (!this.canManage) throw new Error($t("只有群主和管理员能管理 Webhook"));
+    const clean = cleanHookName(name);
+    if (!clean) throw new Error($t("给 Webhook 起个名字"));
+    if (this.hookList.length >= HOOKS_MAX) throw new Error($t("一个群最多 {n} 个 Webhook", { n: HOOKS_MAX }));
+    const h = newHook();
+    await this.op({ t: "hook", hook: h.id, hash: await hookTokenHash(h.token) });
+    try {
+      await this.post({ type: "hook", op: "add", id: h.id, name: clean, key: toB64(h.key), ts: Date.now(), ...(opts.server ? { srv: true as const } : {}) });
+    } catch (e) {
+      // Members never heard of it: take it back.
+      this.op({ t: "hook", hook: h.id, hash: null }).catch(() => {});
+      throw e;
+    }
+    return formatHookConfig({ url: this.device.baseUrl, room: this.room, hook: h.id, key: h.key, token: h.token });
+  }
+
+  /** Owner or admin: delete a webhook. The room refuses its token from now on; a leaked configuration is replaced by deleting and adding again. */
+  async removeHook(id: string): Promise<void> {
+    if (!this.canManage) throw new Error($t("只有群主和管理员能管理 Webhook"));
+    if (!this.hooks.has(id) || this.hooks.get(id)!.gone !== undefined) return;
+    await this.op({ t: "hook", hook: id, hash: null });
+    await this.post({ type: "hook", op: "del", id, ts: Date.now() });
+  }
+
+  /** @internal The webhooks again (new members and devices cannot read the messages that added them). */
+  async resendHooks(): Promise<void> {
+    const hooks = this.hookList.map(({ seq: _seq, gone: _gone, ...h }) => h);
+    if (hooks.length) await this.post({ type: "hook", op: "sync", hooks, ts: Date.now() });
   }
 
   // ---- edit, recall, announcement ------------------------------------------------
@@ -1050,6 +1121,7 @@ export class VeilClient {
     await this.resendPins();
     await this.syncTasks();
     if (this.canManage && this.notice?.text) await this.resendNotice();
+    if (this.canManage) await this.resendHooks();
     await this.syncProfile(true);
   }
 

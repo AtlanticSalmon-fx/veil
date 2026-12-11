@@ -25,7 +25,8 @@ export function connect(c: VeilClient): Promise<void> {
     // The socket went before the backlog came (dropped() below).
     c.openFailed = () => backlogSeen || reject(new Error(`cannot connect to room ${c.room}`));
     ws.onopen = () => {
-      ws.send(JSON.stringify({ t: "hello", since: c.since, joined: !!c.state }));
+      // caps: kinds of log entry this client knows beyond commits and chat messages.
+      ws.send(JSON.stringify({ t: "hello", since: c.since, joined: !!c.state, caps: ["hook"] }));
       if (c.away) ws.send(JSON.stringify({ t: "away", away: true }));
     };
     ws.onerror = (e) => {

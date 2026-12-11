@@ -10,6 +10,7 @@ import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
 import { type Quote, cleanMentions, cleanQuote } from "../shared/chat.js";
 import { type Saved, type SavedDraft, FAVS_MAX, cleanSaved, cleanSavedEntry } from "./saved.js";
 import { cleanTaskOp, type TaskOp } from "../shared/tasks.js";
+import { cleanHookOp, type HookLevel, type HookOp } from "../shared/hook.js";
 import { $t } from "../shared/i18n/index.js";
 
 const td = new TextDecoder();
@@ -33,12 +34,14 @@ export interface ChatMessage {
   /** Unique within the room: the log seq, plus ".n" for system notes from one commit. */
   id: string;
   seq: number;
-  /** "system" for joins, removals and renames. */
-  kind: "text" | "system" | "file" | "ai";
-  /** For "ai": the member who asked (and whose key paid for it). */
+  /** "system" for joins, removals and renames. "hook": a webhook's notification (not from a member). */
+  kind: "text" | "system" | "file" | "ai" | "hook";
+  /** For "ai": the member who asked (and whose key paid for it). For "hook": empty (no member sent it). */
   sender: string;
-  /** For "file": the file name (so previews and search have something to show). */
+  /** For "file": the file name (so previews and search have something to show). For "hook": title, then body. */
   text: string;
+  /** Notification (kind "hook"): which webhook, and what the sender said about it. */
+  hook?: HookMeta;
   /** Attachment (kind "file"): where it is and the key that opens it. */
   file?: FileRef;
   /** AI answer (kind "ai"): which model, and what the asker shared with it. */
@@ -72,6 +75,21 @@ export interface ChatMessage {
   /** Taken back: what is left is a note (kind "system") in its place. */
   recalled?: boolean;
 }
+
+/** What a notification carries besides its text. The webhook's name is looked up by `id` (VeilClient.hooks). */
+export interface HookMeta {
+  /** The webhook it came through. */
+  id: string;
+  /** The first line of `text` ("" when the notification has only a body). */
+  title: string;
+  level?: HookLevel;
+  /** A link to open on a click. Never fetched by itself: that would tell its server who is reading. */
+  url?: string;
+  /** The sender's clock (ms). The message's `ts` is when the room received it. */
+  sent: number;
+}
+/** A notification's body: its text without the title line. */
+export const hookBody = (m: Pick<ChatMessage, "text" | "hook">) => (m.hook?.title ? m.text.slice(m.hook.title.length + 1) : m.text);
 
 /** What a file message shows where only text fits (previews, search, quotes). */
 export const fileText = (f: FileRef) => (isVoice(f) ? $t("语音消息 {dur}", { dur: formatDuration(f.voice!.dur) }) : f.name);
@@ -208,6 +226,8 @@ export type Payload =
   | { type: "pins"; list: Saved[]; ts: number }
   /** A to-do created, changed or removed (shared/tasks.ts). */
   | ({ type: "task"; ts: number; exp?: number } & TaskOp)
+  /** A webhook added or deleted, or the list again for new members (shared/hook.ts); only the owner's and admins' count. */
+  | ({ type: "hook"; ts: number } & HookOp)
   /** Something a newer client sent that this one does not know: ignored. */
   | { type: "unknown" };
 
@@ -299,6 +319,10 @@ function parseObject(v: any): Payload {
   if (v?.type === "task") {
     const op = cleanTaskOp(v);
     return op ? { type: "task", ts: tsOf(v.ts), ...expOf(v), ...op } : { type: "unknown" };
+  }
+  if (v?.type === "hook") {
+    const op = cleanHookOp(v);
+    return op ? { type: "hook", ts: tsOf(v.ts), ...op } : { type: "unknown" };
   }
   if (v?.type === "settings") {
     return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: tsOf(v.ts), ...(v.edit === undefined ? {} : { edit: cleanEditWindow(v.edit) }) };

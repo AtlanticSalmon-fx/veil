@@ -40,6 +40,7 @@ import {
   addPasskeyMessage, certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, linkCode, linkCommit, linkNonce, sign, verify,
 } from "../shared/identity.js";
 import { MemoryStore, type Store } from "./store.js";
+import type { Hook } from "../shared/hook.js";
 import { blobSender, blobVersion, checkRequest, makeRequest, openHistory, sealHistory, type HistoryPayload, type HistoryProfile } from "./history.js";
 import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
 import { decryptAvatar, encryptAvatar } from "./avatar.js";
@@ -925,7 +926,7 @@ export class VeilDevice {
   /** Everything this device has: each group it is still in, with its messages. */
   async exportHistory(label: string): Promise<HistoryPayload> {
     const rooms: HistoryPayload["rooms"] = [];
-    type Saved = { state?: string; removed: boolean; name: string; avatar?: AvatarRef | null; profiles?: [string, { name: string; avatar?: AvatarRef }][] };
+    type Saved = { state?: string; removed: boolean; name: string; avatar?: AvatarRef | null; profiles?: [string, { name: string; avatar?: AvatarRef }][]; hooks?: Hook[] };
     for (const [k, r] of await this.store.list<Saved>("room:")) {
       if (!r.state || r.removed) continue;
       const id = k.slice(5);
@@ -937,7 +938,9 @@ export class VeilDevice {
       const profiles = (r.profiles ?? [])
         .filter(([, p]) => p.name || p.avatar)
         .map(([u, p]) => (p.avatar ? [u, p.name, p.avatar] : [u, p.name]) as HistoryProfile);
-      if (messages.length) rooms.push({ id, name: r.name, messages, profiles, ...(r.avatar ? { avatar: r.avatar } : {}) });
+      // The group's webhooks: without their keys the new device could not read notifications until the owner tells it.
+      const hooks = (r.hooks ?? []).map(({ seq: _seq, gone, ...h }) => (gone !== undefined ? { ...h, gone: true as const } : h));
+      if (messages.length || hooks.length) rooms.push({ id, name: r.name, messages, profiles, ...(r.avatar ? { avatar: r.avatar } : {}), ...(hooks.length ? { hooks } : {}) });
     }
     return { from: label, rooms, verified: this.verifiedList() };
   }

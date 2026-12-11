@@ -45,6 +45,7 @@
     "test:edit-ui": "tsx tests/edit-ui.ts",
     "test:ops": "tsx tests/ops.ts",
     "test:tasks": "tsx tests/tasks.ts",
+    "test:hooks": "tsx tests/hooks.ts",
     "test:tasks-ui": "tsx tests/tasks-ui.ts",
     "test:media": "tsx tests/media.ts",
     "test:avatar": "tsx tests/avatar.ts",

@@ -11,6 +11,8 @@ import { sameAvatar } from "../shared/avatar.js";
 import { shorten } from "../shared/chat.js";
 import { $t } from "../shared/i18n/index.js";
 import { makeRoom, type Task } from "../shared/tasks.js";
+import { HOOKS_MAX, openNote } from "../shared/hook.js";
+import { fromB64 } from "../shared/b64.js";
 import type { VeilClient } from "./veil.js";
 import { FAVS_MAX, PINS_MAX, PIN_TEXT_MAX, cut, savedKey, type Saved } from "./saved.js";
 import {
@@ -83,6 +85,7 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
     return;
   }
   if (p.type === "task") return applyTask(c, seq, sender, p, at);
+  if (p.type === "hook") return applyHookOp(c, seq, sender, p);
   if (p.type === "edit" || p.type === "recall") {
     // On a message this device has. Its author may, within the group's
     // time limit (counted on the server's clock, the same for everyone);
@@ -360,6 +363,123 @@ export function applyTask(c: VeilClient, seq: number, sender: string, p: Extract
   c.onChange?.();
 }
 
+/**
+ * A webhook message (shared/hook.ts): only the owner's and admins' count,
+ * as for the timer. The first word about a webhook stands: its key is never
+ * replaced, and one that was deleted does not come back.
+ */
+export function applyHookOp(c: VeilClient, seq: number, sender: string, p: Extract<Payload, { type: "hook" }>) {
+  const role = c.roles.get(sender);
+  if (role !== "owner" && role !== "admin") {
+    c.log(`[${c.name}] ignoring webhook message from ${sender} (${role ?? "not a member"})`);
+    return;
+  }
+  const who = sender === c.name ? $t("你") : userToken(sender);
+  const live = () => [...c.hooks.values()].filter((h) => h.gone === undefined).length;
+  if (p.op === "add") {
+    if (c.hooks.has(p.id) || live() >= HOOKS_MAX) return;
+    c.hooks.set(p.id, { id: p.id, name: p.name, key: p.key, by: sender, ts: p.ts, seq, ...(p.srv ? { srv: true as const } : {}) });
+    const name = plainText(p.name);
+    c.system(
+      seq,
+      0,
+      p.srv
+        ? $t("{who}添加了 Webhook「{name}」，交给本站服务器发通知用：服务器能读到、也能发出它的通知", { who, name })
+        : $t("{who}添加了 Webhook「{name}」：拿到它配置的程序能往本群发通知，读不到聊天", { who, name }),
+    );
+  } else if (p.op === "del") {
+    const h = c.hooks.get(p.id);
+    if (!h || h.gone !== undefined) return;
+    h.gone = seq;
+    c.system(seq, 0, $t("{who}删除了 Webhook「{name}」", { who, name: plainText(h.name) }));
+  } else {
+    let n = 0;
+    for (const h of p.hooks) {
+      if (c.hooks.has(h.id) || live() >= HOOKS_MAX) continue;
+      c.hooks.set(h.id, { ...h, seq });
+      n++;
+    }
+    if (!n) return;
+  }
+  // Notifications that arrived before their key did.
+  if (p.op !== "del" && c.hookStash.length) c.enqueue(() => retryHookStash(c)).catch((e) => c.fail(e));
+  c.save();
+  c.onChange?.();
+}
+
+/** Most notifications kept while their webhook's key is not here yet. */
+const HOOK_STASH_MAX = 20;
+/** Ids of this many recent notifications are remembered, to drop replayed copies. */
+const HOOK_SEEN_MAX = 500;
+
+/**
+ * A webhook's notification from the log: ciphertext under the webhook's
+ * key, not MLS. One that does not open, or was shown before (a replay), is
+ * dropped. Returns false when its webhook is not known here (yet).
+ */
+export async function applyHookItem(c: VeilClient, item: { seq: number; sender: string; data: string; at?: number }, retry = false): Promise<boolean> {
+  const h = c.hooks.get(item.sender);
+  if (!h) {
+    // A device that just joined hears about the group's webhooks a moment
+    // later (from whoever added it, or the owner): keep a few until then.
+    if (!retry && typeof item.data === "string" && item.data.length < 12_000) {
+      c.hookStash.push({ seq: item.seq, sender: String(item.sender), data: item.data, ...(Number(item.at) ? { at: Number(item.at) } : {}) });
+      if (c.hookStash.length > HOOK_STASH_MAX) c.hookStash.shift();
+    }
+    return false;
+  }
+  // The room refuses a deleted webhook; so does this device.
+  if (h.gone !== undefined && item.seq > h.gone) return true;
+  let note = null;
+  try {
+    note = await openNote(fromB64(h.key), c.room, h.id, fromB64(item.data));
+  } catch {}
+  if (!note) {
+    c.log(`[${c.name}/${c.room}] dropping notification #${item.seq}: it does not open with its webhook's key`);
+    c.stats.undecryptable++;
+    return true;
+  }
+  if (c.hookSeen.includes(note.id)) {
+    c.log(`[${c.name}/${c.room}] dropping notification #${item.seq}: shown before (replayed)`);
+    return true;
+  }
+  c.hookSeen.push(note.id);
+  if (c.hookSeen.length > HOOK_SEEN_MAX) c.hookSeen.splice(0, c.hookSeen.length - HOOK_SEEN_MAX);
+  const now = Date.now();
+  const at = Math.min(Number(item.at) || now, now);
+  const timed: Pick<ChatMessage, "expiresAt" | "ttl"> = {};
+  if (c.timer) {
+    // With a timer on, notifications disappear like messages do.
+    timed.expiresAt = at + c.timer * 1000;
+    timed.ttl = c.timer;
+    if (timed.expiresAt <= now) {
+      c.stats.expiredOnArrival++;
+      return true;
+    }
+  }
+  const hook: NonNullable<ChatMessage["hook"]> = { id: h.id, title: note.title, sent: note.ts };
+  if (note.level) hook.level = note.level;
+  if (note.url) hook.url = note.url;
+  // Nobody's message: no sender, no mentions, and the time is the room's (the sender's clock is in `hook.sent`).
+  c.push({ id: String(item.seq), seq: item.seq, kind: "hook", sender: "", text: note.title && note.body ? `${note.title}\n${note.body}` : note.title || note.body, hook, epoch: c.epoch, ts: at, recv: at, ...timed });
+  return true;
+}
+
+export async function retryHookStash(c: VeilClient) {
+  const waiting = c.hookStash;
+  c.hookStash = [];
+  let shown = false;
+  for (const item of waiting) {
+    const n = c.messages.length;
+    if (!(await applyHookItem(c, item, true))) c.hookStash.push(item);
+    shown ||= c.messages.length > n;
+  }
+  // They are older than what came since: back into log order.
+  if (shown) c.messages.sort((a, b) => a.seq - b.seq);
+  c.save();
+  c.onChange?.();
+}
+
 /** System notes for who (and which devices) joined / left in a commit. */
 export function noteMembership(c: VeilClient, seq: number, by: string, before: Leaf[], byMe: boolean) {
   const after = c.leaves;
@@ -395,6 +515,8 @@ export function noteMembership(c: VeilClient, seq: number, by: string, before: L
   if (added && !byMe && c.role === "owner" && c.notice?.text) {
     c.resendNotice().catch((e) => c.log(`[${c.name}] resend notice: ${e}`));
   }
+  // And the webhooks (their keys).
+  if (added && !byMe && c.role === "owner" && c.hookList.length) c.resendHooks().catch((e) => c.log(`[${c.name}] resend webhooks: ${e}`));
   // And the group's avatar (whoever added them sent the name, but only
   // the owner's and admins' word counts for the avatar).
   if (added && !byMe && c.role === "owner" && c.groupAvatar) {

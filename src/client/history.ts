@@ -23,6 +23,7 @@ import { cleanMentions, cleanQuote } from "../shared/chat.js";
 import { ID_RE, cleanDisplayName } from "../shared/ids.js";
 import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
 import { pad, unpad, fileBucket } from "../shared/pad.js";
+import { HOOK_ID_RE, cleanHookOp, type HookEntry } from "../shared/hook.js";
 
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -42,10 +43,13 @@ export interface HistoryPayload {
   /** Sender's device label, for "synced from …". */
   from: string;
   /** profiles: members' display names and avatars as this device knows them. avatar: the group's. */
-  rooms: { id: string; name: string; messages: ChatMessage[]; profiles?: HistoryProfile[]; avatar?: AvatarRef }[];
+  rooms: { id: string; name: string; messages: ChatMessage[]; profiles?: HistoryProfile[]; avatar?: AvatarRef; hooks?: HistoryHook[] }[];
   /** People this device verified by safety number: (user id, identity key). */
   verified?: [string, string][];
 }
+
+/** A webhook the sending device knows (with its key); `gone`: deleted since, kept for the name on its earlier notifications. */
+export type HistoryHook = HookEntry & { gone?: true };
 
 /** (user id, display name) or (user id, display name, avatar). */
 export type HistoryProfile = [string, string] | [string, string, AvatarRef];
@@ -143,7 +147,8 @@ export async function openHistory(
 
 const str = (x: unknown, max: number) => (typeof x === "string" ? x.slice(0, max) : "");
 const finite = (x: unknown) => (Number.isFinite(Number(x)) && Math.abs(Number(x)) <= 8.64e15 ? Number(x) : 0);
-const KINDS = new Set(["text", "system", "file", "ai"]);
+const KINDS = new Set(["text", "system", "file", "ai", "hook"]);
+const LEVELS = new Set(["ok", "fail"]);
 
 function cleanMessage(m: any): ChatMessage | null {
   // A value that cannot become a number or string ({"toString":1}) throws:
@@ -195,6 +200,16 @@ function cleanMessageOf(m: any): ChatMessage | null {
     if (!f) return null;
     out.file = f;
   }
+  if (m.kind === "hook") {
+    // A notification: nobody's message (and never taken for one).
+    const h = m.hook ?? {};
+    if (!HOOK_ID_RE.test(str(h.id, 40))) return null;
+    out.sender = "";
+    const title = str(h.title, 300);
+    out.hook = { id: h.id, title: out.text.startsWith(title) ? title : "", sent: finite(h.sent) };
+    if (LEVELS.has(h.level)) out.hook.level = h.level;
+    if (typeof h.url === "string" && h.url.length <= 2100 && /^https?:\/\//i.test(h.url)) out.hook.url = h.url;
+  }
   if (m.kind === "ai") {
     const a = m.ai ?? {};
     out.ai = {
@@ -204,6 +219,13 @@ function cleanMessageOf(m: any): ChatMessage | null {
     };
   }
   return out;
+}
+
+function cleanHooks(list: any): HistoryHook[] {
+  if (!Array.isArray(list)) return [];
+  const gone = new Set(list.filter((h: any) => h?.gone === true).map((h: any) => h.id));
+  const op = cleanHookOp({ op: "sync", hooks: list });
+  return op?.op === "sync" ? op.hooks.map((h) => (gone.has(h.id) ? { ...h, gone: true as const } : h)) : [];
 }
 
 function cleanPayload(v: any): HistoryPayload {
@@ -229,6 +251,7 @@ function cleanPayload(v: any): HistoryPayload {
           })
           .filter((x: HistoryProfile) => x[1] || x[2]),
         ...(cleanAvatar(r.avatar) ? { avatar: cleanAvatar(r.avatar) } : {}),
+        hooks: cleanHooks(r.hooks),
       })),
   };
 }

@@ -59,6 +59,8 @@ import { android } from "./android.js";
 import { expireFiles } from "./retention.js";
 import { sweepRateLimits, tidyMetadata } from "./tidy.js";
 import { MAX_FRAME, ROOM_RE, roomStub as room, type SealedResult } from "./room.js";
+import { HOOK_BEARER_RE, HOOK_BUCKETS, HOOK_ID_RE, HOOK_MAX, HOOK_OVERHEAD } from "../shared/hook.js";
+import { toB64 } from "../shared/b64.js";
 import type { Env } from "./env.js";
 
 // The Durable Object class must be exported from the Worker's entry module.
@@ -204,6 +206,29 @@ app.post("/api/rooms/:room/send", async (c) => {
   // create storage for it, with no login needed.
   if (!(await roomExists(c.env.DB, id))) return c.json({ error: "no such room" }, 404);
   const r = (await room(c.env, id).sealed({ id: b.id.slice(0, 64), epoch: b.epoch as number, data: b.data, token: b.token, quiet: b.quiet === true, lang: langOf(c.req.raw) })) as unknown as SealedResult;
+  return c.json(r.body, r.status as 200);
+});
+
+// A webhook delivers a notification (shared/hook.ts): no login, no cookie.
+// The sender encrypted it with the webhook's key, which the server never
+// has; the delivery token in the Authorization header says it may post. The
+// body is the ciphertext as it is (nonce, then AES-GCM), padded to one of a
+// few sizes. Nothing about the sender is stored (not its address either:
+// the limit is counted per webhook, inside the room).
+app.post("/api/rooms/:room/hooks/:hook", async (c) => {
+  const id = c.req.param("room");
+  const hook = c.req.param("hook");
+  const refuse = () => c.json({ error: "unknown webhook or wrong token" }, 403);
+  if (!ROOM_RE.test(id) || !HOOK_ID_RE.test(hook)) return refuse();
+  const token = /^Bearer (\S+)$/.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+  if (!HOOK_BEARER_RE.test(token)) return c.json({ error: "missing or malformed Authorization header" }, 401);
+  const len = Number(c.req.header("content-length"));
+  if (!len || len > HOOK_MAX + HOOK_OVERHEAD) return c.json({ error: "notification too large" }, 413);
+  const body = new Uint8Array(await c.req.arrayBuffer());
+  if (!HOOK_BUCKETS.includes(body.length - HOOK_OVERHEAD)) return c.json({ error: "not a padded notification" }, 400);
+  // Only rooms that exist (as for sealed sends above).
+  if (!(await roomExists(c.env.DB, id))) return refuse();
+  const r = (await room(c.env, id).hook({ hook, token, data: toB64(body), lang: langOf(c.req.raw) })) as unknown as SealedResult;
   return c.json(r.body, r.status as 200);
 });
 

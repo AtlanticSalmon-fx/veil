@@ -135,6 +135,18 @@ in `RoomHeader.vue` and its pieces of logic in `web/room/`.
    cleans it), what it changes in `src/client/apply.ts`, a method to send it
    on `VeilClient` (`src/client/veil.ts`), and interface for it in
    `web/`; the server does not change.
+7. **Webhook notifications are the one thing in a group that is not MLS.**
+   A program outside the group (CI, a monitoring script) cannot be an MLS
+   member without being able to read the chat, so a webhook has its own key:
+   members get it in a payload (`hook`, from the owner or an admin), the
+   sender gets it in a configuration string, and the sender encrypts each
+   notification itself (`src/shared/hook.ts`, which is all a sender needs).
+   It posts the ciphertext to `/api/rooms/:room/hooks/:hook` with a delivery
+   token whose hash the room has; the room stores it in the log as kind
+   `hook` and fans it out like a chat message. Clients open it in
+   `applyHookItem` (`src/client/apply.ts`). A client says in its `hello` which
+   kinds of log entry it knows beyond commits and chat messages (`caps`);
+   pages from before webhooks get an entry they skip instead.
 
 ## Where data lives
 

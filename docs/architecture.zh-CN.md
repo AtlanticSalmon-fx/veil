@@ -87,6 +87,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 4. **发送。** 聊天消息用 MLS 加密、填充长度（`src/shared/pad.ts`），**不带登录 Cookie** 发到 `POST /api/rooms/:room/send`，凭一个只有当前成员才能从群密钥推出来的令牌通过（匿名发送）。群保存时不记发送者，转发给在线的设备（`Room.sealed`）。
 5. **接收。** 设备解密，从 MLS 得知发送者，把明文存进加密的本地存储（`src/client/store.ts`）。离线过的设备用 `hello` 报上自己收到的最后一个序号，补拉缺的部分。不在场的设备收到一条只说明是哪个群的推送。
 6. **其他功能也都是消息。** 回复、表情回应、编辑、置顶、待办、头像密钥、群名、定时消失的时间：全是 MLS 消息里的负载（`src/shared/chat.ts`、`tasks.ts` 等），每个成员按同样的顺序应用。加一个聊天功能，通常是在 `src/client/messages.ts` 加一种负载（类型，以及 `parsePayload` 怎么清洗它），在 `src/client/apply.ts` 写它带来的变化，在 `VeilClient`（`src/client/veil.ts`）加一个发送它的方法，在 `web/` 加界面，服务端不用动。
+7. **Webhook 通知是群里唯一不走 MLS 的东西。** 群外的程序（CI、监控脚本）如果做成 MLS 成员就能读聊天，所以每个 Webhook 有自己的一把密钥：成员从群主或管理员发的负载（`hook`）里拿到，发送方从配置串里拿到，每条通知由发送方自己加密（`src/shared/hook.ts`，发送方只需要这一个文件）。发送方带着投递令牌把密文发到 `/api/rooms/:room/hooks/:hook`，群只存令牌的哈希；密文进日志，种类是 `hook`，和聊天消息一样转发。客户端在 `applyHookItem`（`src/client/apply.ts`）里解开。客户端在 `hello` 里说明自己除了提交和聊天消息还认识哪些种类的日志条目（`caps`）；Webhook 之前的旧页面收到的是一条它会跳过的占位条目。
 
 ## 数据存在哪
 

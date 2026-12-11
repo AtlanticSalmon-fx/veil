@@ -8,6 +8,7 @@ import { clientStateDecoder, clientStateEncoder, decode, encode } from "ts-mls";
 import { fromB64, toB64 } from "../shared/b64.js";
 import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
 import type { Task } from "../shared/tasks.js";
+import type { Hook } from "../shared/hook.js";
 import type { Saved } from "./saved.js";
 import type { VeilClient } from "./veil.js";
 import type { Store } from "./store.js";
@@ -41,6 +42,10 @@ export type SavedRoom = {
   tasks?: Task[];
   editWindow?: number;
   notice?: Notice | null;
+  /** Webhooks (with their keys), ids of notifications already shown, and notifications that wait for a key. */
+  hooks?: Hook[];
+  hookSeen?: string[];
+  hookStash?: VeilClient["hookStash"];
 };
 
 /** Where a message of the history is stored (in log order). */
@@ -95,6 +100,9 @@ export function restoreRoom(c: VeilClient, saved: SavedRoom) {
   c.tasks = new Map((saved.tasks ?? []).filter((t) => !(t.expiresAt && t.expiresAt <= nowT)).map((t) => [t.id, t]));
   c.editWindow = cleanEditWindow(saved.editWindow);
   c.notice = saved.notice ?? null;
+  c.hooks = new Map((saved.hooks ?? []).map((h) => [h.id, h]));
+  c.hookSeen = saved.hookSeen ?? [];
+  c.hookStash = saved.hookStash ?? [];
   for (const o of saved.outbox ?? []) {
     c.pendingApp.set(o.id, { payload: o.payload });
     c.restoredOutbox.add(o.id);
@@ -122,6 +130,9 @@ export function snapshotRoom(c: VeilClient): SavedRoom {
     tasks: [...c.tasks.values()],
     editWindow: c.editWindow,
     notice: c.notice,
+    hooks: [...c.hooks.values()],
+    hookSeen: c.hookSeen,
+    hookStash: c.hookStash,
     outbox: [...c.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
   };
 }

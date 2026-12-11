@@ -99,7 +99,7 @@ export async function collectHistory() {
       if (p.verified?.length) await device.importVerified(p.verified);
       for (const r of p.rooms) {
         const entry = await ensureRoom(r.id);
-        const n = await entry.client.importHistory(r.messages, r.name, p.from, r.profiles, r.avatar);
+        const n = await entry.client.importHistory(r.messages, r.name, p.from, r.profiles, r.avatar, r.hooks);
         if (n) rooms++, (msgs += n);
         const last = entry.client.messages.at(-1);
         if (last && !ui.lastRead[r.id]) ui.lastRead[r.id] = last.id;
