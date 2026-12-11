@@ -9,6 +9,8 @@ import { avatarOf, guard, hiddenFrom, markThreadSeen, nameOf, room, systemText, 
 import { isAiMention } from "../../src/client/ai.js";
 import Avatar from "./Avatar.vue";
 import FileBubble from "./FileBubble.vue";
+import MessageText from "./MessageText.vue";
+import { plainOf } from "../../src/shared/markdown.js";
 import { ArrowUp, Bot, Copy, CornerUpLeft, MessageSquareX, MessagesSquare, X } from "@lucide/vue";
 import MessageActions, { type Action } from "./MessageActions.vue";
 import { onHold } from "../longpress.js";
@@ -128,7 +130,7 @@ function onKey(e: KeyboardEvent) {
           <b>{{ rootMsg.kind === "ai" ? "AI" : who(rootMsg.sender) }}</b><span class="muted small">{{ time(rootMsg.ts) }}</span>
         </div>
         <FileBubble v-if="rootMsg.kind === 'file' && rootMsg.file" :client="c" :file="rootMsg.file" @click.stop />
-        <div v-else class="text">{{ rootMsg.text }}</div>
+        <MessageText v-else :text="rootMsg.text" />
       </div>
       <div v-else-if="recalled" class="root missing"><div class="muted small">{{ $t('原消息已撤回。') }}</div></div>
       <div v-else-if="stub" class="root missing">
@@ -149,7 +151,7 @@ function onKey(e: KeyboardEvent) {
               <button v-if="canSend && c.can('recall', m)" type="button" class="icon-btn recall-btn" :title="$t('撤回')" @click="recall(m.id)"><MessageSquareX /><span class="sr-only">{{ $t('撤回') }}</span></button>
             </div>
             <div v-if="m.re && m.re.id !== root" class="re"><CornerUpLeft :size="12" />{{ m.re.text ?? $t('回复了一条消息') }}</div>
-            <div class="text">{{ m.text }}<span v-if="m.edited" class="muted small"> {{ $t('（已编辑）') }}</span></div>
+            <MessageText :text="m.text" /><span v-if="m.edited" class="muted small"> {{ $t('（已编辑）') }}</span>
           </div>
           </template>
         </li>
@@ -162,7 +164,7 @@ function onKey(e: KeyboardEvent) {
     </form>
     <!-- Outside the panel: its frosted background would otherwise keep the sheet inside it. -->
     <Teleport to="body">
-      <MessageActions v-if="sheetMsg" :who="who(sheetMsg.sender)" :preview="shorten(sheetMsg.text, 80)" :actions="sheetActions" @pick="sheetPick" @close="sheet = ''" />
+      <MessageActions v-if="sheetMsg" :who="who(sheetMsg.sender)" :preview="shorten(plainOf(sheetMsg.text), 80)" :actions="sheetActions" @pick="sheetPick" @close="sheet = ''" />
     </Teleport>
   </aside>
 </template>

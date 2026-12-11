@@ -122,11 +122,13 @@ async function run(browser: Browser, opts: { dark: boolean; en: boolean; phone: 
   await p.fill("#newRoomName", "A11y");
   await p.click("#createRoom");
   await p.waitForSelector("#text");
-  for (const t of ["hello", "second message https://example.com"]) {
+  // The last one is formatted: bold, a link, a list, a quote, a table and a code block with colours.
+  for (const t of ["hello", "second message https://example.com", "**third** with [a link](https://example.com/doc) and `code`\n- one\n- two\n\n> quoted\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = \"s\" + 1; // note\nfunction f(a) { return null; }\n```"]) {
     await p.fill("#text", t);
     await p.click("#send");
   }
   await p.waitForFunction(() => document.querySelector("#log")?.textContent?.includes("second"));
+  await p.waitForSelector("#log pre .hljs-keyword", { timeout: 10000 });
   await scan(p, `${tag} 聊天`);
 
   if (opts.phone) {

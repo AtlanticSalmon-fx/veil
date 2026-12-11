@@ -12,6 +12,7 @@ import { type Saved, type SavedDraft, FAVS_MAX, cleanSaved, cleanSavedEntry } fr
 import { cleanTaskOp, type TaskOp } from "../shared/tasks.js";
 import { cleanHookOp, type HookLevel, type HookOp } from "../shared/hook.js";
 import { $t } from "../shared/i18n/index.js";
+import { plainOf } from "../shared/markdown.js";
 
 const td = new TextDecoder();
 /** Control and bidi-override characters (shared/ids.ts cleanDisplayName strips the same). */
@@ -95,6 +96,12 @@ export const hookBody = (m: Pick<ChatMessage, "text" | "hook">) => (m.hook?.titl
 export const fileText = (f: FileRef) => (isVoice(f) ? $t("语音消息 {dur}", { dur: formatDuration(f.voice!.dur) }) : f.name);
 
 /** The same with its kind in front: "[附件] 报告.pdf", "[语音] 0:07". */
+/**
+ * A message as one piece of plain text, for where a line of it shows (the
+ * chat list, a notification, a quote, a search result): an attachment's
+ * label, or the text without its formatting marks (shared/markdown.ts).
+ */
+export const previewText = (m: Pick<ChatMessage, "kind" | "text" | "file">) => (m.kind === "file" ? fileLabel(m) : m.kind === "system" ? m.text : plainOf(m.text));
 export const fileLabel = (m: Pick<ChatMessage, "text" | "file">) =>
   m.file && isVoice(m.file) ? $t("[语音] {dur}", { dur: formatDuration(m.file.voice!.dur) }) : $t("[附件] {text}", { text: m.text });
 

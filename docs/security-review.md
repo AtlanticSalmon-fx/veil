@@ -48,7 +48,7 @@ the owner was quietly removed from the MLS group (with a timeline entry saying t
   `connect-src` allows `https:` and local addresses, because @AI may talk to an OpenAI-compatible endpoint the user enters or to a local model.
 - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`.
 
-The review found no XSS: messages, file names and display names are all rendered through Vue text interpolation, and the only `v-html` is a locally generated QR code SVG. The CSP is a second line of defense.
+The review found no XSS: messages, file names and display names are all rendered through Vue text interpolation (message formatting came later: text is parsed into a fixed set of nodes and each becomes one element, never HTML; see [formatting.md](formatting.md), in Chinese), and the only `v-html` is a locally generated QR code SVG. The CSP is a second line of defense.
 A few browser tests had the page `eval` a string, which the CSP blocks; they now pass functions instead.
 
 ### 3. Rate limit on KeyPackage claims (fixed)

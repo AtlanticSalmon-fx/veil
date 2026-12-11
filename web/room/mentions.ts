@@ -1,8 +1,9 @@
 // @mentions in the message box: the list of members that pops up after "@",
-// and cutting a received message's text at its mentions for display.
+// and saying whom a received message mentions (MessageText.vue draws them).
 import { computed, nextTick, ref, type ComputedRef, type Ref } from "vue";
 import { ui } from "../session.js";
-import { mentionParts, mentionQuery } from "../../src/shared/chat.js";
+import { mentionQuery } from "../../src/shared/chat.js";
+import type { Mentions } from "../../src/shared/markdown.js";
 import { ALL_TAGS, allTag } from "../../src/client/veil.js";
 import type { ClientRef, Msg } from "./types.js";
 
@@ -62,12 +63,12 @@ export function useMentions(opts: {
   }
   /** Members picked from the @ list whose "@name" is still in `v`. */
   const mentionedIn = (v: string) => [...mentioned].filter(([, n]) => v.includes("@" + n)).map(([u]) => u);
-  /** A message's text cut at its mentions (most messages: one plain part). */
-  function parts(m: Msg) {
-    if ((!m.at?.length && !m.all) || !c.value) return [{ text: m.text }];
+  /** Whom a message mentions, and the names its text may have them under (most messages: nobody). */
+  function mentionsOf(m: Msg): Mentions | undefined {
+    if ((!m.at?.length && !m.all) || !c.value) return undefined;
     const who = (m.at ?? []).map((u) => ({ user: u, names: [c.value!.displayName(u), u] }));
     if (m.all) who.push({ user: EVERYONE, names: ALL_TAGS.map((tag) => tag.slice(1)) });
-    return mentionParts(m.text, who);
+    return who;
   }
-  return { mentioned, mentionedIn, pick, cands, updatePick, choose, parts };
+  return { mentioned, mentionedIn, pick, cands, updatePick, choose, mentionsOf };
 }

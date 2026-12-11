@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // The group's to-dos: create one (from a message, or typed here), give it to
 // a member, tick it off. Kept in sync between members inside MLS messages.
+import { plainOf } from "../../src/shared/markdown.js";
+import { previewText } from "../../src/client/veil.js";
 import { computed, nextTick, onMounted, ref } from "vue";
 import { shorten } from "../../src/shared/chat.js";
 import { TASK_TEXT_MAX } from "../../src/shared/tasks.js";
@@ -27,7 +29,7 @@ const canWrite = computed(() => (void ui.tick, !!c.value?.state && !c.value.remo
 const members = computed(() => (void ui.tick, c.value?.members ?? []));
 const who = (u: string) => (u === me.value ? $t("我") : c.value ? nameOf(c.value, u) : u);
 
-const text = ref(props.from ? [...(props.from.kind === "file" ? $t("[附件] {text}", { text: props.from.text }) : props.from.text).trim()].slice(0, TASK_TEXT_MAX).join("") : "");
+const text = ref(props.from ? [...(props.from.kind === "file" ? $t("[附件] {text}", { text: props.from.text }) : plainOf(props.from.text)).trim()].slice(0, TASK_TEXT_MAX).join("") : "");
 const to = ref("");
 const src = ref(props.from?.id ?? "");
 const input = ref<HTMLTextAreaElement>();
@@ -69,7 +71,7 @@ const day = (ts: number) => new Date(ts).toLocaleDateString(locale(), { month: "
       </header>
 
       <form v-if="canWrite" id="taskForm" class="new" @submit.prevent="add">
-        <div v-if="src" class="from small muted"><MessageSquareText :size="13" />{{ $t('来自消息：{text}', { text: shorten(props.from?.text ?? "", 60) }) }}</div>
+        <div v-if="src" class="from small muted"><MessageSquareText :size="13" />{{ $t('来自消息：{text}', { text: shorten(props.from ? previewText(props.from) : "", 60) }) }}</div>
         <textarea id="taskText" ref="input" v-model="text" rows="2" :maxlength="TASK_TEXT_MAX" :placeholder="$t('要做的事，Enter 添加')" @keydown="onKey"></textarea>
         <div class="row">
           <label class="small muted" for="taskTo">{{ $t('交给') }}</label>

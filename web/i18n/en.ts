@@ -727,6 +727,11 @@ const en: Dict = {
   "结果太多，只显示最新的 200 条。加个关键词缩小范围。": "Too many results: showing the newest 200. Add a keyword to narrow it down.",
   "正在读取这台设备上更早的记录…": "Reading the earlier history on this device…",
 
+  // ---- message formatting ----
+  "复制代码": "Copy code",
+  "复制失败：浏览器没有允许": "Couldn't copy: the browser didn't allow it",
+  "表格": "Table",
+
   // ---- AI summary ----
   "没有发到群里：{message}": "Not posted to the group: {message}",
   "已复制": "Copied",

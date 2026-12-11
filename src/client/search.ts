@@ -2,6 +2,7 @@
 // so search runs on this device, over the messages it already holds; the
 // query never leaves it.
 import type { ChatMessage } from "./veil.js";
+import { plainOf } from "../shared/markdown.js";
 
 export interface SearchSource {
   room: string;
@@ -55,8 +56,14 @@ export function searchMessages(sources: SearchSource[], query: string, limit = 2
       if (name === undefined) names.set(m.sender, (name = s.nameOf(m.sender)));
       const body = fold(m.text);
       const who = fold(name);
-      if (!ts.every((t) => body.includes(t) || who.includes(t))) continue;
-      hits.push({ room: s.room, title: s.title, id: m.id, ts: m.ts, sender: m.sender, senderName: name, kind: m.kind, snippet: snippet(m.text, ts) });
+      // Formatting marks do not get in the way ("**发布**计划" is found by "发布计划"),
+      // and what is only in them (a link's address) is found too.
+      const plain = m.kind === "file" ? m.text : plainOf(m.text);
+      const flat = plain === m.text ? body : fold(plain);
+      if (!ts.every((t) => body.includes(t) || flat.includes(t) || who.includes(t))) continue;
+      // Shown without the marks, unless what was searched for is in them.
+      const shown = ts.every((t) => flat.includes(t) || who.includes(t)) ? plain : m.text;
+      hits.push({ room: s.room, title: s.title, id: m.id, ts: m.ts, sender: m.sender, senderName: name, kind: m.kind, snippet: snippet(shown, ts) });
     }
   }
   hits.sort((a, b) => b.ts - a.ts);

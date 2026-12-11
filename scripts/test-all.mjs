@@ -33,6 +33,7 @@ const SUITES = [
   { name: "i18n", server: false, chrome: false },
   { name: "mls-vectors", server: false, chrome: false },
   { name: "fuzz", server: false, chrome: false },
+  { name: "markdown", server: false, chrome: false },
   { name: "persist", server: false, chrome: false },
   { name: "e2e", server: true, chrome: false },
   { name: "older", server: true, chrome: false },
@@ -88,6 +89,7 @@ const SUITES = [
   { name: "a11y", server: true, chrome: true },
   { name: "sync-ui", server: true, chrome: true },
   { name: "moderation-ui", server: true, chrome: true },
+  { name: "format-ui", server: true, chrome: true },
 ];
 // Not in test:all: latency and live measure or check a real deployment;
 // interop needs Rust and has its own workflow (.github/workflows/interop.yml).

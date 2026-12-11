@@ -2,6 +2,7 @@
 // "Catch me up": pick a stretch of the chat (by default what was unread),
 // have the room's AI summarize it. The result shows only here; the member
 // may then post it to the group.
+import MessageText from "./MessageText.vue";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { aiHost, isOfficialAnthropic, SUMMARY_MAX } from "../../src/client/ai.js";
 import { timerText, type ChatMessage } from "../../src/client/veil.js";
@@ -126,7 +127,7 @@ const copy = guard(async () => {
           {{ $t('{model} · {n} 条消息 ·', { model: result?.model ?? src.cfg.model, n: result ? result.ids.length : ids.length }) }}
           <span id="summaryScope">{{ posted ? $t('已发到群里') : $t('只有你看得到') }}</span>
         </div>
-        <div id="summaryText" class="out" :class="{ busy: stage === 'run' }">{{ text || (error ? "" : $t('正在总结…')) }}</div>
+        <div id="summaryText" class="out" :class="{ busy: stage === 'run' }"><MessageText v-if="text" :text="text" :live="stage === 'run'" /><template v-else>{{ error ? "" : $t('正在总结…') }}</template></div>
         <div v-if="error" id="summaryError" class="err small">{{ error }}</div>
         <div class="row actions">
           <span class="grow"></span>
