@@ -17,6 +17,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 - 安卓 App 里的 passkey：系统密钥管理器拒绝请求时（真机上出现过「The incoming request cannot be validated」），自动改用 App 内置网页自己的 passkey，不再直接报错。
 - 手机上（含安卓 App）不再显示右侧的滚动条。
 - 安卓 App 里语言选择的默认项叫「跟随系统」，不再是「跟随浏览器」。
+- `/.well-known/assetlinks.json` 同时声明 `handle_all_urls` 和 `get_login_creds`（Google 的 Credential Manager 示例就是这样写的）。只写后者时，安卓 App 用系统密钥管理器登录可能报「The incoming request cannot be validated」。
 
 ## [0.3.0] - 2026-12-10
 

@@ -61,10 +61,14 @@ export const androidOrigins = (env: AndroidEnv) => androidApps(env.ANDROID_APPS)
 export const android = new Hono<{ Bindings: AndroidEnv }>();
 
 // Digital Asset Links: "these apps may use this site's passkeys".
+// Both relations, as in Google's Credential Manager examples: with get_login_creds alone the
+// WebView's WebAuthn works, but Credential Manager can refuse the request ("The incoming
+// request cannot be validated" / "RP ID cannot be validated"). The app has no https links,
+// so handle_all_urls opens nothing in it.
 android.get("/.well-known/assetlinks.json", (c) =>
   c.json(
     androidApps(c.env.ANDROID_APPS).map((a) => ({
-      relation: ["delegate_permission/common.get_login_creds"],
+      relation: ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
       target: { namespace: "android_app", package_name: a.package, sha256_cert_fingerprints: [a.sha256] },
     })),
     200,

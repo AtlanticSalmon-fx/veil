@@ -26,6 +26,7 @@ check(
     links.some(
       (l: any) =>
         l.relation?.includes("delegate_permission/common.get_login_creds") &&
+        l.relation?.includes("delegate_permission/common.handle_all_urls") &&
         l.target?.namespace === "android_app" &&
         l.target?.package_name === OFFICIAL_APP.package &&
         l.target?.sha256_cert_fingerprints?.includes(OFFICIAL_APP.sha256),
