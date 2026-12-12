@@ -72,6 +72,8 @@ export const ui = reactive({
   receipts: true,
   /** A message to scroll to and flash once its room is open (from search). */
   jump: "",
+  /** What I typed in each room and did not send (session/drafts.ts): room id -> text. */
+  drafts: {} as Record<string, string>,
   /** Threads: how far I have read each one on this device ("room:root" -> log seq). */
   threadSeen: {} as Record<string, number>,
   /** AI settings shown in the UI. The key itself is never put here. */

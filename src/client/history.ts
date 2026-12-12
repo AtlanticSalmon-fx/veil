@@ -15,6 +15,7 @@
 // today cannot be opened later with a quantum computer. A new device asks
 // with a key of each; a device that knows v2 uses it (docs/pq.md).
 import type { CiphersuiteImpl } from "ts-mls";
+import { cleanForwarded, cleanPollState } from "../shared/poll.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { fromB64, toB64 } from "../shared/b64.js";
 import { parseFileRef } from "./files.js";
@@ -150,7 +151,7 @@ const finite = (x: unknown) => (Number.isFinite(Number(x)) && Math.abs(Number(x)
 const KINDS = new Set(["text", "system", "file", "ai", "hook"]);
 const LEVELS = new Set(["ok", "fail"]);
 
-function cleanMessage(m: any): ChatMessage | null {
+export function cleanMessage(m: any): ChatMessage | null {
   // A value that cannot become a number or string ({"toString":1}) throws:
   // skip that message, not the whole history.
   try {
@@ -194,6 +195,12 @@ function cleanMessageOf(m: any): ChatMessage | null {
     if (at.length) out.at = at;
     const th = cleanQuote(m.th);
     if (th) out.th = th;
+    const poll = cleanPollState(m.poll);
+    if (poll) out.poll = poll;
+  }
+  if (m.kind === "text" || m.kind === "file") {
+    const fwd = cleanForwarded(m.fwd);
+    if (fwd) out.fwd = fwd;
   }
   if (m.kind === "file") {
     const f = parseFileRef(m.file);

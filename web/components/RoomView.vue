@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import NoticeDialog from "./NoticeDialog.vue";
-import { avatarOf, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, hiddenFrom, isBlocked, setBlocked, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, room, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
+import { draftOf, flushDrafts, forwardable, setDraft, avatarOf, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, hiddenFrom, isBlocked, setBlocked, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, room, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
 import { shorten, type Quote } from "../../src/shared/chat.js";
 import { plainOf } from "../../src/shared/markdown.js";
 import { isAiMention } from "../../src/client/ai.js";
@@ -13,8 +13,11 @@ import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
 import SummaryDialog from "./SummaryDialog.vue";
 import TasksPanel from "./TasksPanel.vue";
-import { ArrowUp, Ban, Copy, Bot, Flag, CheckCheck, ListPlus, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
+import { ArrowUp, Ban, Copy, Bot, Flag, CheckCheck, Forward, ListPlus, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
 import ThreadPanel from "./ThreadPanel.vue";
+import PollCard from "./PollCard.vue";
+import PollDialog from "./PollDialog.vue";
+import ForwardDialog from "./ForwardDialog.vue";
 import ReportDialog from "./ReportDialog.vue";
 import PinBar from "./PinBar.vue";
 import RoomHeader from "./RoomHeader.vue";
@@ -44,7 +47,14 @@ import type { Msg } from "../room/types.js";
 const props = defineProps<{ id: string }>();
 const entry = computed(() => (void ui.tick, room(props.id)));
 const c = computed(() => entry.value?.client);
-const text = ref("");
+// What I typed here and did not send is still there when I come back (session/drafts.ts).
+const text = ref(draftOf(props.id));
+/** The draft, put aside while the input holds a message being edited. */
+let draftAside = "";
+watch(text, (v) => !editing.value && setDraft(props.id, v));
+onBeforeUnmount(flushDrafts);
+// Opened straight from a link while this device's drafts were still being read.
+watch(() => ui.drafts[props.id], (d) => d && !text.value && !editing.value && (text.value = d));
 // A reply typed into a notification that could not be sent there (appFeatures.ts).
 watch(() => ui.draft, (d) => {
   if (d?.room !== props.id) return;
@@ -309,6 +319,7 @@ const send = guard(async () => {
 /** Id of my message being edited: its text is in the input until sent or cancelled. */
 const editing = ref("");
 function startEdit(m: Msg) {
+  if (!editing.value) draftAside = text.value;
   editing.value = m.id;
   replyTo.value = "";
   tapped.value = "";
@@ -319,7 +330,8 @@ function startEdit(m: Msg) {
 }
 function cancelEdit() {
   editing.value = "";
-  text.value = "";
+  text.value = draftAside;
+  draftAside = "";
   mentioned.clear();
 }
 const recall = guard(async (m: Msg) => {
@@ -402,6 +414,7 @@ const sheetActions = computed<Action[]>(() => {
   if (person && canSend.value) out.push({ key: "reply", label: $t("回复"), icon: Reply });
   if (person && (canSend.value || threadInfo(m))) out.push({ key: "thread", label: $t("话题"), icon: MessagesSquare });
   if (m.kind !== "file" && m.text) out.push({ key: "copy", label: $t("复制"), icon: Copy });
+  if (forwardable(m)) out.push({ key: "forward", label: $t("转发"), icon: Forward });
   if (person && canSend.value) out.push(pinned.value.has(m.id) ? { key: "pin", label: $t("取消置顶"), icon: PinOff, on: true } : { key: "pin", label: $t("置顶@@操作"), icon: Pin });
   if (person) out.push(isFavorite(props.id, m.id) ? { key: "fav", label: $t("取消收藏"), icon: Star, on: true } : { key: "fav", label: $t("收藏@@操作"), icon: Star });
   if (person && canSend.value) out.push({ key: "task", label: $t("转为待办"), icon: ListPlus });
@@ -417,6 +430,7 @@ function sheetPick(key: string) {
   if (key === "reply") reply(m);
   else if (key === "thread") openThread(threadId(m));
   else if (key === "copy") copyText(m);
+  else if (key === "forward") forward(m);
   else if (key === "pin") togglePin(m);
   else if (key === "fav") toggleFav(m);
   else if (key === "task") toTask(m);
@@ -429,6 +443,16 @@ function sheetReact(emoji: string) {
   sheet.value = "";
   if (m) react(m, emoji);
 }
+// ---- forward and polls --------------------------------------------------------------
+
+/** The message being forwarded (ForwardDialog.vue). */
+const forwarding = ref<Msg>();
+function forward(m: Msg) {
+  tapped.value = "";
+  forwarding.value = m;
+}
+const showPoll = ref(false);
+
 // ---- report and block (src/server/moderation.ts) --------------------------------------
 
 /** Someone being reported, and the message it started from (if any). */
@@ -503,6 +527,8 @@ for (const [isOpen, close] of [
   [asking, () => (asking.value = "")],
   [sheet, () => (sheet.value = "")],
   [reporting, () => (reporting.value = null)],
+  [forwarding, () => (forwarding.value = undefined)],
+  [showPoll, () => (showPoll.value = false)],
 ] as const) backCloses(isOpen, close);
 // Ctrl/Cmd+B, I, E around the selection (there is no toolbar: the syntax is typed).
 const { formatKey } = useFormatKeys(text, input);
@@ -560,6 +586,7 @@ function onKey(e: KeyboardEvent) {
         @summary="showSummary = true"
         @search="showSearch = true"
         @files="showFiles = true"
+        @poll="showPoll = true"
         @members="(showMembers = !showMembers), (thread = '')"
       />
       <PinBar :id="id" :can-unpin="canSend" @open="goTo" />
@@ -596,7 +623,7 @@ function onKey(e: KeyboardEvent) {
             v-for="(m, i) in messages"
             :key="m.id"
             :data-id="m.id"
-            :class="[m.kind, { mine: isMine(m), flash: highlight.includes(m.id), first: groupFirst(i), last: groupLast(i), tapped: tapped === m.id, 'at-me': mentionsMe(m) }]"
+            :class="[m.kind, { 'poll-msg': !!m.poll, mine: isMine(m), flash: highlight.includes(m.id), first: groupFirst(i), last: groupLast(i), tapped: tapped === m.id, 'at-me': mentionsMe(m) }]"
           >
             <div v-if="dayLabel(i)" class="day">{{ dayLabel(i) }}</div>
             <template v-if="m.kind === 'system'"><span class="sys">{{ sysText(m.text) }}</span></template>
@@ -627,7 +654,9 @@ function onKey(e: KeyboardEvent) {
                     <a v-if="m.re" href="#" class="re" :class="{ missing: !quoteOf(m.re).here }" :title="$t('跳到原消息')" @click.prevent.stop="openQuote(m.re)">
                       <b>{{ quoteOf(m.re).who }}</b><span>{{ quoteOf(m.re).text }}</span>
                     </a>
-                    <VoiceBubble v-if="m.kind === 'file' && m.file && isVoice(m.file)" :client="c" :file="m.file" />
+                    <div v-if="m.fwd" class="fwd" :title="$t('原消息发于 {time}', { time: time(m.fwd.ts) })"><Forward :size="13" />{{ $t('转发自 {who}', { who: m.fwd.from }) }}</div>
+                    <PollCard v-if="m.poll" :client="c" :m="m" :can-send="canSend" />
+                    <VoiceBubble v-else-if="m.kind === 'file' && m.file && isVoice(m.file)" :client="c" :file="m.file" />
                     <FileBubble v-else-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
                     <MessageText v-else :text="m.text" :mentions="mentionsOf(m)" :me="ui.me?.name" :mine="isMine(m)" />
                     <span class="ts" :title="m.expiresAt ? $t('{until} 消失', { until: until(m.expiresAt) }) : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" /><span v-if="m.edited" class="edited" :title="$t('{time} 编辑过', { time: time(m.edited) })">{{ $t('已编辑 ·') }} </span>{{ clock(m.ts) }}</span>
@@ -636,6 +665,7 @@ function onKey(e: KeyboardEvent) {
                   <span class="acts">
                     <button v-if="canSend" type="button" class="icon-btn act reply-btn" :title="$t('回复')" @click="reply(m)"><Reply /><span class="sr-only">{{ $t('回复') }}</span></button>
                     <button v-if="canSend || threadInfo(m)" type="button" class="icon-btn act thread-btn" :title="$t('话题：在旁边展开讨论，不刷屏')" @click="openThread(threadId(m))"><MessagesSquare /><span class="sr-only">{{ $t('话题') }}</span></button>
+                    <button v-if="forwardable(m)" type="button" class="icon-btn act fwd-btn" :title="$t('转发到其他群或私聊')" @click="forward(m)"><Forward /><span class="sr-only">{{ $t('转发') }}</span></button>
                     <button v-if="canSend" type="button" class="icon-btn act pin-btn" :class="{ on: pinned.has(m.id) }" :title="pinned.has(m.id) ? $t('取消置顶') : $t('置顶：群里所有人都能在顶部看到')" @click="togglePin(m)"><PinOff v-if="pinned.has(m.id)" /><Pin v-else /><span class="sr-only">{{ pinned.has(m.id) ? $t('取消置顶') : $t('置顶') }}</span></button>
                     <button type="button" class="icon-btn act fav-btn" :class="{ on: isFavorite(id, m.id) }" :title="isFavorite(id, m.id) ? $t('取消收藏') : $t('收藏：只有你自己看得到')" @click="toggleFav(m)"><Star /><span class="sr-only">{{ isFavorite(id, m.id) ? $t('取消收藏') : $t('收藏') }}</span></button>
                     <button v-if="canSend" type="button" class="icon-btn act task-btn" :title="$t('转为待办')" @click="toTask(m)"><ListPlus /><span class="sr-only">{{ $t('转为待办') }}</span></button>
@@ -764,6 +794,8 @@ function onKey(e: KeyboardEvent) {
     <SummaryDialog v-if="showSummary" :room-id="id" :messages="mainList" @close="showSummary = false" @settings="((showSummary = false), (showAiSettings = true))" />
     <TasksPanel v-if="showTasks" :room-id="id" :from="taskFrom" @close="closeTasks" />
     <FilesPanel v-if="showFiles" :room="id" @close="showFiles = false" />
+    <ForwardDialog v-if="forwarding" :room-id="id" :m="forwarding" @close="forwarding = undefined" />
+    <PollDialog v-if="showPoll" :room-id="id" @close="showPoll = false" @sent="scrollDown(true)" />
     <ReportDialog v-if="reporting" :user="reporting.user" :name="reporting.name" :message="reporting.message" @close="reporting = null" />
     <MessageActions
       v-if="sheetMsg"
@@ -791,6 +823,12 @@ function onKey(e: KeyboardEvent) {
 .notice-bar b { flex: none; font-weight: 600; color: var(--accent); }
 .notice-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .edited { opacity: .9; }
+/* 转发：气泡最上面一行小字，注明原作者 */
+.fwd { display: flex; align-items: center; gap: .3rem; margin: .05rem 0 .25rem; font-size: 12.5px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fwd svg { flex: none; }
+/* 投票：自己发的也用浅色气泡，选项和链接才看得清 */
+.log li.poll-msg .bubble { padding: .55rem .7rem; }
+.log li.poll-msg.mine .bubble { background: var(--bubble); color: var(--text); border-color: var(--glass-line); box-shadow: var(--shadow-1); }
 .ai-foot .recall-btn { font-size: 12px; }
 .notice {
   display: flex; gap: .45rem; align-items: flex-start; justify-content: center;

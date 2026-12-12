@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch, watchEffect } from "vue";
-import { roomAvatar, createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
+import { draftOf, roomAvatar, createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
 import { previewText } from "../../src/client/veil.js";
+import { plainOf } from "../../src/shared/markdown.js";
 import ScanDialog from "./ScanDialog.vue";
 import RoomView from "./RoomView.vue";
 import AiSettings from "./AiSettings.vue";
@@ -145,6 +146,7 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "app"
               <span class="grow preview">
                 <template v-if="r.client.removed || !r.info">{{ r.info?.dm ? $t('已不在这个聊天里') : $t('已不在这个群里') }}</template>
                 <template v-else-if="!r.client.state">{{ $t('等待把这台设备加进群…') }}</template>
+                <template v-else-if="draftOf(r.id) && r.id !== ui.activeId && !unreadMention(r)"><span class="draft">{{ $t('[草稿]') }}</span>{{ plainOf(draftOf(r.id)) }}</template>
                 <template v-else-if="lastText(r)"><span v-if="unreadMention(r)" class="at-me">{{ unreadMention(r) === "all" ? $t('[@所有人]') : $t('[有人@我]') }}</span><span v-else-if="unseenNotice(r)" class="at-me">{{ $t('[群公告]') }}</span>{{ preview(r) }}</template>
                 <template v-else>{{ $t('还没有消息') }}</template>
               </span>
@@ -224,6 +226,7 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "app"
 .rooms li.empty button { margin-top: .9rem; }
 .line { gap: .4rem; min-height: 22px; }
 .title { font-weight: 600; }
+.preview .draft { color: var(--danger); margin-right: .15rem; }
 .title, .preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .preview, .when { color: var(--muted); font-size: 13px; }
 .when { font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
