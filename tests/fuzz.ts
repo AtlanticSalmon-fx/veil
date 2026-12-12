@@ -40,6 +40,7 @@ import { applyHookItem } from "../src/client/apply.ts";
 import { encodeIdentity, deviceId } from "../src/shared/identity.ts";
 import { pad, unpad } from "../src/shared/pad.ts";
 import { toB64 } from "../src/shared/b64.ts";
+import { parseMarkdownOrThrow, parseMarkdown, plainOf, safeHref, MD_DEPTH, type Block, type Inline } from "../src/shared/markdown.ts";
 
 const RUNS = Number(process.env.FUZZ_RUNS) || 300;
 const SEED = process.env.FUZZ_SEED ? Number(process.env.FUZZ_SEED) : undefined;
@@ -528,6 +529,79 @@ async function main() {
       }
     },
   ), Math.max(30, Math.floor(RUNS / 3)));
+
+  // Message formatting: the text of a message is drawn from this tree, so the
+  // tree must hold nothing but the known kinds of node, links only to http(s)
+  // and mailto addresses, and never take long (any member can send anything).
+  const mark = fc.constantFrom(
+    "*", "**", "***", "_", "__", "~~", "~", "`", "``", "```", "```js", "~~~", "\n", "\n\n", " ", "  ", "\t", "> ", ">", "- ", "* ", "1. ", "2) ", "# ", "## ", "---", "|", "|-|-|", "\\", "[", "]", "(", ")", "](", "![", "<", ">",
+    "https://a.example/x", "http://b.example", "javascript:alert(1)", "data:text/html,x", "JAVASCRIPT:x", "https://u:p@evil.example/", "mailto:a@b.example", "vbscript:x", "//evil.example", "https://a.example/" + "\u202egnp", "<script>", "<img src=x onerror=alert(1)>", "&lt;", "@alice", "@所有人", "{@zed}", "\u202e", "\u2066", "\u0000", "a", "字", "👍", "1", ".",
+  );
+  const soup = fc.oneof(fc.array(fc.oneof({ weight: 5, arbitrary: mark }, { weight: 1, arbitrary: fc.string({ maxLength: 8 }) }, { weight: 1, arbitrary: fc.string({ unit: "grapheme", maxLength: 6 }) }), { maxLength: 60 }).map((a) => a.join("")), fc.string({ maxLength: 200 }), hostile.map((v) => (typeof v === "string" ? v : JSON.stringify(v) ?? "")));
+  const who = [{ user: "alice", names: ["alice", "阿丽", "a*b_c"] }, { user: "*", names: ["所有人", "all"] }];
+  const hrefOk = (h: string) => {
+    if (h !== safeHref(h)) return false;
+    const u = new URL(h);
+    return u.protocol === "mailto:" || ((u.protocol === "http:" || u.protocol === "https:") && !!u.hostname && !u.username && !u.password);
+  };
+  function inlineProblem(kids: Inline[], depth: number): string | null {
+    if (depth > 20) return "too deep";
+    for (const n of kids) {
+      if (n.t === "text" || n.t === "code") {
+        if (typeof n.text !== "string" || Object.keys(n).length !== 2) return `text ${JSON.stringify(n)}`;
+      } else if (n.t === "at") {
+        if (!who.some((w) => w.user === n.user && w.names.some((x) => "@" + x === n.text))) return `mention ${JSON.stringify(n)}`;
+      } else if (n.t === "link") {
+        if (typeof n.href !== "string" || !hrefOk(n.href)) return `link ${JSON.stringify(n.href)}`;
+        if (JSON.stringify(n.kids).includes('"link"')) return "link inside a link";
+        const inner = inlineProblem(n.kids, depth + 1);
+        if (inner) return inner;
+      } else if (n.t === "bold" || n.t === "italic" || n.t === "strike") {
+        const inner = inlineProblem(n.kids, depth + 1);
+        if (inner) return inner;
+      } else return `unknown inline ${JSON.stringify(n).slice(0, 80)}`;
+    }
+    return null;
+  }
+  function blockProblem(list: Block[], depth: number): string | null {
+    if (depth > MD_DEPTH) return "blocks too deep";
+    for (const b of list) {
+      let bad: string | null = null;
+      if (b.t === "p" || b.t === "h") bad = inlineProblem(b.kids, 0) ?? (b.t === "h" && ![1, 2, 3].includes(b.level) ? "level" : null);
+      else if (b.t === "pre") bad = typeof b.text === "string" && /^[a-z0-9+#.-]{0,40}$/.test(b.lang) ? null : `pre ${JSON.stringify(b.lang)}`;
+      else if (b.t === "quote") bad = blockProblem(b.kids, depth + 1);
+      else if (b.t === "list") bad = b.items.length ? b.items.map((it) => (Number.isSafeInteger(it.n) && it.n >= 0 ? blockProblem(it.kids, depth + 1) : "number")).find(Boolean) ?? null : "empty list";
+      else if (b.t === "table") bad = b.head.length && b.head.length <= 20 && b.rows.every((r) => r.length === b.head.length) ? [b.head, ...b.rows].flat().map((c) => inlineProblem(c, 0)).find(Boolean) ?? null : "table shape";
+      else if (b.t !== "hr") bad = `unknown block ${JSON.stringify(b).slice(0, 80)}`;
+      if (bad) return bad;
+    }
+    return null;
+  }
+  await prop("消息格式：任意文字不抛异常，结果只有认识的节点，链接只指向 http(s)/mailto", fc.property(soup, fc.boolean(), (text, at) => {
+    let tree: Block[];
+    try {
+      tree = parseMarkdownOrThrow(text, at ? who : []);
+    } catch (e) {
+      throw new Error(`parseMarkdown threw: ${e}\n${JSON.stringify(text)}`);
+    }
+    const bad = blockProblem(tree, 0);
+    if (bad) throw new Error(`${bad}\n${JSON.stringify(text)}`);
+    if (JSON.stringify(tree) !== JSON.stringify(parseMarkdown(text, at ? who : []))) throw new Error("not the same twice");
+    const flat = plainOf(text);
+    if (typeof flat !== "string" || (text.trim() && !flat.trim())) throw new Error(`plainOf ${JSON.stringify(text)} -> ${JSON.stringify(flat)}`);
+  }), RUNS * 4);
+  await prop("消息格式：没有格式符号的文字原样是一段", fc.property(fc.stringMatching(/^[a-zA-Z0-9 ,;:!?，。！？一二三好的\n]{1,80}$/).filter((t) => !/\n\s*\n|^\s|\s$|\d[.)]/.test(t)), (text) => {
+    const tree = parseMarkdownOrThrow(text);
+    if (tree.length !== 1 || tree[0].t !== "p" || tree[0].kids.length !== 1 || tree[0].kids[0].t !== "text" || tree[0].kids[0].text !== text) throw new Error(JSON.stringify(tree));
+    if (plainOf(text) !== text) throw new Error("plainOf changed it");
+  }));
+  await prop("消息格式：很长的符号堆也很快解析完", fc.property(fc.array(mark, { minLength: 3, maxLength: 12 }), fc.integer({ min: 2000, max: 6000 }), (unit, times) => {
+    const text = unit.join("").repeat(times).slice(0, 150_000);
+    const t0 = performance.now();
+    parseMarkdownOrThrow(text, who);
+    const ms = performance.now() - t0;
+    if (ms > 2000) throw new Error(`${ms.toFixed(0)} ms for ${text.length} chars of ${JSON.stringify(unit.join(""))}`);
+  }), Math.max(40, Math.floor(RUNS / 4)));
 
   console.log(failures ? `\n${failures} 项失败` : "\n全部通过");
   process.exit(failures ? 1 : 0);

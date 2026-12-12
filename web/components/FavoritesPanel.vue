@@ -5,6 +5,7 @@ import { computed } from "vue";
 import { dropFavorite, favorites, favoritesState, guard, jumpTo, restartFavorites, room, roomTitle, ui } from "../session.js";
 import type { Saved } from "../../src/client/saved.js";
 import FileBubble from "./FileBubble.vue";
+import MessageText from "./MessageText.vue";
 import { LockKeyhole, Paperclip, Star, StarOff, X } from "@lucide/vue";
 import { $t, locale } from "../i18n/index.js";
 import T from "../i18n/T.vue";
@@ -67,7 +68,7 @@ const restart = guard(async () => {
             <FileBubble v-if="live(f)" :client="live(f)!.client" :file="f.file" />
             <div v-else class="text muted"><Paperclip :size="13" />{{ $t('{name}（你已不在这个群里，文件下载不了）', { name: f.file.name }) }}</div>
           </template>
-          <div v-else class="text" :class="{ link: here(f) }" :title="here(f) ? $t('跳到原消息') : undefined" :tabindex="here(f) ? 0 : undefined" @click="open(f)" @keydown.enter.prevent="open(f)">{{ f.text }}</div>
+          <div v-else class="text" :class="{ link: here(f) }" :title="here(f) ? $t('跳到原消息') : undefined" :tabindex="here(f) ? 0 : undefined" @click="open(f)" @keydown.enter.prevent="open(f)"><MessageText :text="f.text" /></div>
         </li>
       </ul>
       <p v-if="state !== 'waiting' && !list.length" id="favEmpty" class="muted small">{{ $t('还没有收藏。把鼠标移到一条消息上（手机上点一下消息），点星标就收藏了。') }}</p>

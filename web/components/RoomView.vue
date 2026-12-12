@@ -4,6 +4,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import NoticeDialog from "./NoticeDialog.vue";
 import { avatarOf, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, hiddenFrom, isBlocked, setBlocked, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, room, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
 import { shorten, type Quote } from "../../src/shared/chat.js";
+import { plainOf } from "../../src/shared/markdown.js";
 import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
@@ -22,7 +23,9 @@ import FilesPanel from "./FilesPanel.vue";
 import VoiceBubble from "./VoiceBubble.vue";
 import VoiceRecorder from "./VoiceRecorder.vue";
 import { isVoice } from "../../src/client/files.js";
-import { hasAllTag, fileLabel, timerText } from "../../src/client/veil.js";
+import { hasAllTag, previewText, timerText } from "../../src/client/veil.js";
+import MessageText from "./MessageText.vue";
+import { useFormatKeys } from "../room/formatKeys.js";
 import { backCloses } from "../nav.js";
 import { enterSends } from "../viewport.js";
 import { $t, listJoin } from "../i18n/index.js";
@@ -31,7 +34,7 @@ import MessageActions, { type Action } from "./MessageActions.vue";
 import { onHold, sheetMode } from "../longpress.js";
 import { isPhone } from "../layout.js";
 import { clock, dayLabel as dayLine, time, until } from "../room/format.js";
-import { EVERYONE, useMentions } from "../room/mentions.js";
+import { useMentions } from "../room/mentions.js";
 import { REACTIONS, useReactions } from "../room/reactions.js";
 import { useReceipts } from "../room/receipts.js";
 import { useStickyBottom } from "../room/scroll.js";
@@ -241,7 +244,7 @@ watch(
   ([room, last], before) => {
     const m = messages.value.at(-1);
     if (!before || room !== before[0] || !before[1] || last === before[1] || !m || m.kind === "system" || (m.kind !== "ai" && m.sender === ui.me?.name) || !c.value) return;
-    announce.value = $t("{who}：{text}", { who: m.kind === "ai" ? "AI" : nameOf(c.value, m.sender), text: m.kind === "file" ? fileLabel(m) : m.text });
+    announce.value = $t("{who}：{text}", { who: m.kind === "ai" ? "AI" : nameOf(c.value, m.sender), text: previewText(m) });
   },
 );
 const showSender = (i: number) => {
@@ -348,7 +351,7 @@ const whoOf = (sender: string, ai?: boolean) => (ai ? "AI" : sender === ui.me?.n
 function quoteOf(q: Quote) {
   const o = byId.value.get(q.id);
   if (o?.recalled) return { who: whoOf(o.sender), text: $t("消息已撤回"), here: true };
-  if (o && o.kind !== "system") return { who: whoOf(o.sender, o.kind === "ai"), text: shorten(o.kind === "file" ? fileLabel(o) : o.text, 140), here: true };
+  if (o && o.kind !== "system") return { who: whoOf(o.sender, o.kind === "ai"), text: shorten(previewText(o), 140), here: true };
   // Further back than what has been read so far: still here, a tap away.
   const here = !!c.value?.has(q.id);
   return { who: whoOf(q.sender, q.ai), text: q.text ?? (here ? "…" : $t("原消息不在这台设备上")), here };
@@ -449,7 +452,7 @@ const copyText = guard(async (m: Msg) => {
 
 // ---- @mentions ------------------------------------------------------------------------
 
-const { mentioned, mentionedIn, pick, cands, updatePick, choose, parts } = useMentions({ c, text, input, aiOn, peer, editing });
+const { mentioned, mentionedIn, pick, cands, updatePick, choose, mentionsOf } = useMentions({ c, text, input, aiOn, peer, editing });
 
 // ---- read receipts ------------------------------------------------------------------------
 
@@ -501,6 +504,8 @@ for (const [isOpen, close] of [
   [sheet, () => (sheet.value = "")],
   [reporting, () => (reporting.value = null)],
 ] as const) backCloses(isOpen, close);
+// Ctrl/Cmd+B, I, E around the selection (there is no toolbar: the syntax is typed).
+const { formatKey } = useFormatKeys(text, input);
 // The input grows with its text, up to a few lines.
 watch(text, async () => {
   await nextTick();
@@ -528,6 +533,7 @@ function onKey(e: KeyboardEvent) {
       return;
     }
   }
+  if (formatKey(e)) return;
   if (e.key === "Escape" && replyTo.value) replyTo.value = "";
   if (e.key === "Escape" && editing.value) cancelEdit();
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && enterSends()) {
@@ -600,7 +606,7 @@ function onKey(e: KeyboardEvent) {
                 <div class="sender ai-label"><b>AI</b><span class="model">{{ m.ai.model }}</span> {{ $t('· {who} 问的', { who: m.sender === ui.me?.name ? $t('你') : nameOf(c, m.sender) }) }}</div>
                 <div class="bubble ai-bubble" :title="time(m.ts)">
                   <div v-if="m.ai.question" class="quote small">{{ m.ai.question }}</div>
-                  <span class="text">{{ m.text }}</span>
+                  <MessageText :text="m.text" />
                   <div class="ai-foot">
                     <span v-if="m.ai.shared.length"><T msg="{who} 把提问和 {s1} 发给了 AI（离开了加密范围）" :p="{ who: m.sender === ui.me?.name ? $t('你') : nameOf(c, m.sender) }"><template #s1><a href="#" class="shared-link" @click.prevent="showShared(m.ai.shared)">{{ $t('{n} 条消息', { n: m.ai.shared.length }) }}</a></template></T></span>
                     <span v-else>{{ $t('{who} 把提问发给了 AI（离开了加密范围）', { who: m.sender === ui.me?.name ? $t('你') : nameOf(c, m.sender) }) }}</span>
@@ -623,7 +629,7 @@ function onKey(e: KeyboardEvent) {
                     </a>
                     <VoiceBubble v-if="m.kind === 'file' && m.file && isVoice(m.file)" :client="c" :file="m.file" />
                     <FileBubble v-else-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
-                    <span v-else class="text"><template v-for="(p, k) in parts(m)" :key="k"><span v-if="p.user" class="at" :class="{ me: p.user === ui.me?.name || (p.user === EVERYONE && !isMine(m)) }" :title="p.user === EVERYONE ? $t('群里每个人') : $t('ID：{id}', { id: p.user })">{{ p.text }}</span><template v-else>{{ p.text }}</template></template></span>
+                    <MessageText v-else :text="m.text" :mentions="mentionsOf(m)" :me="ui.me?.name" :mine="isMine(m)" />
                     <span class="ts" :title="m.expiresAt ? $t('{until} 消失', { until: until(m.expiresAt) }) : undefined"><Timer v-if="m.expiresAt" class="vanish" :size="11" /><span v-if="m.edited" class="edited" :title="$t('{time} 编辑过', { time: time(m.edited) })">{{ $t('已编辑 ·') }} </span>{{ clock(m.ts) }}</span>
                     <button v-if="canSend && !m.reactions" type="button" class="add-react corner" :title="$t('回应一个表情')" @click="openPicker(m.id)"><SmilePlus /><span class="sr-only">{{ $t('加表情') }}</span></button>
                   </div>
@@ -681,7 +687,8 @@ function onKey(e: KeyboardEvent) {
             <div class="bubble ai-bubble">
               <div v-if="aiRun.question" class="quote small">{{ aiRun.question }}</div>
               <span v-if="aiRun.error" class="err">{{ aiRun.error }}</span>
-              <span v-else class="text">{{ aiRun.text || $t('思考中…') }}</span>
+              <MessageText v-else-if="aiRun.text" :text="aiRun.text" live />
+              <span v-else class="text">{{ $t('思考中…') }}</span>
               <div class="ai-foot">
                 <button v-if="!aiRun.error" type="button" id="aiStop" class="link" @click="cancelAi(id)">{{ $t('停止') }}</button>
                 <button v-else type="button" class="link" @click="dismissAiRun(id)">{{ $t('关闭') }}</button>
@@ -711,7 +718,7 @@ function onKey(e: KeyboardEvent) {
         </div>
         <div v-if="!gone && editing" id="editBar" class="reply-bar">
           <Pencil :size="15" />
-          <span class="grow"><b>{{ $t('编辑消息') }}</b><span class="muted">{{ byId.get(editing)?.text }}</span></span>
+          <span class="grow"><b>{{ $t('编辑消息') }}</b><span class="muted">{{ plainOf(byId.get(editing)?.text ?? '') }}</span></span>
           <button type="button" class="icon-btn" :title="$t('取消编辑（Esc）')" @click="cancelEdit"><X /><span class="sr-only">{{ $t('取消编辑') }}</span></button>
         </div>
         <VoiceRecorder v-if="!gone && recording" @send="sendVoice" @cancel="stopRecording" />
@@ -761,7 +768,7 @@ function onKey(e: KeyboardEvent) {
     <MessageActions
       v-if="sheetMsg"
       :who="whoOf(sheetMsg.sender, sheetMsg.kind === 'ai')"
-      :preview="shorten(sheetMsg.kind === 'file' ? fileLabel(sheetMsg) : sheetMsg.text, 80)"
+      :preview="shorten(previewText(sheetMsg), 80)"
       :actions="sheetActions"
       :emojis="canSend ? REACTIONS : []"
       :mine="reactionsOf(sheetMsg).filter((r) => r.mine).map((r) => r.emoji)"
@@ -876,9 +883,6 @@ function onKey(e: KeyboardEvent) {
 .re.missing span { font-style: italic; }
 .mine .re { border-left-color: rgba(255, 255, 255, .85); background: rgba(255, 255, 255, .18); }
 .mine .re b { color: inherit; }
-.at { color: var(--accent); font-weight: 600; }
-.at.me { background: var(--accent-soft); border-radius: 6px; padding: 0 .2rem; margin: 0 -.05rem; }
-.mine .at { color: inherit; }
 .log li.at-me .bubble { border-color: color-mix(in srgb, var(--fill) 45%, transparent); }
 .receipt { display: inline-flex; align-items: center; gap: .2rem; margin: 3px 6px 0; padding: 0 .2rem; min-height: 0; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.5; border-radius: 6px; text-align: right; }
 .receipt svg { color: var(--accent); flex: none; }

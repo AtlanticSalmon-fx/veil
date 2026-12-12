@@ -3,7 +3,7 @@
 // ---- @mentions ------------------------------------------------------------------------
 import { shorten } from "../../src/shared/chat.js";
 import type { ChatMessage } from "../../src/client/veil.js";
-import { fileLabel } from "../../src/client/messages.js";
+import { previewText } from "../../src/client/messages.js";
 import { searchMessages } from "../../src/client/search.js";
 import { $t } from "../i18n/index.js";
 import { type RoomEntry, rooms, ui } from "./core.js";
@@ -63,7 +63,7 @@ export function describeRoom(id: string, preview: boolean): { title: string; bod
   const m = [...r.client.messages].reverse().find((x) => x.kind !== "system" && x.sender !== r.client.name && !(x.kind !== "ai" && isBlocked(x.sender)));
   if (!m) return { title, body: $t("有新消息") };
   const who = nameOf(r.client, m.sender);
-  const what = m.kind === "file" ? fileLabel(m) : m.kind === "ai" ? `[AI] ${m.text}` : m.text;
+  const what = m.kind === "ai" ? `[AI] ${previewText(m)}` : previewText(m);
   const more = n > 1 ? $t("（共 {n} 条）", { n }) : "";
   return { title, body: $t("{who}：{text}", { who, text: what.length > 120 ? what.slice(0, 120) + "…" : what }) + more };
 }

@@ -48,7 +48,7 @@
   `connect-src` 允许 `https:` 和本机地址，因为 @AI 可以连用户自己填的 OpenAI 兼容接口或本地模型。
 - `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、`Cross-Origin-Opener-Policy`。
 
-审查时没有找到 XSS：消息、文件名、显示名都经 Vue 文本插值输出；唯一的 `v-html` 是本地生成的二维码 SVG。CSP 是第二道防线。
+审查时没有找到 XSS：消息、文件名、显示名都经 Vue 文本插值输出（消息格式是后来加的：解析成固定几种节点再逐个建元素，同样不经过 HTML，见 [formatting.md](formatting.md)）；唯一的 `v-html` 是本地生成的二维码 SVG。CSP 是第二道防线。
 浏览器测试里有几处用字符串让页面 `eval` 的写法，CSP 下会被拦，已改成函数写法。
 
 ### 3. KeyPackage 领取限流（已修复）

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { shorten } from "../../src/shared/chat.js";
+import { plainOf } from "../../src/shared/markdown.js";
 import { computed, ref } from "vue";
 import { AI_DEFAULTS, aiHost, isOfficialAnthropic, stripMention } from "../../src/client/ai.js";
 import type { ChatMessage } from "../../src/client/veil.js";
@@ -27,7 +29,7 @@ const vendor = computed(() => (isOfficialAnthropic(src.value.cfg) ? "Anthropic" 
 function pickLast(n: number) {
   picked.value = candidates.value.slice(-n).map((m) => m.id);
 }
-const preview = (t: string) => (t.length > 120 ? t.slice(0, 120) + "…" : t);
+const preview = (t: string) => shorten(plainOf(t), 120);
 </script>
 
 <template>

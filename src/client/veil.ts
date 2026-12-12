@@ -47,7 +47,7 @@ export { LazyRooms, type LazyOptions } from "./lazy.js";
 import {
   type AiMeta, type ChatMessage, type Leaf, type Notice, type OutgoingItem, type Payload, type Profile, type Role, type TeamAi,
   AI_QUESTION_MAX, AI_SHARED_MAX, EDIT_WINDOW_DEFAULT, NOTICE_MAX,
-  cleanEditWindow, cleanReaction, cleanTeamAi, cleanTimer, editWindowText, fileLabel, hasAllTag,
+  cleanEditWindow, cleanReaction, cleanTeamAi, cleanTimer, editWindowText, fileLabel, hasAllTag, previewText,
 } from "./messages.js";
 import { leavesOf } from "./commit.js";
 import { retryHookStash } from "./apply.js";
@@ -782,7 +782,7 @@ export class VeilClient {
     if (orig.kind === "ai") q.ai = true;
     if (orig.kind === "hook") q.hook = true;
     // With a timer on, the quote would keep the text past its time: id only.
-    if (!this.timer && !orig.expiresAt) q.text = shorten(orig.kind === "file" ? fileLabel(orig) : orig.text, QUOTE_MAX);
+    if (!this.timer && !orig.expiresAt) q.text = shorten(previewText(orig), QUOTE_MAX);
     return q;
   }
 
