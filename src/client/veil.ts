@@ -399,6 +399,11 @@ export class VeilClient {
 
   // ---- disappearing messages ----------------------------------------------------
 
+  /** @internal Make sure the next message to disappear does so on time (timeline.ts). */
+  scheduleSweep() {
+    timeline.scheduleSweep(this);
+  }
+
   /**
    * Delete every message whose time is up: from the timeline, from the
    * pending writes and from the device's store. Returns how many went.
