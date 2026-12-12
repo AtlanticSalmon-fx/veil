@@ -290,6 +290,12 @@ const en: Dict = {
   "这个账号已被本站管理员停用": "This account has been suspended by this site's admin",
   "不能和 {user} 私聊": "You cannot start a chat with {user}",
   "最多屏蔽 {max} 个人": "You can block at most {max} people",
+  "[投票] {q}": "[Poll] {q}",
+  "（可多选，用新版 Veil 投票）": "(Multiple answers allowed. Vote in a newer version of Veil)",
+  "（用新版 Veil 投票）": "(Vote in a newer version of Veil)",
+  "投票要有问题和至少两个选项": "A poll needs a question and at least two options",
+  "投票已经结束": "This poll has ended",
+  "只有发起人、群主和管理员能结束投票": "Only whoever started the poll, the owner and admins can end it",
 };
 
 export default en;

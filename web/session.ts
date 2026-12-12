@@ -43,6 +43,8 @@ export * from "./session/people.js";
 export * from "./session/invites.js";
 export * from "./session/ai.js";
 export * from "./session/blocks.js";
+export * from "./session/forward.js";
+export * from "./session/drafts.js";
 export { syncLive } from "./session/sync.js";
 
 let pendingAccount: account.Account | undefined;
@@ -349,7 +351,7 @@ async function openLocal(name: string): Promise<boolean> {
   const lastReadSoon = store.get<Record<string, string>>("ui:lastRead");
   // Each room's newest messages, and all those not read yet (for the counts).
   const readUpTo = lastReadSoon.then((r) => Object.fromEntries(Object.entries(r ?? {}).map(([id, m]) => [id, parseInt(m, 10)])), () => ({}));
-  const [profile, lastRead, receipts, threadSeen, noticeSeen, local, known] = await Promise.all([
+  const [profile, lastRead, receipts, threadSeen, noticeSeen, local, known, drafts] = await Promise.all([
     store.get<{ name: string; avatar?: AvatarRef }>("profile"),
     lastReadSoon,
     store.get<boolean>("ui:receipts"),
@@ -357,6 +359,7 @@ async function openLocal(name: string): Promise<boolean> {
     store.get<Record<string, number>>("ui:noticeSeen"),
     loadRooms(store, readUpTo),
     store.get<RoomInfo[]>("ui:rooms"),
+    store.get<Record<string, string>>("ui:drafts"),
   ]);
   ui.displayName = profile?.name ?? "";
   ui.avatar = profile?.avatar ?? null;
@@ -364,6 +367,7 @@ async function openLocal(name: string): Promise<boolean> {
   ui.receipts = receipts !== false;
   ui.threadSeen = threadSeen ?? {};
   ui.noticeSeen = noticeSeen ?? {};
+  ui.drafts = drafts && typeof drafts === "object" ? Object.fromEntries(Object.entries(drafts).filter(([, t]) => typeof t === "string" && t.trim())) : {};
   // Rooms we have local history for, including ones we were removed from,
   // with what the server said about them last time (until it says again).
   const infos = new Map((known ?? []).map((i) => [i.id, i]));

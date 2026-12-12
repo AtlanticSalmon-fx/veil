@@ -47,8 +47,10 @@ export { LazyRooms, type LazyOptions } from "./lazy.js";
 import {
   type AiMeta, type ChatMessage, type Leaf, type Notice, type OutgoingItem, type Payload, type Profile, type Role, type TeamAi,
   AI_QUESTION_MAX, AI_SHARED_MAX, EDIT_WINDOW_DEFAULT, NOTICE_MAX,
-  cleanEditWindow, cleanReaction, cleanTeamAi, cleanTimer, editWindowText, fileLabel, hasAllTag, previewText,
+  cleanEditWindow, cleanReaction, cleanTeamAi, cleanTimer, editWindowText, fileLabel, hasAllTag, pollText, previewText,
 } from "./messages.js";
+import { type Forwarded, type Poll, cleanChoice, cleanForwarded, cleanPoll } from "../shared/poll.js";
+export * from "../shared/poll.js";
 import { leavesOf } from "./commit.js";
 import { retryHookStash } from "./apply.js";
 import { type LoadedRoom, type SavedRoom, loadHistory, msgKey, restoreRoom, snapshotRoom } from "./persist.js";
@@ -748,8 +750,10 @@ export class VeilClient {
    * mentions (the text holds their names as typed). Both are encrypted with
    * the text.
    */
-  sendText(text: string, opts: { re?: string; at?: string[]; all?: boolean; th?: string } = {}): Promise<void> {
+  sendText(text: string, opts: { re?: string; at?: string[]; all?: boolean; th?: string; fwd?: Forwarded } = {}): Promise<void> {
     const p: Extract<Payload, { type: "text" }> = { type: "text", text, ts: Date.now() };
+    const fwd = cleanForwarded(opts.fwd);
+    if (fwd) p.fwd = fwd;
     const at = cleanMentions(opts.at);
     if (at.length) p.at = at;
     if (opts.all) {
@@ -766,6 +770,37 @@ export class VeilClient {
     if (opts.th && !th) return Promise.reject(new Error($t("这条消息已经不在了")));
     if (th) p.th = th;
     return this.post(p);
+  }
+
+  // ---- polls --------------------------------------------------------------------
+
+  /**
+   * Start a poll. It travels as a text message that spells it out (what a
+   * client from before polls shows), with the poll alongside (shared/poll.ts).
+   */
+  sendPoll(poll: Poll): Promise<void> {
+    const p = cleanPoll(poll);
+    if (!p) return Promise.reject(new Error($t("投票要有问题和至少两个选项")));
+    return this.post({ type: "text", text: pollText(p), poll: p, ts: Date.now() });
+  }
+
+  /** Vote in a poll (choices are option indexes; none takes my vote back). Everyone in the group sees who voted for what. */
+  vote(target: string, choice: number[]): Promise<void> {
+    const m = this.messages.find((x) => x.id === target);
+    if (!m?.poll) return Promise.reject(new Error($t("这条消息已经不在了")));
+    if (m.poll.closed) return Promise.reject(new Error($t("投票已经结束")));
+    return this.post({ type: "vote", target, choice: cleanChoice(choice, m.poll), ts: Date.now() });
+  }
+
+  /** Whether I may end this poll: I started it, or I am the owner or an admin. */
+  canEndPoll(m: ChatMessage): boolean {
+    return !!m.poll && !m.poll.closed && !!this.state && !this.removed && (m.sender === this.name || this.canManage);
+  }
+
+  endPoll(target: string): Promise<void> {
+    const m = this.messages.find((x) => x.id === target);
+    if (!m || !this.canEndPoll(m)) return Promise.reject(new Error($t("只有发起人、群主和管理员能结束投票")));
+    return this.post({ type: "pollEnd", target, ts: Date.now() });
   }
 
   /** @internal Whether `by` (owner or admin) may take back a message of `author`. */
@@ -928,14 +963,14 @@ export class VeilClient {
   can(action: "edit" | "recall", m: ChatMessage): boolean {
     if (m.kind === "system" || !this.state || this.removed) return false;
     const inTime = !this.editWindow || Date.now() - (m.recv ?? m.ts) < this.editWindow * 1000;
-    if (m.sender === this.name) return inTime && (action === "recall" || m.kind === "text");
+    if (m.sender === this.name) return inTime && (action === "recall" || (m.kind === "text" && !m.poll));
     return action === "recall" && this.canManage && this.roles.get(m.sender) !== "owner" && this.members.length > 2;
   }
 
   /** Change the text of a message of mine. Encrypted like any message; others see "已编辑". */
   editText(target: string, text: string, at: string[] = []): Promise<void> {
     const m = this.messages.find((x) => x.id === target);
-    if (!m || m.kind !== "text" || m.sender !== this.name) return Promise.reject(new Error($t("这条消息不能编辑")));
+    if (!m || m.kind !== "text" || m.poll || m.sender !== this.name) return Promise.reject(new Error($t("这条消息不能编辑")));
     if (!this.can("edit", m)) return Promise.reject(new Error($t("发出超过 {limit}的消息不能再编辑", { limit: editWindowText(this.editWindow) })));
     if (!text.trim()) return Promise.reject(new Error($t("内容不能为空")));
     const p: Extract<Payload, { type: "edit" }> = { type: "edit", target, text, ts: Date.now() };
@@ -1009,7 +1044,7 @@ export class VeilClient {
    * ciphertext to the room's file store, then send the key and name to the
    * group in an MLS message. Resolves once the message is on its way.
    */
-  async sendFile(data: Uint8Array, name: string, mime = "", voice?: VoiceInfo): Promise<FileRef> {
+  async sendFile(data: Uint8Array, name: string, mime = "", voice?: VoiceInfo, fwd?: Forwarded): Promise<FileRef> {
     if (!this.state || this.removed) throw new Error("not in a group");
     const tmp = crypto.randomUUID();
     this.uploading.set(tmp, voice ? $t("语音消息") : name);
@@ -1026,7 +1061,8 @@ export class VeilClient {
       if (!res.ok || !body.id) throw new HttpError(res.status, body.error ?? $t("上传失败（HTTP {status}）", { status: res.status }));
       const file: FileRef = { id: body.id, name, mime, size: data.byteLength, key: enc.key, iv: enc.iv };
       if (voice) file.voice = voice;
-      await this.post({ type: "file", file, ts: Date.now() });
+      const f = cleanForwarded(fwd);
+      await this.post({ type: "file", file, ts: Date.now(), ...(f ? { fwd: f } : {}) });
       return file;
     } finally {
       this.uploading.delete(tmp);

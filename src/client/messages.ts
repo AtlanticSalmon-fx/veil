@@ -13,6 +13,7 @@ import { cleanTaskOp, type TaskOp } from "../shared/tasks.js";
 import { cleanHookOp, type HookLevel, type HookOp } from "../shared/hook.js";
 import { $t } from "../shared/i18n/index.js";
 import { plainOf } from "../shared/markdown.js";
+import { type Forwarded, type Poll, type PollState, POLL_OPTS_MAX as POLL_OPTS_LIMIT, cleanChoice, cleanForwarded, cleanPoll } from "../shared/poll.js";
 
 const td = new TextDecoder();
 /** Control and bidi-override characters (shared/ids.ts cleanDisplayName strips the same). */
@@ -75,6 +76,10 @@ export interface ChatMessage {
   edited?: number;
   /** Taken back: what is left is a note (kind "system") in its place. */
   recalled?: boolean;
+  /** A poll (kind "text"; `text` spells it out for where only text fits), with the votes so far. */
+  poll?: PollState;
+  /** Forwarded from another chat (kind "text" or "file"): who first wrote it. */
+  fwd?: Forwarded;
 }
 
 /** What a notification carries besides its text. The webhook's name is looked up by `id` (VeilClient.hooks). */
@@ -101,7 +106,15 @@ export const fileText = (f: FileRef) => (isVoice(f) ? $t("语音消息 {dur}", {
  * chat list, a notification, a quote, a search result): an attachment's
  * label, or the text without its formatting marks (shared/markdown.ts).
  */
-export const previewText = (m: Pick<ChatMessage, "kind" | "text" | "file">) => (m.kind === "file" ? fileLabel(m) : m.kind === "system" ? m.text : plainOf(m.text));
+export const previewText = (m: Pick<ChatMessage, "kind" | "text" | "file" | "poll">) =>
+  m.kind === "file" ? fileLabel(m) : m.kind === "system" ? m.text : m.poll ? $t("[投票] {q}", { q: m.poll.q }) : plainOf(m.text);
+
+/**
+ * A poll written out as text: what goes in the message's text, for clients
+ * from before polls (they show it as it is) and for search.
+ */
+export const pollText = (p: Poll) =>
+  [$t("[投票] {q}", { q: p.q }), ...p.opts.map((o, i) => `${i + 1}. ${o}`), p.multi ? $t("（可多选，用新版 Veil 投票）") : $t("（用新版 Veil 投票）")].join("\n");
 export const fileLabel = (m: Pick<ChatMessage, "text" | "file">) =>
   m.file && isVoice(m.file) ? $t("[语音] {dur}", { dur: formatDuration(m.file.voice!.dur) }) : $t("[附件] {text}", { text: m.text });
 
@@ -207,9 +220,9 @@ export interface AiMeta {
  * the sender's disappearing-message timer (seconds) when they sent it.
  */
 export type Payload =
-  | { type: "text"; text: string; ts: number; exp?: number; re?: Quote; at?: string[]; all?: boolean; th?: Quote }
+  | { type: "text"; text: string; ts: number; exp?: number; re?: Quote; at?: string[]; all?: boolean; th?: Quote; poll?: Poll; fwd?: Forwarded }
   | { type: "meta"; name: string; ts: number; avatar?: AvatarRef | null; repeat?: boolean }
-  | { type: "file"; file: FileRef; ts: number; exp?: number }
+  | { type: "file"; file: FileRef; ts: number; exp?: number; fwd?: Forwarded }
   | { type: "ai"; text: string; ai: AiMeta; ts: number; exp?: number }
   /** Disappearing messages for the group (0 = off); only the owner's and admins' count. */
   | { type: "timer"; seconds: number; ts: number; repeat?: boolean }
@@ -235,6 +248,10 @@ export type Payload =
   | ({ type: "task"; ts: number; exp?: number } & TaskOp)
   /** A webhook added or deleted, or the list again for new members (shared/hook.ts); only the owner's and admins' count. */
   | ({ type: "hook"; ts: number } & HookOp)
+  /** The sender's vote in the poll with id `target` (empty: taken back). */
+  | { type: "vote"; target: string; choice: number[]; ts: number }
+  /** End the poll with id `target`: its author, the owner or an admin. */
+  | { type: "pollEnd"; target: string; ts: number }
   /** Something a newer client sent that this one does not know: ignored. */
   | { type: "unknown" };
 
@@ -354,6 +371,12 @@ function parseObject(v: any): Payload {
     const by = typeof v.by === "string" && /^[a-z0-9_-]{1,32}$/.test(v.by) ? v.by : undefined;
     return { type: "notice", text, ts: tsOf(v.ts), ...(v.repeat === true ? { repeat: true, by } : {}) };
   }
+  if (v?.type === "vote" || v?.type === "pollEnd") {
+    if (typeof v.target !== "string" || !/^\d{1,16}$/.test(v.target)) return { type: "unknown" };
+    if (v.type === "pollEnd") return { type: "pollEnd", target: v.target, ts: tsOf(v.ts) };
+    // Which options exist is checked against the poll when it is applied.
+    return { type: "vote", target: v.target, choice: cleanChoice(v.choice, { opts: Array(POLL_OPTS_LIMIT).fill(""), multi: true }), ts: tsOf(v.ts) };
+  }
   if (v?.type === "react") {
     const emoji = cleanReaction(v.emoji);
     if (!emoji || typeof v.target !== "string" || !/^\d{1,16}$/.test(v.target)) return { type: "unknown" };
@@ -361,7 +384,8 @@ function parseObject(v: any): Payload {
   }
   if (v?.type === "file") {
     const file = parseFileRef(v.file);
-    if (file) return { type: "file", file, ts: tsOf(v.ts), ...expOf(v) };
+    const fwd = cleanForwarded(v.fwd);
+    if (file) return { type: "file", file, ts: tsOf(v.ts), ...expOf(v), ...(fwd ? { fwd } : {}) };
     return { type: "text", text: $t("[无法识别的附件]"), ts: tsOf(v.ts), ...expOf(v) };
   }
   // A payload type from a newer version: skip it (not an empty bubble).
@@ -374,6 +398,10 @@ function parseObject(v: any): Payload {
   const th = cleanQuote(v?.th);
   if (th) out.th = th;
   if (v?.all === true) out.all = true;
+  const poll = cleanPoll(v?.poll);
+  if (poll) out.poll = poll;
+  const fwd = cleanForwarded(v?.fwd);
+  if (fwd) out.fwd = fwd;
   return out;
 }
 

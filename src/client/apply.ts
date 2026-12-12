@@ -13,11 +13,12 @@ import { $t } from "../shared/i18n/index.js";
 import { makeRoom, type Task } from "../shared/tasks.js";
 import { HOOKS_MAX, openNote } from "../shared/hook.js";
 import { fromB64 } from "../shared/b64.js";
+import { cleanChoice } from "../shared/poll.js";
 import type { VeilClient } from "./veil.js";
 import { FAVS_MAX, PINS_MAX, PIN_TEXT_MAX, cut, savedKey, type Saved } from "./saved.js";
 import {
   type ChatMessage, type Leaf, type Payload,
-  REACTIONS_MAX, cleanTimer, editWindowText, effectiveTtl, fileText, hasAllTag, plainText, timerText, userToken,
+  REACTIONS_MAX, cleanTimer, editWindowText, effectiveTtl, fileText, hasAllTag, plainText, pollText, timerText, userToken,
 } from "./messages.js";
 
 /**
@@ -104,7 +105,7 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
     const late = c.editWindow > 0 && (Number(at) || Date.now()) - (m.recv ?? m.ts) > c.editWindow * 1000;
     const mine = m.sender === sender && !late;
     if (p.type === "edit") {
-      if (!mine || m.kind !== "text" || !p.text.trim()) return;
+      if (!mine || m.kind !== "text" || m.poll || !p.text.trim()) return;
       m.text = p.text;
       m.edited = p.ts || Date.now();
       if (p.at?.length) m.at = p.at;
@@ -131,6 +132,8 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
       delete m.all;
       delete m.reactions;
       delete m.edited;
+      delete m.poll;
+      delete m.fwd;
       // Its decrypted attachment goes too, and its pin.
       if (before.file) c.onExpire?.([before]);
       if (pin) c.pins = c.pins.filter((x) => x !== pin);
@@ -175,6 +178,7 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
     c.onChange?.();
     return;
   }
+  if (p.type === "vote" || p.type === "pollEnd") return applyVote(c, sender, p);
   if (p.type === "react") {
     // On a message this device has (not one from before it joined, or one
     // that has disappeared). The reaction goes when the message does.
@@ -285,20 +289,56 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
     return;
   }
   if (p.type === "file") {
-    c.push({ id: String(seq), seq, kind: "file", sender, text: fileText(p.file), file: p.file, epoch, ts: p.ts, ...timed, ...recv });
+    c.push({ id: String(seq), seq, kind: "file", sender, text: fileText(p.file), file: p.file, epoch, ts: p.ts, ...timed, ...recv, ...(p.fwd ? { fwd: p.fwd } : {}) });
     return;
   }
   if (p.type === "ai") {
     c.push({ id: String(seq), seq, kind: "ai", sender, text: p.text, ai: p.ai, epoch, ts: p.ts, ...timed, ...recv });
     return;
   }
-  const extra: Pick<ChatMessage, "re" | "at" | "all" | "th"> = {};
+  if (p.poll) {
+    // A poll is just the poll: its text is written out here (in this
+    // device's language), not taken from the sender, and it answers or
+    // mentions nobody.
+    const poll = { ...p.poll };
+    c.push({ id: String(seq), seq, kind: "text", sender, text: pollText(poll), poll, epoch, ts: p.ts, ...timed, ...recv, ...(p.th ? { th: p.th } : {}) });
+    return;
+  }
+  const extra: Pick<ChatMessage, "re" | "at" | "all" | "th" | "fwd"> = {};
+  if (p.fwd) extra.fwd = p.fwd;
   if (p.re) extra.re = p.re;
   if (p.th) extra.th = p.th;
   if (p.at?.length) extra.at = p.at;
   // "@所有人" counts only from the owner and admins.
   if (p.all && hasAllTag(p.text) && ["owner", "admin"].includes(c.roles.get(sender) ?? "")) extra.all = true;
   c.push({ id: String(seq), seq, kind: "text", sender, text: p.text, epoch, ts: p.ts, ...timed, ...extra, ...recv });
+}
+
+/**
+ * A vote, or the end of a poll, on a poll this device has (as with
+ * reactions: not one from before it joined). Each member has one vote,
+ * which a later one replaces; an empty one takes it back. Ending is for
+ * whoever started the poll, the owner and admins; after that no vote counts.
+ */
+export function applyVote(c: VeilClient, sender: string, p: Extract<Payload, { type: "vote" | "pollEnd" }>) {
+  const m = c.messages.find((x) => x.id === p.target);
+  const poll = m?.poll;
+  if (!m || !poll || poll.closed) return;
+  if (p.type === "pollEnd") {
+    const role = c.roles.get(sender);
+    if (m.sender !== sender && role !== "owner" && role !== "admin") return;
+    poll.closed = { by: sender, ts: p.ts };
+  } else {
+    const choice = cleanChoice(p.choice, poll);
+    const votes = { ...(poll.votes ?? {}) };
+    if (choice.length) votes[sender] = choice;
+    else delete votes[sender];
+    if (Object.keys(votes).length) poll.votes = votes;
+    else delete poll.votes;
+  }
+  if (!c.unsaved.includes(m)) c.unsaved.push(m);
+  c.save();
+  c.onChange?.();
 }
 
 /**
