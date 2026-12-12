@@ -152,3 +152,38 @@ export function resume(c: VeilClient) {
   c.retryMs = 1000;
   connect(c).catch(() => {});
 }
+
+/** Send a request over the socket and wait for its "ok". */
+export async function op(c: VeilClient, msg: Record<string, unknown>): Promise<void> {
+  await c.ready();
+  return new Promise((resolve, reject) => {
+    const id = crypto.randomUUID();
+    c.pendingOps.set(id, { resolve, reject });
+    try {
+      c.send({ ...msg, id });
+    } catch (e) {
+      c.pendingOps.delete(id);
+      reject(e);
+    }
+  });
+}
+
+/** Close the socket and stop every timer of the connection (VeilClient.disconnect). */
+export function disconnect(c: VeilClient) {
+  c.wantOpen = false;
+  stopBeat(c);
+  if (c.retryTimer) clearTimeout(c.retryTimer);
+  c.retryTimer = undefined;
+  if (c.syncTimer) clearTimeout(c.syncTimer);
+  c.syncTimer = undefined;
+  if (c.takeoverTimer) clearTimeout(c.takeoverTimer);
+  c.takeoverTimer = undefined;
+  if (c.profileTimer) clearTimeout(c.profileTimer);
+  c.profileTimer = undefined;
+  c.ws?.close();
+  c.ws = undefined;
+  c.connected = false;
+  // Whoever waits for a connect() that was under way.
+  c.openFailed?.();
+  c.openFailed = undefined;
+}

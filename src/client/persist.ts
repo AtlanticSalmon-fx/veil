@@ -11,6 +11,8 @@ import type { Task } from "../shared/tasks.js";
 import type { Hook } from "../shared/hook.js";
 import type { Saved } from "./saved.js";
 import type { VeilClient } from "./veil.js";
+import * as older from "./older.js";
+import { scheduleSweep } from "./timeline.js";
 import type { Store } from "./store.js";
 import { type ChatMessage, type Notice, type Payload, type Profile, type TeamAi, cleanEditWindow, cleanTimer } from "./messages.js";
 
@@ -193,4 +195,44 @@ export function snapshotRoom(c: VeilClient): SavedRoom {
     hookStash: c.hookStash,
     outbox: [...c.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
   };
+}
+
+/** Load saved state and history for a room (VeilClient.init). */
+export async function initRoom(c: VeilClient, loaded?: LoadedRoom) {
+  if (c.ownDevice) await c.device.init();
+  const saved = loaded ? loaded.saved : await c.device.store.get<SavedRoom>(`room:${c.room}`);
+  if (saved) restoreRoom(c, saved);
+  // Only the newest part of the history (also history imported from
+  // another of our devices before we joined); the rest is read when wanted.
+  const hist = loaded ?? (await loadHistory(c.device.store, c.room));
+  const all = hist.messages;
+  c.older = hist.older ?? [];
+  // Whatever disappeared while the page was closed goes before anyone sees it.
+  const now = Date.now();
+  const gone = all.filter((m) => m.expiresAt !== undefined && m.expiresAt <= now);
+  for (const m of gone) await c.device.store.del(msgKey(c.room, m));
+  c.messages = all.filter((m) => !gone.includes(m));
+  await older.peekPins(c);
+  // Older ones that disappear: found in the background, after starting.
+  if (c.older.length && c.timed !== false) {
+    const t = setTimeout(() => older.scanOlder(c).catch((e) => c.log(`[${c.name}/${c.room}] older history: ${e}`)), 3000);
+    (t as { unref?: () => void }).unref?.();
+  }
+  scheduleSweep(c);
+}
+
+/** Save state + read position together, after the current step finishes (VeilClient.save). */
+export function saveRoom(c: VeilClient) {
+  if (c.saveQueued) return;
+  c.saveQueued = true;
+  c.saving = c.saving.then(async () => {
+    c.saveQueued = false;
+    // Snapshot synchronously so state and `since` always match.
+    const rec = snapshotRoom(c);
+    const msgs = c.unsaved.splice(0);
+    // History first: if we stop in between, the next start replays from the
+    // old position and rewrites the same keys, so nothing is lost.
+    for (const m of msgs) await c.device.store.put(msgKey(c.room, m), m);
+    await c.device.store.put(`room:${c.room}`, rec);
+  }).catch((e) => c.fail(e));
 }

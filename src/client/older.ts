@@ -12,6 +12,7 @@
 import { HISTORY_PAGE, msgKey } from "./persist.js";
 import type { ChatMessage, Payload } from "./messages.js";
 import type { VeilClient } from "./veil.js";
+import { scheduleSweep } from "./timeline.js";
 
 /** Store key of a message of this room, from its id alone (ids start with the log seq). */
 export const keyOf = (room: string, id: string) => msgKey(room, { id, seq: parseInt(id, 10) } as ChatMessage);
@@ -67,7 +68,7 @@ function readBack(c: VeilClient, count: () => number): Promise<number> {
     const have = new Set(c.messages.map((m) => m.id));
     c.messages = [...add.filter((m) => !have.has(m.id)), ...c.messages];
     for (const m of add) c.peeked.delete(m.id);
-    c.scheduleSweep();
+    scheduleSweep(c);
     if (add.length) c.onChange?.();
     return add.length;
   });
@@ -138,7 +139,7 @@ export async function scanOlder(c: VeilClient): Promise<void> {
     c.timed = timed;
     c.save();
   }
-  c.scheduleSweep();
+  scheduleSweep(c);
 }
 
 /** Older messages whose time is up: out of the store. Returns how many. */

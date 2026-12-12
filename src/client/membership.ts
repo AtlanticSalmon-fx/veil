@@ -2,7 +2,7 @@
 // and getting the room to accept it (one commit wins per epoch; the others
 // catch up and rebuild), and bringing members' devices in line with the
 // directory (new devices added, revoked ones removed).
-import { type ClientState, type KeyPackage, type Proposal, createCommit, defaultProposalTypes, encode, mlsMessageEncoder, processKeyPackage, reinitCreateNewGroup, reinitGroup } from "ts-mls";
+import { type ClientState, type KeyPackage, type Proposal, createCommit, createGroup, defaultProposalTypes, encode, mlsMessageEncoder, processKeyPackage, reinitCreateNewGroup, reinitGroup } from "ts-mls";
 import { $t } from "../shared/i18n/index.js";
 import { PQ_CIPHERSUITE, SUITE_ID } from "./device.js";
 import { suspended, waitUpgrade } from "./upgrade.js";
@@ -12,6 +12,9 @@ import { HttpError } from "./device.js";
 import type { DeviceRef, Leaf } from "./messages.js";
 import { leavesOf } from "./commit.js";
 import { sendToken } from "./sealed.js";
+import { afterAdd } from "./people.js";
+
+const te = new TextEncoder();
 
 export type Verdict = { ok: true } | { ok: false; error?: string };
 /** A commit of ours waiting for the room's answer. */
@@ -165,5 +168,26 @@ export async function syncOnce(c: VeilClient) {
     if (!adds.length && !removeDevices.length) return null;
     return { proposals: [], adds, removeDevices };
   });
-  if (added) await c.afterAdd();
+  if (added) await afterAdd(c);
+}
+
+/** Start the MLS group for a room we just created on the server (VeilClient.createGroup). */
+export function startGroup(c: VeilClient, groupName: string) {
+  return c.enqueue(async () => {
+    if (c.state) throw new Error("already in a group");
+    // Our own leaf, never uploaded. The suite is fixed for the group's life.
+    const suite = c.device.groupSuite;
+    const kp = await c.device.newKeyPackage(suite);
+    c.state = await createGroup({
+      context: c.device.ctxFor(SUITE_ID[suite]),
+      groupId: te.encode(c.room),
+      keyPackage: kp.publicPackage,
+      privateKeyPackage: kp.privatePackage,
+    });
+    c.groupName = groupName;
+    c.joinEpoch = 0;
+    c.joinedAt = Date.now();
+    c.save();
+    c.onChange?.();
+  });
 }

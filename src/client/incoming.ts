@@ -6,6 +6,7 @@ import { type IncomingMessageCallback, decode, joinGroup, mlsMessageDecoder, pro
 import { fromB64, toB64 } from "../shared/b64.js";
 import { $t } from "../shared/i18n/index.js";
 import type { VeilClient } from "./veil.js";
+import * as people from "./people.js";
 import { type Leaf, type Role, parsePayload, timerText } from "./messages.js";
 import { type CommitChanges, checkCommit } from "./commit.js";
 import { applyHookItem, applyPayload, noteMembership } from "./apply.js";
@@ -22,7 +23,7 @@ export async function handle(c: VeilClient, msg: any) {
       return handleWelcome(c, msg.seq, msg.data);
     case "accepted":
       // Someone accepted an invite to this group (we are owner or admin).
-      c.addAccepted(String(msg.user), String(msg.by ?? ""));
+      people.addAccepted(c, String(msg.user), String(msg.by ?? ""));
       return;
     case "devices":
       // Someone's devices changed: add the new one / remove the revoked one.
@@ -163,7 +164,7 @@ export async function handleWelcome(c: VeilClient, seq: number, data: string) {
   c.onChange?.();
   c.scheduleDeviceSync();
   // Introduce myself: nobody here has seen my display name yet.
-  c.scheduleProfile();
+  people.scheduleProfile(c);
 }
 
 /**

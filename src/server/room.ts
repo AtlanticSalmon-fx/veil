@@ -2,355 +2,26 @@
 // commits (exactly one wins per epoch), stores ciphertext in its own SQLite
 // and fans it out over WebSockets. It never has keys: see worker.ts for the
 // overview and docs/metadata.md for what it does and does not learn.
-import { DurableObject } from "cloudflare:workers";
-import { decode, mlsMessageDecoder, wireformats, contentTypes } from "ts-mls";
-import { fromB64, toB64 } from "../shared/b64.js";
+// This file has what the worker calls and what clients send; the tables,
+// expiry, storage allowance, sockets and notifications are in room/base.ts,
+// the limits and frame types in room/protocol.ts.
 import { HOOKS_MAX, HOOK_ID_RE, hookBearerBytes, hookTokenHash } from "../shared/hook.js";
 import { isDeviceId } from "./devices.js";
-import { sendPush, subscriptionsFor, dropSubscription } from "./push.js";
 import { mayAdd } from "./consent.js";
 import { SUITE_PQ } from "./keypackages.js";
-import { poke, syncStub } from "./sync.js";
 import { langOf, tr } from "./lang.js";
-import { hit } from "./ratelimit.js";
-import { DAY, dropRoomFiles, serverRetentionDays, maxAgeMs, effectiveRetention } from "./retention.js";
-import type { Env } from "./env.js";
+import { DAY, dropRoomFiles, serverRetentionDays } from "./retention.js";
 import type { Lang } from "../shared/i18n/index.js";
+import { RoomBase } from "./room/base.js";
+import {
+  type Attachment, type ClientMsg, type CommitChanges, type DeviceRef, type LogRow, type Role, type SealedResult,
+  APP_EPOCH_GRACE, HEX64, HOOK_PER_MINUTE, MAX_CHANGES, MAX_COMMIT_FRAME, MAX_FRAME, MAX_NEW_GROUP, SEALED_PER_MINUTE, VANISH_MAX,
+  cid, frameHeader, hookShim, sha256Hex,
+} from "./room/protocol.js";
 
-/**
- * How many epochs back an application message may be encrypted for.
- * Members keep a few past epochs' receive keys (ts-mls default: 4), so a
- * message built just before someone else's commit still decrypts. 1 keeps
- * the forward-secrecy window small while removing most resends.
- */
-const APP_EPOCH_GRACE = 1;
-/** Largest chat message a client may send, base64 (attachments go to R2, not here). */
-export const MAX_FRAME = 256 * 1024;
-/**
- * Largest commit, and largest Welcome, base64. With X-Wing (docs/pq.md) a
- * commit that rekeys a group of 200 devices is ~330 KB and a Welcome for it
- * ~430 KB. Each is stored in its own SQLite row (at most 2 MB each in a
- * Durable Object), and the WebSocket limit is 32 MiB.
- */
-export const MAX_COMMIT_FRAME = 1024 * 1024;
-/** Most members one commit may add or remove. */
-const MAX_CHANGES = 50;
-/** The commit that starts a group after a ReInit adds every device back at once. */
-const MAX_NEW_GROUP = 2000;
-/** Sealed sends one room accepts per minute (no user to count them against). */
-const SEALED_PER_MINUTE = 600;
-/** Notifications one webhook may deliver per minute (counted per webhook, not per sender address). */
-const HOOK_PER_MINUTE = 30;
-const MB = 1024 * 1024;
-/** Most a room's storage may grow to, MB (ROOM_MAX_MB overrides). Ciphertext expires with retention. */
-const ROOM_MAX_MB = 100;
-/**
- * Most ciphertext all rooms with the same owner may take in per day, MB
- * (OWNER_DAY_MB overrides). Durable Object storage is shared by the whole
- * deployment (5 GB on the free plan), so one account must not be able to
- * fill it. Text is small; attachments go to R2 and are not counted here.
- */
-const OWNER_DAY_MB = 200;
-/** Bytes are billed to the owner's daily count in steps of this much (one D1 write per step). */
-const BILL_STEP = 256 * 1024;
-const HEX64 = /^[0-9a-f]{64}$/;
-/** Wait this long after a message before pushing, so a burst is one push. */
-const PUSH_DELAY_MS = 800;
-/** A device that was pushed for a room is not pushed again for it this soon (unless it came back). */
-const PUSH_GAP_MS = 60_000;
-/**
- * Entries nobody needs a notification for (read receipts, names, settings)
- * are announced to members' Sync objects at most this often.
- */
-const QUIET_GAP_MS = 30_000;
-/** Members' Sync objects are called this many at a time. */
-const POKE_BATCH = 50;
-/** A request for someone to commit (work table) is forgotten after this long: whoever connects checks anyway. */
-const WORK_MAX_AGE = DAY;
+export { MAX_FRAME, MAX_COMMIT_FRAME, ROOM_RE, roomStub, type CommitChanges, type Member, type Role, type SealedResult } from "./room/protocol.js";
 
-/** Longest disappearing-message timer, seconds (as the client's TIMER_MAX). */
-const VANISH_MAX = 365 * 86400;
-
-export const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
-/** The room's Durable Object, by room id. */
-export const roomStub = (env: Env, id: string) => env.ROOM.get(env.ROOM.idFromName(id));
-
-async function sha256Hex(b64: string): Promise<string> {
-  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", fromB64(b64) as Uint8Array<ArrayBuffer>));
-  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export type Role = "owner" | "admin" | "member";
-export interface Member {
-  user: string;
-  role: Role;
-}
-
-// Read the cleartext MLS header (group, epoch, content type). The server
-// never has keys, but the header is enough to order commits without
-// trusting what the client claims.
-function frameHeader(b64: string): { epoch: number; kind: "commit" | "app"; group: string } | null {
-  try {
-    const m = decode(mlsMessageDecoder, fromB64(b64));
-    if (!m || m.wireformat !== wireformats.mls_private_message) return null;
-    const ct = m.privateMessage.contentType;
-    const kind = ct === contentTypes.commit ? "commit" : ct === contentTypes.application ? "app" : null;
-    if (!kind) return null;
-    return { epoch: Number(m.privateMessage.epoch), kind, group: toB64(m.privateMessage.groupId) };
-  } catch {
-    return null;
-  }
-}
-
-type DeviceRef = { user: string; device: string };
-/** The sender's id for a frame, as stored with it ("" if it is not a string). */
-const cid = (id: unknown) => (typeof id === "string" ? id.slice(0, 64) : "");
-/** The membership changes a commit declared and the room allowed. */
-export type CommitChanges = {
-  adds: DeviceRef[];
-  removes: string[];
-  removeDevices: DeviceRef[];
-  /** ReInit: the group moves to this cipher suite and group id (docs/pq.md). */
-  reinit?: { suite: number; group: string };
-  /** The first commit of the group a ReInit announced (it adds everyone back). */
-  newGroup?: true;
-};
-
-type ClientMsg =
-  /**
-   * joined: whether this device is already in the MLS group (has state).
-   * caps: what this client understands beyond commits and chat messages
-   * ("hook": webhook notifications in the log).
-   */
-  | { t: "hello"; since: number; joined?: boolean; caps?: string[] }
-  | {
-      t: "commit";
-      id: string;
-      epoch: number;
-      data: string;
-      /** The Welcome for everything this commit adds (one MLS Welcome covers all new leaves). */
-      welcome?: string;
-      /** Devices this commit adds: new members' devices, or new devices of existing members. */
-      adds?: DeviceRef[];
-      /** Members this commit removes (all their devices). The server cannot read the commit, so the committer declares it. */
-      removes?: string[];
-      /** Single devices this commit removes (revoked devices, mostly). */
-      removeDevices?: DeviceRef[];
-      /** SHA-256 (hex) of the send token of the epoch this commit starts. */
-      token?: string;
-      /** This commit is a ReInit to a group of this suite and id (base64): owner and admins only (docs/pq.md). */
-      reinit?: { suite: number; group: string };
-      /** This commit starts the group the pending ReInit announced. */
-      newGroup?: boolean;
-    }
-  /** This device joined the group from the Welcome at `seq` (and saved its state): forget the Welcome. */
-  | { t: "joined"; seq: number }
-  | { t: "app"; id: string; epoch: number; data: string }
-  | { t: "role"; id: string; user: string; role: "admin" | "member" }
-  /** Register the send token (its SHA-256) for the current epoch, if nobody has. */
-  | { t: "token"; id?: string; epoch: number; hash: string }
-  /** Owner: keep messages for this many days (null = the server's default). */
-  | { t: "retention"; id: string; days: number | null }
-  /** Owner or admin: disappearing-message timer in seconds (0 = off). */
-  | { t: "vanish"; id: string; seconds: number }
-  /** Owner or admin: register a webhook's delivery token (its SHA-256, hex), or with null delete the webhook. */
-  | { t: "hook"; id: string; hook: string; hash: string | null }
-  /** This device's page went to the background (true) or came back. Away devices get push notifications. */
-  | { t: "away"; away: boolean };
-
-export type SealedResult = { status: number; body: { ok?: boolean; seq?: number; error?: string; reason?: string; epoch?: number } };
-
-type Attachment = { user: string; device: string; ready: boolean; away?: boolean; lang?: Lang; /** Understands log entries of kind "hook". */ hooks?: boolean };
-
-type LogRow = { seq: number; kind: string; epoch: number; sender: string; device: string | null; data: string; id: string | null; at: number; changes: string | null };
-/**
- * A webhook notification, for a page from before webhooks: such a page
- * stops at a log entry of a kind it does not know. It gets an entry it
- * skips without a word instead (a chat message "from before it joined"),
- * so its place in the log still moves on.
- */
-const hookShim = (r: Pick<LogRow, "seq" | "at">) => ({ seq: r.seq, kind: "app", epoch: -1, sender: "", device: null, data: "", id: "", at: r.at });
-
-export class Room extends DurableObject<Env> {
-  sql: SqlStorage;
-
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env);
-    // Clients' heartbeat (see probe() in src/client/veil.ts): answered by the
-    // runtime itself, so a sleeping room is not woken (or billed) for it.
-    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
-    this.sql = ctx.storage.sql;
-    this.schema();
-  }
-
-  /** Create or upgrade this room's tables. */
-  private schema() {
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
-      INSERT OR IGNORE INTO meta VALUES ('epoch', 0);
-      CREATE TABLE IF NOT EXISTS info (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS log (
-        seq INTEGER PRIMARY KEY AUTOINCREMENT,
-        kind TEXT NOT NULL,          -- 'commit' | 'app' | 'hook' (a webhook notification)
-        epoch INTEGER NOT NULL,      -- epoch the message was built on
-        sender TEXT NOT NULL,        -- 'hook': the webhook's id
-        data TEXT NOT NULL           -- base64 MLSMessage (ciphertext / signed commit)
-      );
-      CREATE TABLE IF NOT EXISTS welcome (user TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS members (
-        user TEXT PRIMARY KEY,
-        role TEXT NOT NULL,          -- 'owner' | 'admin' | 'member'
-        joined_seq INTEGER NOT NULL, -- log entries up to here predate them
-        added_at INTEGER NOT NULL
-      );
-      -- key packages moved to D1
-      DROP TABLE IF EXISTS keypackage;
-    `);
-    // Added after the PoC: the sender's message id, so a client that reloads
-    // mid-send can recognise its own message in the backlog.
-    if (!this.sql.exec("SELECT name FROM pragma_table_info('log') WHERE name='cid'").toArray().length) {
-      this.sql.exec("ALTER TABLE log ADD COLUMN cid TEXT");
-    }
-    // Multi-device: which device sent a message (so a user's other devices
-    // can tell it apart from their own), and which device a Welcome is for.
-    if (!this.sql.exec("SELECT name FROM pragma_table_info('log') WHERE name='device'").toArray().length) {
-      this.sql.exec("ALTER TABLE log ADD COLUMN device TEXT");
-    }
-    if (!this.sql.exec("SELECT name FROM pragma_table_info('welcome') WHERE name='device'").toArray().length) {
-      this.sql.exec("ALTER TABLE welcome ADD COLUMN device TEXT");
-    }
-    // Retention: when each entry arrived. Entries from before this column get
-    // the time of the upgrade, so they expire one retention period later.
-    if (!this.sql.exec("SELECT name FROM pragma_table_info('log') WHERE name='at'").toArray().length) {
-      this.sql.exec("ALTER TABLE log ADD COLUMN at INTEGER");
-      this.sql.exec("UPDATE log SET at=?", Date.now());
-    }
-    // Membership changes the room accepted with each commit (JSON). The
-    // commit itself is encrypted, so members check that it changes no more
-    // than this (checkCommit in veil.ts); NULL for commits from before.
-    if (!this.sql.exec("SELECT name FROM pragma_table_info('log') WHERE name='changes'").toArray().length) {
-      this.sql.exec("ALTER TABLE log ADD COLUMN changes TEXT");
-    }
-    // Sealed sender: send tokens per epoch (SHA-256 of the token, hex).
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS send_tokens (epoch INTEGER PRIMARY KEY, hash TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS log_app_at ON log(kind, at);
-      INSERT OR IGNORE INTO meta VALUES ('pruned', 0);
-      INSERT OR IGNORE INTO meta VALUES ('sealed', 0);
-      -- Push notifications: when each device was last pushed for this room.
-      CREATE TABLE IF NOT EXISTS push_sent (device TEXT PRIMARY KEY, at INTEGER NOT NULL);
-      -- One MLS Welcome covers every device a commit adds: stored once, by
-      -- the commit's seq. welcome rows then say who it is for (data '').
-      CREATE TABLE IF NOT EXISTS welcome_data (seq INTEGER PRIMARY KEY, data TEXT NOT NULL);
-      -- Something waits for a member to commit it: a member's devices changed
-      -- (admins 0: any member may), or someone agreed to join (admins 1: the
-      -- owner or an admin adds them). Devices that are not connected to this
-      -- room learn it from head() and from their Sync object.
-      CREATE TABLE IF NOT EXISTS work (user TEXT NOT NULL, admins INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user, admins));
-      -- Webhooks (shared/hook.ts): who may deliver notifications. The room
-      -- has the SHA-256 of each delivery token; never the token, the key
-      -- that encrypts the notifications, the webhook's name or who added it.
-      CREATE TABLE IF NOT EXISTS hooks (id TEXT PRIMARY KEY, hash TEXT NOT NULL, at INTEGER NOT NULL);
-      INSERT OR IGNORE INTO meta VALUES ('quiet_poked', 0);
-      INSERT OR IGNORE INTO meta VALUES ('quiet_due', 0);
-    `);
-    // Before sealed sender, chat messages were stored with their sender.
-    // Forget it: nobody needs it (members read the sender from MLS).
-    if (!this.metaGet("sealed")) {
-      this.sql.exec("UPDATE log SET sender='', device=NULL WHERE kind='app'");
-      this.sql.exec("UPDATE meta SET v=1 WHERE k='sealed'");
-    }
-  }
-
-  private metaGet(k: string): number {
-    return this.sql.exec<{ v: number }>("SELECT v FROM meta WHERE k=?", k).toArray()[0]?.v ?? 0;
-  }
-
-  private infoGet(k: string): string | undefined {
-    return this.sql.exec<{ v: string }>("SELECT v FROM info WHERE k=?", k).toArray()[0]?.v;
-  }
-
-  /** The owner's choice for this room, or null for the server default. */
-  private roomRetention(): number | null {
-    const v = this.infoGet("retention");
-    return v === undefined ? null : Number(v);
-  }
-
-  private retentionDays(): number {
-    return effectiveRetention(serverRetentionDays(this.env), this.roomRetention());
-  }
-
-  private retentionInfo() {
-    return { t: "retention", days: this.retentionDays(), room: this.roomRetention(), server: serverRetentionDays(this.env), vanish: this.vanish() };
-  }
-
-  /** Disappearing-message timer (seconds, 0 = off), as the owner or an admin told the room. */
-  private vanish(): number {
-    return Number(this.infoGet("vanish") ?? 0) || 0;
-  }
-
-  private maxAge(): number {
-    return maxAgeMs(this.retentionDays(), this.vanish());
-  }
-
-  /**
-   * After how long the room forgets who sent a commit (account and device;
-   * docs/metadata.md, A): the room's retention, or 30 days where messages
-   * are kept forever. Members' clients use it to recognise their own commits
-   * and to check that the device that sent a commit also signed it; after
-   * this, they read the committer from MLS only.
-   */
-  private commitIdentityAge(): number {
-    return (this.retentionDays() || 30) * DAY;
-  }
-
-  /**
-   * Delete chat messages and notifications older than the retention period. Commits stay (see
-   * docs/metadata.md), but who sent them is forgotten after commitIdentityAge().
-   */
-  private prune(now = Date.now()) {
-    this.sql.exec("UPDATE log SET sender='', device=NULL WHERE kind='commit' AND sender != '' AND at < ?", now - this.commitIdentityAge());
-    const age = this.maxAge();
-    if (!age) return;
-    const cutoff = now - age;
-    const max = this.sql.exec<{ m: number | null }>("SELECT MAX(seq) AS m FROM log WHERE kind IN ('app','hook') AND at < ?", cutoff).one().m;
-    if (max === null) return;
-    this.sql.exec("DELETE FROM log WHERE kind IN ('app','hook') AND at < ?", cutoff);
-    if (max > this.metaGet("pruned")) this.sql.exec("UPDATE meta SET v=? WHERE k='pruned'", max);
-  }
-
-  /**
-   * With disappearing messages on, this room's attachments go when its
-   * messages do (the daily cron would be far too late).
-   */
-  private async pruneFiles(now = Date.now()) {
-    const v = this.vanish();
-    const id = this.infoGet("id");
-    if (!v || !id) return 0;
-    const rows = await this.env.DB.prepare("SELECT id FROM files WHERE room=? AND created_at < ? LIMIT 500")
-      .bind(id, now - v * 1000)
-      .all<{ id: string }>();
-    if (!rows.results.length) return 0;
-    await this.env.FILES.delete(rows.results.map((r) => `${id}/${r.id}`));
-    await this.env.DB.batch(rows.results.map((r) => this.env.DB.prepare("DELETE FROM files WHERE id=?").bind(r.id)));
-    return rows.results.length;
-  }
-
-  /** Make sure an alarm fires when the oldest message expires. */
-  private async scheduleExpiry() {
-    const age = this.maxAge();
-    const oldest = age ? this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind IN ('app','hook')").one().a : null;
-    // Commits whose sender is still on record.
-    const named = this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind='commit' AND sender != ''").one().a;
-    // A quiet entry that members' Sync objects have not been told about yet.
-    const quiet = this.metaGet("quiet_due") || null;
-    const dues = [oldest === null ? null : oldest + age, named === null ? null : named + this.commitIdentityAge(), quiet].filter((x): x is number => x !== null);
-    if (!dues.length) return;
-    const due = Math.max(Math.min(...dues), Date.now() + 1000);
-    const cur = await this.ctx.storage.getAlarm();
-    if (cur === null || cur > due) await this.ctx.storage.setAlarm(due);
-  }
-
+export class Room extends RoomBase {
   /** Debug: move every entry `days` back in time, then expire. Returns the pruned mark. */
   async debugAge(days: number) {
     this.sql.exec("UPDATE log SET at = at - ?", days * DAY);
@@ -482,17 +153,7 @@ export class Room extends DurableObject<Env> {
     this.send(ws, { t: "ok", id: msg.id });
   }
 
-  /** Bytes taken in since the last step billed to the owner (in memory; a little is lost when the room sleeps). */
-  private unbilled = 0;
-  /** The owner's daily allowance ran out: refuse new ciphertext until then. */
-  private pausedUntil = 0;
-
-  /**
-   * May the room store `bytes` more of ciphertext? Checks this room's size
-   * and the owner's daily allowance. Returns an error message, or null.
-   */
   /** Tests only (VEIL_DEBUG): caps for this room, MB. */
-  private testLimits = { max: 0, day: 0 };
   async debugLimits(max: number, day: number) {
     if (this.env.VEIL_DEBUG !== "1") return { ok: false };
     this.testLimits = { max, day };
@@ -500,131 +161,6 @@ export class Room extends DurableObject<Env> {
     return { ok: true, size: this.ctx.storage.sql.databaseSize };
   }
 
-  private async admit(bytes: number, lang: Lang): Promise<string | null> {
-    const max = (this.testLimits.max || Number(this.env.ROOM_MAX_MB) || ROOM_MAX_MB) * MB;
-    if (this.ctx.storage.sql.databaseSize + bytes > max) return tr(lang, "这个群的存储空间满了，请等旧消息过期，或让群主缩短消息保存时间");
-    if (Date.now() < this.pausedUntil) return tr(lang, "这个群主名下的群今天收发的数据太多了，请明天再试");
-    this.unbilled += bytes;
-    if (this.unbilled < BILL_STEP) return null;
-    const steps = Math.floor(this.unbilled / BILL_STEP);
-    this.unbilled -= steps * BILL_STEP;
-    const owner = this.memberList().find((m) => m.role === "owner")?.user ?? `room:${this.infoGet("id") ?? ""}`;
-    const perDay = this.testLimits.day || Number(this.env.OWNER_DAY_MB) || OWNER_DAY_MB;
-    const wait = await hit(this.env.DB, `store:${owner}`, { max: Math.ceil((perDay * MB) / BILL_STEP), windowMs: DAY }, steps);
-    if (wait === null) return null;
-    this.pausedUntil = Date.now() + wait;
-    return tr(lang, "这个群主名下的群今天收发的数据太多了，请明天再试");
-  }
-
-  private announceQueued = false;
-  private loudQueued = false;
-
-  /**
-   * A new entry is in the log. Devices connected here already have it. For
-   * the others, a moment later (so a burst is one round):
-   *
-   *  - every member's Sync object is told "this room is at seq N" (sync.ts),
-   *    so their devices that keep no connection to this room (lazy.ts on the
-   *    client) connect, catch up and leave again;
-   *  - for a chat message (`loud`), devices that are not in front of anyone
-   *    get a push notification.
-   *
-   * Entries nobody is notified about (read receipts, names, settings) are
-   * announced at once only if none was in the last QUIET_GAP_MS; otherwise
-   * the alarm does it when that time is up. Commits are not held back
-   * (`soon`): a device may be waiting for the Welcome that came with one.
-   */
-  private changed(loud: boolean, soon = loud) {
-    if (loud) this.loudQueued = true;
-    if (!soon && !this.announceQueued) {
-      const now = Date.now();
-      const last = this.metaGet("quiet_poked");
-      if (now - last < QUIET_GAP_MS) {
-        // scheduleExpiry() (every caller runs it next) sets the alarm.
-        if (!this.metaGet("quiet_due")) this.sql.exec("UPDATE meta SET v=? WHERE k='quiet_due'", last + QUIET_GAP_MS);
-        return;
-      }
-    }
-    if (this.announceQueued) return;
-    this.announceQueued = true;
-    const run = new Promise((r) => setTimeout(r, PUSH_DELAY_MS))
-      .then(() => {
-        this.announceQueued = false;
-        const loud = this.loudQueued;
-        this.loudQueued = false;
-        return this.announce(loud);
-      })
-      .catch((e) => console.error("announce", e))
-      .finally(() => (this.announceQueued = false));
-    this.ctx.waitUntil(run);
-  }
-
-  /** Tell members' Sync objects where the log is now, then push (for a chat message). */
-  private async announce(loud: boolean) {
-    const id = this.infoGet("id");
-    if (!id) return;
-    this.sql.exec("UPDATE meta SET v=? WHERE k='quiet_poked'", Date.now());
-    this.sql.exec("UPDATE meta SET v=0 WHERE k='quiet_due'");
-    const seq = this.sql.exec<{ m: number | null }>("SELECT MAX(seq) AS m FROM log").one().m ?? 0;
-    const present = await this.tellSync(this.memberList().map((m) => m.user), (stub, here) => stub.room(id, seq, loud, here));
-    if (loud) await this.pushNow(id, present);
-  }
-
-  /**
-   * Call the Sync object of each of these users, with the user's devices
-   * that are connected here (they need no telling). Returns the devices the
-   * Sync objects say are in front of someone right now.
-   */
-  private async tellSync(users: string[], call: (stub: ReturnType<typeof syncStub>, here: string[]) => Promise<string[]>): Promise<Set<string>> {
-    const here = new Map<string, string[]>();
-    for (const ws of this.sockets()) {
-      const a = ws.deserializeAttachment() as Attachment;
-      here.set(a.user, [...(here.get(a.user) ?? []), a.device]);
-    }
-    const present = new Set<string>();
-    for (let i = 0; i < users.length; i += POKE_BATCH) {
-      await Promise.all(
-        users.slice(i, i + POKE_BATCH).map((u) =>
-          call(syncStub(this.env, u), here.get(u) ?? [])
-            .then((p) => p.forEach((d) => present.add(d)))
-            .catch((e) => console.log(`sync room: ${(e as Error)?.message ?? e}`)),
-        ),
-      );
-    }
-    return present;
-  }
-
-  /**
-   * Someone posted a chat message: send a push to members' devices that are
-   * not in front of anyone: no page open, or the page is in the background.
-   * A page is "here" when it is connected to this room and not away, or when
-   * its user's Sync object says so (`present`; devices that only connect to
-   * the rooms they have open). The push carries only this room's id,
-   * encrypted to the device (push.ts); a device that was pushed is left
-   * alone for PUSH_GAP_MS unless it comes back in between. The server does
-   * not know who sent the message (sealed sender), so the sender's own
-   * other devices are notified too, if they are away.
-   */
-  private async pushNow(id: string, present: Set<string>) {
-    const users = this.memberList().map((m) => m.user);
-    const here = new Set(this.sockets((a) => !a.away).map((ws) => (ws.deserializeAttachment() as Attachment).device));
-    const subs = (await subscriptionsFor(this.env.DB, users, id)).filter((s) => !here.has(s.device) && !present.has(s.device));
-    const now = Date.now();
-    const due = subs.filter((s) => {
-      const last = this.sql.exec<{ at: number }>("SELECT at FROM push_sent WHERE device=?", s.device).toArray()[0]?.at;
-      return !last || now - last >= PUSH_GAP_MS;
-    });
-    for (const s of due) this.sql.exec("INSERT OR REPLACE INTO push_sent VALUES (?, ?)", s.device, now);
-    await Promise.all(
-      due.map((s) =>
-        sendPush(this.env, s, id)
-          .then(async (ok) => {
-            if (!ok) await dropSubscription(this.env.DB, s.device);
-          })
-          .catch((e) => console.warn("push send", e)),
-      ),
-    );
-  }
 
   /**
    * Where this room's log is, for a member's device that is not connected:
@@ -638,44 +174,6 @@ export class Room extends DurableObject<Env> {
     return { seq, work: this.workFor(me.role) };
   }
 
-  private workFor(role: Role): number {
-    return (
-      this.sql
-        .exec<{ m: number | null }>("SELECT MAX(at) AS m FROM work WHERE at > ? AND (admins = 0 OR ?)", Date.now() - WORK_MAX_AGE, role === "member" ? 0 : 1)
-        .one().m ?? 0
-    );
-  }
-
-  /**
-   * Something needs a commit from a member (see the work table), and maybe
-   * none of those who could make it is connected. Note it, and tell the Sync
-   * objects of `users`; their devices connect and do it (one commit wins,
-   * the others find nothing left to do).
-   */
-  private async needsWork(about: string, admins: boolean, users: string[]) {
-    const id = this.infoGet("id");
-    if (!id) return;
-    this.sql.exec("DELETE FROM work WHERE at <= ?", Date.now() - WORK_MAX_AGE);
-    this.sql.exec("INSERT OR REPLACE INTO work VALUES (?, ?, ?)", about, admins ? 1 : 0, Date.now());
-    await this.tellSync([...new Set(users)], (stub, here) => stub.work(id, about, here));
-  }
-
-  private managers(): string[] {
-    return this.memberList().filter((m) => m.role !== "member").map((m) => m.user);
-  }
-
-  get epoch(): number {
-    return this.sql.exec<{ v: number }>("SELECT v FROM meta WHERE k='epoch'").one().v;
-  }
-
-  private member(user: string): { role: Role; joined_seq: number } | undefined {
-    return this.sql.exec<{ role: Role; joined_seq: number }>("SELECT role, joined_seq FROM members WHERE user=?", user).toArray()[0];
-  }
-
-  private memberList(): Member[] {
-    return this.sql.exec<{ user: string; role: Role }>("SELECT user, role FROM members ORDER BY added_at, user").toArray();
-  }
-
   /** Called once by the worker when the room is created. */
   async init(id: string, owner: string) {
     if (this.sql.exec("SELECT 1 FROM members LIMIT 1").toArray().length) throw new Error("room already exists");
@@ -683,26 +181,6 @@ export class Room extends DurableObject<Env> {
     this.sql.exec("INSERT INTO members VALUES (?, 'owner', 0, ?)", owner, Date.now());
     await this.env.DB.prepare("INSERT INTO rooms (id, owner, created_at) VALUES (?, ?, ?)").bind(id, owner, Date.now()).run();
     await this.mirror();
-  }
-
-  /**
-   * Copy the member list to D1 so users can list their rooms, and tell
-   * whoever was added, removed or got a new role that their list changed (sync.ts).
-   */
-  private async mirror() {
-    const id = this.sql.exec<{ v: string }>("SELECT v FROM info WHERE k='id'").toArray()[0]?.v;
-    if (!id) return;
-    const rows = this.sql.exec<{ user: string; role: string; added_at: number }>("SELECT user, role, added_at FROM members").toArray();
-    const db = this.env.DB;
-    const [before] = await db.batch<{ user: string; role: string }>([
-      db.prepare("SELECT user, role FROM room_members WHERE room=?").bind(id),
-      db.prepare("DELETE FROM room_members WHERE room=?").bind(id),
-      ...rows.map((r) => db.prepare("INSERT INTO room_members (room, user, role, added_at) VALUES (?, ?, ?, ?)").bind(id, r.user, r.role, r.added_at)),
-    ]);
-    const was = new Map(before.results.map((r) => [r.user, r.role]));
-    const changed = rows.filter((r) => was.get(r.user) !== r.role).map((r) => r.user);
-    for (const u of was.keys()) if (!rows.some((r) => r.user === u)) changed.push(u);
-    if (changed.length) await poke(this.env, changed, "rooms");
   }
 
   /** Demo mode's daily wipe (demo.ts): forget everything and drop every connection. */
@@ -745,34 +223,6 @@ export class Room extends DurableObject<Env> {
     this.ctx.acceptWebSocket(pair[1]);
     pair[1].serializeAttachment({ user, device, ready: false, lang } satisfies Attachment);
     return new Response(null, { status: 101, webSocket: pair[0] });
-  }
-
-  private langOf(ws: WebSocket): Lang {
-    return (ws.deserializeAttachment() as Attachment | null)?.lang ?? "zh";
-  }
-
-  private send(ws: WebSocket, msg: unknown) {
-    try {
-      ws.send(JSON.stringify(msg));
-    } catch {
-      /* socket already gone */
-    }
-  }
-
-  private sockets(filter?: (a: Attachment) => boolean): WebSocket[] {
-    return this.ctx.getWebSockets().filter((ws) => {
-      const a = ws.deserializeAttachment() as Attachment | null;
-      return !!a?.ready && (!filter || filter(a));
-    });
-  }
-
-  private broadcast(msg: unknown) {
-    const s = JSON.stringify(msg);
-    for (const ws of this.sockets()) {
-      try {
-        ws.send(s);
-      } catch {}
-    }
   }
 
   /**
@@ -823,20 +273,6 @@ export class Room extends DurableObject<Env> {
       if (m && m.role !== "member") this.send(ws, { t: "accepted", user, by });
     }
     await this.needsWork(user, true, this.managers());
-  }
-
-  /** Who owns these devices, and are they revoked (D1). */
-  private async deviceOwners(ids: string[]): Promise<Map<string, { user: string; revoked: boolean }>> {
-    const out = new Map<string, { user: string; revoked: boolean }>();
-    const uniq = [...new Set(ids)].filter(isDeviceId);
-    for (let i = 0; i < uniq.length; i += 50) {
-      const part = uniq.slice(i, i + 50);
-      const rows = await this.env.DB.prepare(`SELECT id, user, revoked_at FROM devices WHERE id IN (${part.map(() => "?").join(",")})`)
-        .bind(...part)
-        .all<{ id: string; user: string; revoked_at: number | null }>();
-      for (const r of rows.results) out.set(r.id, { user: r.user, revoked: !!r.revoked_at });
-    }
-    return out;
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {

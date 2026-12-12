@@ -46,7 +46,8 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 | 文件 | 职责 |
 |---|---|
 | `worker.ts` | 入口：路由、安全响应头、建群和群列表、匿名发送接口、WebSocket 升级、定时任务 |
-| `room.ts` | `Room` Durable Object：成员和角色、提交排序、密文记录、广播、到期删除、触发推送 |
+| `room.ts` | `Room` Durable Object：worker 调用的和客户端发来的（成员和角色、提交排序、密文记录、广播） |
+| `room/base.ts`、`room/protocol.ts` | `Room` 的底层：表结构、到期删除、存储额度、WebSocket、通知 Sync 和推送；各项上限和客户端发来的帧格式 |
 | `sync.ts` | `Sync` Durable Object（同步），每个用户一个：每台设备连它一条，群列表、新设备请求、聊天记录请求有变化时收到 `rooms`、`links`、`history`，不用轮询。群有新记录、或者等人去提交（成员的设备变了、有人同意进群）时，群把 `room`、`work` 发到成员的同步对象，设备因此只需连正在用的群（客户端 `src/client/lazy.ts`：当前群常连，最近用过的最多 4 个保持 10 分钟，其他群有动静时连上补齐、空闲 60 秒断开）。它不存东西；设备启动和重连时问一次每个群的进度（`GET /api/rooms/heads`），连接断开时网页每 2 分钟查一次。设备是否在前台（要不要推送）也由这条连接判断 |
 | `env.ts` | Worker 拿到的全部绑定和设置 |
 | `retention.ts` | 密文保留多久；定时任务里的附件清理 |
@@ -67,7 +68,9 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 
 | 文件 | 做什么 |
 |---|---|
-| `veil.ts` | `VeilClient` 类：群的状态、界面调用的操作、定时消失 |
+| `veil.ts` | `VeilClient` 类：群的状态和界面调用的操作（多数只有一行，调用下面这些文件） |
+| `compose.ts`、`lists.ts` | 成员发的东西（文字、投票、编辑、撤回、回应、已读、文件）；置顶、待办、Webhook |
+| `people.ts`、`timeline.ts` | 加人、移人、把新成员看不到的再告诉他们；定时消失、从另一台设备合并来的记录 |
 | `socket.ts` | 群的 WebSocket：连接、补拉、退避重连、心跳 |
 | `incoming.ts` | 连接上收到的东西：成员名单、Welcome、日志里的提交和聊天消息、请求的回复 |
 | `apply.ts` | 解密后的每种负载带来什么变化（消息、置顶、待办、编辑、设置等），以及谁能做什么 |
@@ -75,7 +78,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 | `membership.ts` | 提交：生成、让群接受；让成员的设备和目录一致 |
 | `persist.ts` | 一个群在设备上保存哪些东西，刷新后接着用（`SavedRoom`） |
 | `messages.ts`、`commit.ts` | 负载类型和清洗；核对提交没有超出群允许的范围 |
-| `device.ts`、`account.ts`、`history.ts`、`files.ts`、`store.ts`、`ai.ts` 等 | 一件事一个文件，开头有注释 |
+| `device.ts`、`account.ts`、`history.ts` + `historySync.ts`、`files.ts`、`store.ts`、`ai.ts` 等 | 一件事一个文件，开头有注释 |
 
 网页的状态在 `web/session.ts`，界面组件都从它导入。它本身只管登录、退出和打开聊天，其余在 `web/session/` 下：`core.ts` 是共用的 `ui` 状态、设备和群列表，另有 `rooms.ts`、`devices.ts`、`invites.ts`、`people.ts`、`views.ts`、`favorites.ts`、`ai.ts`。聊天界面 `RoomView.vue` 的标题栏在 `RoomHeader.vue`，各块逻辑在 `web/room/`。
 
@@ -103,7 +106,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 
 ## 保持可维护的几条规矩
 
-- **服务端表结构只增不改。** D1 只加新的迁移文件，编号排在 `main` 上最后一个之后；CI 会拒绝改动已有迁移的 PR。Durable Object 在 `Room.schema()` 里升级自己的表，这个函数每次启动都会跑，必须能重复执行。
+- **服务端表结构只增不改。** D1 只加新的迁移文件，编号排在 `main` 上最后一个之后；CI 会拒绝改动已有迁移的 PR。Durable Object 在 `RoomBase.schema()`（`room/base.ts`） 里升级自己的表，这个函数每次启动都会跑，必须能重复执行。
 - **旧页面会遇到新服务器。** 浏览器可能有一阵子还在跑比服务器旧的页面（Service Worker 缓存、没关的标签页）。所以新的消息负载要让旧客户端可以跳过，服务器回答里新加的字段要是可选的。
 - **排序路径上不能有 `await`。** 从读群的 epoch 到写入记录之间（`Room.onCommit`、`Room.sealed`）不能让出执行，否则两个提交可能都胜出。代码里有注释标出这些段落。
 - **每句文字都能翻译。** 中文原句就是消息 id；缺英文时 `npm run test:i18n` 会失败。
@@ -112,6 +115,5 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 
 ## 已知的毛糙之处
 
-- `RoomView.vue`（约 850 行）里还有消息列表和输入框：两者共用回复、编辑、@成员的状态，拆开就得把这些状态来回传。`VeilClient` 约 1100 行，大多是界面调用的短方法。
-- `web/` 没有做类型检查（`tsconfig.json` 只包含 `src/`）。
+- `RoomView.vue`（约 940 行，五分之一是样式）里还有消息列表和输入框：两者共用回复、编辑、@成员的状态，拆开就得把这些状态来回传。`VeilClient` 约 940 行，大多是界面调用的短方法。
 - 各功能更细的设计说明（`docs/development.md`、`chat.md`、`threads.md` 等）目前只有中文。
