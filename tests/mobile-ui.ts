@@ -385,7 +385,7 @@ async function main() {
   );
   check(
     "「更多」是带文字的菜单，每项一行、不小于 44px",
-    more.map((m) => m.text).join("|") === "AI 摘要|发起投票|搜索聊天记录|图片、文件和链接|免打扰" && more.every((m) => m.h >= 44 && m.w >= 180),
+    more.map((m) => m.text).join("|") === "AI 摘要|发起投票|搜索聊天记录|图片、文件和链接|导出聊天记录|免打扰" && more.every((m) => m.h >= 44 && m.w >= 180),
     JSON.stringify(more),
   );
   await shot("more-menu");

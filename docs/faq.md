@@ -64,6 +64,10 @@ The software is free (AGPL-3.0). A small team normally fits within Cloudflare's 
 
 The one-click path runs on Cloudflare, so for that deployment, yes: Cloudflare carries the traffic and stores the ciphertext and metadata. If you would rather not, the same code runs in Docker on workerd (Cloudflare's open-source runtime) with Caddy for HTTPS, on any machine, including a private network with no public domain: [self-host.md](self-host.md).
 
+## Can we take our chat history with us?
+
+Yes. Anyone can export one chat or all of them as a ZIP: a web page that opens in any browser and a JSON file for programs, optionally with the images and files. The export is decrypted on their own device and does not go through the server. Disappearing messages are not exported. See [export.md](export.md).
+
 ## Which devices does it work on?
 
 Any modern browser on desktop or phone, installable as an app (PWA) with push notifications; on iPhone, add it to the home screen to get notifications. There is an Android app (APK in every [release](https://github.com/AtlanticSalmon-fx/veil/releases)). There is no iOS app in the App Store yet.

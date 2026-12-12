@@ -64,6 +64,10 @@ Signal 和 Session 是别人运营、面向所有人的应用。你没法给自�
 
 一键部署这条路跑在 Cloudflare 上，所以这种部署方式下，是的：流量经过 Cloudflare，密文和元数据也存在那里。不想这样的话，同一份代码可以用 Docker 跑在 workerd（Cloudflare 开源的运行时）上，配 Caddy 自动 HTTPS，任何机器都行，没有公网域名的内网也可以：[self-host.zh-CN.md](self-host.zh-CN.md)。
 
+## 聊天记录能带走吗？
+
+能。每个人都可以把一个或全部聊天导出成 ZIP：一个用浏览器就能看的网页、一个给程序读的 JSON，可以选带上图片和文件。导出在自己的设备上解密完成，不经过服务器。定时消失的消息不导出。详见 [export.zh-CN.md](export.zh-CN.md)。
+
 ## 能在哪些设备上用？
 
 电脑和手机上的现代浏览器都行，可以安装成 App（PWA）并收推送通知；iPhone 要先添加到主屏幕才能收通知。有安卓 App（每个 [Release](https://github.com/AtlanticSalmon-fx/veil/releases) 都附 APK）。App Store 上还没有 iOS App。

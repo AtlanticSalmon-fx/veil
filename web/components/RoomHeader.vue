@@ -4,7 +4,7 @@
 // which fold into a "more" menu on a phone. The panels they open belong to
 // RoomView; this only says which one was asked for.
 import { computed, ref } from "vue";
-import { Bell, BellOff, ChevronLeft, Ellipsis, FolderOpen, ListTodo, Search, Sparkles, Timer, Users, Vote } from "@lucide/vue";
+import { Bell, BellOff, ChevronLeft, Ellipsis, FileDown, FolderOpen, ListTodo, Search, Sparkles, Timer, Users, Vote } from "@lucide/vue";
 import Avatar from "./Avatar.vue";
 import { dmPeer, guard, room, roomAvatar, roomTitle, select, ui } from "../session.js";
 import { notifyUi, setMuted } from "../notify.js";
@@ -12,7 +12,7 @@ import { timerText } from "../../src/client/messages.js";
 import { $t } from "../i18n/index.js";
 
 const props = defineProps<{ id: string; membersOpen: boolean }>();
-const emit = defineEmits<{ tasks: []; summary: []; search: []; files: []; members: []; poll: [] }>();
+const emit = defineEmits<{ tasks: []; summary: []; search: []; files: []; members: []; poll: []; export: [] }>();
 /** Starting a poll needs a group this device is in, and that I am still in. */
 const canPoll = computed(() => (void ui.tick, !!c.value?.state && !gone.value));
 
@@ -60,6 +60,7 @@ const showMore = ref(false);
       <button v-if="canPoll" id="newPoll" class="icon-btn" :title="$t('发起投票')" @click="emit('poll')"><Vote /><span class="lbl">{{ $t('发起投票') }}</span></button>
       <button id="searchRoom" class="icon-btn" :title="$t('在这个群里搜索聊天记录（只在本机搜索）')" @click="emit('search')"><Search /><span class="lbl">{{ $t('搜索聊天记录') }}</span></button>
       <button id="openFiles" class="icon-btn" :title="$t('图片、文件和链接（只看本机已解密的记录）')" @click="emit('files')"><FolderOpen /><span class="lbl">{{ $t('图片、文件和链接') }}</span></button>
+      <button id="exportRoom" class="icon-btn" :title="$t('导出聊天记录（在本机解密后保存）')" @click="emit('export')"><FileDown /><span class="lbl">{{ $t('导出聊天记录') }}</span></button>
       <button id="muteRoom" class="icon-btn" :class="{ on: muted }" :title="muted ? $t('已免打扰：这个群的新消息不通知。点一下恢复') : $t('免打扰：这个群的新消息不通知')" @click="toggleMute">
         <BellOff v-if="muted" /><Bell v-else /><span class="lbl">{{ muted ? $t('取消免打扰') : $t('免打扰@@动作') }}</span>
       </button>
