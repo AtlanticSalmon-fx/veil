@@ -9,7 +9,7 @@ import type { VeilClient } from "./veil.js";
 import * as people from "./people.js";
 import { type Leaf, type Role, parsePayload, timerText } from "./messages.js";
 import { type CommitChanges, checkCommit } from "./commit.js";
-import { applyHookItem, applyPayload, noteMembership } from "./apply.js";
+import { applyHookItem, applyPayload, dropDeadHooks, noteMembership } from "./apply.js";
 import { readFor } from "./older.js";
 import { finishUpgrade, joinNewGroup, scheduleTakeover, suspended } from "./upgrade.js";
 
@@ -17,6 +17,12 @@ export async function handle(c: VeilClient, msg: any) {
   switch (msg.t) {
     case "members":
       c.roles = new Map((msg.members as { user: string; role: Role }[]).map((m) => [m.user, m.role]));
+      // With it, the webhooks the room still takes notifications for (a
+      // server from before that says nothing). On connecting this comes
+      // before the backlog, which may hold the message that deleted one:
+      // looked at after it.
+      c.liveHooks = Array.isArray(msg.hooks) ? msg.hooks.map(String) : undefined;
+      if (c.liveHooks && c.connected) dropDeadHooks(c, c.liveHooks);
       c.onChange?.();
       return;
     case "welcome":
@@ -53,6 +59,7 @@ export async function handle(c: VeilClient, msg: any) {
         );
       }
       for (const item of msg.items) await handleLogItem(c, item);
+      if (c.liveHooks && c.state) dropDeadHooks(c, c.liveHooks);
       // Saved outbox entries the server never stored: send them again.
       for (const id of c.restoredOutbox) {
         const p = c.pendingApp.get(id);

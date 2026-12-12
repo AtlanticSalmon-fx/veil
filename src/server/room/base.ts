@@ -94,11 +94,19 @@ export abstract class RoomBase extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS work (user TEXT NOT NULL, admins INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user, admins));
       -- Webhooks (shared/hook.ts): who may deliver notifications. The room
       -- has the SHA-256 of each delivery token; never the token, the key
-      -- that encrypts the notifications, the webhook's name or who added it.
+      -- that encrypts the notifications, or the webhook's name. by: the
+      -- owner or admin who added it, so that it stops working when they are
+      -- no longer one (empty: added before the room kept this).
       CREATE TABLE IF NOT EXISTS hooks (id TEXT PRIMARY KEY, hash TEXT NOT NULL, at INTEGER NOT NULL);
+      -- What webhooks delivered today (bytes), and when "today" started.
+      INSERT OR IGNORE INTO meta VALUES ('hook_day', 0);
+      INSERT OR IGNORE INTO meta VALUES ('hook_bytes', 0);
       INSERT OR IGNORE INTO meta VALUES ('quiet_poked', 0);
       INSERT OR IGNORE INTO meta VALUES ('quiet_due', 0);
     `);
+    if (!this.sql.exec("SELECT name FROM pragma_table_info('hooks') WHERE name='by'").toArray().length) {
+      this.sql.exec("ALTER TABLE hooks ADD COLUMN by TEXT NOT NULL DEFAULT ''");
+    }
     // Before sealed sender, chat messages were stored with their sender.
     // Forget it: nobody needs it (members read the sender from MLS).
     if (!this.metaGet("sealed")) {
@@ -203,7 +211,7 @@ export abstract class RoomBase extends DurableObject<Env> {
   protected pausedUntil = 0;
 
   /** Tests only (VEIL_DEBUG): caps for this room, MB. */
-  protected testLimits = { max: 0, day: 0 };
+  protected testLimits = { max: 0, day: 0, hook: 0 };
 
   /**
    * May the room store `bytes` more of ciphertext? Checks this room's size
@@ -368,6 +376,22 @@ export abstract class RoomBase extends DurableObject<Env> {
 
   protected member(user: string): { role: Role; joined_seq: number } | undefined {
     return this.sql.exec<{ role: Role; joined_seq: number }>("SELECT role, joined_seq FROM members WHERE user=?", user).toArray()[0];
+  }
+
+  /** The member list as connected devices get it, with the ids of the webhooks the room still takes notifications for. */
+  protected membersFrame() {
+    return { t: "members" as const, members: this.memberList(), hooks: this.sql.exec<{ id: string }>("SELECT id FROM hooks ORDER BY at, id").toArray().map((h) => h.id) };
+  }
+
+  /**
+   * A webhook lives as long as whoever added it may manage webhooks: its
+   * configuration (the delivery token) is in their hands, so when they are
+   * removed, leave or stop being an admin, the room stops taking its
+   * notifications. Call after the member list changed, before telling
+   * devices (membersFrame).
+   */
+  protected dropOrphanHooks() {
+    this.sql.exec("DELETE FROM hooks WHERE by != '' AND by NOT IN (SELECT user FROM members WHERE role IN ('owner', 'admin'))");
   }
 
   protected memberList(): Member[] {

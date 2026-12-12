@@ -8,6 +8,7 @@
 //     refuses sign-in and keeps the ID taken; unsuspending lets them sign in
 //   - reports are deleted after their time (tidy.ts)
 // Run: npm run dev  (in another shell), then npm run test:moderation
+import { parseHookConfig, postNote } from "../src/shared/hook.ts";
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
@@ -91,13 +92,18 @@ async function main() {
   await A.createGroup("屏蔽测试");
   // B blocked A: A may not add B to a new group via "anyone may add me"...
   const claimNew = await a.call(`/keypackages/${b.name}/claim`, "POST", { room });
-  check("被屏蔽的人不能领对方的 KeyPackage 拉进新群", claimNew.status === 403 && claimNew.body.consent === true, JSON.stringify(claimNew.body));
+  check("被屏蔽的人不能领对方的 KeyPackage 拉进新群，回答和对方很久没上线时一样", claimNew.status === 404 && claimNew.body.consent === undefined && /KeyPackage/.test(claimNew.body.error ?? ""), JSON.stringify(claimNew.body));
   const inv = await a.call(`/rooms/${room}/invite`, "POST", { user: b.name });
   check("被屏蔽的人邀请对方：看起来是等待同意，其实什么都没发生", inv.status === 200 && inv.body.pending === true, JSON.stringify(inv.body));
   const bInv = await b.call("/room-invites");
   check("被屏蔽的一方收不到这个邀请", !bInv.body.invites.some((i: any) => i.room === room), JSON.stringify(bInv.body));
   const dm = await a.call("/dm", "POST", { user: b.name });
-  check("被屏蔽的人不能发起私聊", dm.status === 403 && /私聊|chat/.test(dm.body.error ?? ""), JSON.stringify(dm.body));
+  const dmClaim = dm.body.id ? await a.call(`/keypackages/${b.name}/claim`, "POST", { room: dm.body.id }) : { status: 0, body: {} as any };
+  check(
+    "被屏蔽的人发起私聊：看不出被屏蔽（私聊建了），但拉不进对方，回答和对方很久没上线时一样",
+    dm.status === 200 && dm.body.created === true && dmClaim.status === 404 && JSON.stringify(dmClaim.body) === JSON.stringify(claimNew.body),
+    JSON.stringify([dm.body, dmClaim.body]),
+  );
 
   // Unblock: all of it works again.
   check("解除屏蔽", (await b.call(`/blocks/${a.name}`, "DELETE")).status === 200);
@@ -112,7 +118,8 @@ async function main() {
   const claimIn = await a.call(`/keypackages/${b.name}/claim`, "POST", { room, devices: [] });
   check("已经同在一个群：屏蔽不影响给对方的新设备入群", claimIn.status !== 403, `${claimIn.status} ${JSON.stringify(claimIn.body)}`);
   const dm2 = await a.call("/dm", "POST", { user: b.name });
-  check("同在一个群，屏蔽后照样不能发起私聊", dm2.status === 403);
+  const dm2Claim = await a.call(`/keypackages/${b.name}/claim`, "POST", { room: dm2.body.id });
+  check("同在一个群，屏蔽后私聊照样拉不进对方", dm2.status === 200 && dm2Claim.status === 404, JSON.stringify([dm2.body, dm2Claim.body]));
   await b.call(`/blocks/${a.name}`, "DELETE");
 
   // ---- reports ----------------------------------------------------------------------
@@ -155,7 +162,11 @@ async function main() {
   check("bad request：类型不对", (await bossCall(`/admin/users/${a.name}`, "PUT", { suspended: "yes" })).status === 400);
   const aDevice = a.device.id;
   check("停用前 B 看得到 A 的设备", B.deviceCount(a.name) === 1, String(B.deviceCount(a.name)));
+  const hookCfg = parseHookConfig(await A.addHook("A 的通知"));
+  await waitFor(() => B.hookList.length === 1);
+  check("停用前 A 加的 Webhook 能发通知", (await postNote(hookCfg, { title: "停用前" })).status === 200);
   check("停用", (await bossCall(`/admin/users/${a.name}`, "PUT", { suspended: true })).status === 200);
+  check("停用后 A 加的 Webhook 不能再发通知，成员的设备上标成已停用", (await postNote(hookCfg, { title: "停用后" })).status === 403 && (await waitFor(() => B.hookList.length === 0)));
   check("停用后 A 的登录失效", (await a.call("/auth/me")).body.user === null);
   check("停用后 A 的接口都 401", (await a.call("/rooms")).status === 401);
   check("停用后 A 的群连接断开", await waitFor(() => !A.connected, 10000));

@@ -150,6 +150,7 @@ const en: Dict = {
   "{who}添加了 Webhook「{name}」：拿到它配置的程序能往本群发通知，读不到聊天": "{who} added the webhook “{name}”: a program that has its configuration can send notifications to this group, and cannot read the chat",
   "{who}添加了 Webhook「{name}」，交给本站服务器发通知用：服务器能读到、也能发出它的通知": "{who} added the webhook “{name}” for this server's own notifications: the server can read and send its notifications",
   "{who}删除了 Webhook「{name}」": "{who} deleted the webhook “{name}”",
+  "Webhook「{name}」已停用：添加它的人不再管理本群，或者它已被删除": "The webhook “{name}” no longer works: whoever added it no longer manages this group, or it was deleted",
   "连接断开": "Connection lost",
   "没有连上服务器": "Not connected to the server",
   "只有群主和管理员能 @所有人": "Only the owner and admins can use @all",
@@ -181,6 +182,7 @@ const en: Dict = {
   "{user} 不在群里": "{user} isn't in the group",
   "用户名只能用小写字母、数字、- 和 _，3 到 32 位": "Usernames can use lowercase letters, digits, - and _, and must be 3 to 32 characters",
   "这个格式留给系统生成的随机 ID，请换一个用户名": "That format is reserved for generated random IDs. Pick another username",
+  "这个用户名不能用，请换一个": "That username cannot be used. Pick another",
   "恢复密钥无效：需要 24 个词，且校验位正确": "Invalid recovery phrase: it needs 24 words and a correct checksum",
 
   // ---- server: errors ----
@@ -264,6 +266,7 @@ const en: Dict = {
   "这个邀请已经被用过了": "This invite has already been used",
   "这个邀请已过期": "This invite has expired",
   "发得太快了": "You're sending too fast",
+  "这个群的 Webhook 今天发的通知太多了，请明天再试": "This group's webhooks have sent too many notifications today. Try again tomorrow",
   "一次改动的太多": "Too many changes at once",
   "只有群主和管理员能加人或移人": "Only the owner and admins can add or remove people",
   "这台设备不属于 {user}": "This device doesn't belong to {user}",
@@ -289,7 +292,6 @@ const en: Dict = {
   "不能停用管理员的账号": "An admin's account cannot be suspended",
   "这条举报已经处理过了": "This report has already been handled",
   "这个账号已被本站管理员停用": "This account has been suspended by this site's admin",
-  "不能和 {user} 私聊": "You cannot start a chat with {user}",
   "最多屏蔽 {max} 个人": "You can block at most {max} people",
   "[投票] {q}": "[Poll] {q}",
   "（可多选，用新版 Veil 投票）": "(Multiple answers allowed. Vote in a newer version of Veil)",

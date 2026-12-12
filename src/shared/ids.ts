@@ -28,6 +28,8 @@ export const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
 export function checkUsername(name: string): string | null {
   if (!USERNAME_RE.test(name)) return $t("用户名只能用小写字母、数字、- 和 _，3 到 32 位");
   if (RANDOM_SHAPE.test(name)) return $t("这个格式留给系统生成的随机 ID，请换一个用户名");
+  // "constructor", "__proto__": names every JavaScript object already has, which lists kept by ID would trip over.
+  if (name in {}) return $t("这个用户名不能用，请换一个");
   return null;
 }
 

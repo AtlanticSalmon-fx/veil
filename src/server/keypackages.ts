@@ -269,21 +269,21 @@ keypackages.post("/:user/claim", async (c) => {
   if (user !== c.var.user && !(await mayAdd(c.env.DB, forRoom, user))) {
     return c.json({ error: tr(c, "{user} 还没有同意加入这个群", { user }), consent: true }, 403);
   }
-  // They blocked me (moderation.ts): "anyone may add me" does not cover me.
-  // Someone already in the room, or who agreed to join it, I may still add
-  // (their new devices, or what a co-admin started).
-  if (
+  // They blocked me (moderation.ts): "anyone may add me" does not cover me,
+  // nor does a one-to-one chat I opened. Someone already in the room, or who
+  // agreed to join it, I may still add (their new devices, or what a
+  // co-admin started). I am not told: the answer is the one for someone
+  // whose key packages ran out.
+  const blocked =
     user !== c.var.user &&
-    (await c.env.DB.prepare(
+    !!(await c.env.DB.prepare(
       `SELECT 1 AS x FROM blocks b WHERE b.user=?1 AND b.blocked=?2
          AND NOT EXISTS (SELECT 1 FROM room_members m WHERE m.room=?3 AND m.user=?1)
          AND NOT EXISTS (SELECT 1 FROM room_invites i WHERE i.room=?3 AND i.user=?1 AND i.status='accepted')`,
     )
       .bind(user, c.var.user, forRoom)
-      .first("x"))
-  ) {
-    return c.json({ error: tr(c, "{user} 还没有同意加入这个群", { user }), consent: true }, 403);
-  }
+      .first("x"));
+  if (blocked) return c.json({ error: tr(c, "{user} 没有可用的 KeyPackage，需要对方上线一次", { user }) }, 404);
   let devices = (
     await c.env.DB.prepare("SELECT id FROM devices WHERE user=? AND revoked_at IS NULL ORDER BY created_at").bind(user).all<{ id: string }>()
   ).results.map((r) => r.id);

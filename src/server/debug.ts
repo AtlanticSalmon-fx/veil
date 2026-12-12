@@ -70,7 +70,7 @@ debug.post("/debug/session-age", requireUser, async (c) => {
 // Debug only: this room's storage caps (room.ts admit), MB; 0 = back to the settings.
 debug.post("/rooms/:room/debug/limits", async (c) => {
   const q = (k: string) => Number(c.req.query(k)) || 0;
-  return c.json(await roomStub(c.env, c.req.param("room")).debugLimits(q("max"), q("day")));
+  return c.json(await roomStub(c.env, c.req.param("room")).debugLimits(q("max"), q("day"), q("hook")));
 });
 
 // Debug only: what the server still holds of this room's attachments and group avatar.

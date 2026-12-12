@@ -178,6 +178,8 @@ export class VeilClient {
    * their earlier notifications keep a name. See hookList.
    */
   hooks = new Map<string, Hook>();
+  /** @internal Ids of the webhooks the room takes notifications for, as it last said (apply.ts dropDeadHooks). */
+  liveHooks?: string[];
   /** @internal Ids of notifications already shown (a replayed copy is dropped). */
   hookSeen: string[] = [];
   /** @internal Notifications whose webhook this device has not heard of yet. */
