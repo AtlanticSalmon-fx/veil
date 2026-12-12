@@ -104,6 +104,10 @@ export class Sync extends DurableObject<Env> {
   async revoked(device: string) {
     for (const ws of this.ctx.getWebSockets(device)) {
       try {
+        // Said in a message too: when this object was asleep, the close
+        // alone can sit unsent until something next wakes it (seen in tests
+        // on a busy machine), and the device would keep its connection.
+        ws.send(JSON.stringify({ t: "revoked" }));
         ws.close(REVOKED, "revoked");
       } catch {}
     }

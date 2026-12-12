@@ -104,6 +104,14 @@ export class SyncSocket {
       if (ev.data === "pong") return;
       try {
         const msg = JSON.parse(typeof ev.data === "string" ? ev.data : td.decode(ev.data as ArrayBuffer)) as { t?: string; r?: unknown; seq?: unknown; loud?: unknown; user?: unknown };
+        if (msg.t === "revoked") {
+          // This device was revoked: the close (4010) follows, but may come late.
+          this.drop(ws, 4010);
+          try {
+            ws.close();
+          } catch {}
+          return;
+        }
         if (msg.t === "rooms" || msg.t === "links" || msg.t === "history" || msg.t === "blocks") this.h.onEvent(msg.t);
         else if (msg.t === "room" && typeof msg.r === "string") this.h.onRoom?.(msg.r, Number(msg.seq) || 0, msg.loud === true);
         else if (msg.t === "work" && typeof msg.r === "string") this.h.onWork?.(msg.r, String(msg.user ?? ""));
