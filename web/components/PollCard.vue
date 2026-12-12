@@ -15,7 +15,7 @@ const props = defineProps<{ client: VeilClient; m: ChatMessage; canSend: boolean
 // Messages are not reactive (votes change the same object): a copy on each change, so what depends on it is worked out again.
 const poll = computed(() => (void ui.tick, { ...props.m.poll! }));
 const me = computed(() => ui.me?.name ?? "");
-const mine = computed(() => poll.value.votes?.[me.value] ?? []);
+const mine = computed(() => (poll.value.votes && Object.hasOwn(poll.value.votes, me.value) ? poll.value.votes[me.value] : []));
 const t = computed(() => tally(poll.value));
 const most = computed(() => Math.max(1, ...t.value.counts));
 const closed = computed(() => !!poll.value.closed);

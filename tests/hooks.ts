@@ -157,8 +157,8 @@ async function main() {
   const d1 = await dump(ROOM);
   const raw1 = JSON.stringify(d1);
   check(
-    "服务器只存 Webhook 编号、投递令牌的 SHA-256 和创建时间：没有令牌、密钥、名字、是谁建的",
-    d1.hooks.length === 1 && d1.hooks[0].id === hk.id && d1.hooks[0].hash === (await hookTokenHash(cfg.token)) && Object.keys(d1.hooks[0]).sort().join() === "at,hash,id" &&
+    "服务器只存 Webhook 编号、投递令牌的 SHA-256、创建时间和是谁加的：没有令牌、密钥、名字",
+    d1.hooks.length === 1 && d1.hooks[0].id === hk.id && d1.hooks[0].hash === (await hookTokenHash(cfg.token)) && Object.keys(d1.hooks[0]).sort().join() === "at,by,hash,id" && d1.hooks[0].by === a.name &&
       !raw1.includes(hookBearer(cfg.token)) && !raw1.includes(toB64(cfg.token)) && !raw1.includes(hk.key) && !raw1.includes("CI 通知"),
   );
 
@@ -238,7 +238,8 @@ async function main() {
   check(
     "旧版页面（hello 不带 caps）：补收和在线时都收不到种类 hook 的条目，换成它会静默跳过的占位条目（位置照样前进）",
     oldItems.length > 3 && !oldItems.some((i) => i.kind === "hook") && shims.length === hookSeqs.size && shims.every((i) => i.kind === "app" && i.epoch === -1 && i.data === "" && !i.id) &&
-      !JSON.stringify(old.got).includes(cfg.hook),
+      // (The member list names the webhooks' ids, which such a page ignores.)
+      !JSON.stringify(old.got.filter((m) => m.t !== "members")).includes(cfg.hook),
     JSON.stringify(shims.slice(0, 2)),
   );
   old.close();
@@ -322,6 +323,50 @@ async function main() {
     hist.hooks!.length === 2 && F.hookList.length === 1 && F.hookList[0].id === hk.id && F.hookList[0].key === hk.key && F.hooks.get(cfg2.hook)!.gone === 0 && !!note(F, "部署完成") && !!note(F, "构建失败"),
     JSON.stringify(hist.hooks!.map((h) => ({ ...h, key: "…" }))),
   );
+
+  // 12c. A webhook lives as long as whoever added it may manage webhooks:
+  // they hold its configuration.
+  await A.setRole(b.name, "admin");
+  await waitFor(() => B2.role === "admin");
+  const cfgB = parseHookConfig(await B2.addHook("B 加的"));
+  await waitFor(() => !!A.hooks.get(cfgB.hook) && !!C.hooks.get(cfgB.hook));
+  check("房间记下是谁添加的", (await dump(ROOM)).hooks.find((h: any) => h.id === cfgB.hook)?.by === b.name);
+  // An admin cannot put a webhook under someone else's name through the list for new members.
+  const forged = newHook();
+  await B2.op({ t: "hook", hook: forged.id, hash: await hookTokenHash(forged.token) });
+  await B2.post({ type: "hook", op: "sync", ts: Date.now(), hooks: [{ id: forged.id, name: "冒名的", key: toB64(forged.key), by: a.name, ts: Date.now() }] });
+  await B2.sendText("b-marker-6");
+  await waitFor(() => C.messages.some((m) => m.text === "b-marker-6") && A.messages.some((m) => m.text === "b-marker-6"));
+  check("管理员补发列表时把 Webhook 写成别人加的：设备不认", !C.hooks.has(forged.id) && !A.hooks.has(forged.id));
+  check("添加者还是管理员时照常能发", (await postNote(cfgB, { title: "B 的通知" })).status === 200 && (await waitFor(() => !!note(C, "B 的通知"))));
+  await A.setRole(b.name, "member");
+  await waitFor(() => A.hooks.get(cfgB.hook)?.gone !== undefined && C.hooks.get(cfgB.hook)?.gone !== undefined && B2.hooks.get(cfgB.hook)?.gone !== undefined);
+  const demoted = await postNote(cfgB, { title: "降级后还发" });
+  const left = (await dump(ROOM)).hooks.map((h: any) => h.id);
+  check(
+    "添加者不再是管理员：他加的 Webhook 立刻停用（服务器拒收、各设备标成已删除并有说明），别人加的不受影响",
+    demoted.status === 403 && !left.includes(cfgB.hook) && !left.includes(forged.id) && left.includes(hk.id) &&
+      A.hooks.get(cfgB.hook)?.gone !== undefined && C.hooks.get(cfgB.hook)?.gone !== undefined && sys(C, "Webhook「B 加的」已停用") && A.hooks.get(hk.id)!.gone === undefined && !!note(C, "B 的通知"),
+    JSON.stringify(left),
+  );
+  await A.setRole(c.name, "admin");
+  await waitFor(() => C.role === "admin");
+  const cfgC = parseHookConfig(await C.addHook("C 加的"));
+  await waitFor(() => !!A.hooks.get(cfgC.hook));
+  await A.remove(c.name);
+  await waitFor(() => A.hooks.get(cfgC.hook)?.gone !== undefined && B2.hooks.get(cfgC.hook)?.gone !== undefined);
+  check("添加者被移出群：他加的 Webhook 停用", (await postNote(cfgC, { title: "移出后还发" })).status === 403 && A.hooks.get(cfgC.hook)?.gone !== undefined && B2.hooks.get(cfgC.hook)?.gone !== undefined && A.hooks.get(hk.id)!.gone === undefined);
+  // Reopening a device that was away meanwhile: it learns from the room's list.
+  await B2.saving;
+
+  // 12d. All of a room's webhooks together have a daily allowance of their own.
+  const limits = (q: string) => fetch(`${BASE}/api/rooms/${ROOM}/debug/limits?${q}`, { method: "POST" });
+  await limits("hook=1");
+  const over = await postNote(cfg, { title: "超了今天的量" });
+  const overBody = (await over.json()) as { error?: string };
+  await limits("hook=0");
+  const under = await postNote(cfg, { title: "没超" });
+  check("全群的 Webhook 每天有单独的总量上限：超过回 429，不占聊天的额度", over.status === 429 && /Webhook/.test(overBody.error ?? "") && under.status === 200, `${over.status} ${overBody.error} ${under.status}`);
 
   // 13. Retention.
   const before = (await dump(ROOM)).log.filter((r: any) => r.kind === "hook").length;

@@ -162,7 +162,7 @@ A member can see every message in the group; that is what a chat is for. They ca
 11. **Passkeys do not work in Tor Browser**: it can only be an extra device of an existing account, added again after every restart (§2.5, [tor.md](tor.md)). Veil has no `.onion` address of its own; Onion Routing uses one that Cloudflare assigns, so traffic still goes through Cloudflare.
 12. **Webhook notifications are encrypted by the sender, with weaker guarantees than chat messages** ([webhooks.md](webhooks.md)). The server sees ciphertext only and cannot write a notification.
     But a webhook's key stays the same until the webhook is deleted (no forward secrecy), a removed member still knows the keys of webhooks added before they left
-    (delete and re-add them after removing someone), and whoever holds a webhook's configuration string can post into that group under its name. Notifications never load images or link previews, and cannot mention members.
+    (delete and re-add them after removing someone), and whoever holds a webhook's configuration string can post into that group under its name, until it is deleted or whoever added it is no longer the owner or an admin. Notifications never load images or link previews, and cannot mention members.
 
 ## 5. Reporting security issues
 

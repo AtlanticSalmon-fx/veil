@@ -15,7 +15,7 @@ import type { Lang } from "../shared/i18n/index.js";
 import { RoomBase } from "./room/base.js";
 import {
   type Attachment, type ClientMsg, type CommitChanges, type DeviceRef, type LogRow, type Role, type SealedResult,
-  APP_EPOCH_GRACE, HEX64, HOOK_PER_MINUTE, MAX_CHANGES, MAX_COMMIT_FRAME, MAX_FRAME, MAX_NEW_GROUP, SEALED_PER_MINUTE, VANISH_MAX,
+  APP_EPOCH_GRACE, HEX64, HOOK_DAY_KB, HOOK_PER_MINUTE, MAX_CHANGES, MAX_COMMIT_FRAME, MAX_FRAME, MAX_NEW_GROUP, SEALED_PER_MINUTE, VANISH_MAX,
   cid, frameHeader, hookShim, sha256Hex,
 } from "./room/protocol.js";
 
@@ -114,10 +114,19 @@ export class Room extends RoomBase {
     let w = this.hookWindows.get(m.hook);
     if (!w || now - w.start > 60_000) this.hookWindows.set(m.hook, (w = { start: now, n: 0 }));
     if (++w.n > HOOK_PER_MINUTE) return { status: 429, body: { error: tr(lang, "发得太快了") } };
+    // All of the room's webhooks together, per day (kept in storage: the room may sleep in between).
+    if (now - this.metaGet("hook_day") > DAY) {
+      this.sql.exec("UPDATE meta SET v=? WHERE k='hook_day'", now);
+      this.sql.exec("UPDATE meta SET v=0 WHERE k='hook_bytes'");
+    }
+    if (this.metaGet("hook_bytes") + m.data.length > (this.testLimits.hook || HOOK_DAY_KB) * 1024) {
+      return { status: 429, body: { error: tr(lang, "这个群的 Webhook 今天发的通知太多了，请明天再试") } };
+    }
     const full = await this.admit(m.data.length, lang);
     if (full) return { status: 429, body: { error: full } };
     // admit() may have waited: the webhook may be gone.
     if (want() !== hash) return refuse;
+    this.sql.exec("UPDATE meta SET v=v+? WHERE k='hook_bytes'", m.data.length);
     const seq = this.sql
       .exec<{ seq: number }>("INSERT INTO log (kind, epoch, sender, device, data, cid, at) VALUES ('hook', ?, ?, NULL, ?, '', ?) RETURNING seq", this.epoch, m.hook, m.data, now)
       .one().seq;
@@ -135,7 +144,7 @@ export class Room extends RoomBase {
   }
 
   /** Owner or admin: add a webhook (the hash of its delivery token), or delete one. */
-  private setHook(ws: WebSocket, myRole: Role, msg: { id: string; hook: unknown; hash: unknown }) {
+  private setHook(ws: WebSocket, user: string, myRole: Role, msg: { id: string; hook: unknown; hash: unknown }) {
     const lang = this.langOf(ws);
     const id = typeof msg.hook === "string" && HOOK_ID_RE.test(msg.hook) ? msg.hook : "";
     const have = id ? this.sql.exec<{ hash: string }>("SELECT hash FROM hooks WHERE id=?", id).toArray()[0]?.hash : undefined;
@@ -149,14 +158,25 @@ export class Room extends RoomBase {
     if (msg.hash === null) {
       this.sql.exec("DELETE FROM hooks WHERE id=?", id);
       this.hookWindows.delete(id);
-    } else this.sql.exec("INSERT OR IGNORE INTO hooks VALUES (?, ?, ?)", id, msg.hash as string, Date.now());
+    } else this.sql.exec("INSERT OR IGNORE INTO hooks (id, hash, at, by) VALUES (?, ?, ?, ?)", id, msg.hash as string, Date.now(), user);
     this.send(ws, { t: "ok", id: msg.id });
   }
 
-  /** Tests only (VEIL_DEBUG): caps for this room, MB. */
-  async debugLimits(max: number, day: number) {
+  /**
+   * The account was suspended (moderation.ts): the webhooks it added stop
+   * working, as when it is removed. The member row stays (its devices are
+   * taken out of the group by the others), so this is said separately.
+   */
+  async dropHooksOf(user: string) {
+    if (!this.sql.exec("SELECT 1 FROM hooks WHERE by=? LIMIT 1", user).toArray().length) return;
+    this.sql.exec("DELETE FROM hooks WHERE by=?", user);
+    this.broadcast(this.membersFrame());
+  }
+
+  /** Tests only (VEIL_DEBUG): caps for this room, MB (hook: all webhooks per day, KB). */
+  async debugLimits(max: number, day: number, hook = 0) {
     if (this.env.VEIL_DEBUG !== "1") return { ok: false };
-    this.testLimits = { max, day };
+    this.testLimits = { max, day, hook };
     this.pausedUntil = 0;
     return { ok: true, size: this.ctx.storage.sql.databaseSize };
   }
@@ -197,7 +217,7 @@ export class Room extends RoomBase {
       members: this.memberList(),
       log: this.sql.exec("SELECT seq, kind, epoch, sender, device, data, at FROM log ORDER BY seq").toArray(),
       tokens: this.sql.exec("SELECT epoch, hash FROM send_tokens ORDER BY epoch").toArray(),
-      hooks: this.sql.exec("SELECT id, hash, at FROM hooks ORDER BY at, id").toArray(),
+      hooks: this.sql.exec("SELECT id, hash, at, by FROM hooks ORDER BY at, id").toArray(),
       pruned: this.metaGet("pruned"),
       retention: this.retentionInfo(),
       welcome: this.sql
@@ -319,7 +339,7 @@ export class Room extends RoomBase {
     if (msg.t === "role") return this.setRole(ws, user, me.role, msg);
     if (msg.t === "retention") return this.setRetention(ws, me.role, msg);
     if (msg.t === "vanish") return this.setVanish(ws, me.role, msg);
-    if (msg.t === "hook") return this.setHook(ws, me.role, msg);
+    if (msg.t === "hook") return this.setHook(ws, user, me.role, msg);
     if (msg.t === "token") {
       // Normally the committer registers the token with its commit; this is
       // for epoch 0 and for rooms from before sealed sender. First one wins.
@@ -370,7 +390,7 @@ export class Room extends RoomBase {
     ws.serializeAttachment({ ...att, ready: true, hooks } satisfies Attachment);
     // Back online: the next message may notify again.
     this.sql.exec("DELETE FROM push_sent WHERE device=?", device);
-    this.send(ws, { t: "members", members: this.memberList() });
+    this.send(ws, this.membersFrame());
     this.send(ws, this.retentionInfo());
     // Pending welcome first, so a new device knows where to start reading.
     // (Rows without a device are from before multi-device.)
@@ -549,7 +569,8 @@ export class Room extends RoomBase {
     const goneDevices = new Set(removeDevices.map((r) => `${r.user}\0${r.device}`));
     for (const s of this.sockets((a) => removes.includes(a.user) || goneDevices.has(`${a.user}\0${a.device}`))) s.close(4003, "removed");
     if (newUsers.size || removes.length) {
-      this.broadcast({ t: "members", members: this.memberList() });
+      if (removes.length) this.dropOrphanHooks();
+      this.broadcast(this.membersFrame());
       await this.mirror();
     }
     // Their invitations to this room are done with.
@@ -659,8 +680,9 @@ export class Room extends RoomBase {
       : null;
     if (err) return this.send(ws, { t: "error", id: msg.id, error: err });
     this.sql.exec("UPDATE members SET role=? WHERE user=?", msg.role, msg.user);
+    this.dropOrphanHooks();
     this.send(ws, { t: "ok", id: msg.id });
-    this.broadcast({ t: "members", members: this.memberList() });
+    this.broadcast(this.membersFrame());
     await this.mirror();
   }
 

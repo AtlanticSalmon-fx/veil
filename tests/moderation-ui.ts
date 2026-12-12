@@ -122,9 +122,10 @@ async function main() {
   await b.click("#toggleMembers");
   await c.click("#toggleMembers");
   await c.click(`#members li[data-user="${ids[1]}"] .dm`);
-  await c.waitForFunction(() => !!(window as any).veilLastError, null, { timeout: 10000 });
-  check("被屏蔽的人发起私聊会被拒绝", String(await c.evaluate("veilLastError")).includes("不能和"), String(await c.evaluate("veilLastError")));
-  await c.evaluate("veilLastError = ''");
+  // Nothing says "blocked": the chat opens, and the note is the one for someone who has not been online.
+  const dmNote = await c.waitForSelector(".toast", { timeout: 15000 }).then((t) => t.textContent()).catch(() => "");
+  check("被屏蔽的人发起私聊：看不出被屏蔽，提示和对方很久没上线时一样", String(dmNote).includes("上线后才能收到") && !String(await c.evaluate("window.veilLastError ?? ''")).includes("屏蔽"), String(dmNote));
+  await c.evaluate("window.veilLastError = ''");
   await c.click("#toggleMembers").catch(() => {});
 
   // ---- admin: the report, then suspend ----

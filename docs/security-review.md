@@ -121,6 +121,11 @@ Fixed in a follow-up change:
 | 28 | Admin IDs in `ADMINS` were not checked at registration | Low | Fixed: a username listed in `ADMINS` cannot be registered; list IDs of existing accounts |
 | 29 | Attachments of a room that was given up were not deleted with it | Info | Fixed: deleted together with the room; the daily cleanup also removes attachments of rooms that no longer exist |
 | 30 | Push relay: the per-IP limit for getting a key did not tell Veil servers on Workers apart | Low | Fixed: requests from Workers count per calling zone; the server gets its key when the app turns on notifications, not at the first push |
+| 31 | A webhook's configuration string stayed valid after whoever added it left the group or stopped being an admin | Medium | Fixed: the webhooks someone added stop working when they are removed, leave, are demoted or have their account suspended |
+| 32 | Webhook notifications shared the group's storage allowance with the chat | Low | Fixed: all webhooks of a group have a daily allowance of their own |
+| 33 | When the webhook list was sent again for new members, "who added it" was taken from the sender's word | Low | Fixed: only the owner's word counts, or the sender's about their own |
+| 34 | A username could be a property name every JavaScript object has | Low | Fixed: refused at registration |
+| 35 | Someone who was blocked got a different answer when opening a one-to-one chat | Low | Fixed: the answer is the one for a person who has not been online for a while |
 
 ## Recommended around a public release
 

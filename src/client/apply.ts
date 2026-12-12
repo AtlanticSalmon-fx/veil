@@ -441,6 +441,8 @@ export function applyHookOp(c: VeilClient, seq: number, sender: string, p: Extra
   } else {
     let n = 0;
     for (const h of p.hooks) {
+      // Who added a webhook is the owner's word, or the sender's about their own: an admin cannot put one under another name.
+      if (role !== "owner" && h.by !== sender) continue;
       if (c.hooks.has(h.id) || live() >= HOOKS_MAX) continue;
       c.hooks.set(h.id, { ...h, seq });
       n++;
@@ -449,6 +451,27 @@ export function applyHookOp(c: VeilClient, seq: number, sender: string, p: Extra
   }
   // Notifications that arrived before their key did.
   if (p.op !== "del" && c.hookStash.length) c.enqueue(() => retryHookStash(c)).catch((e) => c.fail(e));
+  c.save();
+  c.onChange?.();
+}
+
+/**
+ * The room no longer takes notifications for some webhooks this device
+ * still lists (`live`: the ids it does take, from the room's member list).
+ * That happens without a message from anyone when whoever added a webhook
+ * is removed, leaves, stops being an admin or has their account suspended:
+ * they hold its configuration. Call when this device has read the log up
+ * to where that list was made.
+ */
+export function dropDeadHooks(c: VeilClient, live: string[]) {
+  const alive = new Set(live);
+  let n = 0;
+  for (const h of c.hooks.values()) {
+    if (h.gone !== undefined || alive.has(h.id)) continue;
+    h.gone = c.since;
+    c.system(c.since, 80 + n++, $t("Webhook「{name}」已停用：添加它的人不再管理本群，或者它已被删除", { name: plainText(h.name) }));
+  }
+  if (!n) return;
   c.save();
   c.onChange?.();
 }

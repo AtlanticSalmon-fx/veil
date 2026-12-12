@@ -5,7 +5,10 @@
 // (links.ts), invite A to a group or add A where A lets anyone add them
 // (consent.ts, keypackages.ts), or wake A with a push from their one-to-one
 // chat (push.ts). Hiding B's messages happens on A's devices: the server
-// does not know who sent what (sealed sender). B is not told.
+// does not know who sent what (sealed sender). B is not told, and what B
+// gets back is what B would get anyway: an invitation stays "waiting", and
+// adding A to a chat fails the way it does when A has not been online for
+// a while (keypackages.ts).
 //
 //   GET    /api/blocks            { blocked: [ids] }
 //   PUT    /api/blocks/:user
@@ -95,7 +98,8 @@ moderation.post("/reports", requireUser, async (c) => {
  * group's other members then remove them from the encrypted group, as for
  * any revoked device, and their connections close); its key packages,
  * pending device approvals, the group invitations it sent that nobody
- * answered and the group links it made are deleted. The account's row
+ * answered and the group links it made are deleted, and the webhooks it
+ * added to groups stop working. The account's row
  * stays, so its ID cannot be registered again; unsuspending lets it sign
  * in, and it adds a device with its recovery key.
  */
@@ -112,6 +116,9 @@ export async function suspend(env: DevicesEnv, user: string, now = Date.now()) {
     db.prepare("UPDATE reports SET handled_at=?, outcome='suspended' WHERE reported=? AND handled_at IS NULL").bind(now, user),
   ]);
   for (const d of devices.results) await revoke(env, user, d.id);
+  // The webhooks it added to groups stop working (room.ts dropHooksOf): it still has their configurations.
+  const rooms = await db.prepare("SELECT room FROM room_members WHERE user=? AND role IN ('owner', 'admin')").bind(user).all<{ room: string }>();
+  for (const r of rooms.results) await env.ROOM.get(env.ROOM.idFromName(r.room)).dropHooksOf(user).catch(() => {});
 }
 
 export const unsuspend = (db: D1Database, user: string) => db.prepare("UPDATE users SET suspended_at=NULL WHERE name=?").bind(user).run();

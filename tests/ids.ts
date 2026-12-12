@@ -55,6 +55,7 @@ async function main() {
       parseInvite("not an id!") === null,
   );
   check("自选用户名不能长得像随机 ID", !!checkUsername("abcd-efgh-jkmn-pqrs-tvwx") && checkUsername("alice") === null && !!checkUsername("ab"));
+  check("对象自带的属性名不能当用户名", !!checkUsername("constructor") && !!checkUsername("__proto__") && checkUsername("constructive") === null);
 
   // 2. Register without a username: random ID.
   const a = await person();

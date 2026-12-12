@@ -31,6 +31,13 @@ export const MAX_NEW_GROUP = 2000;
 export const SEALED_PER_MINUTE = 600;
 /** Notifications one webhook may deliver per minute (counted per webhook, not per sender address). */
 export const HOOK_PER_MINUTE = 30;
+/**
+ * Most ciphertext all webhooks of one room may deliver per day, KB of
+ * base64 (a few hundred of the largest notifications, thousands of ordinary
+ * ones). Far below the room's and the owner's allowances, so a webhook
+ * configuration in the wrong hands cannot use those up.
+ */
+export const HOOK_DAY_KB = 4096;
 export const MB = 1024 * 1024;
 /** Most a room's storage may grow to, MB (ROOM_MAX_MB overrides). Ciphertext expires with retention. */
 export const ROOM_MAX_MB = 100;

@@ -209,7 +209,7 @@ async function main() {
   // 8. A revoked device loses its sync socket and cannot come back.
   const proof = await account.stepUp({ baseUrl: BASE, fetch: alice.http.fetch, authenticator: alice.authn });
   await a1.revokeDevice(a3.id, proof);
-  check("吊销设备：它的同步连接被关闭（4010）并告诉网页", await waitFor(() => A3.revoked && !A3.sock.connected), `revoked ${A3.revoked}`);
+  check("吊销设备：它的同步连接被关闭（4010）并告诉网页", await waitFor(() => A3.revoked && !A3.sock.connected), `revoked ${A3.revoked}, connected ${A3.sock.connected}, opened ${A3.opens} times`);
   const back = await wsStatus(url, { ...httpA3.wsHeaders() });
   check("被吊销的设备连不回来", back === 401, `${back}`);
 

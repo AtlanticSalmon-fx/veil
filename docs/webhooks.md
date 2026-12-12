@@ -21,7 +21,8 @@ Everyone in the group sees the list of webhooks and who added each; only the own
 - Treat the string like a password: whoever has it can post into the group under that webhook's name. It cannot be used to read the chat, to see who is in the group, or for anything else.
 - If it leaks, or you no longer need it, delete the webhook in the group. From that moment the server refuses it. Add a new one to get a new string.
 - A group can have up to 20 webhooks. Use one per source, so that you can delete one without touching the others.
-- Each webhook can deliver 30 notifications a minute, and a notification holds up to about 8 KB of text (longer text is cut, and marked with "…").
+- Each webhook can deliver 30 notifications a minute, and a notification holds up to about 8 KB of text (longer text is cut, and marked with "…"). All webhooks of one group together can deliver about 4 MB of ciphertext a day (thousands of ordinary notifications), counted apart from the allowance for chat messages and attachments.
+- **A webhook goes with whoever added it**: when that person is removed from the group, leaves, stops being an admin, or has their account suspended by the site's admin, the webhooks they added stop working (the server refuses them, and the group gets a note). They hold the configuration string, so it must not outlive their role. If it is still needed, the owner or an admin adds a new one.
 
 ## Sending
 
@@ -135,7 +136,7 @@ Retention and disappearing messages apply to notifications as they do to chat me
 | The Veil server (and anyone who obtains its data) | Sees ciphertext in one of six sizes (about 256 B to 8 KB), which webhook of which group it is for, and when. Cannot read notifications. Cannot write one either: it does not have the key. It stores only a hash of the delivery token, and no sender address. |
 | Someone who obtains the configuration string | Can post notifications into that one group under that webhook's name until the webhook is deleted, and can read that webhook's notifications if they also obtain the ciphertext (from the server or the network path). Cannot read chat messages, cannot join, cannot see members. |
 | A member | Can read notifications, and has the webhook's key, so a member who also learns the delivery token could post as the webhook. Members do not get the token: only the person who adds the webhook sees it, once. |
-| A removed member | Still knows the keys of webhooks added before they left. **After removing someone, delete the group's webhooks and add them again** if that person must not be able to read later notifications. Veil reminds whoever removes a member of this. |
+| A removed member | The webhooks they added themselves stop working when they leave. Of the others they still know the keys (not the delivery tokens, so they cannot post). **After removing someone, delete the group's webhooks and add them again** if that person must not be able to read later notifications. Veil reminds whoever removes a member of this. |
 
 Two things are weaker than for chat messages, by design:
 
@@ -163,6 +164,6 @@ The format is small enough to implement in any language. [`src/shared/hook.ts`](
 | 401 | No `Authorization` header, or not in the right form. |
 | 403 | Refused: no such group or webhook, a deleted webhook, or a wrong token. The answer is the same for all of these. |
 | 413 | Too large. |
-| 429 | More than 30 a minute from this webhook, or the group's storage is full. |
+| 429 | More than 30 a minute from this webhook, the group's webhooks used up today's allowance, or the group's storage is full. |
 
 The server cannot check anything inside the ciphertext. A notification that does not decrypt, or is not of the form above, is dropped silently by members' devices.
