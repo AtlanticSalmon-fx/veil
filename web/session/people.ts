@@ -1,6 +1,6 @@
 // People (see ../session.ts): my display name and avatar, what to call
 // and show for other members, and safety numbers.
-import type { VeilClient } from "../../src/client/veil.js";
+import type { ChatMessage, VeilClient } from "../../src/client/veil.js";
 import { USER_TOKEN_RE } from "../../src/client/messages.js";
 import { safetyLink } from "../../src/shared/safety.js";
 import { rememberAvatar } from "../avatars.js";
@@ -75,6 +75,8 @@ export function roomAvatar(r: RoomEntry | undefined): AvatarRef | undefined {
  * two members show the same name, the start of the ID tells them apart.
  */
 export function nameOf(c: VeilClient, user: string): string {
+  // A webhook's notification has no member behind it (senderOf gives its name).
+  if (!user) return "Webhook";
   const n = c.displayName(user);
   if (n === user) return user;
   const others = new Set([...c.members, ...c.roles.keys()]);
@@ -130,3 +132,10 @@ export function anyNameOf(u: string): string {
   }
   return u;
 }
+
+/** The name a webhook was given in this group ("Webhook" if this device never learned it). */
+export const hookNameOf = (c: VeilClient, hookId: string): string => (void ui.tick, c.hooks.get(hookId)?.name || "Webhook");
+
+/** Who a message is from, for display: a member's name, or the webhook's for a notification. */
+export const senderOf = (c: VeilClient, m: Pick<ChatMessage, "kind" | "sender" | "hook">): string =>
+  m.kind === "hook" && m.hook ? hookNameOf(c, m.hook.id) : nameOf(c, m.sender);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, watchEffect } from "vue";
-import { draftOf, roomAvatar, createRoom, dmPeer, guard, lastText, logout, nameOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
+import { draftOf, roomAvatar, createRoom, dmPeer, guard, lastText, logout, nameOf, senderOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
 import { previewText } from "../../src/client/veil.js";
 import { plainOf } from "../../src/shared/markdown.js";
 import ScanDialog from "./ScanDialog.vue";
@@ -51,7 +51,7 @@ const notifyOn = computed(() => notifyUi.push || (notifyUi.permission === "grant
 function preview(r: RoomEntry) {
   const m = lastText(r)!;
   if (m.kind === "system") return systemText(r.client, m.text);
-  const who = m.sender === ui.me?.name ? $t("我") : nameOf(r.client, m.sender);
+  const who = m.sender === ui.me?.name ? $t("我") : senderOf(r.client, m);
   return $t("{who}：{text}", { who, text: m.kind === "ai" ? `[AI] ${previewText(m)}` : previewText(m) });
 }
 /** Time of the last message, short: today "14:05", this year "12/3", else the date. */

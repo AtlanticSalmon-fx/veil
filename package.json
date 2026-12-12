@@ -80,7 +80,8 @@
     "test:moderation": "tsx tests/moderation.ts",
     "test:moderation-ui": "tsx tests/moderation-ui.ts",
     "test:markdown": "tsx tests/markdown.ts",
-    "test:format-ui": "tsx tests/format-ui.ts"
+    "test:format-ui": "tsx tests/format-ui.ts",
+    "test:hooks-ui": "tsx tests/hooks-ui.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",

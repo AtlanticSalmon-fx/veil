@@ -2,7 +2,7 @@
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import NoticeDialog from "./NoticeDialog.vue";
-import { draftOf, flushDrafts, forwardable, setDraft, avatarOf, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, hiddenFrom, isBlocked, setBlocked, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, room, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
+import { draftOf, flushDrafts, forwardable, setDraft, avatarOf, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, hiddenFrom, isBlocked, setBlocked, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, senderOf, room, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
 import { shorten, type Quote } from "../../src/shared/chat.js";
 import { plainOf } from "../../src/shared/markdown.js";
 import { isAiMention } from "../../src/client/ai.js";
@@ -13,9 +13,10 @@ import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
 import SummaryDialog from "./SummaryDialog.vue";
 import TasksPanel from "./TasksPanel.vue";
-import { ArrowUp, Ban, Copy, Bot, Flag, CheckCheck, Forward, ListPlus, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
+import { ArrowUp, Ban, Copy, Bot, Webhook, Flag, CheckCheck, Forward, ListPlus, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
 import ThreadPanel from "./ThreadPanel.vue";
 import PollCard from "./PollCard.vue";
+import HookCard from "./HookCard.vue";
 import PollDialog from "./PollDialog.vue";
 import ForwardDialog from "./ForwardDialog.vue";
 import ReportDialog from "./ReportDialog.vue";
@@ -241,7 +242,7 @@ const timer = computed(() => (void ui.tick, c.value?.timer ?? 0));
 // Consecutive messages from one sender (within a few minutes) form a group:
 // the name and avatar show once, and the bubbles sit closer together.
 const sameGroup = (a: Msg | undefined, b: Msg | undefined) =>
-  !!a && !!b && a.kind !== "system" && b.kind !== "system" && a.kind !== "ai" && b.kind !== "ai" && a.sender === b.sender &&
+  !!a && !!b && a.kind !== "system" && b.kind !== "system" && a.kind !== "ai" && b.kind !== "ai" && a.sender === b.sender && a.hook?.id === b.hook?.id &&
   Math.abs(b.ts - a.ts) < 5 * 60_000 && new Date(a.ts).toDateString() === new Date(b.ts).toDateString();
 const groupFirst = (i: number) => !sameGroup(messages.value[i - 1], messages.value[i]);
 const groupLast = (i: number) => !sameGroup(messages.value[i], messages.value[i + 1]);
@@ -254,7 +255,7 @@ watch(
   ([room, last], before) => {
     const m = messages.value.at(-1);
     if (!before || room !== before[0] || !before[1] || last === before[1] || !m || m.kind === "system" || (m.kind !== "ai" && m.sender === ui.me?.name) || !c.value) return;
-    announce.value = $t("{who}：{text}", { who: m.kind === "ai" ? "AI" : nameOf(c.value, m.sender), text: previewText(m) });
+    announce.value = $t("{who}：{text}", { who: m.kind === "ai" ? "AI" : senderOf(c.value, m), text: previewText(m) });
   },
 );
 const showSender = (i: number) => {
@@ -359,11 +360,13 @@ const sysText = (text: string) => {
   return peer.value ? s.replace(/群聊/g, "聊天").replace(/\bthe group\b/g, "the chat") : s; // i18n-ignore
 };
 const whoOf = (sender: string, ai?: boolean) => (ai ? "AI" : sender === ui.me?.name ? $t("你") : nameOf(c.value!, sender));
+/** A webhook's notification: no member wrote it, so it cannot be pinned, starred, made a task or reported. */
+const isHook = (m: Msg) => m.kind === "hook";
 /** What a quote shows: the original if this device has it, else what the replier attached. */
 function quoteOf(q: Quote) {
   const o = byId.value.get(q.id);
   if (o?.recalled) return { who: whoOf(o.sender), text: $t("消息已撤回"), here: true };
-  if (o && o.kind !== "system") return { who: whoOf(o.sender, o.kind === "ai"), text: shorten(previewText(o), 140), here: true };
+  if (o && o.kind !== "system") return { who: o.kind === "hook" ? senderOf(c.value!, o) : whoOf(o.sender, o.kind === "ai"), text: shorten(previewText(o), 140), here: true };
   // Further back than what has been read so far: still here, a tap away.
   const here = !!c.value?.has(q.id);
   return { who: whoOf(q.sender, q.ai), text: q.text ?? (here ? "…" : $t("原消息不在这台设备上")), here };
@@ -411,13 +414,14 @@ const sheetActions = computed<Action[]>(() => {
   if (!m) return [];
   const out: Action[] = [];
   const person = m.kind !== "ai"; // an AI answer can be copied, reacted to and unsent
+  const member = person && !isHook(m); // a notification can be answered, discussed, copied and unsent
   if (person && canSend.value) out.push({ key: "reply", label: $t("回复"), icon: Reply });
   if (person && (canSend.value || threadInfo(m))) out.push({ key: "thread", label: $t("话题"), icon: MessagesSquare });
   if (m.kind !== "file" && m.text) out.push({ key: "copy", label: $t("复制"), icon: Copy });
   if (forwardable(m)) out.push({ key: "forward", label: $t("转发"), icon: Forward });
-  if (person && canSend.value) out.push(pinned.value.has(m.id) ? { key: "pin", label: $t("取消置顶"), icon: PinOff, on: true } : { key: "pin", label: $t("置顶@@操作"), icon: Pin });
-  if (person) out.push(isFavorite(props.id, m.id) ? { key: "fav", label: $t("取消收藏"), icon: Star, on: true } : { key: "fav", label: $t("收藏@@操作"), icon: Star });
-  if (person && canSend.value) out.push({ key: "task", label: $t("转为待办"), icon: ListPlus });
+  if (member && canSend.value) out.push(pinned.value.has(m.id) ? { key: "pin", label: $t("取消置顶"), icon: PinOff, on: true } : { key: "pin", label: $t("置顶@@操作"), icon: Pin });
+  if (member) out.push(isFavorite(props.id, m.id) ? { key: "fav", label: $t("取消收藏"), icon: Star, on: true } : { key: "fav", label: $t("收藏@@操作"), icon: Star });
+  if (member && canSend.value) out.push({ key: "task", label: $t("转为待办"), icon: ListPlus });
   if (person && can("edit", m)) out.push({ key: "edit", label: $t("编辑"), icon: Pencil });
   if (can("recall", m)) out.push({ key: "recall", label: $t("撤回"), icon: MessageSquareX, danger: true });
   if (reportable(m)) out.push({ key: "report", label: $t("举报"), icon: Flag, danger: true });
@@ -458,7 +462,7 @@ const showPoll = ref(false);
 /** Someone being reported, and the message it started from (if any). */
 const reporting = ref<{ user: string; name: string; message?: { text: string; ts: number } } | null>(null);
 /** Someone else's message, written by a person: it can be reported. */
-const reportable = (m: Msg) => m.kind !== "system" && m.kind !== "ai" && m.sender !== ui.me?.name;
+const reportable = (m: Msg) => m.kind !== "system" && m.kind !== "ai" && m.kind !== "hook" && m.sender !== ui.me?.name;
 function report(m: Msg) {
   tapped.value = "";
   reporting.value = { user: m.sender, name: nameOf(c.value!, m.sender), message: m.kind === "text" && m.text ? { text: m.text, ts: m.ts } : undefined };
@@ -644,8 +648,16 @@ function onKey(e: KeyboardEvent) {
                 </div>
               </template>
               <template v-else>
-                <Avatar v-if="!isMine(m) && groupLast(i)" class="who" :id="m.sender" :name="nameOf(c, m.sender)" :img="avatarOf(c, m.sender)" :size="30" />
-                <div v-if="showSender(i)" class="sender" :title="$t('ID：{id}', { id: m.sender })">{{ nameOf(c, m.sender) }}</div>
+                <template v-if="isHook(m)">
+                  <span v-if="groupLast(i)" class="who hook-avatar"><Webhook /></span>
+                  <div v-if="showSender(i)" class="sender hook-label">
+                    <b>{{ senderOf(c, m) }}</b><span class="tag">Webhook</span><span v-if="m.hook && c.hooks.get(m.hook.id)?.srv" class="tag srv" :title="$t('这个 Webhook 的通知由本站服务器加密发出（部署者把它设成了报警地址）')">{{ $t('本站服务器发出') }}</span>
+                  </div>
+                </template>
+                <template v-else>
+                  <Avatar v-if="!isMine(m) && groupLast(i)" class="who" :id="m.sender" :name="nameOf(c, m.sender)" :img="avatarOf(c, m.sender)" :size="30" />
+                  <div v-if="showSender(i)" class="sender" :title="$t('ID：{id}', { id: m.sender })">{{ nameOf(c, m.sender) }}</div>
+                </template>
                 <div class="brow">
                   <div class="bubble" :title="time(m.ts)" @click="tapBubble(m)">
                     <a v-if="m.th" href="#" class="re th" :title="$t('打开话题')" @click.prevent.stop="openThread(m.th.id)">
@@ -656,6 +668,7 @@ function onKey(e: KeyboardEvent) {
                     </a>
                     <div v-if="m.fwd" class="fwd" :title="$t('原消息发于 {time}', { time: time(m.fwd.ts) })"><Forward :size="13" />{{ $t('转发自 {who}', { who: m.fwd.from }) }}</div>
                     <PollCard v-if="m.poll" :client="c" :m="m" :can-send="canSend" />
+                    <HookCard v-else-if="isHook(m) && m.hook" :client="c" :m="m" />
                     <VoiceBubble v-else-if="m.kind === 'file' && m.file && isVoice(m.file)" :client="c" :file="m.file" />
                     <FileBubble v-else-if="m.kind === 'file' && m.file" :client="c" :file="m.file" />
                     <MessageText v-else :text="m.text" :mentions="mentionsOf(m)" :me="ui.me?.name" :mine="isMine(m)" />
@@ -666,9 +679,9 @@ function onKey(e: KeyboardEvent) {
                     <button v-if="canSend" type="button" class="icon-btn act reply-btn" :title="$t('回复')" @click="reply(m)"><Reply /><span class="sr-only">{{ $t('回复') }}</span></button>
                     <button v-if="canSend || threadInfo(m)" type="button" class="icon-btn act thread-btn" :title="$t('话题：在旁边展开讨论，不刷屏')" @click="openThread(threadId(m))"><MessagesSquare /><span class="sr-only">{{ $t('话题') }}</span></button>
                     <button v-if="forwardable(m)" type="button" class="icon-btn act fwd-btn" :title="$t('转发到其他群或私聊')" @click="forward(m)"><Forward /><span class="sr-only">{{ $t('转发') }}</span></button>
-                    <button v-if="canSend" type="button" class="icon-btn act pin-btn" :class="{ on: pinned.has(m.id) }" :title="pinned.has(m.id) ? $t('取消置顶') : $t('置顶：群里所有人都能在顶部看到')" @click="togglePin(m)"><PinOff v-if="pinned.has(m.id)" /><Pin v-else /><span class="sr-only">{{ pinned.has(m.id) ? $t('取消置顶') : $t('置顶') }}</span></button>
-                    <button type="button" class="icon-btn act fav-btn" :class="{ on: isFavorite(id, m.id) }" :title="isFavorite(id, m.id) ? $t('取消收藏') : $t('收藏：只有你自己看得到')" @click="toggleFav(m)"><Star /><span class="sr-only">{{ isFavorite(id, m.id) ? $t('取消收藏') : $t('收藏') }}</span></button>
-                    <button v-if="canSend" type="button" class="icon-btn act task-btn" :title="$t('转为待办')" @click="toTask(m)"><ListPlus /><span class="sr-only">{{ $t('转为待办') }}</span></button>
+                    <button v-if="canSend && !isHook(m)" type="button" class="icon-btn act pin-btn" :class="{ on: pinned.has(m.id) }" :title="pinned.has(m.id) ? $t('取消置顶') : $t('置顶：群里所有人都能在顶部看到')" @click="togglePin(m)"><PinOff v-if="pinned.has(m.id)" /><Pin v-else /><span class="sr-only">{{ pinned.has(m.id) ? $t('取消置顶') : $t('置顶') }}</span></button>
+                    <button v-if="!isHook(m)" type="button" class="icon-btn act fav-btn" :class="{ on: isFavorite(id, m.id) }" :title="isFavorite(id, m.id) ? $t('取消收藏') : $t('收藏：只有你自己看得到')" @click="toggleFav(m)"><Star /><span class="sr-only">{{ isFavorite(id, m.id) ? $t('取消收藏') : $t('收藏') }}</span></button>
+                    <button v-if="canSend && !isHook(m)" type="button" class="icon-btn act task-btn" :title="$t('转为待办')" @click="toTask(m)"><ListPlus /><span class="sr-only">{{ $t('转为待办') }}</span></button>
                     <button v-if="can('edit', m)" type="button" class="icon-btn act edit-btn" :title="$t('编辑')" @click="startEdit(m)"><Pencil /><span class="sr-only">{{ $t('编辑') }}</span></button>
                     <button v-if="can('recall', m)" type="button" class="icon-btn act recall-btn" :title="isMine(m) ? $t('撤回') : $t('撤回这条消息（群主和管理员可以）')" @click="recall(m)"><MessageSquareX /><span class="sr-only">{{ $t('撤回') }}</span></button>
                     <button v-if="reportable(m)" type="button" class="icon-btn act report-btn" :title="$t('举报给本站管理员')" @click="report(m)"><Flag /><span class="sr-only">{{ $t('举报') }}</span></button>
@@ -935,6 +948,12 @@ function onKey(e: KeyboardEvent) {
 .log li.ai { margin-top: 12px; }
 .ai-avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--fill); color: var(--on-accent); top: 0; bottom: auto; box-shadow: 0 4px 12px var(--accent-glow); }
 .ai-avatar svg { width: 17px; height: 17px; }
+.hook-avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: var(--side-hover); color: var(--muted); border: 1px solid var(--line); }
+.hook-avatar svg { width: 16px; height: 16px; }
+.hook-label b { color: var(--text); font-weight: 600; margin-right: .4rem; }
+.hook-label .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--side-hover); margin-right: .3rem; }
+.hook-label .tag.srv { background: var(--accent-soft); color: var(--accent); }
+.log li.hook .bubble { padding: .6rem .8rem; max-width: min(88%, 640px); }
 .ai-label b { color: var(--accent); font-weight: 700; margin-right: .4rem; }
 .ai-label .model { font-family: var(--mono); font-size: 11.5px; }
 .bubble.ai-bubble { background: var(--panel); border-color: color-mix(in srgb, var(--fill) 30%, transparent); border-radius: 7px 20px 20px 20px; max-width: min(88%, 680px); padding: .65rem .9rem; box-shadow: 0 8px 30px color-mix(in srgb, var(--fill) 14%, transparent); }
