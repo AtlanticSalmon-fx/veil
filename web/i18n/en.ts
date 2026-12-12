@@ -1010,6 +1010,34 @@ const en: Dict = {
   "原消息发于 {time}": "Originally sent {time}",
   "转发自 {who}": "Forwarded from {who}",
   "转发到其他群或私聊": "Forward to another group or chat",
+  // Webhooks (HooksSection.vue, HookCard.vue)
+  "成功": "Succeeded",
+  "失败": "Failed",
+  "展开全部": "Show all",
+  "发送方标的时间：{time}": "Time given by the sender: {time}",
+  "这个 Webhook 已删除": "This webhook has been deleted",
+  "已复制配置串": "Configuration string copied",
+  "已删除，这个 Webhook 不能再往群里发通知": "Deleted. This webhook can no longer post into the group",
+  "{n} 个": "{n}",
+  "没有": "None",
+  "让群外的程序（CI、监控、脚本）往群里发通知。通知在发送的那一方加密，服务器看不到内容；程序只能发，读不到聊天。":
+    "Lets programs outside the group (CI, monitoring, scripts) post notifications into it. A notification is encrypted where it is sent, so the server cannot read it; the program can only post, and cannot read the chat.",
+  "怎么发送": "How to send",
+  "本站服务器发出": "Sent by this server",
+  "{who} 添加于 {day}": "{who} · added {day}",
+  "「{name}」的配置串": "Configuration string of \"{name}\"",
+  "我已保存": "I have saved it",
+  "只显示这一次。把它当密码保管，存进发送方的密钥设置（比如 GitHub 的 secret）：拿到它的人可以用这个名字往群里发通知。泄露了就删除这个 Webhook 再添加一个。":
+    "Shown only this once. Keep it like a password, in the sender's secret settings (a GitHub secret, for example): whoever has it can post into the group under this name. If it leaks, delete this webhook and add a new one.",
+  "名字，比如 CI": "A name, such as CI",
+  "Webhook 的名字": "Name of the webhook",
+  "用于本站服务器的报警（它的通知会标明由服务器发出）": "For this server's own alerts (its notifications are marked as sent by the server)",
+  "添加 Webhook": "Add a webhook",
+  "群主和管理员可以添加。": "The owner and admins can add one.",
+  "{name} 仍然知道本群 Webhook 的密钥。如果不想让 TA 读到之后的通知，请在下面的「Webhook」里删除后重新添加，并把新的配置串交给发送方。":
+    "{name} still knows the keys of this group's webhooks. If they must not be able to read later notifications, delete them under Webhook below and add them again, and give the new configuration strings to the senders.",
+  "知道了": "Got it",
+  "这个 Webhook 的通知由本站服务器加密发出（部署者把它设成了报警地址）": "This webhook's notifications are encrypted and sent by this server (the deployer set it as the alert address)",
 };
 
 /** "You"/"Me" in the middle of a sentence. */

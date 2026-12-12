@@ -120,7 +120,8 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
       const before = { ...m };
       const who = sender === c.name ? $t("你") : userToken(sender);
       m.text =
-        m.sender === sender ? $t("{who}撤回了一条消息", { who })
+        m.kind === "hook" ? $t("{who}撤回了一条 Webhook 通知", { who })
+        : m.sender === sender ? $t("{who}撤回了一条消息", { who })
         : m.sender === c.name ? $t("{who}撤回了你的一条消息", { who })
         : $t("{who}撤回了{whose}的一条消息", { who, whose: userToken(m.sender) });
       m.kind = "system";
@@ -134,6 +135,7 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
       delete m.edited;
       delete m.poll;
       delete m.fwd;
+      delete m.hook;
       // Its decrypted attachment goes too, and its pin.
       if (before.file) c.onExpire?.([before]);
       if (pin) c.pins = c.pins.filter((x) => x !== pin);

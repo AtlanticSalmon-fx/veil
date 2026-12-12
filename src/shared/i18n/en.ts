@@ -247,6 +247,7 @@ const en: Dict = {
   "数据库已经 {hours} 小时没有备份成功。": "The database hasn't been backed up successfully for {hours} hours.",
   "部署以来还没有成功备份过数据库。": "The database has never been backed up successfully since deployment.",
   "没有配置报警地址（ALERT_WEBHOOK）": "No alert address is configured (ALERT_WEBHOOK)",
+  "{who}撤回了一条 Webhook 通知": "{who} unsent a webhook notification",
   "群里的这个 Webhook 已经删除，或者配置串不对": "That webhook was deleted from the group, or the configuration string is not the right one",
   "ALERT_WEBHOOK 里的 Webhook 配置串不完整": "The webhook configuration string in ALERT_WEBHOOK is incomplete",
   "报警地址返回 {status}": "The alert address returned {status}",

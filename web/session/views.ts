@@ -9,7 +9,7 @@ import { $t } from "../i18n/index.js";
 import { type RoomEntry, rooms, ui } from "./core.js";
 import { select } from "./rooms.js";
 import { isSelf } from "./favorites.js";
-import { anyNameOf, nameOf } from "./people.js";
+import { anyNameOf, nameOf, senderOf } from "./people.js";
 import { dmPeer } from "./invites.js";
 import { isBlocked } from "./blocks.js";
 
@@ -62,7 +62,7 @@ export function describeRoom(id: string, preview: boolean): { title: string; bod
   if (!preview) return { title, body: at ? (n > 1 ? $t("{atText}（{n} 条新消息）", { atText, n }) : atText) : n > 1 ? $t("{n} 条新消息", { n }) : $t("有新消息") };
   const m = [...r.client.messages].reverse().find((x) => x.kind !== "system" && x.sender !== r.client.name && !(x.kind !== "ai" && isBlocked(x.sender)));
   if (!m) return { title, body: $t("有新消息") };
-  const who = nameOf(r.client, m.sender);
+  const who = senderOf(r.client, m);
   const what = m.kind === "ai" ? `[AI] ${previewText(m)}` : previewText(m);
   const more = n > 1 ? $t("（共 {n} 条）", { n }) : "";
   return { title, body: $t("{who}：{text}", { who, text: what.length > 120 ? what.slice(0, 120) + "…" : what }) + more };

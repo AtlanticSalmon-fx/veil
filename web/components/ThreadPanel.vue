@@ -5,13 +5,14 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { enterSends } from "../viewport.js";
 import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
-import { avatarOf, guard, hiddenFrom, markThreadSeen, nameOf, room, systemText, toast, ui } from "../session.js";
+import { avatarOf, guard, hiddenFrom, markThreadSeen, nameOf, senderOf, room, systemText, toast, ui } from "../session.js";
 import { isAiMention } from "../../src/client/ai.js";
 import Avatar from "./Avatar.vue";
 import FileBubble from "./FileBubble.vue";
 import MessageText from "./MessageText.vue";
+import HookCard from "./HookCard.vue";
 import { plainOf } from "../../src/shared/markdown.js";
-import { ArrowUp, Bot, Copy, CornerUpLeft, MessageSquareX, MessagesSquare, X } from "@lucide/vue";
+import { ArrowUp, Bot, Webhook, Copy, CornerUpLeft, MessageSquareX, MessagesSquare, X } from "@lucide/vue";
 import MessageActions, { type Action } from "./MessageActions.vue";
 import { onHold } from "../longpress.js";
 import { backCloses } from "../nav.js";
@@ -126,10 +127,12 @@ function onKey(e: KeyboardEvent) {
       <div v-if="rootMsg" class="root" :title="$t('在聊天里找到这条消息')" tabindex="0" @click="emit('open', rootMsg.id)" @keydown.enter.prevent="emit('open', rootMsg.id)">
         <div class="by row">
           <span v-if="rootMsg.kind === 'ai'" class="ai-dot"><Bot /></span>
+          <span v-else-if="rootMsg.kind === 'hook'" class="hook-dot"><Webhook /></span>
           <Avatar v-else :id="rootMsg.sender" :name="nameOf(c, rootMsg.sender)" :img="avatarOf(c, rootMsg.sender)" :size="26" />
-          <b>{{ rootMsg.kind === "ai" ? "AI" : who(rootMsg.sender) }}</b><span class="muted small">{{ time(rootMsg.ts) }}</span>
+          <b>{{ rootMsg.kind === "ai" ? "AI" : rootMsg.kind === "hook" ? senderOf(c, rootMsg) : who(rootMsg.sender) }}</b><span class="muted small">{{ time(rootMsg.ts) }}</span>
         </div>
         <FileBubble v-if="rootMsg.kind === 'file' && rootMsg.file" :client="c" :file="rootMsg.file" @click.stop />
+        <HookCard v-else-if="rootMsg.kind === 'hook' && rootMsg.hook" :client="c" :m="rootMsg" />
         <MessageText v-else :text="rootMsg.text" />
       </div>
       <div v-else-if="recalled" class="root missing"><div class="muted small">{{ $t('原消息已撤回。') }}</div></div>
@@ -196,6 +199,8 @@ function onKey(e: KeyboardEvent) {
 .empty { margin: 1rem 0; line-height: 1.6; }
 .ai-dot { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--fill); color: var(--on-accent); flex: none; }
 .ai-dot svg { width: 15px; height: 15px; }
+.hook-dot { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 9px; background: var(--side-hover); color: var(--muted); border: 1px solid var(--line); flex: none; }
+.hook-dot svg { width: 14px; height: 14px; }
 .box { display: flex; align-items: flex-end; gap: .1rem; margin: .3rem .8rem .9rem; margin-bottom: calc(.9rem + env(safe-area-inset-bottom)); padding: 5px; background: var(--raised); border: 1px solid var(--glass-line); border-radius: 24px; }
 .box:focus-within { box-shadow: var(--ring); }
 .box textarea { resize: none; max-height: 140px; border: 0 !important; background: none; box-shadow: none !important; padding: .4rem .6rem; min-height: 36px; line-height: 1.45; }

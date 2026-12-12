@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { anyAvatarOf, avatarOf, setRoomAvatar, dmPeer, guard, isBlocked, setBlocked, invitedText, nameOf, recheckKeys, room, roomInvitesOf, startDm, toast, trustOf, ui } from "../session.js";
 import GroupLinks from "./GroupLinks.vue";
+import HooksSection from "./HooksSection.vue";
 import ReportDialog from "./ReportDialog.vue";
 import { parseInvite } from "../../src/shared/ids.js";
 import { EDIT_WINDOW_CHOICES, TIMER_CHOICES, editWindowText, timerText, type Role } from "../../src/client/veil.js";
@@ -107,8 +108,14 @@ const remove = (u: string) => {
     return;
   }
   confirmRemove.value = "";
-  busyRun(() => c.value!.remove(u));
+  busyRun(async () => {
+    await c.value!.remove(u);
+    // Whoever left still knows the keys of the webhooks added before.
+    if (c.value!.hookList.length) hooksStale.value = nameOf(c.value!, u);
+  });
 };
+/** Someone was just removed while the group has webhooks: say what that means, once. */
+const hooksStale = ref("");
 const confirmRemove = ref("");
 const setRole = (u: string, r: "admin" | "member") => busyRun(() => c.value!.setRole(u, r));
 const aiOn = computed(() => (void ui.tick, !!c.value?.aiEnabled));
@@ -247,6 +254,11 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
       </li>
     </ul>
 
+    <div v-if="hooksStale" id="hooksStale" class="key-alert stale small">
+      <TriangleAlert :size="16" />
+      <span>{{ $t('{name} 仍然知道本群 Webhook 的密钥。如果不想让 TA 读到之后的通知，请在下面的「Webhook」里删除后重新添加，并把新的配置串交给发送方。', { name: hooksStale }) }} <button class="link small" @click="hooksStale = ''">{{ $t('知道了') }}</button></span>
+    </div>
+
     <div v-if="phone && c.state && !dm" class="settings-title muted small">{{ $t('群设置') }}</div>
     <SettingSection v-if="c.state && !dm && (c.groupAvatar || (c.canManage && active))" id="groupAvatarSection" :icon="ImageIcon" :title="$t('群头像')" :open="open === 'avatar'" @toggle="fold('avatar')">
       <template v-if="phone" #value><Avatar :id="id" :name="c.groupName || $t('群')" :img="c.groupAvatar" :size="24" square /></template>
@@ -316,6 +328,8 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
       </p>
     </SettingSection>
 
+    <HooksSection v-if="c.state && !dm" :id="id" :open="open === 'hooks'" :active="active" @toggle="fold('hooks')" />
+
     <SettingSection v-if="c.state && retention" id="retentionSection" :icon="Clock" :title="$t('服务器保留消息')" :open="open === 'retention'" @toggle="fold('retention')">
       <template #value><span id="retentionDays" class="badge">{{ daysText(retention.days) }}</span></template>
       <p class="muted">
@@ -367,6 +381,8 @@ const rotate = () => busyRun(async () => (await c.value!.rotate(), toast($t("已
 .trust-ico.bad { color: var(--danger); }
 .key-alert { display: flex; gap: .5rem; align-items: flex-start; line-height: 1.5; padding: .55rem .7rem; border-radius: 12px; background: var(--danger-soft); margin: .5rem 0; }
 .key-alert svg { flex: none; color: var(--danger); margin-top: 2px; }
+.key-alert.stale { background: var(--warn-bg); color: var(--warn-text); }
+.key-alert.stale svg { color: inherit; }
 .actions:empty { display: none; }
 .section { border-top: 1px solid var(--line); padding-top: .9rem; margin-top: .9rem; }
 .section p { margin: .4rem 0 .6rem; }

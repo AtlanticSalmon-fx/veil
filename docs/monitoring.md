@@ -58,7 +58,7 @@ Want email? ntfy, Slack and Feishu can all forward messages to email, and the up
 
 The alert address can also be a [Veil webhook](webhooks.md): the Worker then encrypts each alert itself and posts it into the group, where it shows up as a notification card. Nothing leaves Veil, and what is stored is ciphertext like any other notification.
 
-1. In the group that should get the alerts, the owner or an admin adds a webhook and says that it is for this server's alerts (members then see that its notifications are sent by the server). Copy the configuration string.
+1. In the group that should get the alerts, add a webhook as the group's owner or an admin, signed in with an account that is an admin of this site, and tick **For this server's own alerts** (members then see that its notifications are sent by the server). Copy the configuration string.
 2. Save it as the `VEIL_ALERT_WEBHOOK` secret in place of a URL, and deploy.
 3. **Admin** → **Send a test alert**.
 

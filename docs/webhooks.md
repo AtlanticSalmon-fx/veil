@@ -8,11 +8,15 @@ Other chat tools give you a URL, and whatever is posted to it reaches their serv
 
 That is why a webhook here is not a URL but a **configuration string** starting with `veilhook1:`, and why you need a small sender (below) and cannot paste a Veil address straight into GitHub's or Grafana's webhook field. For tools that can only post to a plain URL, the sender has a [converter mode](#3-tools-that-can-only-post-to-a-url) that you run next to them.
 
-> **Status.** The server, the protocol and the sender described here are in place. The screen for adding and deleting a webhook in a group is being built and arrives in a following update; this page will get its screenshots then.
+<p align="center"><img src="screenshots/webhook-card.png" width="760" alt="A failed build reported in a Veil group by a webhook named CI"></p>
 
 ## Adding a webhook
 
-The group's owner or an admin adds a webhook in the group and gives it a name (for example "CI"). Veil then shows the configuration string **once**. Copy it to where the sender will run, as a secret.
+The group's owner or an admin opens the members panel (the people icon at the top right of the chat), finds **Webhook**, clicks **Add a webhook** and gives it a name (for example "CI"). Veil then shows the configuration string **once**. Copy it to where the sender will run, as a secret, then click **I have saved it**.
+
+<p align="center"><img src="screenshots/webhook-add.png" width="760" alt="The members panel after adding a webhook: its configuration string, shown once"></p>
+
+Everyone in the group sees the list of webhooks and who added each; only the owner and admins can add or delete one (**Delete**, then **Confirm removal**).
 
 - Treat the string like a password: whoever has it can post into the group under that webhook's name. It cannot be used to read the chat, to see who is in the group, or for anything else.
 - If it leaks, or you no longer need it, delete the webhook in the group. From that moment the server refuses it. Add a new one to get a new string.
@@ -117,7 +121,8 @@ One converter serves one webhook. For a second group or source, start another on
 A notification appears in the chat as a card with the webhook's name, not as a member's message. A few things are deliberately different from chat messages:
 
 - **Links are shown as text and nothing is fetched**: no images are loaded from a notification and no link preview is made. Otherwise whoever writes notifications could learn members' IP addresses, and when each of them read it.
-- **`@` in a notification mentions nobody.** A sender cannot ping members.
+- **The text is shown as it is**: no formatting, and `@` in a notification mentions nobody. A sender cannot ping members.
+- A notification can be replied to and discussed in a thread. It cannot be pinned, starred, forwarded or turned into a task. The owner and admins can unsend one.
 - A notification shows when it arrived, and the time the sender claims when the two differ by more than ten minutes.
 - When the webhook is deleted, its old notifications stay readable and are marked as coming from a deleted webhook.
 
@@ -130,7 +135,7 @@ Retention and disappearing messages apply to notifications as they do to chat me
 | The Veil server (and anyone who obtains its data) | Sees ciphertext in one of six sizes (about 256 B to 8 KB), which webhook of which group it is for, and when. Cannot read notifications. Cannot write one either: it does not have the key. It stores only a hash of the delivery token, and no sender address. |
 | Someone who obtains the configuration string | Can post notifications into that one group under that webhook's name until the webhook is deleted, and can read that webhook's notifications if they also obtain the ciphertext (from the server or the network path). Cannot read chat messages, cannot join, cannot see members. |
 | A member | Can read notifications, and has the webhook's key, so a member who also learns the delivery token could post as the webhook. Members do not get the token: only the person who adds the webhook sees it, once. |
-| A removed member | Still knows the keys of webhooks added before they left. **After removing someone, delete the group's webhooks and add them again** if that person must not be able to read later notifications. |
+| A removed member | Still knows the keys of webhooks added before they left. **After removing someone, delete the group's webhooks and add them again** if that person must not be able to read later notifications. Veil reminds whoever removes a member of this. |
 
 Two things are weaker than for chat messages, by design:
 
