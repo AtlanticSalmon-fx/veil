@@ -224,7 +224,7 @@ async function main() {
   check("长按消息：底部升起操作表，贴着屏幕底、占满宽度", !!sheet && sheet.bottom === 844 && sheet.left === 0 && sheet.width === 390, JSON.stringify(sheet));
   check(
     "操作表每项都带文字、够高，撤回在最后并标红，顶上有一排表情",
-    !!sheet && sheet.labels.join("|") === "回复|话题|复制|置顶|收藏|转为待办|编辑|撤回" && sheet.heights.every((h) => h >= 44) && !!sheet.last && sheet.emojis === 6,
+    !!sheet && sheet.labels.join("|") === "回复|话题|复制|转发|置顶|收藏|转为待办|编辑|撤回" && sheet.heights.every((h) => h >= 44) && !!sheet.last && sheet.emojis === 6,
     JSON.stringify(sheet),
   );
   check("操作表开着时气泡还是原来的宽度", (await width(long)) === wide);
@@ -385,7 +385,7 @@ async function main() {
   );
   check(
     "「更多」是带文字的菜单，每项一行、不小于 44px",
-    more.map((m) => m.text).join("|") === "AI 摘要|搜索聊天记录|图片、文件和链接|免打扰" && more.every((m) => m.h >= 44 && m.w >= 180),
+    more.map((m) => m.text).join("|") === "AI 摘要|发起投票|搜索聊天记录|图片、文件和链接|免打扰" && more.every((m) => m.h >= 44 && m.w >= 180),
     JSON.stringify(more),
   );
   await shot("more-menu");
