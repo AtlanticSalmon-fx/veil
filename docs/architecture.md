@@ -61,7 +61,8 @@ and why it is built that way; read that comment first.
 | File | Job |
 |---|---|
 | `worker.ts` | Entry: routes, security headers, room creation and listing, the sealed-send route, the WebSocket upgrade, the cron |
-| `room.ts` | The `Room` Durable Object: members and roles, commit ordering, ciphertext log, fan-out, expiry, push triggering |
+| `room.ts` | The `Room` Durable Object: what the worker calls and what clients send (members and roles, commit ordering, the ciphertext log, fan-out) |
+| `room/base.ts`, `room/protocol.ts` | Under `Room`: its tables, expiry, storage allowance, sockets, telling Sync objects and pushing; the limits and the frames clients send |
 | `sync.ts` | The `Sync` Durable Object, one per user: each device keeps one socket to it and hears when its group list, device requests or history requests changed (`rooms`, `links`, `history`), instead of polling. When a group has new entries, or waits for someone to commit (a member's devices changed, someone agreed to join), the group sends `room` or `work` to its members' Sync objects, so a device only connects to the groups in use (client: `src/client/lazy.ts`; the open group stays connected, up to 4 recently used ones for 10 minutes, any other connects to catch up when it has news and disconnects after 60 idle seconds). It stores nothing; a device asks once where every group's log is when it starts or reconnects (`GET /api/rooms/heads`), and the page polls every 2 minutes while the socket is down. Whether a device is in front of someone (and so needs no push) is also read from this socket |
 | `env.ts` | Every binding and setting the Worker receives |
 | `retention.ts` | How long ciphertext is kept; the cron's attachment cleanup |
@@ -86,7 +87,9 @@ touch them.
 
 | File | Job |
 |---|---|
-| `veil.ts` | The `VeilClient` class: room state, the operations the interface calls, disappearing messages |
+| `veil.ts` | The `VeilClient` class: room state and the operations the interface calls (most of them a line that calls the files below) |
+| `compose.ts`, `lists.ts` | What members send (text, polls, edits, recalls, reactions, receipts, files); pins, to-dos and webhooks |
+| `people.ts`, `timeline.ts` | Adding and removing people and telling newcomers what they missed; disappearing messages, history merged from another device |
 | `socket.ts` | The room's WebSocket: connect, backlog, reconnect with backoff, heartbeat |
 | `incoming.ts` | What the socket brings: member list, Welcome, commits and chat messages from the log, answers to our requests |
 | `apply.ts` | What each decrypted payload changes (messages, pins, to-dos, edits, settings, ...), and who may do what |
@@ -94,7 +97,7 @@ touch them.
 | `membership.ts` | Commits: building one and getting it accepted; bringing members' devices in line |
 | `persist.ts` | What a room keeps on the device between page loads (`SavedRoom`) |
 | `messages.ts`, `commit.ts` | Payload types and their cleaning; checking a commit against what the room allowed |
-| `device.ts`, `account.ts`, `history.ts`, `files.ts`, `store.ts`, `ai.ts`, ... | One per job, each with a comment at the top |
+| `device.ts`, `account.ts`, `history.ts` + `historySync.ts`, `files.ts`, `store.ts`, `ai.ts`, ... | One per job, each with a comment at the top |
 
 The web app's state is `web/session.ts`: the views import everything from it.
 It keeps signing in and out and opening the chat; the rest is in
@@ -169,7 +172,7 @@ spelled out in [metadata.md](metadata.md).
 
 - **Server schema changes are append-only.** New D1 migration files only,
   numbered after the last one on `main`; CI rejects edits to existing ones.
-  The Durable Object upgrades its own tables in `Room.schema()`, which must
+  The Durable Object upgrades its own tables in `RoomBase.schema()` (`room/base.ts`), which must
   stay safe to run on every start.
 - **Old pages meet new servers.** A browser can keep running an older page
   than the server for a while (service worker cache, an open tab). So a new
@@ -188,10 +191,10 @@ spelled out in [metadata.md](metadata.md).
 
 ## Known rough edges
 
-- `RoomView.vue` (about 850 lines) still holds the message list and the
-  message box: they share the reply, edit and mention state, so splitting them
-  apart would mean passing that state back and forth. `VeilClient` is about
-  1,100 lines, mostly short methods the interface calls.
-- `web/` is not type-checked (`tsconfig.json` covers `src/` only).
+- `RoomView.vue` (about 940 lines, a fifth of it styles) still holds the
+  message list and the message box: they share the reply, edit and mention
+  state, so splitting them apart would mean passing that state back and
+  forth. `VeilClient` is about 940 lines, mostly short methods the interface
+  calls.
 - The deeper design notes per feature (`docs/development.md`, `chat.md`,
   `threads.md`, ...) are in Chinese.

@@ -11,7 +11,7 @@
 //   node scripts/test-all.mjs e2e links      only these suites
 //   --no-build                               skip `vite build` (dist/ is already current)
 //   --shard 1/2                              split what was selected into 2 parts, run the 1st
-//                                            (CI runs the Chrome suites on two machines at once)
+//                                            (CI runs each group on several machines at once)
 //   --runtime workerd                        run each server the self-hosted way (workerd, see
 //                                            scripts/selfhost.mjs) instead of `wrangler dev`;
 //                                            needs Python 3 with pycapnp

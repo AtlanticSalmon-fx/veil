@@ -96,8 +96,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Chrome 端的测试分两份同时跑（scripts/test-all.mjs 的 --shard）。
-        group: [node, "browser --shard 1/2", "browser --shard 2/2"]
+        # Node 端分两份、Chrome 端分三份同时跑（scripts/test-all.mjs 的 --shard）。
+        group: ["node --shard 1/2", "node --shard 2/2", "browser --shard 1/3", "browser --shard 2/3", "browser --shard 3/3"]
     steps:
       - name: 拉取代码
         env:
@@ -120,10 +120,15 @@ jobs:
   # 自托管版（docs/self-host.md）：同一份代码在 workerd 上跑 Node 端测试，再构建 Docker 镜像、
   # 用 docker compose 起 Veil + Caddy，经 HTTPS 跑一遍 e2e，并试一次备份和恢复。
   # Chrome 端测试只在发版前对 workerd 跑（release.yml），省一半时间。
+  # Node 端测试分两份；Docker 那几步只在第一份里跑。
   selfhost:
-    name: 自托管（workerd、Docker）
+    name: 自托管（workerd ${{ matrix.shard }}）
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
     steps:
       - name: 拉取代码
         env:
@@ -143,10 +148,12 @@ jobs:
       - run: pip install pycapnp==2.2.4
       - run: npm ci
       - name: Node 端测试对 workerd 跑（含 selfhost）
-        run: node scripts/test-all.mjs --runtime workerd node
+        run: node scripts/test-all.mjs --runtime workerd node --shard ${{ matrix.shard }}
       - name: 构建镜像
+        if: matrix.shard == '1/2'
         run: docker build -t veil:ci .
       - name: docker compose（Veil + Caddy 内部证书）上跑 e2e
+        if: matrix.shard == '1/2'
         working-directory: selfhost
         env:
           VEIL_IMAGE: veil:ci
@@ -160,6 +167,7 @@ jobs:
           for i in $(seq 1 60); do curl -skf https://localhost:8443/api/health && break; sleep 1; done
           (cd .. && NODE_TLS_REJECT_UNAUTHORIZED=0 VEIL_URL=https://localhost:8443 npx tsx tests/e2e.ts)
       - name: 备份、恢复后服务照常
+        if: matrix.shard == '1/2'
         working-directory: selfhost
         env:
           VEIL_IMAGE: veil:ci
@@ -172,7 +180,7 @@ jobs:
           sleep 60 # e2e ends by using up this IP's login allowance for a minute
           (cd .. && NODE_TLS_REJECT_UNAUTHORIZED=0 VEIL_URL=https://localhost:8443 npx tsx tests/e2e.ts)
       - name: 出错时的服务日志
-        if: failure()
+        if: failure() && matrix.shard == '1/2'
         working-directory: selfhost
         run: docker compose logs --tail 200 || true
 

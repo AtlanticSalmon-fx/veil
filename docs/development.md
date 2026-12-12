@@ -113,7 +113,7 @@ npm run test:browser        # 需要本机 Chrome，CHROME_PATH 可改路径
 ```bash
 npm run test:all            # 全部；每套测试各起一份全新的本地服务，互不影响，约 5 分钟
 npm run test:all -- node    # 只跑 Node 端；browser 只跑要 Chrome 的；也可以直接写名字：npm run test:all -- e2e links
-npm run test:all -- browser --shard 1/2   # 把选中的测试分成 2 份，只跑第 1 份（CI 用它让两台机器同时跑）
+npm run test:all -- browser --shard 1/2   # 把选中的测试分成 2 份，只跑第 1 份（CI 用它让几台机器同时跑）
 npm run test:all -- --runtime workerd      # 用自托管的方式（workerd，scripts/selfhost.mjs）起服务再跑；要 Python 3 和 pip install pycapnp
 ```
 
@@ -130,8 +130,9 @@ npm run test:all -- --runtime workerd      # 用自托管的方式（workerd，s
 | 任务 | 内容 |
 |---|---|
 | 类型检查、构建、版本记录 | `tsc`、`vite build`、@AI 单元测试；`package.json` 的版本在 CHANGELOG 里有记录；PR 不能改动或删除已有的迁移文件，新迁移的编号要排在最后 |
-| 测试（node） | 不用浏览器的那些：e2e、devices、metadata、security、chat 等（`scripts/test-all.mjs` 的 `SUITES` 里 `chrome: false` 的） |
-| 测试（browser 1/2、2/2） | 驱动 Chrome 的那些（`chrome: true`），分成两份同时跑（`--shard`），用 runner 自带的 Chrome |
+| 测试（node 1/2、2/2） | 不用浏览器的那些：e2e、devices、metadata、security、chat 等（`scripts/test-all.mjs` 的 `SUITES` 里 `chrome: false` 的），分成两份同时跑（`--shard`） |
+| 测试（browser 1/3–3/3） | 驱动 Chrome 的那些（`chrome: true`），分成三份同时跑，用 runner 自带的 Chrome |
+| 自托管（workerd 1/2、2/2） | Node 端测试对 workerd 再跑一遍（分两份）；第一份还构建 Docker 镜像，在 docker compose 上跑 e2e、试备份和恢复 |
 | ci | 汇总：上面任何一个没过它就不过。**分支保护只需要把这一项设为必须通过** |
 
 ### 模糊测试

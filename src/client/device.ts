@@ -40,12 +40,11 @@ import {
   addPasskeyMessage, certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, linkCode, linkCommit, linkNonce, sign, verify,
 } from "../shared/identity.js";
 import { MemoryStore, type Store } from "./store.js";
-import type { Hook } from "../shared/hook.js";
-import { blobSender, blobVersion, checkRequest, makeRequest, openHistory, sealHistory, type HistoryPayload, type HistoryProfile } from "./history.js";
+import { type HistoryPayload } from "./history.js";
 import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
 import { decryptAvatar, encryptAvatar } from "./avatar.js";
-import type { ChatMessage } from "./veil.js";
 import { cleanDisplayName } from "../shared/ids.js";
+import * as historySync from "./historySync.js";
 import { $t } from "../shared/i18n/index.js";
 
 // X25519 + AES-128-GCM + Ed25519: needs no extra deps and is fast on phones.
@@ -216,9 +215,11 @@ export class VeilDevice {
   private kpTimes = new Map<string, number>();
   private poolSize: number;
   private identityKey?: CryptoKeyPair;
-  private label: string;
+  /** @internal */
+  label: string;
   private ikB64 = "";
-  private deviceKey!: SignatureKeyPair;
+  /** @internal */
+  deviceKey!: SignatureKeyPair;
   private cert = "";
   /** This device's id (from its MLS signature key), set by init(). */
   id = "";
@@ -878,23 +879,16 @@ export class VeilDevice {
     await this.json("POST", `/api/devices/links/${encodeURIComponent(id)}/deny`);
   }
 
-  // ---- chat history for a new device (see history.ts) -----------------------------
+  // ---- chat history for a new device (historySync.ts, history.ts) ------------------
 
   /** New device: ask my other devices for the history they have. */
   async requestHistory(): Promise<void> {
-    // One key per suite: devices that know X-Wing encrypt to the second one,
-    // older ones to the first.
-    const r = await makeRequest(this.impl, this.id, this.deviceKey.signKey);
-    const pq = this.suites.includes(PQ_CIPHERSUITE)
-      ? await makeRequest(this.ctxFor(SUITE_ID[PQ_CIPHERSUITE]).cipherSuite, this.id, this.deviceKey.signKey, 2)
-      : null;
-    await this.store.put("xfer", { pub: r.pub, priv: r.priv, ...(pq ? { priv2: pq.priv } : {}) });
-    await this.json("POST", "/api/devices/history-request", { pub: r.pub, sig: r.sig, ...(pq ? { pub2: pq.pub, sig2: pq.sig } : {}) });
+    return historySync.requestHistory(this);
   }
 
   /** Whether this device asked for history and has not received any yet. */
   async wantsHistory(): Promise<boolean> {
-    return !!(await this.store.get("xfer"));
+    return historySync.wantsHistory(this);
   }
 
   /**
@@ -902,67 +896,21 @@ export class VeilDevice {
    * a device with a valid certificate from my identity key are returned.
    */
   async historyRequests(): Promise<{ device: string; label: string; pub: string; pub2?: string; createdAt: number }[]> {
-    type Req = { device: string; label: string; pub: string; sig: string; pub2?: string | null; sig2?: string | null; createdAt: number };
-    const { requests } = await this.json<{ requests: Req[] }>("GET", "/api/devices/history-requests");
-    if (!requests.length) return [];
-    const mine = await this.devicesOf(this.name, true);
-    const out = [];
-    const pqImpl = this.suites.includes(PQ_CIPHERSUITE) ? this.ctxFor(SUITE_ID[PQ_CIPHERSUITE]).cipherSuite : null;
-    for (const r of requests) {
-      const key = mine.active.get(r.device);
-      if (key && (await checkRequest(this.impl, r.device, key, r.pub, r.sig))) {
-        // The X-Wing key is used only if its own signature checks out too.
-        const pq = !!(pqImpl && r.pub2 && r.sig2 && (await checkRequest(pqImpl, r.device, key, r.pub2, r.sig2, 2)));
-        out.push({ device: r.device, label: r.label, pub: r.pub, ...(pq ? { pub2: r.pub2! } : {}), createdAt: r.createdAt });
-      } else this.log(`[${this.name}] ignoring history request from ${r.device}: bad signature`);
-    }
-    return out;
+    return historySync.historyRequests(this);
   }
 
   async declineHistory(device: string): Promise<void> {
-    await this.json("POST", `/api/devices/history-requests/${encodeURIComponent(device)}/decline`);
+    return historySync.declineHistory(this, device);
   }
 
   /** Everything this device has: each group it is still in, with its messages. */
   async exportHistory(label: string): Promise<HistoryPayload> {
-    const rooms: HistoryPayload["rooms"] = [];
-    type Saved = { state?: string; removed: boolean; name: string; avatar?: AvatarRef | null; profiles?: [string, { name: string; avatar?: AvatarRef }][]; hooks?: Hook[] };
-    for (const [k, r] of await this.store.list<Saved>("room:")) {
-      if (!r.state || r.removed) continue;
-      const id = k.slice(5);
-      // Messages that disappeared (or are about to: the sweep may not have
-      // run yet) are not sent; the rest keep their deadline.
-      const now = Date.now();
-      const messages = (await this.store.list<ChatMessage>(`msg:${id}:`)).map(([, m]) => m).filter((m) => m.expiresAt === undefined || m.expiresAt > now);
-
-      const profiles = (r.profiles ?? [])
-        .filter(([, p]) => p.name || p.avatar)
-        .map(([u, p]) => (p.avatar ? [u, p.name, p.avatar] : [u, p.name]) as HistoryProfile);
-      // The group's webhooks: without their keys the new device could not read notifications until the owner tells it.
-      const hooks = (r.hooks ?? []).map(({ seq: _seq, gone, ...h }) => (gone !== undefined ? { ...h, gone: true as const } : h));
-      if (messages.length || hooks.length) rooms.push({ id, name: r.name, messages, profiles, ...(r.avatar ? { avatar: r.avatar } : {}), ...(hooks.length ? { hooks } : {}) });
-    }
-    return { from: label, rooms, verified: this.verifiedList() };
+    return historySync.exportHistory(this, label);
   }
 
   /** Encrypt this device's history to the asking device and upload it. Returns the byte size. */
   async sendHistory(req: { device: string; pub: string; pub2?: string }): Promise<{ rooms: number; messages: number; bytes: number }> {
-    const payload = await this.exportHistory(this.label);
-    const o = { to: req.device, from: this.id, signKey: this.deviceKey.signKey };
-    const blob = req.pub2
-      ? await sealHistory(this.ctxFor(SUITE_ID[PQ_CIPHERSUITE]).cipherSuite, { ...o, toPub: req.pub2 }, payload, 2)
-      : await sealHistory(this.impl, { ...o, toPub: req.pub }, payload);
-    const res = await this.fetch(`${this.baseUrl}/api/devices/history/${encodeURIComponent(req.device)}`, {
-      method: "POST",
-      headers: { "content-type": "application/octet-stream" },
-      body: blob as Uint8Array<ArrayBuffer>,
-      credentials: "same-origin",
-    });
-    if (!res.ok) {
-      const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
-      throw new HttpError(res.status, err ?? $t("发送聊天记录失败（HTTP {status}）", { status: res.status }));
-    }
-    return { rooms: payload.rooms.length, messages: payload.rooms.reduce((n, r) => n + r.messages.length, 0), bytes: blob.length };
+    return historySync.sendHistory(this, req);
   }
 
   /**
@@ -971,30 +919,7 @@ export class VeilDevice {
    * the ciphertext), decrypted and then deleted from the server.
    */
   async receiveHistory(): Promise<HistoryPayload[]> {
-    const xfer = await this.store.get<{ priv: string; priv2?: string }>("xfer");
-    if (!xfer) return [];
-    const { items } = await this.json<{ items: { id: string; fromDevice: string }[] }>("GET", "/api/devices/history");
-    const out: HistoryPayload[] = [];
-    for (const it of items) {
-      try {
-        const res = await this.fetch(`${this.baseUrl}/api/devices/history/${encodeURIComponent(it.id)}`, { credentials: "same-origin" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const blob = new Uint8Array(await res.arrayBuffer());
-        const from = blobSender(blob);
-        const key = (await this.devicesOf(this.name, true)).active.get(from);
-        if (from !== it.fromDevice || !key) throw new Error("history is not from one of my devices");
-        // VH2 blobs are sealed to our X-Wing key, VH1 to the X25519 one.
-        const v2 = blobVersion(blob) === 2;
-        if (v2 && !xfer.priv2) throw new Error("history for a key this device did not make");
-        const impl = v2 ? this.ctxFor(SUITE_ID[PQ_CIPHERSUITE]).cipherSuite : this.impl;
-        out.push(await openHistory(impl, { to: this.id, priv: v2 ? xfer.priv2! : xfer.priv, senderSigKey: key }, blob));
-      } catch (e) {
-        this.log(`[${this.name}] dropping history ${it.id}: ${e}`);
-      }
-      await this.http("DELETE", `/api/devices/history/${encodeURIComponent(it.id)}`);
-    }
-    if (out.length) await this.store.del("xfer");
-    return out;
+    return historySync.receiveHistory(this);
   }
 
   // ---- linking, on the new device -----------------------------------------------

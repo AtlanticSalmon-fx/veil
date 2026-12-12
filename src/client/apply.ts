@@ -15,6 +15,10 @@ import { HOOKS_MAX, openNote } from "../shared/hook.js";
 import { fromB64 } from "../shared/b64.js";
 import { cleanChoice } from "../shared/poll.js";
 import type { VeilClient } from "./veil.js";
+import { canRecallOthers } from "./compose.js";
+import * as lists from "./lists.js";
+import * as people from "./people.js";
+import * as timeline from "./timeline.js";
 import { FAVS_MAX, PINS_MAX, PIN_TEXT_MAX, cut, savedKey, type Saved } from "./saved.js";
 import {
   type ChatMessage, type Leaf, type Payload,
@@ -80,7 +84,7 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
       const who = sender === c.name ? $t("你") : userToken(sender);
       c.system(seq, 0, p.on ? $t("{who}置顶了一条消息", { who }) : $t("{who}取消了一条置顶", { who }));
     }
-    c.scheduleSweep();
+    timeline.scheduleSweep(c);
     c.save();
     c.onChange?.();
     return;
@@ -95,7 +99,7 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
     // A pinned copy follows its message. (On a device that joined later and
     // has only the copy, there is no arrival time to check the limit against.)
     const pin = c.pins.find((x) => !x.room && x.id === p.target);
-    if (pin && !m && (pin.sender === sender || (p.type === "recall" && c.canRecallOthers(sender, pin.sender)))) {
+    if (pin && !m && (pin.sender === sender || (p.type === "recall" && canRecallOthers(c, sender, pin.sender)))) {
       if (p.type === "recall") c.pins = c.pins.filter((x) => x !== pin);
       else if (pin.kind === "text" && p.text.trim()) pin.text = cut(p.text, PIN_TEXT_MAX);
       c.save();
@@ -153,7 +157,7 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
     const add = p.list.filter((x) => x.seq <= c.joinSeq && !have.has(savedKey(x)) && !(x.expiresAt !== undefined && x.expiresAt <= now));
     if (!add.length) return;
     c.pins = [...add, ...c.pins].sort((a, b) => a.seq - b.seq).slice(-(c.personal ? FAVS_MAX : PINS_MAX));
-    c.scheduleSweep();
+    timeline.scheduleSweep(c);
     c.save();
     c.onChange?.();
     return;
@@ -367,7 +371,7 @@ export function applyTask(c: VeilClient, seq: number, sender: string, p: Extract
     if (c.tasks.has(t.id) || !makeRoom(c.tasks)) return;
     c.tasks.set(t.id, t);
     c.system(seq, 0, t.to ? $t("{who}创建了{title}，交给{whom}", { who, title: title(t), whom: whom(t.to) }) : $t("{who}创建了{title}", { who, title: title(t) }));
-    c.scheduleSweep();
+    timeline.scheduleSweep(c);
   } else if (p.op === "set") {
     const t = c.tasks.get(p.id);
     if (!t) return;
@@ -399,7 +403,7 @@ export function applyTask(c: VeilClient, seq: number, sender: string, p: Extract
       n++;
     }
     if (!n) return;
-    c.scheduleSweep();
+    timeline.scheduleSweep(c);
   }
   c.save();
   c.onChange?.();
@@ -542,31 +546,31 @@ export function noteMembership(c: VeilClient, seq: number, by: string, before: L
   // New members and devices can't read earlier settings. When someone else
   // added them, the owner tells them again (the owner's own adds do this
   // in add() and syncDevices()).
-  if (added && !byMe && c.role === "owner" && c.hasSettings) {
+  if (added && !byMe && c.role === "owner" && people.hasSettings(c)) {
     c.updateSettings({}).catch((e) => c.log(`[${c.name}] resend settings: ${e}`));
   }
   // Same for the disappearing-message timer. (Their messages would still
   // disappear: every message carries its own timer, and the server deletes
   // the ciphertext. This is so they see the setting and follow it too.)
   if (added && !byMe && c.role === "owner" && c.timer) {
-    c.resendTimer().catch((e) => c.log(`[${c.name}] resend timer: ${e}`));
+    people.resendTimer(c).catch((e) => c.log(`[${c.name}] resend timer: ${e}`));
   }
   // And for what is pinned.
-  if (added && !byMe && c.role === "owner") c.resendPins().catch((e) => c.log(`[${c.name}] resend pins: ${e}`));
+  if (added && !byMe && c.role === "owner") lists.resendPins(c).catch((e) => c.log(`[${c.name}] resend pins: ${e}`));
   // And the announcement.
   if (added && !byMe && c.role === "owner" && c.notice?.text) {
-    c.resendNotice().catch((e) => c.log(`[${c.name}] resend notice: ${e}`));
+    people.resendNotice(c).catch((e) => c.log(`[${c.name}] resend notice: ${e}`));
   }
   // And the webhooks (their keys).
   if (added && !byMe && c.role === "owner" && c.hookList.length) c.resendHooks().catch((e) => c.log(`[${c.name}] resend webhooks: ${e}`));
   // And the group's avatar (whoever added them sent the name, but only
   // the owner's and admins' word counts for the avatar).
   if (added && !byMe && c.role === "owner" && c.groupAvatar) {
-    c.resendMeta().catch((e) => c.log(`[${c.name}] resend avatar: ${e}`));
+    people.resendMeta(c).catch((e) => c.log(`[${c.name}] resend avatar: ${e}`));
   }
   // Nor anyone's display name: everyone introduces themselves again
   // (whoever added them already did, in afterAdd()).
-  if (added && !byMe) c.scheduleProfile();
+  if (added && !byMe) people.scheduleProfile(c);
   for (const u of usersBefore) if (!usersAfter.has(u)) c.system(seq, n++, $t("{who} 把 {whom} 移出了群聊", { who: who(by), whom: whom(u) }));
   for (const l of before) {
     if (devAfter.has(l.device) || !usersAfter.has(l.user)) continue;
