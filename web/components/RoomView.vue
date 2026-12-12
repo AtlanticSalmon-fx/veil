@@ -24,6 +24,7 @@ import PinBar from "./PinBar.vue";
 import RoomHeader from "./RoomHeader.vue";
 import SearchPanel from "./SearchPanel.vue";
 import FilesPanel from "./FilesPanel.vue";
+import ExportDialog from "./ExportDialog.vue";
 import VoiceBubble from "./VoiceBubble.vue";
 import VoiceRecorder from "./VoiceRecorder.vue";
 import { isVoice } from "../../src/client/files.js";
@@ -431,6 +432,7 @@ async function showShared(ids: string[]) {
 }
 
 const showFiles = ref(false);
+const showExport = ref(false);
 // The back button closes these one at a time, the last opened first.
 for (const [isOpen, close] of [
   [showMembers, () => (showMembers.value = false)],
@@ -441,6 +443,7 @@ for (const [isOpen, close] of [
   [showTasks, () => (showTasks.value = false)],
   [showNotice, () => (showNotice.value = false)],
   [showFiles, () => (showFiles.value = false)],
+  [showExport, () => (showExport.value = false)],
   [asking, () => (asking.value = "")],
   [sheet, () => (sheet.value = "")],
   [reporting, () => (reporting.value = null)],
@@ -503,6 +506,7 @@ function onKey(e: KeyboardEvent) {
         @summary="showSummary = true"
         @search="showSearch = true"
         @files="showFiles = true"
+        @export="showExport = true"
         @poll="showPoll = true"
         @members="(showMembers = !showMembers), (thread = '')"
       />
@@ -720,6 +724,7 @@ function onKey(e: KeyboardEvent) {
     <SummaryDialog v-if="showSummary" :room-id="id" :messages="mainList" @close="showSummary = false" @settings="((showSummary = false), (showAiSettings = true))" />
     <TasksPanel v-if="showTasks" :room-id="id" :from="taskFrom" @close="closeTasks" />
     <FilesPanel v-if="showFiles" :room="id" @close="showFiles = false" />
+    <ExportDialog v-if="showExport" :room-id="id" @close="showExport = false" />
     <ForwardDialog v-if="forwarding" :room-id="id" :m="forwarding" @close="forwarding = undefined" />
     <PollDialog v-if="showPoll" :room-id="id" @close="showPoll = false" @sent="scrollDown(true)" />
     <ReportDialog v-if="reporting" :user="reporting.user" :name="reporting.name" :message="reporting.message" @close="reporting = null" />

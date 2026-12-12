@@ -47,6 +47,8 @@
     "test:edit": "tsx tests/edit.ts",
     "test:polls": "tsx tests/polls.ts",
     "test:polls-ui": "tsx tests/polls-ui.ts",
+    "test:export": "tsx tests/export.ts",
+    "test:export-ui": "tsx tests/export-ui.ts",
     "test:edit-ui": "tsx tests/edit-ui.ts",
     "test:ops": "tsx tests/ops.ts",
     "test:tasks": "tsx tests/tasks.ts",

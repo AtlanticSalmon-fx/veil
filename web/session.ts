@@ -45,6 +45,7 @@ export * from "./session/ai.js";
 export * from "./session/blocks.js";
 export * from "./session/forward.js";
 export * from "./session/drafts.js";
+export * from "./session/export.js";
 export { syncLive } from "./session/sync.js";
 
 let pendingAccount: account.Account | undefined;

@@ -299,6 +299,28 @@ const en: Dict = {
   "投票要有问题和至少两个选项": "A poll needs a question and at least two options",
   "投票已经结束": "This poll has ended",
   "只有发起人、群主和管理员能结束投票": "Only whoever started the poll, the owner and admins can end it",
+  // ---- chat export (client/export.ts; also used by the web app) ----
+  "{who}：{text}": "{who}: {text}",
+  "私聊": "Direct message",
+  "{n} 条消息": plural("n", "1 message", "{n} messages"),
+  "群聊": "Group",
+  "（不在导出里的消息）": "(a message not in this export)",
+  "{type} · {n} 条消息 · 导出于 {time}，由 {who}": plural("n", "{type} · 1 message · exported {time} by {who}", "{type} · {n} messages · exported {time} by {who}"),
+  "← 全部聊天": "← All chats",
+  "这份记录在导出者的设备上解密后生成，只包含这台设备上有的消息。服务器没有参与，也看不到内容。请像保管聊天本身一样保管它。": "This record was decrypted on the exporting person's device and holds only the messages that device had. The server took no part and cannot read it. Keep it as safe as the chat itself.",
+  "{n} 条定时消失的消息没有导出。": plural("n", "1 disappearing message was not exported.", "{n} disappearing messages were not exported."),
+  "没有可以导出的消息。": "No messages to export.",
+  "{name} 提问": "asked by {name}",
+  "已编辑": "edited",
+  "话题：{text}": "Thread: {text}",
+  "回复 {text}": "Reply to {text}",
+  "转发自 {name}": "Forwarded from {name}",
+  "（可多选）": " (multiple answers)",
+  "（已结束）": " (ended)",
+  "没能下载或解密，没有包含在导出里": "Could not be downloaded or decrypted; not included in this export",
+  "附件没有包含在导出里": "Not included in this export",
+  "Veil 聊天记录": "Veil chat history",
+  "{n} 个聊天 · 导出于 {time}，由 {who}": plural("n", "1 chat · exported {time} by {who}", "{n} chats · exported {time} by {who}"),
 };
 
 export default en;

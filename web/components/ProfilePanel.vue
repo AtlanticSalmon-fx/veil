@@ -3,11 +3,12 @@ import { computed, ref } from "vue";
 import { renderSVG } from "uqr";
 import { anyNameOf, guard, myInviteLink, setBlocked, setMyAvatar, setAddPolicy, setDisplayName, setReceipts, toast, ui } from "../session.js";
 import { RANDOM_ID_RE } from "../../src/shared/ids.js";
-import { Copy, EyeOff, KeyRound, Link2, UserRound, X } from "@lucide/vue";
+import { Copy, EyeOff, FileDown, KeyRound, Link2, UserRound, X } from "@lucide/vue";
 import { dismissBackupReminder, onboarding } from "../onboarding.js";
 import RegisterInvites from "./RegisterInvites.vue";
 import AvatarPicker from "./AvatarPicker.vue";
 import LangSwitch from "./LangSwitch.vue";
+import ExportDialog from "./ExportDialog.vue";
 import { $t } from "../i18n/index.js";
 
 defineEmits<{ close: [] }>();
@@ -43,6 +44,8 @@ const unblock = guard(async (u: string) => {
   toast($t("已解除屏蔽 {name}", { name: anyNameOf(u) }));
 });
 const toggleReceipts = guard(async () => setReceipts(!ui.receipts));
+/** The export dialog is open (all chats by default). */
+const exporting = ref(false);
 const copy = (text: string, done: string) => navigator.clipboard?.writeText(text).then(() => toast(done));
 </script>
 
@@ -126,12 +129,19 @@ const copy = (text: string, done: string) => navigator.clipboard?.writeText(text
       </div>
 
       <div class="field">
+        <div class="muted small">{{ $t('聊天记录') }}</div>
+        <button id="exportAll" type="button" class="small row export" @click="exporting = true"><FileDown :size="15" />{{ $t('导出聊天记录') }}</button>
+        <p class="muted small">{{ $t('在这台设备上解密后打包成 ZIP 保存，不经过服务器。只导出一个聊天的话，在那个聊天顶部点导出按钮。') }}</p>
+      </div>
+
+      <div class="field">
         <div class="muted small">{{ $t('界面语言') }}</div>
         <LangSwitch />
       </div>
 
       <RegisterInvites />
     </section>
+    <ExportDialog v-if="exporting" @close="exporting = false" />
   </div>
 </template>
 
@@ -148,6 +158,7 @@ code { font-size: 15px; word-break: break-all; }
 .blocked { list-style: none; margin: .3rem 0 0; padding: 0; }
 .blocked li { gap: .5rem; padding: .3rem 0; }
 .blocked code, .blocked span { word-break: break-all; }
+.export { gap: .35rem; margin-top: .3rem; }
 .qr { width: 176px; margin: .6rem auto; }
 .qr :deep(svg) { width: 100%; height: auto; display: block; }
 </style>
