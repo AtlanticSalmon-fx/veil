@@ -33,6 +33,7 @@ function fakeClient(store: MemoryStore, room: string, hist: { messages: ChatMess
     olderExp: new Map<string, number>(),
     peeked: new Map<string, ChatMessage>(),
     olderWork: Promise.resolve(),
+    saving: Promise.resolve(),
     timed: undefined as boolean | undefined,
     pins: [] as { id: string; room?: string }[],
     device: { store },

@@ -32,6 +32,7 @@
     "test:push-relay": "tsx tests/push-relay.ts",
     "test:pwa": "tsx tests/pwa.ts",
     "test:search": "tsx tests/search.ts",
+    "test:search-index": "tsx tests/search-index.ts",
     "test:security": "tsx tests/security.ts",
     "test:audit": "tsx tests/audit.ts",
     "test:invites": "tsx tests/invites.ts",

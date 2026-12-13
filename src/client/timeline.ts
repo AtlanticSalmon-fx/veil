@@ -8,6 +8,7 @@ import type { ChatMessage } from "./messages.js";
 import type { VeilClient } from "./veil.js";
 import { retryHookStash } from "./apply.js";
 import { msgKey } from "./persist.js";
+import * as searchIndex from "./searchIndex.js";
 import * as older from "./older.js";
 
 /** Make sure the next message to disappear does so on time. */
@@ -39,6 +40,7 @@ export function sweep(c: VeilClient, now = Date.now()): number {
     const ids = new Set(gone.map((m) => m.id));
     c.messages = c.messages.filter((m) => !ids.has(m.id));
     c.unsaved = c.unsaved.filter((m) => !ids.has(m.id));
+    searchIndex.dropped(c, [...ids]);
     // After any write of the same messages that is still queued.
     c.saving = c.saving
       .then(async () => {

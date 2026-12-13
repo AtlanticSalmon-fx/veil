@@ -5,6 +5,7 @@ import { shorten } from "../../src/shared/chat.js";
 import type { ChatMessage } from "../../src/client/veil.js";
 import { previewText } from "../../src/client/messages.js";
 import { searchMessages } from "../../src/client/search.js";
+import { entries as indexed } from "../../src/client/searchIndex.js";
 import { $t } from "../i18n/index.js";
 import { type RoomEntry, rooms, ui } from "./core.js";
 import { select } from "./rooms.js";
@@ -92,7 +93,7 @@ export const hiddenFrom = (m: ChatMessage) => m.kind !== "system" && m.kind !== 
 export function search(query: string, roomId?: string) {
   const list = roomId ? [rooms.get(roomId)].filter((r): r is RoomEntry => !!r) : [...rooms.values()];
   return searchMessages(
-    list.map((r) => ({ room: r.id, title: roomTitle(r), messages: r.client.messages, nameOf: (u: string) => (u === r.client.name ? $t("我") : nameOf(r.client, u)) })),
+    list.map((r) => ({ room: r.id, title: roomTitle(r), messages: r.client.messages, indexed: indexed(r.client), nameOf: (u: string) => (u === r.client.name ? $t("我") : nameOf(r.client, u)) })),
     query,
   );
 }

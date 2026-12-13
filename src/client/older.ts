@@ -12,6 +12,7 @@
 import { HISTORY_PAGE, msgKey } from "./persist.js";
 import type { ChatMessage, Payload } from "./messages.js";
 import type { VeilClient } from "./veil.js";
+import * as searchIndex from "./searchIndex.js";
 
 /** Store key of a message of this room, from its id alone (ids start with the log seq). */
 export const keyOf = (room: string, id: string) => msgKey(room, { id, seq: parseInt(id, 10) } as ChatMessage);
@@ -57,11 +58,15 @@ function readBack(c: VeilClient, count: () => number): Promise<number> {
     const got = await c.device.store.range<ChatMessage>(keys[0], keys[keys.length - 1]);
     const now = Date.now();
     const add: ChatMessage[] = [];
+    const gone: string[] = [];
     for (const [k, m] of got) {
       if (!want.has(k)) continue;
-      if (expired(m, now)) await c.device.store.del(k);
-      else add.push(m);
+      if (expired(m, now)) {
+        await c.device.store.del(k);
+        gone.push(m.id);
+      } else add.push(m);
     }
+    searchIndex.dropped(c, gone);
     c.older = c.older.filter((k) => !want.has(k));
     for (const k of keys) c.olderExp.delete(k);
     const have = new Set(c.messages.map((m) => m.id));
@@ -127,6 +132,7 @@ export async function scanOlder(c: VeilClient): Promise<void> {
         } else c.olderExp.set(k, m.expiresAt);
       }
       if (gone.size) c.older = c.older.filter((k) => !gone.has(k));
+      searchIndex.dropped(c, [...gone].map(searchIndex.idOfKey));
       return true;
     });
     if (!more) break;
@@ -148,6 +154,7 @@ export function sweepOlder(c: VeilClient, now: number): number {
   const set = new Set(due);
   for (const k of due) c.olderExp.delete(k);
   c.older = c.older.filter((k) => !set.has(k));
+  searchIndex.dropped(c, due.map(searchIndex.idOfKey));
   for (const m of [...c.peeked.values()]) if (expired(m, now)) c.peeked.delete(m.id);
   void run(c, async () => {
     for (const k of due) await c.device.store.del(k);
