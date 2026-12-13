@@ -17,7 +17,8 @@
 //                                            needs Python 3 with pycapnp
 //
 // Environment: CHROME_PATH (default /usr/bin/google-chrome), VEIL_TEST_PORT (default 8787),
-// VEIL_TEST_RETRIES (default 1: a failed suite is run once more on a fresh server).
+// VEIL_TEST_RETRIES (default 1: a failed suite is run once more on a fresh server),
+// VEIL_COVERAGE (a folder: the test processes write V8 coverage there; see scripts/coverage.mjs).
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, appendFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -242,7 +243,9 @@ async function watch(child, state) {
 function runTest(name, state) {
   return new Promise((resolve) => {
     // VEIL_PERSIST_TO: for scripts a test runs against the local server's state (scripts/backup.mjs --local).
-    const env = { ...process.env, VEIL_URL: BASE, VEIL_RUNTIME: RUNTIME, ...(state ? { VEIL_PERSIST_TO: state } : {}) };
+    // Coverage is of the test process only (the client code), not of the local server.
+    const cov = process.env.VEIL_COVERAGE ? { NODE_V8_COVERAGE: process.env.VEIL_COVERAGE } : {};
+    const env = { ...process.env, VEIL_URL: BASE, VEIL_RUNTIME: RUNTIME, ...(state ? { VEIL_PERSIST_TO: state } : {}), ...cov };
     const child = spawn(bin("tsx"), [`tests/${name}.ts`], { cwd: root, env, stdio: "inherit" });
     child.on("exit", (code) => resolve(code ?? 1));
   });

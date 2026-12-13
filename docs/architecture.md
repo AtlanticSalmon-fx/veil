@@ -87,7 +87,7 @@ touch them.
 
 | File | Job |
 |---|---|
-| `veil.ts` | The `VeilClient` class: room state and the operations the interface calls (most of them a line that calls the files below) |
+| `veil.ts`, `clientFields.ts` | The `VeilClient` class: the operations the interface calls (most of them a line that calls the files below); the room's state is in `clientFields.ts`, which it extends |
 | `compose.ts`, `lists.ts` | What members send (text, polls, edits, recalls, reactions, receipts, files); pins, to-dos and webhooks |
 | `people.ts`, `timeline.ts` | Adding and removing people and telling newcomers what they missed; disappearing messages, history merged from another device |
 | `socket.ts` | The room's WebSocket: connect, backlog, reconnect with backoff, heartbeat |
@@ -97,14 +97,15 @@ touch them.
 | `membership.ts` | Commits: building one and getting it accepted; bringing members' devices in line |
 | `persist.ts` | What a room keeps on the device between page loads (`SavedRoom`) |
 | `messages.ts`, `commit.ts` | Payload types and their cleaning; checking a commit against what the room allowed |
-| `device.ts`, `account.ts`, `history.ts` + `historySync.ts`, `files.ts`, `store.ts`, `ai.ts`, ... | One per job, each with a comment at the top |
+| `device.ts` | `VeilDevice`, shared by every room of one device; behind it `deviceInit.ts` (start-up), `keyPackages.ts`, `trust.ts` (pinned keys, verified marks, key alerts), `deviceLinks.ts` (others' devices, adding a device of mine) and `historySync.ts` |
+| `account.ts`, `history.ts`, `files.ts`, `store.ts`, `ai.ts`, ... | One per job, each with a comment at the top |
 
 The web app's state is `web/session.ts`: the views import everything from it.
 It keeps signing in and out and opening the chat; the rest is in
 `web/session/` (`core.ts` the shared `ui` state, the device and the rooms;
 then `rooms.ts`, `devices.ts`, `invites.ts`, `people.ts`, `views.ts`,
 `favorites.ts`, `ai.ts`). The chat screen's `RoomView.vue` has its title bar
-in `RoomHeader.vue` and its pieces of logic in `web/room/`.
+in `RoomHeader.vue` and its pieces of logic in `web/room/` (the message box in `composer.ts`, the phone action sheet in `sheet.ts`, and so on).
 
 ## How a message travels
 
@@ -191,10 +192,10 @@ spelled out in [metadata.md](metadata.md).
 
 ## Known rough edges
 
-- `RoomView.vue` (about 940 lines, a fifth of it styles) still holds the
-  message list and the message box: they share the reply, edit and mention
-  state, so splitting them apart would mean passing that state back and
-  forth. `VeilClient` is about 940 lines, mostly short methods the interface
-  calls.
+- `RoomView.vue` (about 820 lines, a quarter of it styles) still draws the
+  message list and the message box in one template: they share the reply,
+  edit and mention state, so the refs for those stay in it and the
+  composables in `web/room/` act on them. `VeilClient` is about 730 lines,
+  mostly short methods the interface calls.
 - The deeper design notes per feature are in [development.md](development.md),
   [chat.md](chat.md), [threads.md](threads.md) and the other feature documents.

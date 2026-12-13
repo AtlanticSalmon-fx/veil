@@ -21,30 +21,21 @@ import {
   generateKeyPackageWithKey,
   generateSignatureKeyPair,
   defaultCredentialTypes,
-  encode,
-  decode,
-  keyPackageDecoder,
-  keyPackageEncoder,
-  privateKeyPackageDecoder,
-  privateKeyPackageEncoder,
-  makeKeyPackageRef,
-  defaultKeyRetentionConfig,
-  defaultLifetimeConfig,
-  defaultKeyPackageEqualityConfig,
-  defaultPaddingConfig,
   ciphersuites,
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
 import { safetyNumber } from "../shared/safety.js";
-import {
-  addPasskeyMessage, certMessage, checkLeaf, decodeIdentity, deviceId, encodeIdentity, exportPublic, linkCode, linkCommit, linkNonce, sign, verify,
-} from "../shared/identity.js";
+import { addPasskeyMessage, certMessage, checkLeaf, decodeIdentity, encodeIdentity, verify } from "../shared/identity.js";
 import { MemoryStore, type Store } from "./store.js";
 import { type HistoryPayload } from "./history.js";
 import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
 import { decryptAvatar, encryptAvatar } from "./avatar.js";
 import { cleanDisplayName } from "../shared/ids.js";
 import * as historySync from "./historySync.js";
+import * as trust from "./trust.js";
+import * as keyPackages from "./keyPackages.js";
+import * as deviceLinks from "./deviceLinks.js";
+import * as deviceInit from "./deviceInit.js";
 import { $t } from "../shared/i18n/index.js";
 
 // X25519 + AES-128-GCM + Ed25519: needs no extra deps and is fast on phones.
@@ -78,9 +69,11 @@ export function keyPackageExtras(): { extensions: CustomExtension[] } {
 }
 
 export type KP = { publicPackage: KeyPackage; privatePackage: PrivateKeyPackage };
-type StoredKP = { pub: string; priv: string; at: number };
+/** @internal */
+export type StoredKP = { pub: string; priv: string; at: number };
 /** This device's MLS signature key and its certificate (ik = identity key it belongs to). */
-type SavedDevice = { signKey: string; publicKey: string; ik: string; cert?: string };
+/** @internal */
+export type SavedDevice = { signKey: string; publicKey: string; ik: string; cert?: string };
 
 export interface MyDevice {
   id: string;
@@ -201,26 +194,34 @@ export class VeilDevice {
   /** The original suite's context and implementation (CIPHERSUITE). Groups use ctxFor(their suite). */
   ctx!: MlsContext;
   impl!: CiphersuiteImpl;
-  private ctxs = new Map<number, MlsContext>();
+  /** @internal */
+  ctxs = new Map<number, MlsContext>();
   /** Suites this device can use: CIPHERSUITE, and PQ_CIPHERSUITE unless its code failed to load. */
   suites: SuiteName[] = [CIPHERSUITE];
   /** Suite of groups this device creates. */
   groupSuite: SuiteName;
   /** Whether this device upgrades old groups to the post-quantum suite (upgrade.ts). */
   upgradeGroups = false;
-  private groupSuiteSet: boolean;
-  private upgradeSet?: boolean;
+  /** @internal */
+  groupSuiteSet: boolean;
+  /** @internal */
+  upgradeSet?: boolean;
   /** Our key packages, by KeyPackageRef (base64). */
   readonly kps = new Map<string, KP>();
-  private kpTimes = new Map<string, number>();
-  private poolSize: number;
-  private identityKey?: CryptoKeyPair;
+  /** @internal */
+  kpTimes = new Map<string, number>();
+  /** @internal */
+  poolSize: number;
+  /** @internal */
+  identityKey?: CryptoKeyPair;
   /** @internal */
   label: string;
-  private ikB64 = "";
+  /** @internal */
+  ikB64 = "";
   /** @internal */
   deviceKey!: SignatureKeyPair;
-  private cert = "";
+  /** @internal */
+  cert = "";
   /** This device's id (from its MLS signature key), set by init(). */
   id = "";
   /** First start of this device in this browser (it has no history yet). */
@@ -236,13 +237,15 @@ export class VeilDevice {
   /** Called when another device of mine changed my display name or avatar. */
   onProfile?: () => void;
   /** Directory answers, pinned on first sight and kept across sessions (TOFU). */
-  private pinned = new Map<string, string>();
+  /** @internal */
+  pinned = new Map<string, string>();
   /**
    * People whose safety number I checked with them: user -> the identity key
    * it was checked against. Kept on this device (and handed to my new
    * devices with the chat history), never sent to the server or the group.
    */
-  private verifiedKeys = new Map<string, string>();
+  /** @internal */
+  verifiedKeys = new Map<string, string>();
   /**
    * Someone's identity key showed up different from the one pinned here
    * (the directory answered something else, or a group leaf carried another
@@ -271,100 +274,7 @@ export class VeilDevice {
 
   /** Load (or create) this device's keys and make sure key packages are waiting. Safe to call twice. */
   init(): Promise<void> {
-    return (this.ready ??= this.doInit());
-  }
-
-  private async doInit() {
-    const makeCtx = (impl: CiphersuiteImpl): MlsContext => ({
-      cipherSuite: impl,
-      authService: this.authService,
-      clientConfig: {
-        // The server deletes old messages (retention), so a device that was
-        // offline for long may find the oldest messages of an epoch gone and
-        // must ratchet past them. The default (200) is too tight for that.
-        keyRetentionConfig: { ...defaultKeyRetentionConfig, maximumForwardRatchetSteps: 5000 },
-        lifetimeConfig: defaultLifetimeConfig,
-        keyPackageEqualityConfig: defaultKeyPackageEqualityConfig,
-        paddingConfig: defaultPaddingConfig,
-      },
-    });
-    this.impl = await getCiphersuiteImpl(CIPHERSUITE);
-    this.ctx = makeCtx(this.impl);
-    this.ctxs.set(SUITE_ID[CIPHERSUITE], this.ctx);
-    // X-Wing is loaded on demand by ts-mls (@hpke/hybridkem-x-wing). If that
-    // fails, this device keeps to the original suite: it cannot join PQ
-    // groups, and others see it has no PQ key packages.
-    try {
-      this.ctxs.set(SUITE_ID[PQ_CIPHERSUITE], makeCtx(await getCiphersuiteImpl(PQ_CIPHERSUITE)));
-      this.suites = [CIPHERSUITE, PQ_CIPHERSUITE];
-    } catch (e) {
-      this.log(`[${this.name}] post-quantum suite unavailable: ${e}`);
-      this.suites = [CIPHERSUITE];
-    }
-
-    const saved = await this.store.get<SavedDevice>("device");
-    this.ikB64 = this.identityKey ? await exportPublic(this.identityKey) : saved?.ik ?? "";
-    if (saved && saved.ik === this.ikB64 && (saved.cert || this.identityKey)) {
-      this.deviceKey = { signKey: fromB64(saved.signKey), publicKey: fromB64(saved.publicKey) };
-      this.cert = saved.cert ?? "";
-    } else if (this.identityKey) {
-      // One MLS signature key per device, certified by the user identity key.
-      if (saved?.cert) await VeilDevice.wipe(this.store); // a different identity's device: start clean
-      this.deviceKey = await generateSignatureKeyPair(this.impl);
-    } else {
-      throw new Error($t("这台设备还没有身份：需要恢复密钥，或由已有设备批准"));
-    }
-    if (!this.cert) this.cert = await sign(this.identityKey!, certMessage(this.name, this.deviceKey.publicKey));
-    await this.store.put("device", {
-      signKey: toB64(this.deviceKey.signKey),
-      publicKey: toB64(this.deviceKey.publicKey),
-      ik: this.ikB64,
-      cert: this.cert,
-    } satisfies SavedDevice);
-    this.id = deviceId(this.deviceKey.publicKey);
-
-    // Register (or re-announce) this device; the session is bound to it.
-    const reg = await this.http("POST", "/api/devices", { sigKey: toB64(this.deviceKey.publicKey), cert: this.cert, label: this.label });
-    if (reg.status === 410) throw new DeviceRevokedError();
-    const regBody = (await reg.json().catch(() => ({}))) as { error?: string; created?: boolean };
-    if (!reg.ok) throw new HttpError(reg.status, regBody.error ?? `register device: HTTP ${reg.status}`);
-    // New = first start of this device in this store (also for a device that
-    // another device registered when it approved it). A store from before this
-    // flag existed that already has groups is not new.
-    this.isNew = !(await this.store.get("registered")) && !(await this.store.list("room:")).length;
-    if (!(await this.store.get("registered"))) await this.store.put("registered", true);
-    void regBody.created;
-    for (const [k, v] of await this.store.list<StoredKP>("kp:")) {
-      const pub = decode(keyPackageDecoder, fromB64(v.pub));
-      const priv = decode(privateKeyPackageDecoder, fromB64(v.priv));
-      if (pub && priv) {
-        this.kps.set(k.slice(3), { publicPackage: pub, privatePackage: priv });
-        this.kpTimes.set(k.slice(3), v.at);
-      }
-    }
-    for (const [k, v] of await this.store.list<string>("pin:")) this.pinned.set(k.slice(4), v);
-    for (const [k, v] of await this.store.list<string>("vfy:")) this.verifiedKeys.set(k.slice(4), v);
-    for (const [k, v] of await this.store.list<{ seen: string; at: number }>("kchg:")) this.keyAlerts.set(k.slice(5), v);
-    this.profile = (await this.store.get<MyProfile>("profile")) ?? this.profile;
-
-    // Key packages on the server that this device cannot open (another
-    // browser, or cleared data) would produce Welcomes nobody can read.
-    const { refs, counts, pq } = await this.json<{ refs: string[]; counts?: Record<string, number>; pq?: boolean }>("GET", "/api/keypackages");
-    // Post-quantum groups, unless the server turned them off (or this device cannot).
-    if (!this.groupSuiteSet && pq) this.groupSuite = PQ_CIPHERSUITE;
-    if (!this.suites.includes(this.groupSuite)) this.groupSuite = CIPHERSUITE;
-    this.upgradeGroups = (this.upgradeSet ?? !!pq) && this.suites.includes(PQ_CIPHERSUITE);
-    const foreign = refs.filter((r) => !this.kps.has(r));
-    if (foreign.length) await this.http("DELETE", "/api/keypackages", { refs: foreign });
-    // Ours that are no longer on the server were claimed (a Welcome may still
-    // be on its way) or expired. Keep them a while, then forget.
-    const onServer = new Set(refs);
-    for (const [ref, at] of this.kpTimes) {
-      if (!onServer.has(ref) && Date.now() - at > 60 * 86400_000) await this.dropKeyPackage(ref);
-    }
-    // How many are left is known from the list: no second request. (The
-    // foreign ones were few and are gone now; topping up counts per suite.)
-    await this.topUpKeyPackages(foreign.length ? undefined : counts);
+    return (this.ready ??= deviceInit.initDevice(this));
   }
 
   // ---- display name ----------------------------------------------------------------
@@ -526,23 +436,12 @@ export class VeilDevice {
 
   /** Mark `u` as checked (against the key pinned now), or take the mark back. */
   async setVerified(u: string, on: boolean): Promise<void> {
-    if (u === this.name) return;
-    if (on) {
-      const ik = await this.lookup(u);
-      if (!ik) throw new Error($t("找不到这个用户"));
-      if (this.keyAlerts.has(u)) throw new Error($t("这个人的身份密钥出现过异常，不能标记为已验证"));
-      this.verifiedKeys.set(u, ik);
-      await this.store.put(`vfy:${u}`, ik);
-    } else {
-      this.verifiedKeys.delete(u);
-      await this.store.del(`vfy:${u}`);
-    }
-    this.onTrust?.();
+    return trust.setVerified(this, u, on);
   }
 
   /** The people I verified, for my new devices (sent with the history). */
   verifiedList(): [string, string][] {
-    return [...this.verifiedKeys].filter(([u, ik]) => this.pinned.get(u) === ik);
+    return trust.verifiedList(this);
   }
 
   /**
@@ -551,26 +450,7 @@ export class VeilDevice {
    * if the directory already told it something else, that is a key alert.
    */
   async importVerified(list: [string, string][]): Promise<number> {
-    let n = 0;
-    for (const [u, ik] of list) {
-      if (u === this.name || !ik) continue;
-      const pinned = this.pinned.get(u);
-      if (pinned && pinned !== ik) {
-        await this.noteKeyChange(u, ik);
-        continue;
-      }
-      if (!pinned) {
-        this.pinned.set(u, ik);
-        await this.store.put(`pin:${u}`, ik);
-      }
-      if (this.verifiedKeys.get(u) !== ik) {
-        this.verifiedKeys.set(u, ik);
-        await this.store.put(`vfy:${u}`, ik);
-        n++;
-      }
-    }
-    if (n) this.onTrust?.();
-    return n;
+    return trust.importVerified(this, list);
   }
 
   /**
@@ -579,23 +459,12 @@ export class VeilDevice {
    * (or the same person at different times) different keys.
    */
   async recheckDirectory(users: string[]): Promise<void> {
-    for (const u of users.slice(0, 100)) {
-      const pinned = this.pinned.get(u);
-      if (!pinned || u === this.name || this.keyAlerts.has(u)) continue;
-      const res = await this.http("GET", `/api/users/${encodeURIComponent(u)}`).catch(() => null);
-      if (!res?.ok) continue;
-      const ik = ((await res.json().catch(() => ({}))) as { identityKey?: string }).identityKey;
-      if (ik && ik !== pinned) await this.noteKeyChange(u, ik);
-    }
+    return trust.recheckDirectory(this, users);
   }
 
-  private async noteKeyChange(u: string, seen: string): Promise<void> {
-    if (this.keyAlerts.get(u)?.seen === seen) return;
-    const a = { seen, at: Date.now() };
-    this.keyAlerts.set(u, a);
-    await this.store.put(`kchg:${u}`, a);
-    this.log(`[${this.name}] identity key for ${u} differs from the pinned one`);
-    this.onTrust?.();
+  /** @internal */
+  async noteKeyChange(u: string, seen: string): Promise<void> {
+    return trust.noteKeyChange(this, u, seen);
   }
 
   /** Checks every credential MLS hands us (adds, welcomes, commits, updates). */
@@ -659,57 +528,18 @@ export class VeilDevice {
    * Generate `n` key packages and upload them. Returns the HTTP status (so
    * tests can see refusals) and the refs the server computed.
    */
-  async publishKeyPackages(
-    n: number,
-    make: () => Promise<KP> = () => this.newKeyPackage(),
-  ): Promise<{ status: number; refs: string[] }> {
-    const batch: { ref: string; kp: KP }[] = [];
-    for (let i = 0; i < n; i++) {
-      const kp = await make();
-      batch.push({ ref: toB64(await makeKeyPackageRef(kp.publicPackage, this.ctxFor(kp.publicPackage.cipherSuite).cipherSuite.hash)), kp });
-    }
-    // Private halves are saved before the public ones go up, so a crash in
-    // between never leaves a key package on the server that we cannot open.
-    const now = Date.now();
-    for (const b of batch) {
-      await this.store.put(`kp:${b.ref}`, {
-        pub: toB64(encode(keyPackageEncoder, b.kp.publicPackage)),
-        priv: toB64(encode(privateKeyPackageEncoder, b.kp.privatePackage)),
-        at: now,
-      } satisfies StoredKP);
-    }
-    const res = await this.http("POST", "/api/keypackages", {
-      keyPackages: batch.map((b) => toB64(encode(keyPackageEncoder, b.kp.publicPackage))),
-    });
-    if (!res.ok) {
-      for (const b of batch) await this.store.del(`kp:${b.ref}`);
-      if (res.status !== 403 && res.status !== 409) throw new Error(`publish key packages: ${res.status} ${await res.text()}`);
-      return { status: res.status, refs: [] };
-    }
-    for (const b of batch) {
-      this.kps.set(b.ref, b.kp);
-      this.kpTimes.set(b.ref, now);
-    }
-    return { status: res.status, refs: ((await res.json()) as { refs: string[] }).refs };
+  async publishKeyPackages(n: number, make: () => Promise<KP> = () => this.newKeyPackage()): Promise<{ status: number; refs: string[] }> {
+    return keyPackages.publishKeyPackages(this, n, make);
   }
 
-  private topping?: Promise<void>;
+  /** @internal */
+  topping?: Promise<void>;
   /**
    * Make sure `poolSize` key packages of each suite this device supports are
    * waiting on the server (`known`: counts per suite id, if just asked).
    */
   topUpKeyPackages(known?: Record<string, number>): Promise<void> {
-    return (this.topping ??= (async () => {
-      try {
-        const counts = known ?? (await this.json<{ counts?: Record<string, number>; count: number }>("GET", "/api/keypackages")).counts ?? {};
-        for (const suite of this.suites) {
-          const have = counts[String(SUITE_ID[suite])] ?? 0;
-          if (have < this.poolSize) await this.publishKeyPackages(this.poolSize - have, () => this.newKeyPackage(suite));
-        }
-      } finally {
-        this.topping = undefined;
-      }
-    })());
+    return keyPackages.topUpKeyPackages(this, known);
   }
 
   /**
@@ -745,31 +575,8 @@ export class VeilDevice {
    * the group they are for (the server hands them out only if the person is
    * in it, accepted an invite to it, or lets anyone add them).
    */
-  async claimKeyPackages(
-    user: string,
-    devices?: string[],
-    room?: string,
-    suite: number = SUITE_ID[CIPHERSUITE],
-  ): Promise<{ kps: { device: string; kp: KeyPackage }[]; missing: string[] }> {
-    const res = await this.http("POST", `/api/keypackages/${encodeURIComponent(user)}/claim`, {
-      ...(devices ? { devices } : {}),
-      ...(room ? { room } : {}),
-      // Only sent for PQ, so this works against a server from before (which ignores it).
-      ...(suite !== SUITE_ID[CIPHERSUITE] ? { suite } : {}),
-    });
-    const body = (await res.json().catch(() => ({}))) as { error?: string; keyPackages?: { device: string; data: string }[]; missing?: string[] };
-    if (!res.ok) throw new HttpError(res.status, body.error ?? $t("{user} 没有可用的 KeyPackage", { user }));
-    const kps: { device: string; kp: KeyPackage }[] = [];
-    for (const k of body.keyPackages ?? []) {
-      const kp = decode(keyPackageDecoder, fromB64(k.data));
-      if (!kp) throw new Error("bad key package");
-      // The server says which device it is from; check it against the key.
-      if (deviceId(kp.leafNode.signaturePublicKey) !== k.device) throw new Error("key package device does not match");
-      // A key package of another suite would make a commit the group cannot use.
-      if (kp.cipherSuite !== suite) throw new Error("key package is for another cipher suite");
-      kps.push({ device: k.device, kp });
-    }
-    return { kps, missing: body.missing ?? [] };
+  async claimKeyPackages(user: string, devices?: string[], room?: string, suite: number = SUITE_ID[CIPHERSUITE]): Promise<{ kps: { device: string; kp: KeyPackage }[]; missing: string[] }> {
+    return keyPackages.claimKeyPackages(this, user, devices, room, suite);
   }
 
   // ---- devices ----------------------------------------------------------------
@@ -779,7 +586,8 @@ export class VeilDevice {
     return !!this.identityKey;
   }
 
-  private devCache = new Map<string, { at: number; p: Promise<UserDevices> }>();
+  /** @internal */
+  devCache = new Map<string, { at: number; p: Promise<UserDevices> }>();
 
   /**
    * `user`'s devices from the directory. Every certificate is checked against
@@ -787,24 +595,7 @@ export class VeilDevice {
    * of its own making. Cached for a few seconds; `fresh` skips the cache.
    */
   devicesOf(user: string, fresh = false): Promise<UserDevices> {
-    const hit = this.devCache.get(user);
-    if (!fresh && hit && Date.now() - hit.at < 5000) return hit.p;
-    const p = (async () => {
-      const r = await this.json<{ devices: { id: string; sigKey: string; cert: string }[]; revoked: string[] }>(
-        "GET", `/api/users/${encodeURIComponent(user)}/devices`,
-      );
-      const ik = await this.lookup(user);
-      const active = new Map<string, string>();
-      for (const d of r.devices) {
-        const key = fromB64(d.sigKey);
-        if (ik && deviceId(key) === d.id && (await verify(ik, d.cert, certMessage(user, key)))) active.set(d.id, d.sigKey);
-        else this.log(`[${this.name}] ignoring device ${d.id} of ${user}: bad certificate`);
-      }
-      return { active, revoked: new Set(r.revoked) };
-    })();
-    this.devCache.set(user, { at: Date.now(), p });
-    p.catch(() => this.devCache.delete(user));
-    return p;
+    return deviceLinks.devicesOf(this, user, fresh);
   }
 
   forgetDevices(user: string) {
@@ -839,26 +630,7 @@ export class VeilDevice {
    * here, never taken back from the server, which could otherwise pick it.
    */
   async linkCode(link: DeviceLink): Promise<LinkCodeView> {
-    if (!this.identityKey || link.status !== "claimed" || !link.sigKey) return { state: "waiting" };
-    if (!link.commit) return { state: "outdated" };
-    const key = `lnk:${link.id}`;
-    let mine = await this.store.get<string>(key);
-    if (!mine) {
-      mine = linkNonce();
-      await this.store.put(key, mine);
-    }
-    let nonceA = link.nonceA;
-    if (!nonceA) {
-      nonceA = (await this.json<{ nonceA: string | null }>("POST", `/api/devices/links/${encodeURIComponent(link.id)}/nonce`, { nonce: mine })).nonceA;
-    }
-    if (nonceA !== mine) return { state: "elsewhere" };
-    if (!link.nonceB) return { state: "waiting" };
-    try {
-      if (linkCommit(link.sigKey, link.nonceB) !== link.commit) return { state: "bad" };
-      return { state: "code", code: linkCode(this.ikB64, link.sigKey, mine, link.nonceB) };
-    } catch {
-      return { state: "bad" };
-    }
+    return deviceLinks.linkCode(this, link);
   }
 
   /** Drop the random values kept for links that are no longer waiting. */
@@ -868,11 +640,7 @@ export class VeilDevice {
 
   /** Approve a waiting device: certify its key with the identity key. Only after its code was shown. */
   async approveLink(link: DeviceLink): Promise<string> {
-    if (!this.identityKey) throw new Error($t("这台设备没有身份密钥，不能批准新设备。请在输入过恢复密钥的设备上操作。"));
-    const view = await this.linkCode(link);
-    if (view.state !== "code") throw new Error($t("还没有可以核对的安全码，不能添加"));
-    const cert = await sign(this.identityKey, certMessage(this.name, fromB64(link.sigKey!)));
-    return (await this.json<{ device: string }>("POST", `/api/devices/links/${encodeURIComponent(link.id)}/approve`, { cert })).device;
+    return deviceLinks.approveLink(this, link);
   }
 
   async denyLink(id: string): Promise<void> {

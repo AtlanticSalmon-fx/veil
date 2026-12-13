@@ -72,7 +72,6 @@ async function seed(p: Page, room: string, from: number, to: number) {
   );
 }
 
-const shown = (p: Page, sel: string) => p.evaluate((s) => document.querySelectorAll(s).length, sel);
 
 async function openRoom(p: Page, room: string, size: number) {
   await p.click(`#rooms li[data-room="${room}"]`);

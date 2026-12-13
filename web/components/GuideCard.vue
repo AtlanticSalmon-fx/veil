@@ -5,7 +5,7 @@ import { computed, ref } from "vue";
 import { guard, toast } from "../session.js";
 import { enableNotifications, install, notifyUi } from "../notify.js";
 import { finishGuide } from "../onboarding.js";
-import { Bell, Check, Download, KeyRound, UserPlus, X } from "@lucide/vue";
+import { Bell, Check, Download, KeyRound, UserPlus } from "@lucide/vue";
 import { $t } from "../i18n/index.js";
 
 const emit = defineEmits<{ open: [panel: "notify" | "profile"] }>();

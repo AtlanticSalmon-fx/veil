@@ -19,7 +19,7 @@
 // shrinking the visible height, which is what Android Chrome does with
 // interactive-widget=resizes-content.
 // Run: npm run build && npm run dev, then CHROME_PATH=... npm run test:mobile-ui
-import { chromium, type Page } from "playwright-core";
+import { chromium } from "playwright-core";
 import { confirmPhrase } from "./phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");

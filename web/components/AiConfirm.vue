@@ -2,7 +2,7 @@
 import { shorten } from "../../src/shared/chat.js";
 import { plainOf } from "../../src/shared/markdown.js";
 import { computed, ref } from "vue";
-import { AI_DEFAULTS, aiHost, isOfficialAnthropic, stripMention } from "../../src/client/ai.js";
+import { aiHost, isOfficialAnthropic, stripMention } from "../../src/client/ai.js";
 import type { ChatMessage } from "../../src/client/veil.js";
 import { aiSourceFor, nameOf, room, ui } from "../session.js";
 import { Bot, Timer, TriangleAlert } from "@lucide/vue";

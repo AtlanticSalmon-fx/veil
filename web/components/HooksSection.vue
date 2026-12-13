@@ -4,7 +4,7 @@
 // list; the owner and admins add and delete. A new webhook's configuration
 // string is shown once, here, and kept nowhere.
 import { computed, ref } from "vue";
-import { Copy, Plus, Trash2, Webhook } from "@lucide/vue";
+import { Copy, Plus, Webhook } from "@lucide/vue";
 import { guard, nameOf, room, toast, ui } from "../session.js";
 import { HOOKS_MAX, HOOK_NAME_MAX } from "../../src/shared/hook.js";
 import SettingSection from "./SettingSection.vue";

@@ -96,7 +96,6 @@ peer.on("exit", (code) => {
   }
 });
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function om(op: string, args: Record<string, unknown> = {}): Promise<any> {
   const r = await new Promise<Record<string, unknown>>((resolve) => {
     answers.push(resolve);

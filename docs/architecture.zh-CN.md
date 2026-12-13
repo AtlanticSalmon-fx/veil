@@ -68,7 +68,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 
 | 文件 | 做什么 |
 |---|---|
-| `veil.ts` | `VeilClient` 类：群的状态和界面调用的操作（多数只有一行，调用下面这些文件） |
+| `veil.ts`、`clientFields.ts` | `VeilClient` 类：界面调用的操作（多数只有一行，调用下面这些文件）；群的状态在它继承的 `clientFields.ts` |
 | `compose.ts`、`lists.ts` | 成员发的东西（文字、投票、编辑、撤回、回应、已读、文件）；置顶、待办、Webhook |
 | `people.ts`、`timeline.ts` | 加人、移人、把新成员看不到的再告诉他们；定时消失、从另一台设备合并来的记录 |
 | `socket.ts` | 群的 WebSocket：连接、补拉、退避重连、心跳 |
@@ -78,9 +78,10 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 | `membership.ts` | 提交：生成、让群接受；让成员的设备和目录一致 |
 | `persist.ts` | 一个群在设备上保存哪些东西，刷新后接着用（`SavedRoom`） |
 | `messages.ts`、`commit.ts` | 负载类型和清洗；核对提交没有超出群允许的范围 |
-| `device.ts`、`account.ts`、`history.ts` + `historySync.ts`、`files.ts`、`store.ts`、`ai.ts` 等 | 一件事一个文件，开头有注释 |
+| `device.ts` | `VeilDevice`，一台设备上所有群共用；背后是 `deviceInit.ts`（启动）、`keyPackages.ts`、`trust.ts`（钉住的公钥、已验证标记、密钥异常）、`deviceLinks.ts`（别人的设备、添加我的新设备）和 `historySync.ts` |
+| `account.ts`、`history.ts`、`files.ts`、`store.ts`、`ai.ts` 等 | 一件事一个文件，开头有注释 |
 
-网页的状态在 `web/session.ts`，界面组件都从它导入。它本身只管登录、退出和打开聊天，其余在 `web/session/` 下：`core.ts` 是共用的 `ui` 状态、设备和群列表，另有 `rooms.ts`、`devices.ts`、`invites.ts`、`people.ts`、`views.ts`、`favorites.ts`、`ai.ts`。聊天界面 `RoomView.vue` 的标题栏在 `RoomHeader.vue`，各块逻辑在 `web/room/`。
+网页的状态在 `web/session.ts`，界面组件都从它导入。它本身只管登录、退出和打开聊天，其余在 `web/session/` 下：`core.ts` 是共用的 `ui` 状态、设备和群列表，另有 `rooms.ts`、`devices.ts`、`invites.ts`、`people.ts`、`views.ts`、`favorites.ts`、`ai.ts`。聊天界面 `RoomView.vue` 的标题栏在 `RoomHeader.vue`，各块逻辑在 `web/room/`（输入框在 `composer.ts`，手机上的操作表在 `sheet.ts` 等）。
 
 ## 一条消息怎么走
 
@@ -115,5 +116,5 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 
 ## 已知的毛糙之处
 
-- `RoomView.vue`（约 940 行，五分之一是样式）里还有消息列表和输入框：两者共用回复、编辑、@成员的状态，拆开就得把这些状态来回传。`VeilClient` 约 940 行，大多是界面调用的短方法。
+- `RoomView.vue`（约 820 行，四分之一是样式）还在一个模板里画消息列表和输入框：两者共用回复、编辑、@成员的状态，这些 ref 留在它里面，由 `web/room/` 下的组合函数操作。`VeilClient` 约 730 行，大多是界面调用的短方法。
 - 各功能更细的设计说明见 [development.zh-CN.md](development.zh-CN.md)、[chat.zh-CN.md](chat.zh-CN.md)、[threads.zh-CN.md](threads.zh-CN.md) 等功能文档。

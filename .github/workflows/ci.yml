@@ -44,6 +44,9 @@ jobs:
       - run: npm ci
       - name: 类型检查（服务端 tsc + 界面 vue-tsc）
         run: npm run typecheck
+      # 只有 error 不过；warning 显示在 PR 的改动旁边，不挡合并。
+      - name: ESLint
+        run: npm run lint
       - run: npm run build
       - name: "@AI 单元测试"
         run: node scripts/test-all.mjs ai
@@ -116,6 +119,16 @@ jobs:
         run: node scripts/test-all.mjs ${{ matrix.group }}
         env:
           CHROME_PATH: /usr/bin/google-chrome
+          # Node 端测试顺便记下覆盖率，由下面的 coverage 汇总。
+          VEIL_COVERAGE: ${{ startsWith(matrix.group, 'node') && format('{0}/coverage/raw', github.workspace) || '' }}
+      - name: 上传覆盖率原始数据
+        if: always() && startsWith(matrix.group, 'node')
+        uses: actions/upload-artifact@v5
+        with:
+          name: coverage-raw-${{ strategy.job-index }}
+          path: coverage/raw/
+          retention-days: 3
+          if-no-files-found: ignore
 
   # 自托管版（docs/self-host.md）：同一份代码在 workerd 上跑 Node 端测试，再构建 Docker 镜像、
   # 用 docker compose 起 Veil + Caddy，经 HTTPS 跑一遍 e2e，并试一次备份和恢复。
@@ -183,6 +196,42 @@ jobs:
         if: failure() && matrix.shard == '1/2'
         working-directory: selfhost
         run: docker compose logs --tail 200 || true
+
+  # 覆盖率：把 Node 端各份测试的数据合起来出报告（作业摘要里有数字，完整报告在 artifact）。
+  # 只是给人看的，不设门槛，也不算进下面的 ci。
+  coverage:
+    name: 覆盖率
+    if: always()
+    needs: [test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 拉取代码
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: coverage-raw-*
+          path: coverage/raw/
+          merge-multiple: true
+      - run: node scripts/coverage.mjs --report-only
+      - uses: actions/upload-artifact@v5
+        with:
+          name: coverage-report
+          path: |
+            coverage/
+            !coverage/raw/
+          retention-days: 14
 
   # 分支保护只认这一项：上面任何一个没过，它就不过。
   ci:

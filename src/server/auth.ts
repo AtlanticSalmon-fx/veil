@@ -395,7 +395,8 @@ export async function checkStepUp(c: C, proof: { flowId?: string; response?: Aut
 // words), so nobody has to remember a random ID. Older clients send the
 // name instead; that still works.
 auth.post("/recover/options", async (c) => {
-  const body = await c.req.json<{ name?: string; identityKey?: string }>();
+  // A body that is not JSON: 400 (worker.ts onError).
+  const body = await c.req.json<{ name?: unknown; identityKey?: unknown }>();
   let name: string;
   if (typeof body.identityKey === "string" && body.identityKey) {
     const ik = body.identityKey.slice(0, 64);
@@ -405,7 +406,8 @@ auth.post("/recover/options", async (c) => {
     if (rows.results.length !== 1) return c.json({ error: tr(c, "没有找到用这个恢复密钥的账号") }, 404);
     name = rows.results[0].name;
   } else {
-    name = String(body.name ?? "");
+    // Not String(): an object whose toString is not a function makes it throw.
+    name = typeof body.name === "string" ? body.name : "";
     const wait = await hit(c.env.DB, `recover:${name.slice(0, 64)}:ip:${await ipKey(c.req.raw)}`, RECOVER_PER_NAME);
     if (wait !== null) return tooMany(wait, c);
   }

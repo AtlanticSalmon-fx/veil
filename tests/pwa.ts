@@ -14,7 +14,7 @@
 // Run: npm run build && npm run dev, then npm run test:pwa
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { chromium, type BrowserContext, type CDPSession, type Page } from "playwright-core";
+import { chromium, type CDPSession, type Page } from "playwright-core";
 import { confirmPhrase } from "./phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");

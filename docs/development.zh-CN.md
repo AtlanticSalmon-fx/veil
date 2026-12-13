@@ -133,11 +133,18 @@ npm run test:all -- --runtime workerd      # 用自托管的方式（workerd，s
 
 | 任务 | 内容 |
 |---|---|
-| 类型检查、构建、版本记录 | `tsc`、`vite build`、@AI 单元测试；`package.json` 的版本在 CHANGELOG 里有记录；PR 不能改动或删除已有的迁移文件，新迁移的编号要排在最后 |
+| 类型检查、构建、版本记录 | `tsc`、ESLint、`vite build`、@AI 单元测试；`package.json` 的版本在 CHANGELOG 里有记录；PR 不能改动或删除已有的迁移文件，新迁移的编号要排在最后 |
 | 测试（node 1/2、2/2） | 不用浏览器的那些：e2e、devices、metadata、security、chat 等（`scripts/test-all.mjs` 的 `SUITES` 里 `chrome: false` 的），分成两份同时跑（`--shard`） |
 | 测试（browser 1/3–3/3） | 驱动 Chrome 的那些（`chrome: true`），分成三份同时跑，用 runner 自带的 Chrome |
 | 自托管（workerd 1/2、2/2） | Node 端测试对 workerd 再跑一遍（分两份）；第一份还构建 Docker 镜像，在 docker compose 上跑 e2e、试备份和恢复 |
-| ci | 汇总：上面任何一个没过它就不过。**分支保护只需要把这一项设为必须通过** |
+| 覆盖率 | 把 Node 端各份测试记下的覆盖率合起来出报告（作业摘要里有数字，完整报告是 `coverage-report` artifact）。不设门槛，不算进 `ci` |
+| ci | 汇总：上面任何一个（覆盖率除外）没过它就不过。**分支保护只需要把这一项设为必须通过** |
+
+### 代码检查和覆盖率
+
+`npm run lint` 跑 ESLint（`eslint.config.js`）：ESLint、typescript-eslint、eslint-plugin-vue 的推荐规则，去掉几条和现有写法冲突的（`a && b()` 当语句、空的 `catch {}`、清理用的正则里的控制字符）。error 会让 CI 不过；warning（src/ 和 web/ 里的 `any`、和 import 同名的 prop）只提示。`npm run lint -- --fix` 自动修能修的。要经过 `scripts/lint.cjs`，是因为 typescript-eslint 要用 TypeScript 的编译器 API，TypeScript 7 没有：脚本让它用 `@typescript/typescript6` 里的 TypeScript 6（和 `npm run typecheck:web` 同样的做法），`package.json` 的 `overrides` 让 typescript-eslint 能和 TypeScript 7 装在一起。
+
+`npm run coverage` 开着 V8 覆盖率跑 Node 端测试，生成 `coverage/index.html`（`npm run coverage -- e2e persist` 只跑这几套）。统计的是这些测试跑到的 `src/client/` 和 `src/shared/`；服务端（在 workerd 里）和网页（在 Chrome 里）暂时没算。
 
 ### 模糊测试
 

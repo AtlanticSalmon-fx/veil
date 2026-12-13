@@ -25,6 +25,8 @@
     "test:ai": "tsx tests/ai.ts",
     "typecheck": "tsc -p . && tsc -p tsconfig.notify.json && npm run typecheck:web",
     "typecheck:web": "node scripts/typecheck-web.cjs",
+    "lint": "node scripts/lint.cjs",
+    "coverage": "node scripts/coverage.mjs",
     "deploy": "wrangler d1 migrations apply veil --remote && vite build && wrangler deploy",
     "deploy:auto": "node scripts/deploy.mjs",
     "test:vanish": "tsx tests/vanish.ts",
@@ -107,14 +109,20 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261208.1",
+    "@eslint/js": "^10.0.1",
     "@typescript/typescript6": "^6.0.2",
     "@vitejs/plugin-vue": "^6.1.1",
     "axe-core": "^4.14.1",
+    "c8": "^12.0.0",
     "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "eslint-plugin-vue": "^10.13.0",
     "fast-check": "^4.11.0",
+    "globals": "^17.15.0",
     "playwright-core": "^1.65.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
+    "typescript-eslint": "^8.75.0",
     "vite": "^8.4.2",
     "vue-tsc": "^3.4.1",
     "workerd": "1.20261209.1",
@@ -122,5 +130,38 @@
   },
   "type": "module",
   "private": "true",
-  "license": "AGPL-3.0-only"
+  "license": "AGPL-3.0-only",
+  "overrides": {
+    "typescript-eslint": {
+      "typescript": "$typescript"
+    },
+    "@typescript-eslint/parser": {
+      "typescript": "$typescript"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "typescript": "$typescript"
+    },
+    "@typescript-eslint/eslint-plugin": {
+      "typescript": "$typescript"
+    },
+    "@typescript-eslint/type-utils": {
+      "typescript": "$typescript"
+    },
+    "@typescript-eslint/utils": {
+      "typescript": "$typescript"
+    },
+    "@typescript-eslint/project-service": {
+      "typescript": "$typescript"
+    },
+    "@typescript-eslint/tsconfig-utils": {
+      "typescript": "$typescript"
+    },
+    "ts-api-utils": {
+      "typescript": "$typescript"
+    },
+    "test-exclude": {
+      "glob": "^15.0.3",
+      "minimatch": "^11.0.13"
+    }
+  }
 }
