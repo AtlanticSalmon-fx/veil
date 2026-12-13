@@ -15,12 +15,14 @@ android/             安卓工程（Android Studio 打开）
 ios/                 iOS 工程（Xcode 打开 ios/App/App.xcodeproj）
   App/App/CapacitorView.swift                             同上（Swift）
 icons.mjs            从 Logo 生成两边的图标和启动图
+repro/               正式 APK 的构建镜像（固定版本，可复现构建）和去签名比对工具
 ```
 
 ## 试用
 
 - **安卓正式版**：从 Release 下载 `veil-<版本>.apk` 装上（要允许「安装未知来源应用」），以后的新版本直接覆盖安装。
   签名证书 SHA-256 是 `63:E2:0E:03:51:68:58:C2:FF:7C:55:BA:AC:17:8E:96:9E:4B:64:EB:7C:F1:1A:3C:A1:0D:DD:F9:32:E0:28:57`。
+  想确认它确实由这份源码编出：`sh scripts/apk-verify.sh v<版本>`（见 [docs/reproducible-builds.zh-CN.md](../docs/reproducible-builds.zh-CN.md)）。
 - **安卓调试版**：每次改到 `app/` 的 PR 和推送，GitHub Actions 的「App」流程都会编出一个调试版 APK（那次运行页面底部的
   Artifacts → `veil-android-debug`）。下载解压后装到手机上即可（要允许「安装未知来源应用」）。调试版每次构建的签名
   不同，装新的之前要先卸载旧的；调试版不能用 passkey 登录（服务器只信任正式签名）。
