@@ -321,6 +321,10 @@ const en: Dict = {
   "附件没有包含在导出里": "Not included in this export",
   "Veil 聊天记录": "Veil chat history",
   "{n} 个聊天 · 导出于 {time}，由 {who}": plural("n", "1 chat · exported {time} by {who}", "{n} chats · exported {time} by {who}"),
+  // ---- link previews and the about page's title (src/server/page.ts) ----
+  "Veil：端到端加密的团队聊天": "Veil: end-to-end encrypted team chat",
+  "开源、可以自己部署、能在群里 @AI 的端到端加密团队聊天。大约 15 分钟部署到你的 Cloudflare 账号，也可以用 Docker 跑在自己的服务器上。不用手机号。":
+    "Open-source, end-to-end encrypted team chat you host yourself, with an AI you can @ in the group. Runs on your Cloudflare account in about 15 minutes, or on your own server with Docker. No phone number needed.",
 };
 
 export default en;

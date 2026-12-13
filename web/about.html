@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>Veil: end-to-end encrypted team chat</title>
+    <!-- Same share card as the start page; the Worker fills in full addresses
+         and the reader's language, and shows the demo-only parts on a demo
+         (src/server/page.ts). Both languages are in the page; html[lang]
+         picks one (about/about.ts lets the reader switch). -->
+    <meta name="description" content="Open-source, end-to-end encrypted team chat you host yourself, with an AI you can @ in the group. Runs on your Cloudflare account in about 15 minutes, or on your own server with Docker. No phone number needed." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Veil" />
+    <meta property="og:title" content="Veil: end-to-end encrypted team chat" />
+    <meta property="og:description" content="Open-source, end-to-end encrypted team chat you host yourself, with an AI you can @ in the group. Runs on your Cloudflare account in about 15 minutes, or on your own server with Docker. No phone number needed." />
+    <meta property="og:url" content="/about" />
+    <meta property="og:image" content="/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Veil: end-to-end encrypted team chat" />
+    <meta property="og:locale" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Veil: end-to-end encrypted team chat" />
+    <meta name="twitter:description" content="Open-source, end-to-end encrypted team chat you host yourself, with an AI you can @ in the group. Runs on your Cloudflare account in about 15 minutes, or on your own server with Docker. No phone number needed." />
+    <meta name="twitter:image" content="/og.png" />
+    <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#eef0f7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b0d18" media="(prefers-color-scheme: dark)" />
+    <link rel="stylesheet" href="./about/about.css" />
+    <script type="module" src="./about/about.ts"></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="/">
+        <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#2f6bf6" /><path d="M7.6 9h5l5.8 14h-5z" fill="#fff" /><path d="M24.4 9h-5l-5.8 14h5z" fill="#fff" fill-opacity=".55" /></svg>
+        <span>Veil</span>
+      </a>
+      <nav class="top-links">
+        <button type="button" class="lang" id="langZh" lang="zh-CN">中文</button>
+        <button type="button" class="lang" id="langEn" lang="en">English</button>
+        <a class="gh" href="https://github.com/AtlanticSalmon-fx/veil" rel="noopener">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" /><path d="M9 18c-4.51 2-5-2-7-2" /></svg>
+          GitHub
+        </a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>
+          <span class="zh">端到端加密的团队聊天</span>
+          <span class="en">End-to-end encrypted team chat</span>
+        </h1>
+        <p class="lead">
+          <span class="zh">开源、可以自己部署、能在群里 @AI。消息在你的设备上加密，服务器上只有密文。大约 15 分钟部署到你自己的 Cloudflare 账号，也可以用 Docker 跑在自己的服务器上。不用手机号。</span>
+          <span class="en">Open source, hosted by you, with an AI you can @ in the group. Messages are encrypted on your device; the server only ever stores ciphertext. Runs on your own Cloudflare account in about 15 minutes, or on your own server with Docker. No phone number needed.</span>
+        </p>
+        <div class="actions">
+          <a class="btn primary" href="/">
+            <span class="zh" data-demo hidden>试用演示站</span><span class="en" data-demo hidden>Try the demo</span>
+            <span class="zh" data-site>打开 Veil</span><span class="en" data-site>Open Veil</span>
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></svg>
+          </a>
+          <a class="btn" href="https://github.com/AtlanticSalmon-fx/veil" rel="noopener">
+            <span class="zh">在 GitHub 上查看</span><span class="en">View on GitHub</span>
+          </a>
+        </div>
+        <p class="demo-note" data-demo hidden>
+          <span class="zh">这是公开演示站：注册不要邮箱和手机号，所有数据每天清空，请不要放真实内容。建一个群，再用无痕窗口注册第二个账号（或请朋友）一起聊；@AI 一个人在自己建的群里就能试。</span>
+          <span class="en">This is a public demo: sign-up takes no email or phone number, and everything is deleted every day, so do not put anything real here. Create a group, then register a second account in a private window (or invite a friend) to chat; @AI works on your own in a group you created.</span>
+        </p>
+      </section>
+
+      <section class="cards">
+        <article class="card">
+          <svg class="ic big" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
+          <h2><span class="zh">始终端到端加密</span><span class="en">Always end-to-end encrypted</span></h2>
+          <p>
+            <span class="zh">消息、群名、头像、附件都用 MLS（RFC 9420）加密，新群用抗量子的密钥交换。服务器存的消息里没有发送者。</span>
+            <span class="en">Messages, group names, avatars and attachments are encrypted with MLS (RFC 9420), with post-quantum key exchange for new groups. Stored messages carry no sender.</span>
+          </p>
+        </article>
+        <article class="card">
+          <svg class="ic big" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" /></svg>
+          <h2><span class="zh">群里 @AI</span><span class="en">@AI in the group</span></h2>
+          <p>
+            <span class="zh">在群里写 @AI 提问。发出之前会列出哪些内容要离开加密，你确认了才发。每个群默认关闭，由群主决定。</span>
+            <span class="en">Ask @AI in a group. Before anything is sent you see exactly what will leave the encryption, and nothing goes until you confirm. Off by default; each group's owner decides.</span>
+          </p>
+        </article>
+        <article class="card">
+          <svg class="ic big" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></svg>
+          <h2><span class="zh">部署归你自己</span><span class="en">A deployment you own</span></h2>
+          <p>
+            <span class="zh">你的 Cloudflare 账号、你的域名、你定保留多久。小团队在免费额度内基本够用，不用维护服务器。</span>
+            <span class="en">Your Cloudflare account, your domain, your retention rules. A small team usually fits in the free tier, with no server to look after.</span>
+          </p>
+        </article>
+      </section>
+
+      <section class="panel">
+        <h2><span class="zh">怎么运作</span><span class="en">How it works</span></h2>
+        <ol class="flow">
+          <li>
+            <strong><span class="zh">你的浏览器或手机</span><span class="en">Your browser or phone</span></strong>
+            <span class="zh">加密、解密、密钥都只在这里。</span>
+            <span class="en">Encryption, decryption and keys stay here.</span>
+          </li>
+          <li>
+            <strong>Cloudflare Worker + Durable Objects</strong>
+            <span class="zh">每个群一个 Durable Object，只给密文排序、保存、转发。</span>
+            <span class="en">One Durable Object per group orders, stores and relays ciphertext.</span>
+          </li>
+          <li>
+            <strong>D1 + R2</strong>
+            <span class="zh">账号、公钥目录、群列表，和加密过的附件。</span>
+            <span class="en">Accounts, the public-key directory, group lists, and encrypted attachments.</span>
+          </li>
+        </ol>
+        <p class="small">
+          <span class="zh">自己有服务器？同一份服务端可以用 Docker 跑在 workerd 上，数据都存在本机。</span>
+          <span class="en">Have your own server? The same server code runs in Docker on workerd, with everything stored locally.</span>
+        </p>
+      </section>
+
+      <section class="panel">
+        <h2><span class="zh">部署一套给你的团队</span><span class="en">Deploy one for your team</span></h2>
+        <ol class="steps">
+          <li><span class="zh">在 Cloudflare 上选好 workers.dev 子域，开通 R2，创建一个 API 令牌。</span><span class="en">On Cloudflare, pick a workers.dev subdomain, turn on R2 and create an API token.</span></li>
+          <li><span class="zh">Fork 仓库，把账户 ID 和令牌存成两个 secret。</span><span class="en">Fork the repository and save your account ID and token as two secrets.</span></li>
+          <li><span class="zh">在 Actions 里运行「Deploy to Cloudflare」，然后注册第一个账号（它就是管理员）。</span><span class="en">Run "Deploy to Cloudflare" in Actions, then register the first account (it becomes the admin).</span></li>
+        </ol>
+        <div class="actions">
+          <a class="btn primary zh" href="https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/deploy.zh-CN.md" rel="noopener">部署文档</a>
+          <a class="btn primary en" href="https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/deploy.md" rel="noopener">Deployment guide</a>
+          <a class="btn zh" href="https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/self-host.zh-CN.md" rel="noopener">用 Docker 自己托管</a>
+          <a class="btn en" href="https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/self-host.md" rel="noopener">Self-host with Docker</a>
+        </div>
+      </section>
+
+      <p class="warn">
+        <span class="zh">Veil 还很年轻，没有经过第三方安全审计。防得住什么、防不住什么，写在<a href="https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/threat-model.zh-CN.md" rel="noopener">威胁模型</a>里。</span>
+        <span class="en">Veil is young and has not had a third-party security audit. What it does and does not protect against is in the <a href="https://github.com/AtlanticSalmon-fx/veil/blob/main/docs/threat-model.md" rel="noopener">threat model</a>.</span>
+      </p>
+    </main>
+
+    <footer>
+      <span class="zh">开源许可 AGPL-3.0</span><span class="en">Licensed under AGPL-3.0</span>
+      · <a href="https://github.com/AtlanticSalmon-fx/veil" rel="noopener">GitHub</a>
+    </footer>
+  </body>
+</html>

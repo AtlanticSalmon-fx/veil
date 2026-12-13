@@ -61,6 +61,8 @@ self.addEventListener("fetch", (ev) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  // The about page (web/about.html) is its own page, not the app: from the network.
+  if (url.pathname === "/about") return;
   if (req.mode === "navigate") {
     // Built: the page this release cached at install, at once, with no wait
     // for the network. A new release is a new service worker (the browser

@@ -8,7 +8,8 @@ If you want a Veil that anyone can click into and try, use demo mode: tick **Dep
 
 | | Normal deployment | Demo mode |
 |---|---|---|
-| Top of the page | Nothing | A banner: "Demo: everything is wiped daily. Don't put anything real here" |
+| Top of the page | Nothing | A banner: "Demo: everything is wiped daily. Don't put anything real here", with an "About Veil" link |
+| `/about` | A short page about Veil, linked from nowhere | The same page, with a note on what the demo is and a "Try the demo" button; the banner links to it |
 | Data | Message ciphertext is deleted after the retention period; accounts stay | **Wiped once a day** (by the first scheduled run after 03:17 UTC): accounts, passkeys, devices, groups, messages and attachments are all deleted |
 | Admin | The first registered account | None (otherwise the first stranger to arrive after a wipe would become admin). IDs listed in `VEIL_ADMINS` still count, but those IDs are gone after a wipe too |
 | Daily backup | On | Off |

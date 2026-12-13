@@ -43,7 +43,7 @@ the owner was quietly removed from the MLS group (with a timeline entry saying t
 
 ### 2. Security headers for the web app (fixed)
 
-`web/public/_headers` (read by Workers static assets) adds to every page:
+`src/shared/pageHeaders.ts` (written into `dist/_headers` for Workers static assets, and set by the Worker on the pages it serves itself) adds to every page:
 - `Content-Security-Policy`: `script-src 'self'` (no inline scripts, no `eval`), `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`.
   `connect-src` allows `https:` and local addresses, because @AI may talk to an OpenAI-compatible endpoint the user enters or to a local model.
 - `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`.

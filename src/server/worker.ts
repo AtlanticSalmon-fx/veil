@@ -57,6 +57,7 @@ import { strictJson } from "./body.js";
 import { langOf, tr } from "./lang.js";
 import { debug } from "./debug.js";
 import { android } from "./android.js";
+import { pages } from "./page.js";
 import { expireFiles } from "./retention.js";
 import { sweepRateLimits, tidyMetadata } from "./tidy.js";
 import { MAX_FRAME, ROOM_RE, roomStub as room, type SealedResult } from "./room.js";
@@ -124,6 +125,7 @@ app.route("/api", moderation);
 app.route("/api", sync);
 app.route("/api", debug);
 app.route("/", android); // /.well-known/assetlinks.json: passkeys in the Android app
+app.route("/", pages); // / and /about with share-card details (page.ts)
 
 // ---- user directory (D1): name -> identity public key ----------------------
 // The identity key is bound to the name at registration and never changes

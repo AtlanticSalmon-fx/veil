@@ -153,7 +153,7 @@ async function build() {
     no_bundle: true,
     compatibility_date: cf.compatibility_date,
     ...(cf.compatibility_flags ? { compatibility_flags: cf.compatibility_flags } : {}),
-    assets: { directory: "./dist" },
+    assets: { ...cf.assets, directory: "./dist" },
     durable_objects: cf.durable_objects,
     migrations: cf.migrations,
     d1_databases: cf.d1_databases.map((d) => ({ binding: d.binding, database_name: d.database_name, database_id: d.database_name })),

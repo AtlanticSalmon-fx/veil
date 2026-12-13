@@ -43,7 +43,7 @@
 
 ### 2. 网页安全响应头（已修复）
 
-`web/public/_headers`（Workers 静态资源会读取它）给所有页面加上：
+`src/shared/pageHeaders.ts`（构建时写进 `dist/_headers` 供 Workers 静态资源读取；Worker 自己返回的页面也由它加上）给所有页面加上：
 - `Content-Security-Policy`：`script-src 'self'`（不允许内联脚本和 `eval`）、`object-src 'none'`、`base-uri 'none'`、`frame-ancestors 'none'`。
   `connect-src` 允许 `https:` 和本机地址，因为 @AI 可以连用户自己填的 OpenAI 兼容接口或本地模型。
 - `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、`Cross-Origin-Opener-Policy`。

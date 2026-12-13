@@ -78,6 +78,7 @@ const SUITES = [
   { name: "export-ui", server: true, chrome: true },
   { name: "ops", server: true, chrome: true },
   { name: "demo", server: true, chrome: true },
+  { name: "share", server: true, chrome: true },
   { name: "i18n-ui", server: true, chrome: true },
   { name: "tasks-ui", server: true, chrome: true },
   { name: "media", server: true, chrome: true },
