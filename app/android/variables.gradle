@@ -1,6 +1,8 @@
 ext {
     minSdkVersion = 26
     compileSdkVersion = 37
+    // Keep in step with BUILD_TOOLS in app/repro/Dockerfile.
+    buildToolsVersion = '37.0.0'
     targetSdkVersion = 37
     androidxActivityVersion = '1.13.0'
     androidxAppCompatVersion = '1.8.0'

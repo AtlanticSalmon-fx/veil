@@ -15,6 +15,7 @@ Veil 每个版本改了什么。写给**自己部署 Veil 的人**看：升级�
 
 - **导出聊天记录**：聊天顶部（手机在「更多」里）和个人资料里多了「导出聊天记录」，可以导出一个聊天或全部聊天，得到一个 ZIP：`messages.html` 用浏览器打开就能看（没有脚本、不从网上加载任何东西），`messages.json` 给别的工具读，可以选带上图片、语音和文件（解密后的原文件）。导出在自己的设备上完成：读的是本机已有的记录，附件和平时点开一样下载密文再在本机解密，服务器不参与、没有新接口，不带附件时导出不发任何请求。只包含这台设备上有的消息；定时消失的消息不导出。安卓 App 里可能存不下来，先用浏览器导出。没有数据库迁移，服务器没有改动。细节和 JSON 格式见 [docs/export.zh-CN.md](docs/export.zh-CN.md)。
 - **分享卡片和介绍页**：把站点地址发到 X、Telegram、Slack 等地方时会显示带图的预览卡片（`og:*` 和 `twitter:*` 标签，1200×630 分享图，中文和英文各一张，按访问者的语言选；没有语言信息的抓取程序用 `VEIL_LANG`，默认中文）。卡片里的网址是每个站点自己的：首页和新的 `/about` 先经过 Worker 补上完整地址（`wrangler.jsonc` 的 `assets.run_worker_first`），其余文件照旧直接下发。`/about` 是一页中英文的简短介绍（是什么、怎么运作、怎么部署，链接到 GitHub 和部署文档）；演示站顶部提示条多了「了解 Veil」链接，普通站点不链接它。网页的安全响应头改为在 `src/shared/pageHeaders.ts` 里维护，构建时生成 `dist/_headers`（原来的 `web/public/_headers` 删除），内容没变。没有数据库迁移。分享图用 `npx tsx scripts/og-image.ts` 重新生成。
+- **可复现构建**：安卓 APK、网页版和自托管 Docker 镜像都可以由任何人从源码重新构建，得到逐字节相同的结果，用来核对官方发布的东西确实来自这份源码。`scripts/apk-verify.sh <tag>` 重新编 APK 并和 Release 里的官方 APK（去掉签名后）比对；`node scripts/web-verify.mjs <服务器地址>` 核对一台服务器发的网页版文件和本地构建逐字节相同、页面加载的脚本一样；`scripts/image-verify.sh <tag>` 重新构建 Docker 镜像并比对镜像 ID。做法：APK 在固定版本的构建镜像（`app/repro/Dockerfile`，JDK、Node、安卓 SDK 都按哈希固定）里先编出未签名版，再用 `apksigner` 只加签名块；不再记录 Git 提交和 Google 加密的依赖信息；Docker 基础镜像和 BuildKit 按摘要固定，镜像里的时间戳统一为发布提交的时间。每个 PR 都在两台不同的机器上各编一次并比对；发版时也会核对。Release 从下一版起多附一个 `veil-<版本>-google-services.json`（推送通知的 Firebase 设置，本来就在每个 APK 里，不是秘密；没有它别人没法重编 APK）。服务器没有改动，没有数据库迁移。说明见 [docs/reproducible-builds.zh-CN.md](docs/reproducible-builds.zh-CN.md)。
 
 ## [0.5.0] - 2026-12-12
 

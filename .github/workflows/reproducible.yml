@@ -1,0 +1,139 @@
+# Reproducible builds (docs/reproducible-builds.md): the web app and the self-hosting
+# Docker image are each built twice, on two different machines, and must come out the
+# same. (The Android APK has the same check in app.yml.) Not part of "ci": a failure
+# here means a release could not be checked against its source, not that Veil is broken.
+name: Reproducible builds
+
+on:
+  pull_request:
+    paths-ignore: ["docs/**", "**/*.md"]
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reproducible-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.n }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two builds that share nothing but the source: other machines and host systems,
+        # another directory, another time zone and umask.
+        include:
+          - n: 1
+            os: ubuntu-24.04
+            dir: veil
+            tz: UTC
+            umask: "022"
+          - n: 2
+            os: ubuntu-22.04
+            dir: some/other/place
+            tz: Asia/Shanghai
+            umask: "077"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    outputs:
+      web1: ${{ steps.web.outputs.web1 }}
+      web2: ${{ steps.web.outputs.web2 }}
+      image1: ${{ steps.image.outputs.image1 }}
+      image2: ${{ steps.image.outputs.image2 }}
+    env:
+      TZ: ${{ matrix.tz }}
+    steps:
+      # This repository uses SHA-256 objects, which actions/checkout cannot fetch.
+      - name: Fetch the code
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          umask ${{ matrix.umask }}
+          mkdir -p "${{ matrix.dir }}" && cd "${{ matrix.dir }}"
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Web app
+        id: web
+        working-directory: ${{ matrix.dir }}
+        run: |
+          umask ${{ matrix.umask }}
+          npm ci --no-audit --no-fund
+          npx vite build
+          (cd dist && find . -type f | LC_ALL=C sort | xargs sha256sum) > web.txt
+          echo "web${{ matrix.n }}=$(sha256sum web.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: web-${{ matrix.n }}
+          path: ${{ matrix.dir }}/web.txt
+      - name: Docker image (linux/amd64)
+        id: image
+        working-directory: ${{ matrix.dir }}
+        run: echo "image${{ matrix.n }}=$(sh scripts/image-build.sh --platform linux/amd64)" >> "$GITHUB_OUTPUT"
+      # image.yml publishes with build-push-action: both platforms at once, attestations,
+      # SOURCE_DATE_EPOCH from the environment. Build that way too and check that its
+      # linux/amd64 image is the one image-build.sh (what people check with) makes.
+      - name: Docker image as image.yml builds it
+        if: matrix.n == 1
+        working-directory: ${{ matrix.dir }}
+        env:
+          WANT: ${{ steps.image.outputs.image1 }}
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          v="v$(node -p "require('./package.json').version")"
+          docker buildx build --builder veil-repro --platform linux/amd64,linux/arm64 \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$v" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-only" \
+            --provenance=true --sbom=true \
+            --output "type=oci,dest=$RUNNER_TEMP/multi.tar,rewrite-timestamp=true" .
+          got=$(python3 - "$RUNNER_TEMP/multi.tar" <<'PY'
+          import json, sys, tarfile
+          t = tarfile.open(sys.argv[1])
+          blob = lambda d: json.load(t.extractfile("blobs/sha256/" + d.split(":")[1]))
+          top = json.load(t.extractfile("index.json"))["manifests"][0]
+          idx = blob(top["digest"]) if "index" in top["mediaType"] else json.load(t.extractfile("index.json"))
+          m = next(m for m in idx["manifests"] if m.get("platform", {}).get("architecture") == "amd64")
+          print(blob(m["digest"])["config"]["digest"])
+          PY
+          )
+          echo "both platforms, amd64: $got; image-build.sh: $WANT"
+          [ "$got" = "$WANT" ] || { echo "::error::The image as image.yml builds it differs from scripts/image-build.sh"; exit 1; }
+
+  compare:
+    name: Compare
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: web-*
+      - name: Both builds are the same
+        env:
+          WEB1: ${{ needs.build.outputs.web1 }}
+          WEB2: ${{ needs.build.outputs.web2 }}
+          IMAGE1: ${{ needs.build.outputs.image1 }}
+          IMAGE2: ${{ needs.build.outputs.image2 }}
+        run: |
+          {
+            echo "| | build 1 | build 2 |"
+            echo "|---|---|---|"
+            echo "| web app (hash of every file's hash) | \`$WEB1\` | \`$WEB2\` |"
+            echo "| Docker image ID, linux/amd64 | \`$IMAGE1\` | \`$IMAGE2\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          bad=0
+          if [ -z "$WEB1" ] || [ "$WEB1" != "$WEB2" ]; then
+            echo "::error::The web app differs between the two builds"; diff web-1/web.txt web-2/web.txt || true; bad=1
+          fi
+          if [ -z "$IMAGE1" ] || [ "$IMAGE1" != "$IMAGE2" ]; then echo "::error::The Docker image differs between the two builds"; bad=1; fi
+          exit $bad

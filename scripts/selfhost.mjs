@@ -103,9 +103,9 @@ function writeConfig(target, data, addr) {
 function checkDockerWorkerd() {
   const file = join(root, "Dockerfile");
   if (!existsSync(file)) return;
-  const tag = readFileSync(file, "utf8").match(/^FROM\s+\S*cloudflare\/workerd:(\S+)/m)?.[1];
+  const tag = readFileSync(file, "utf8").match(/^FROM\s+\S*cloudflare\/workerd:([^\s@]+)/m)?.[1];
   const have = JSON.parse(readFileSync(require.resolve("workerd/package.json"), "utf8")).version;
-  if (tag !== have) fail(`the Dockerfile runs workerd ${tag ?? "(no cloudflare/workerd FROM line)"} but node_modules has ${have}: change the last FROM line of the Dockerfile to cloudflare/workerd:${have}`);
+  if (tag !== have) fail(`the Dockerfile runs workerd ${tag ?? "(no cloudflare/workerd FROM line)"} but node_modules has ${have}: change the last FROM line of the Dockerfile to cloudflare/workerd:${have}@<its digest> (the comment above it says how to look it up)`);
 }
 
 async function build() {

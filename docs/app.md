@@ -184,6 +184,10 @@ App（`VeilShare.java`）先把文件复制到自己的缓存（别的 App 给�
   `release` 填 tag（如 `v0.3.0`）。
 - **试某个分支**：Run workflow 选分支、`release` 留空，签名 APK 在那次运行的 Artifacts 里。
 - 流程会核对 APK 的签名证书和 `src/server/android.ts` 里的官方指纹，不一致就失败（fork 里只给警告）。
+- **可复现**：APK 在固定版本的构建镜像（`app/repro/Dockerfile`）里由 `scripts/apk-build.sh` 编成未签名版，再用
+  `apksigner` 签名（Gradle 自己不签名）。流程会确认去掉签名后就是那个未签名版，任何人都能用
+  `scripts/apk-verify.sh <tag>` 重编并比对。Release 同时附上 `veil-<版本>-google-services.json`（重编需要它）。
+  见 [reproducible-builds.zh-CN.md](reproducible-builds.zh-CN.md)。
 - App 的版本号就是 Veil 的版本号；`versionCode` = 主×1000000 + 次×1000 + 修订。
 
 生成密钥（只做一次，任何装了 Java 的电脑）：

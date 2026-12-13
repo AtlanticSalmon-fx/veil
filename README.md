@@ -114,7 +114,7 @@ People who look at Veil usually also look at Signal, Session, Matrix (Element) a
 **Choose Matrix or Rocket.Chat** if you are a larger organisation that needs federation, bridges to other chat networks, SSO and directory integration, calls, and mature admin tooling, and you have someone to run the servers. (Mattermost and Zulip are good self-hosted team chats too, but they have no end-to-end encryption.)
 **Choose Veil** if your team wants a chat it fully controls, that is always end-to-end encrypted, takes minutes to set up and costs nothing for a small team, needs no phone numbers, and has an AI assistant you can ask in the group, and you accept the limits above.
 
-One limit that applies to every web-based encrypted chat, Veil included: the page's code is served by the same server, so whoever controls the deployment could ship a modified page. When you deploy Veil yourself, that person is you. Details in the [threat model](docs/threat-model.md).
+One limit that applies to every web-based encrypted chat, Veil included: the page's code is served by the same server, so whoever controls the deployment could ship a modified page. When you deploy Veil yourself, that person is you. Details in the [threat model](docs/threat-model.md). The builds are reproducible, so anyone can check that a server sends an unmodified release, and that the Android APK and Docker image come from this source: [docs/reproducible-builds.md](docs/reproducible-builds.md).
 
 More questions (how it compares to Matrix in detail, whether the AI can read your chats, what it costs, what happens if Cloudflare goes away): **[FAQ](docs/faq.md)**.
 

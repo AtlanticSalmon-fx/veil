@@ -29,33 +29,30 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // The official signing key never lives in the repository: app.yml writes it from the
-    // VEIL_ANDROID_KEYSTORE secret to a temporary file and names it here. Without it, a release
-    // build comes out unsigned. Losing this key means no more updates for installed apps
-    // (Android refuses an update signed by another key), and servers trust apps by it
+    // Release builds come out unsigned. The official APK is signed afterwards by app.yml with
+    // apksigner, which only adds a signing block: that way anyone can build the same unsigned
+    // APK from the source and check the official one against it (docs/reproducible-builds.md).
+    // The key never lives in the repository; servers trust the app by it
     // (/.well-known/assetlinks.json, src/server/android.ts).
-    def keystore = System.getenv("VEIL_ANDROID_KEYSTORE_FILE")
-    signingConfigs {
-        if (keystore) {
-            release {
-                storeFile file(keystore)
-                storeType "pkcs12"
-                storePassword System.getenv("VEIL_ANDROID_KEYSTORE_PASSWORD")
-                keyAlias(System.getenv("VEIL_ANDROID_KEY_ALIAS") ?: "veil")
-                keyPassword System.getenv("VEIL_ANDROID_KEYSTORE_PASSWORD")
-            }
-        }
-    }
+    buildToolsVersion = rootProject.ext.buildToolsVersion
     buildFeatures {
         buildConfig = true
     }
     buildTypes {
         release {
-            if (keystore) signingConfig signingConfigs.release
             minifyEnabled true
+            // Nothing in the APK that depends on where or how it was built: no record of the
+            // Git commit, and no dependency list (Google encrypts it for Play, so nobody
+            // else could check it).
+            vcsInfo.include = false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
+}
+
+android.dependenciesInfo {
+    includeInApk = false
+    includeInBundle = false
 }
 
 dependencies {
