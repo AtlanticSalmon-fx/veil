@@ -114,7 +114,7 @@ People who look at Veil usually also look at Signal, Session, Matrix (Element) a
 **Choose Matrix or Rocket.Chat** if you are a larger organisation that needs federation, bridges to other chat networks, SSO and directory integration, calls, and mature admin tooling, and you have someone to run the servers. (Mattermost and Zulip are good self-hosted team chats too, but they have no end-to-end encryption.)
 **Choose Veil** if your team wants a chat it fully controls, that is always end-to-end encrypted, takes minutes to set up and costs nothing for a small team, needs no phone numbers, and has an AI assistant you can ask in the group, and you accept the limits above.
 
-One limit that applies to every web-based encrypted chat, Veil included: the page's code is served by the same server, so whoever controls the deployment could ship a modified page. When you deploy Veil yourself, that person is you. Details in the [threat model](docs/threat-model.md).
+One limit that applies to every web-based encrypted chat, Veil included: the page's code is served by the same server, so whoever controls the deployment could ship a modified page. When you deploy Veil yourself, that person is you. Details in the [threat model](docs/threat-model.md). The builds are reproducible, so anyone can check that a server sends an unmodified release, and that the Android APK and Docker image come from this source: [docs/reproducible-builds.md](docs/reproducible-builds.md).
 
 More questions (how it compares to Matrix in detail, whether the AI can read your chats, what it costs, what happens if Cloudflare goes away): **[FAQ](docs/faq.md)**.
 
@@ -267,7 +267,7 @@ Once you have deployed and registered, this is how day-to-day use works. The bot
 9. **Disappearing messages.** In the members panel, set **Disappearing messages** to a duration (5 minutes to 4 weeks; owners and admins can set it). New messages are then deleted from every device and the server after that time. This cannot stop someone from taking a screenshot.
 10. **Search.** The magnifier above the group list searches all groups; the one in a group's title bar searches that group. Search runs only on your device, over messages it has already decrypted.
 
-More detail: [notifications and installing](docs/notifications.md), [webhooks from CI and monitoring](docs/webhooks.md), [disappearing messages](docs/vanish.md), [design notes](docs/development.md) (in Chinese).
+More detail: [notifications and installing](docs/notifications.md), [webhooks from CI and monitoring](docs/webhooks.md), [disappearing messages](docs/vanish.md), [design notes](docs/development.md).
 
 ## Security
 
@@ -289,7 +289,7 @@ npm run test:all   # every suite, each on its own fresh local server (what CI ru
 
 Every pull request runs type checks, the build and all Node and Chrome test suites in GitHub Actions ([ci.yml](.github/workflows/ci.yml)).
 
-The architecture is in [docs/architecture.md](docs/architecture.md). The full test list and the design of accounts, devices, attachments and metadata protection are in [docs/development.md](docs/development.md) (Chinese).
+The architecture is in [docs/architecture.md](docs/architecture.md). The full test list and the design of accounts, devices, attachments and metadata protection are in [docs/development.md](docs/development.md).
 
 Built with Cloudflare Workers, Durable Objects (one per group, orders MLS commits and stores ciphertext), D1, R2, Workers AI, [ts-mls](https://github.com/LukaJCB/ts-mls), [Hono](https://hono.dev) and Vue 3.
 

@@ -39,6 +39,7 @@ import { HOOKS_MAX, HOOK_ID_RE, HOOK_MAX, HOOK_NAME_MAX, HOOK_TITLE_MAX, cleanHo
 import { applyHookItem } from "../src/client/apply.ts";
 import { encodeIdentity, deviceId } from "../src/shared/identity.ts";
 import { pad, unpad } from "../src/shared/pad.ts";
+import { CHATS_MAX } from "../src/shared/chatlist.ts";
 import { toB64 } from "../src/shared/b64.ts";
 import { parseMarkdownOrThrow, parseMarkdown, plainOf, safeHref, MD_DEPTH, type Block, type Inline } from "../src/shared/markdown.ts";
 
@@ -131,6 +132,7 @@ const validPayload: fc.Arbitrary<Record<string, unknown>> = fc.oneof(
   fc.record({ type: fc.constant("react"), target: msgId, emoji, on: fc.boolean(), ts }),
   fc.record({ type: fc.constant("pin"), on: fc.boolean(), item: savedDraft, ts }),
   fc.record({ type: fc.constant("pins"), list: fc.array(savedEntry, { maxLength: 10 }), ts }),
+  fc.record({ type: fc.constant("chats"), set: fc.dictionary(fc.stringMatching(/^[a-z0-9_-]{1,20}$/), fc.record({ pin: fc.boolean(), arch: fc.boolean(), at: fc.integer({ min: -5, max: 2e12 }) }), { maxKeys: 8 }), full: fc.boolean(), ts }, { requiredKeys: ["type", "set", "ts"] }),
   fc.record({ type: fc.constant("task"), op: fc.constant("add"), text: fc.string(), to: user, src: msgId, ts, exp: fc.nat() }, { requiredKeys: ["type", "op", "text", "ts"] }),
   fc.record({ type: fc.constant("task"), op: fc.constant("set"), id: msgId, done: fc.boolean(), to: fc.option(user), ts }, { requiredKeys: ["type", "op", "id", "ts"] }),
   fc.record({ type: fc.constant("task"), op: fc.constant("del"), id: msgId, ts }),
@@ -140,7 +142,7 @@ const validPayload: fc.Arbitrary<Record<string, unknown>> = fc.oneof(
   fc.record({ type: fc.constant("hook"), op: fc.constant("sync"), hooks: fc.array(hookEntry, { maxLength: 5 }), ts }),
 );
 
-const FIELDS = ["type", "text", "ts", "exp", "re", "at", "all", "th", "name", "avatar", "repeat", "file", "ai", "seconds", "team", "edit", "target", "by", "upTo", "emoji", "on", "item", "list", "op", "id", "to", "src", "done", "tasks", "key", "srv", "hooks"];
+const FIELDS = ["type", "text", "ts", "exp", "re", "at", "all", "th", "name", "avatar", "repeat", "file", "ai", "seconds", "team", "edit", "target", "by", "upTo", "emoji", "on", "item", "list", "op", "id", "to", "src", "done", "tasks", "key", "srv", "hooks", "set", "full"];
 
 /** A valid payload with some fields (or something inside them) replaced by hostile values. */
 const mutated = fc
@@ -163,7 +165,7 @@ const encodePayload = (p: unknown) => pad(te.encode(JSON.stringify(p)));
 
 // ---- what a parsed payload must look like ----------------------------------------
 
-const TYPES = new Set(["text", "meta", "file", "ai", "timer", "settings", "edit", "recall", "notice", "profile", "read", "react", "pin", "pins", "task", "hook", "unknown"]);
+const TYPES = new Set(["text", "meta", "file", "ai", "timer", "settings", "edit", "recall", "notice", "profile", "read", "react", "pin", "pins", "chats", "task", "hook", "unknown"]);
 const isNum = (x: unknown) => typeof x === "number" && Number.isFinite(x);
 const cp = (s: string) => [...s].length;
 
@@ -215,6 +217,8 @@ function payloadProblem(p: Payload): string | null {
       return ID_RE.test(p.item.sender) && /^\d{1,15}$/.test(p.item.id) && cp(p.item.text) <= FAV_TEXT_MAX + 1 ? null : "pin item";
     case "pins":
       return p.list.length <= FAVS_MAX && p.list.every((x) => ID_RE.test(x.by) && Number.isInteger(x.seq) && x.seq > 0) ? null : "pins";
+    case "chats":
+      return Object.keys(p.set).length <= CHATS_MAX && Object.values(p.set).every((f) => Number.isInteger(f.at) && f.at > 0 && (f.pin === undefined || f.pin === true) && (f.arch === undefined || f.arch === true)) ? null : "chats";
     case "task":
       if (p.op === "add") return p.text && cp(p.text) <= TASK_TEXT_MAX ? null : "task text";
       if (p.op === "sync") return p.tasks.length && p.tasks.length <= TASKS_SYNC_MAX ? null : "task sync";

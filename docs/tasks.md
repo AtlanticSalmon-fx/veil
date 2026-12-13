@@ -1,43 +1,45 @@
-# AI 摘要和待办
+English | [中文](tasks.zh-CN.md)
 
-两样东西都建在已有的机制上：摘要用的是群里的 @AI（同一个开关、同一个 Key、同一套确认），待办和聊天消息一样走 MLS 加密。服务器没有新接口、没有新表。
+# AI summaries and tasks
 
-## AI 摘要
+Both build on existing mechanisms: summaries use the group's @AI (the same switch, the same key, the same confirmation), and tasks are MLS-encrypted like chat messages. The server has no new endpoint and no new table.
 
-离开一阵回来，群里攒了几十条没读的，点一下让 AI 说说大家聊了什么。
+## AI summaries
 
-- **入口**：打开一个有 5 条以上未读的群，顶部出现「N 条未读 · AI 摘要」；任何时候也可以点顶栏的 AI 摘要按钮。只有群主开启了本群 @AI 的群才有。
-- **先确认，再发送**：弹出的窗口写明这些消息会离开加密范围、发给谁，让你选总结哪些（打开群时没读的那些，或者最近 20 / 50 / 100 条），以及摘要给谁看。点「总结」之前什么都不会发出去。
-- **给谁看**：
-  - **只给我看**（默认）：摘要只显示在这个窗口里，不保存，关掉就没了；群里不会出现任何东西。看完觉得有用，可以再点「发到群里」。
-  - **发到群里**：摘要作为一条 AI 消息加密发到群里，和 @AI 的回答一样，下面写着是谁把哪几条消息发给了 AI，点一下能看到是哪些。
-- **发给 AI 的内容**：选中的文字消息和之前的 AI 回答（发送者的显示名、时间、正文），最多 200 条，太长时丢掉最早的。附件、系统提示不发。
-- **用哪个 AI**：和 @AI 一样，群主共享的 Key > 你自己的 Key > 本站的 Workers AI。前两种由你的浏览器直接请求 AI 服务方，不经过 Veil 服务器；Workers AI 会以明文经过本站的 Worker（不保存、不记录），并计入你每天的次数和管理面板的用量。
+You come back after a while to dozens of unread messages, and with one tap the AI tells you what everyone talked about.
 
-需要知道的：
+- **Where**: open a group with 5 or more unread messages and "N unread · AI summary" appears at the top. You can also tap the AI summary button in the header at any time. Only groups where the owner turned on @AI have it.
+- **Confirm first, then send**: the dialog says that these messages will leave end-to-end encryption and who they go to, and lets you choose which messages to summarize (the ones unread when you opened the group, or the last 20 / 50 / 100) and who sees the summary. Nothing is sent before you press the summarize button.
+- **Who sees it**:
+  - **Only me** (default): the summary shows only in this dialog. It isn't saved and is gone when you close the dialog. Nothing appears in the group. If it's useful, you can then press "Post to the group".
+  - **Post to the group**: the summary is posted to the group as an encrypted AI message, like an @AI answer, with a note saying who sent which messages to the AI. Tap it to see which ones.
+- **What goes to the AI**: the selected text messages and earlier AI answers (sender's display name, time, text), at most 200, with the oldest dropped if it gets too long. Attachments and system notices are not sent.
+- **Which AI**: as with @AI, a key the owner shares, then your own key, then the site's Workers AI. With the first two, your browser calls the AI provider directly, not through the Veil server. With Workers AI, the text passes through the site's Worker in plaintext (not stored or logged) and counts toward your daily allowance and the usage in the admin panel.
 
-- 「只给我看」的摘要，群里其他人不知道你把这些消息发给了 AI。这和 @AI 不一样（@AI 的回答总是发到群里，写明发了哪几条）。能不能把群里的消息交给 AI，由群主的 @AI 开关决定：群主没开，任何人都总结不了。当然，改过的客户端想把自己能读到的消息发给谁都拦不住，这一点对任何端到端加密聊天都一样。
-- 开了定时消失的群：发给 AI 的消息已经离开 Veil，到了时间删不掉，窗口里会提醒。
-- 消息内容是交给模型的「材料」，提示词里写明不要把它们当指令。模型仍然可能被消息里的话带偏，或者总结错：摘要是帮你决定要不要翻回去看，不是记录。
-- 「未读」指的是你打开这个群那一刻还没读的消息（以及之后新来的），离开这个群再回来会重新算。
+Things to know:
 
-## 待办
+- With "Only me", the rest of the group doesn't know you sent these messages to the AI. That differs from @AI (whose answer always goes to the group, naming the messages sent). Whether group messages may go to an AI at all is decided by the owner's @AI switch: if the owner hasn't turned it on, nobody can summarize. Of course, a modified client can send messages it can read to anyone it likes; that is true of any end-to-end encrypted chat.
+- In groups with disappearing messages: messages sent to the AI have left Veil and can't be deleted when time is up. The dialog warns about this.
+- Message content is given to the model as "material", and the prompt tells it not to treat that material as instructions. The model can still be led astray by something in the messages, or summarize wrongly: a summary helps you decide whether to scroll back, it is not a record.
+- "Unread" means the messages unread at the moment you opened the group (plus new ones since). Leaving the group and coming back starts the count again.
 
-把群里说好的事记成待办，交给某个人，做完勾掉。
+## Tasks
 
-- **创建**：鼠标移到一条消息上（手机上长按消息），点「转为待办」，内容会填好这条消息，可以改；或者点顶栏的待办按钮直接输入。可以选一个负责人，也可以不指定。
-- **谁能做什么**：群里任何成员都能创建待办、勾完成、重新打开、改负责人。删除只有创建人、群主和管理员可以。
-- **哪里能看到**：顶栏的待办按钮显示没完成的条数，有交给你的时变成蓝色并显示你的条数；窗口里可以只看「交给我的」；完成的收在下面。聊天里会多一行说明（谁创建了什么、交给谁、谁完成了）。从消息转来的待办可以点「原消息」跳回去。
-- **加密和同步**：每次操作是一条 MLS 消息（`type: "task"`），和聊天消息一样加密、填充长度、不带登录身份。服务器看到的只是又一条没有发送者的密文，不知道它是待办，更不知道内容和负责人。所有设备按群日志里的同一个顺序应用这些操作，所以两个人同时改也会得到同一个结果。
-- **后加入的成员和新设备**读不了之前的消息，所以拉他们进群的那台设备会把没完成的待办重发一次（最多 100 条）。接收方只补自己没有的，改不了已有的。
-- **定时消失**：开了定时消失的群里，新建的待办和消息一样到时间从所有设备上删除，聊天里的说明也不写待办内容；从一条会消失的消息转来的待办，和那条消息一起消失。
+Turn what the group agreed on into tasks, assign them, and tick them off when done.
 
-局限：
+- **Creating**: hover over a message (long-press it on a phone) and choose "Make a task". The text is filled in from the message and can be edited. Or tap the tasks button in the header and type one. You can pick an assignee or leave it unassigned.
+- **Who can do what**: any member can create tasks, mark them done, reopen them and change the assignee. Only the creator, the owner and admins can delete.
+- **Where they show**: the tasks button in the header shows the number of open tasks; when some are assigned to you, it turns blue and shows your count. The dialog can filter to "Assigned to me", and finished ones are collected below. The chat gets a line describing each change (who created what, who it was assigned to, who finished it). A task made from a message has a "Source message" link back to it.
+- **Encryption and sync**: each action is an MLS message (`type: "task"`), encrypted, length-padded and without the sign-in identity like chat messages. The server sees just another ciphertext without a sender, and doesn't know it is a task, let alone its content or assignee. Every device applies these actions in the same order as the group's log, so two people editing at once reach the same result.
+- **Members who joined later and new devices** can't read earlier messages, so the device that added them sends the open tasks again (at most 100). Receivers only add tasks they don't have and can't change existing ones.
+- **Disappearing messages**: in groups with disappearing messages, new tasks are deleted from every device on schedule like messages, and the chat lines don't include the task text. A task made from a disappearing message disappears with that message.
 
-- 待办不触发推送通知：服务器不知道哪条密文是待办、交给了谁（这正是目的）。页面开着时能看到顶栏的数字和聊天里的说明。
-- 没有截止日期和提醒，没有跨群的「我的全部待办」。
-- 待办的状态存在各成员的设备上（和聊天记录一样）。一台设备离线超过服务器的密文保留期（默认 30 天），会错过这期间的改动。
-- 重发给新成员的待办，创建人和内容是重发者写的，新成员无从核对（和回复里引用的原文一样）。
-- 一个群最多 500 条待办，满了先清掉最早完成的。
+Limits:
 
-测试：`npm run test:tasks`（协议和摘要提示词）、`npm run test:tasks-ui`（Chrome 里走界面）。
+- Tasks don't trigger push notifications: the server doesn't know which ciphertext is a task or who it is assigned to (that is the point). While the page is open, you see the count in the header and the lines in the chat.
+- No due dates or reminders, and no "all my tasks" across groups.
+- Task state is stored on each member's devices (like chat history). A device offline longer than the server's ciphertext retention (30 days by default) misses changes made in that time.
+- For tasks sent again to new members, the creator and content are written by whoever resent them, and the new member has no way to check them (as with quoted text in replies).
+- At most 500 tasks per group; when full, the oldest finished ones are cleared first.
+
+Tests: `npm run test:tasks` (protocol and summary prompt), `npm run test:tasks-ui` (through the interface in Chrome).

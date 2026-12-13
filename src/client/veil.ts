@@ -37,6 +37,7 @@ export type { Saved } from "./saved.js";
 export type { Task } from "../shared/tasks.js";
 import { sortTasks, type Task } from "../shared/tasks.js";
 import { type Hook } from "../shared/hook.js";
+import type { ChatFlags } from "../shared/chatlist.js";
 export type { Hook, HookLevel, HookNote } from "../shared/hook.js";
 import { $t } from "../shared/i18n/index.js";
 
@@ -186,6 +187,10 @@ export class VeilClient {
   hookStash: { seq: number; sender: string; data: string; at?: number }[] = [];
   /** Another device of mine read up to here (log seq). */
   onSelfRead?: (upTo: number) => void;
+  /** In my own room: another device of mine says which chats are pinned or archived (`full`: its whole list). */
+  onChats?: (set: ChatFlags, full: boolean) => void;
+  /** Members or devices were just added: they have read nothing from before. */
+  onAdded?: () => void;
   /** @internal */
   profileSent = 0;
   /** @internal */

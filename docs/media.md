@@ -1,24 +1,26 @@
-# 语音消息，图片、文件和链接集中查看
+English | [中文](media.zh-CN.md)
 
-两样东西都建在已有的加密附件上（每个文件一把 AES-256-GCM 密钥，密文存 R2，密钥在 MLS 消息里）。没有新的服务器接口、数据库迁移或绑定。
+# Voice messages, and images, files and links in one place
 
-## 语音消息
+Both are built on the existing encrypted attachments (one AES-256-GCM key per file, ciphertext in R2, key inside the MLS message). There is no new server endpoint, database migration or binding.
 
-- 输入框空着时，发送按钮左边是麦克风。点一下开始录（第一次浏览器会问麦克风权限），再点发送，或者点垃圾桶 / 按 Esc 丢掉。最长 5 分钟，到时间自动停下等你决定。
-- 录音在浏览器里完成后，**和普通附件走同一条路**：先按档位补齐长度，再加密上传。服务器看到的是一个大小取整的密文，和一张小图、一份小文档没有区别，分不出是不是语音。
-- 时长和波形（40 格响度）写在 MLS 消息里，和文件名一样加密。接收方只认规定的形状；声称是语音但类型不是音频的附件，按普通文件处理（只能下载，不播放）。
-- 点播放时才下载并在本机解密。同一时间只播一条；点波形可以跳。
-- 开了定时消失的群里，语音和其他消息一样到期删除（本机解密出来的那份也一起清掉）。
-- 格式：Chrome、Firefox、Edge 录 WebM/Opus（约 24 kbps，一分钟 180 KB 左右），Safari 录 MP4/AAC。当前版本的主流浏览器两种都能播；很旧的 iOS（17.4 之前）播不了 WebM，会提示「这台设备播放不了这条语音」。
-- 为此站点的 `Permissions-Policy` 从 `microphone=()` 改成 `microphone=(self)`：只有 Veil 自己的页面能申请麦克风，嵌入的第三方内容不能。不点麦克风按钮就不会申请。
+## Voice messages
 
-## 图片、文件和链接
+- When the message box is empty, a microphone sits to the left of the send button. Tap it to start recording (the browser asks for microphone permission the first time), then tap send, or tap the trash can or press Esc to discard. Recordings are at most 5 minutes; at the limit, recording stops and waits for you to decide.
+- Once the browser has finished recording, **it takes the same path as any other attachment**: padded to a size bucket, then encrypted and uploaded. The server sees ciphertext with a rounded size, no different from a small image or document, and cannot tell that it is a voice message.
+- The duration and waveform (40 loudness bars) are in the MLS message, encrypted like a file name. Receivers accept only the defined shape. An attachment that claims to be a voice message but is not audio is treated as an ordinary file (download only, no playback).
+- It is downloaded and decrypted on the device only when someone presses play. Only one plays at a time, and tapping the waveform seeks.
+- In groups with disappearing messages, voice messages are deleted on schedule like any other message (the decrypted copy on the device too).
+- Formats: Chrome, Firefox and Edge record WebM/Opus (about 24 kbps, roughly 180 KB a minute); Safari records MP4/AAC. Current versions of the major browsers play both. Very old iOS (before 17.4) cannot play WebM and shows "This device can't play this voice message (unsupported recording format)".
+- For this, the site's `Permissions-Policy` changed from `microphone=()` to `microphone=(self)`: only Veil's own pages can ask for the microphone, embedded third-party content cannot. Nothing asks for it unless you press the microphone button.
 
-- 群标题栏的文件夹图标。三栏：图片（按月分组的缩略图，点开放大，左右键翻页）、文件（点一下保存）、链接（从文字消息里找出的 http/https 链接）。每一项都能跳回原消息。
-- **列表完全在本机生成**：扫的是这台设备上已经解密的聊天记录，不向服务器发任何查询，服务器也没有「列出某个群的附件」的接口。缩略图和文件在看到或保存时才下载、在本机解密。
-  较早的记录走本机的搜索索引（见 [development.md「本地搜索」](development.md#本地搜索)），不用把整个群的记录读进内存。
-- 所以这台设备没有的东西这里也没有：加入群之前的消息、没同步到这台设备的历史、已经定时消失的消息。服务器上的附件过了保留期被删掉后，条目还在，但打开会提示附件不存在。
-- 语音消息不列在「文件」里。SVG 归在「文件」（和聊天里一样只能下载，不内嵌显示）。
-- 链接在新窗口打开，不带来源页信息（`noopener noreferrer`）。聊天气泡里的链接仍是纯文字。
+## Images, files and links
 
-测试：`npm run test:media`（Chrome，用假麦克风；`VEIL_SHOTS=<目录>` 出截图）。
+- The folder icon in the group header. Three tabs: Images (thumbnails grouped by month; tap to enlarge, arrow keys to page), Files (tap to save), and Links (http/https links found in text messages). Every item can jump back to its message.
+- **The lists are built entirely on the device**: they scan the chat history already decrypted on this device. No query goes to the server, and the server has no endpoint to "list a group's attachments". Thumbnails and files are downloaded and decrypted on the device only when viewed or saved.
+  Older history comes from the device's search index (see [developer guide, "Local search"](development.md#local-search)) instead of reading the whole group's history into memory; the lists draw 60 items first and more as you scroll.
+- So whatever this device doesn't have isn't here either: messages from before you joined, history not synced to this device, and messages that have already disappeared. Once an attachment on the server passes the retention period and is deleted, its entry remains, but opening it says the attachment is gone.
+- Voice messages are not listed under Files. SVG goes under Files (download only, never shown inline, as in the chat).
+- Links open in a new window without referrer information (`noopener noreferrer`).
+
+Tests: `npm run test:media` (Chrome, with a fake microphone; `VEIL_SHOTS=<dir>` saves screenshots).

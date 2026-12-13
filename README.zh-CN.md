@@ -44,7 +44,7 @@
 
 **加密**
 - 群消息、群名、显示名、头像、附件都用 [MLS（RFC 9420）](https://www.rfc-editor.org/rfc/rfc9420)端到端加密。MLS 是 IETF 的群聊加密标准：前向保密、泄露后自愈，成员一变就换密钥。
-- 抗量子密钥交换：新群用 X-Wing（X25519 + ML-KEM-768），老群在所有设备都支持后自动升级（[docs/pq.md](docs/pq.md)）。
+- 抗量子密钥交换：新群用 X-Wing（X25519 + ML-KEM-768），老群在所有设备都支持后自动升级（[docs/pq.md](docs/pq.zh-CN.md)）。
 - 密封发送者：服务器存的消息里没有发送者，看不出谁说了什么；消息长度补齐到固定档位。
 - 服务器上的密文默认 30 天后删除（可改）；每个群可以开消息定时消失。
 - 安全码（60 位数字或二维码）核对对方密钥没被调包，密钥变化会提醒。
@@ -68,7 +68,7 @@
 **群里 @AI**
 - 在群里输入 `@AI`。发出之前会弹出确认框：显示提问，让你勾选要附带的最近几条消息（默认一条都不带），并明确提示这些内容会离开加密范围。
 - 开箱即用：默认用你自己账号上的 **Cloudflare Workers AI**（不需要 API Key，费用由部署者承担）。成员也可以用自己的 Anthropic 兼容接口（Claude，或 DeepSeek、Kimi、OpenRouter 等）或 OpenAI 兼容接口的 Key，**从浏览器直接请求**，不经过你的服务器；群主可以通过 MLS 把 Key 共享给全群。
-- **AI 摘要**：一键让 AI 总结没读的消息，摘要可以只给自己看，也可以加密发到群里（[docs/tasks.md](docs/tasks.md)）。
+- **AI 摘要**：一键让 AI 总结没读的消息，摘要可以只给自己看，也可以加密发到群里（[docs/tasks.md](docs/tasks.zh-CN.md)）。
 - 每个群默认关闭，只有群主能打开；管理员决定哪些账号能用本站的 Workers AI，并有每日上限。
 
 **运营一个站点**
@@ -112,7 +112,7 @@
 **这些情况请选 Matrix 或 Rocket.Chat**：组织比较大，需要联邦、和其他聊天网络桥接、单点登录和通讯录集成、通话、成熟的管理工具，并且有人专门维护服务器。（Mattermost、Zulip 也是很好的自建团队聊天，但它们没有端到端加密。）
 **这些情况可以选 Veil**：团队想要一个完全由自己掌控、始终端到端加密、几分钟就能搭好、小团队不花钱、不用手机号、还能在群里问 AI 的聊天工具，并且接受上面这些局限。
 
-所有网页端加密聊天（包括 Veil）都有一个共同的局限：页面代码由同一台服务器下发，掌握部署的人可以换成被改过的页面。自己部署时，这个人就是你。详见[威胁模型](docs/threat-model.zh-CN.md)。
+所有网页端加密聊天（包括 Veil）都有一个共同的局限：页面代码由同一台服务器下发，掌握部署的人可以换成被改过的页面。自己部署时，这个人就是你。详见[威胁模型](docs/threat-model.zh-CN.md)。构建可以复现，任何人都能核对服务器发的是没改过的正式版本，以及安卓 APK 和 Docker 镜像确实来自这份源码：[docs/reproducible-builds.zh-CN.md](docs/reproducible-builds.zh-CN.md)。
 
 更多问题（和 Matrix 具体差在哪、AI 能不能看到聊天、要花多少钱、Cloudflare 不能用了怎么办）：**[常见问题](docs/faq.zh-CN.md)**。
 
@@ -265,7 +265,7 @@ docker compose up -d
 9. **阅后即焚。** 成员面板里「消息定时消失」选一个时长（5 分钟到 4 周，群主和管理员可设）。之后的新消息到时间会从所有设备和服务器上删除。防不住对方截图或抄下来。
 10. **搜索。** 群列表上方的放大镜搜所有群，群标题栏的放大镜只搜当前群。搜索只在你这台设备上已解密的记录里进行，不经过服务器。
 
-更多细节：[通知与安装](docs/notifications.zh-CN.md)、[让 CI 和监控往群里发通知（Webhook）](docs/webhooks.zh-CN.md)、[消息定时消失](docs/vanish.zh-CN.md)、[多设备等设计说明](docs/development.md)。
+更多细节：[通知与安装](docs/notifications.zh-CN.md)、[让 CI 和监控往群里发通知（Webhook）](docs/webhooks.zh-CN.md)、[消息定时消失](docs/vanish.zh-CN.md)、[多设备等设计说明](docs/development.zh-CN.md)。
 
 ## 安全
 
@@ -284,7 +284,7 @@ npm run dev        # 本地服务 http://localhost:8787（要用 localhost，pas
 npm test           # 端到端测试（另开一个终端）
 ```
 
-架构见 [docs/architecture.md](docs/architecture.zh-CN.md)。全部测试命令，以及账号、设备、附件、元数据保护的设计细节见 [docs/development.md](docs/development.md)。
+架构见 [docs/architecture.md](docs/architecture.zh-CN.md)。全部测试命令，以及账号、设备、附件、元数据保护的设计细节见 [docs/development.md](docs/development.zh-CN.md)。
 
 用到了 Cloudflare Workers、Durable Objects（每个群一个，给 MLS 提交排序、存密文）、D1、R2、Workers AI、[ts-mls](https://github.com/LukaJCB/ts-mls)、[Hono](https://hono.dev) 和 Vue 3。
 

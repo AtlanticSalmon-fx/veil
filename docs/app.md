@@ -1,254 +1,260 @@
-# 手机 App（iOS / 安卓）
+English | [中文](app.zh-CN.md)
 
-Veil 的「轻量」说的是**服务器**：一个 Cloudflare Worker，点一下就部署。App 不改变这一点，它只是可选的客户端，
-网页版和 PWA 照常能用。这份文档写三件事：App 现在是什么样、为什么这么做、离能上架还差什么（passkey、推送、
-签名和上架的要求与费用）。
+# Mobile app (iOS / Android)
 
-状态（2026-12）：**安卓可以装来用**，iOS 还是骨架。工程在 [`app/`](../app/)。每个版本的
-[GitHub Release](https://github.com/AtlanticSalmon-fx/veil/releases) 附一个正式签名的安卓 APK（`veil-<版本>.apk`，另有同一个文件的 `veil.apk`，
-[releases/latest/download/veil.apk](https://github.com/AtlanticSalmon-fx/veil/releases/latest/download/veil.apk) 总是直接下载最新版），
-服务器提供 `assetlinks.json` 让 App 里能用 passkey 登录；iOS 只编模拟器版。启动页和服务器这一侧有自动测试，
-原生部分凡是标「待真机验证」的都是按官方文档和 Capacitor 源码推出来的。
+When Veil says "lightweight", it means the **server**: one Cloudflare Worker, deployed with a click. The app doesn't change that. It is an optional client,
+and the web version and PWA keep working as before. This document covers three things: what the app is now, why it was built this way, and what is still missing before it can go into the stores (passkeys, push,
+signing, and store requirements and costs).
 
-## 做法：外壳只负责「去哪台服务器」
+Status (2026-12): **the Android app is usable**, iOS is still a skeleton. The project is in [`app/`](../app/). Each version's
+[GitHub Release](https://github.com/AtlanticSalmon-fx/veil/releases) has a release-signed Android APK attached (`veil-<version>.apk`, plus the same file as `veil.apk`;
+[releases/latest/download/veil.apk](https://github.com/AtlanticSalmon-fx/veil/releases/latest/download/veil.apk) always downloads the newest one directly).
+The server provides `assetlinks.json` so passkey sign-in works in the app. iOS is built for the simulator only. The launcher and the server side have automated tests;
+anything on the native side marked "needs testing on a real device" was worked out from the official documentation and the Capacitor source.
 
-每个团队的 Veil 地址都不一样，所以 App 第一次打开先问地址（[`app/www`](../app/www/)）：
+## Approach: the shell only decides which server to use
 
-1. 填地址。可以只填域名，自动补 `https://`；只接受 https。
-2. App 请求 `<地址>/api/health`，回答是 `{"ok":true}` 才算 Veil 服务器。填错、连不上、不是 Veil，各有一句人话。
-3. 记住地址，把整个窗口交给 `https://<地址>/`。之后看到的就是那台服务器上的网页版，登录、密钥、聊天记录都在
-   那个网址名下，和在浏览器里打开一样。
-4. 下次启动直接连过去；连不上时显示原因，可以重试或更换服务器。Veil 登录页在 App 里会多一行
-   「当前服务器：…　更换服务器」。
+Every team's Veil has a different address, so the first time the app opens, it asks for the address ([`app/www`](../app/www/)):
 
-没有把网页版打包进 App，原因：
+1. Enter the address. A bare domain is fine, and `https://` is added. Only https is accepted.
+2. The app requests `<address>/api/health`. Only an answer of `{"ok":true}` counts as a Veil server. A typo, an unreachable address and a server that isn't Veil each get their own plain-language message.
+3. It remembers the address and hands the whole window to `https://<address>/`. From then on you see that server's web version. Sign-in, keys and chat history all live under
+   that address, just as when opening it in a browser.
+4. On later launches it connects straight there. If it can't, it shows why and offers to retry or change servers. Inside the app, the Veil sign-in page has an extra line:
+   "Server: … Change server".
 
-| | 外壳打开服务器上的网页（现在的做法） | 把网页版打包进 App |
+Why the web version isn't bundled into the app:
+
+| | Shell opens the web page on the server (current) | Web version bundled into the app |
 |---|---|---|
-| 服务器和界面的版本 | 永远一致，服务器升级 App 立刻跟上 | App 里的界面要兼容各团队新旧不一的服务器 |
-| 登录 Cookie、WebSocket、同源检查 | 都是同源，服务端一行不用改 | 全部变成跨域，要改 Cookie 策略、CORS、同源检查 |
-| passkey 认的域名 | 就是服务器域名，和网页版是同一把 passkey | 页面来源是 `capacitor://localhost`，网页 passkey 用不了，只能全走原生插件 |
-| 对 `web/` 的改动 | 很小（见下） | 所有 `/api` 请求都要改成带服务器地址 |
-| 界面代码由谁保证 | 和网页版一样：信任自己团队的服务器 | 随 App 签名分发，服务器换不了（这点更好） |
-| 苹果审核 | 「套壳网页」风险（见上架一节） | 同样是网页技术，风险略低 |
+| Server and interface versions | Always match; when the server upgrades, the app follows at once | The bundled interface has to work with each team's server, old or new |
+| Sign-in cookie, WebSocket, same-origin checks | All same-origin, no server change at all | All become cross-origin: cookie policy, CORS and origin checks have to change |
+| Domain the passkey belongs to | The server's domain, the same passkey as the web version | The page origin is `capacitor://localhost`, web passkeys don't work, everything goes through native plugins |
+| Changes to `web/` | Very small (see below) | Every `/api` request has to include the server address |
+| Who vouches for the interface code | As with the web version: you trust your team's server | Shipped under the app's signature, the server can't swap it (better here) |
+| Apple review | "Repackaged website" risk (see the store section) | Also web technology, slightly lower risk |
 
-最后两行是这个做法的代价。Home Assistant 的官方 App 也是「填自己服务器地址，然后在 App 里打开服务器上的界面」，
-并长期在两个商店上架，说明这条路走得通，但前提是有通知这类原生功能。
+The last two rows are the cost of this approach. Home Assistant's official app also works as "enter your own server's address, then open the server's interface in the app",
+and has stayed in both stores for years, which shows the path works, provided there are native features such as notifications.
 
-### 安全上的处理
+### Security measures
 
-- 窗口**只能**打开两样东西：启动页，和填的那一个 https 地址。其他任何链接（包括聊天里的链接）都交给系统浏览器，
-  不会在 App 窗口里打开。由原生的 `VeilShell` 插件在每次跳转时判断
-  （[安卓](../app/android/app/src/main/java/chat/veil/app/VeilShellPlugin.java)、
-  [iOS](../app/ios/App/App/CapacitorView.swift)）。
-- 没有用 Capacitor 的 `allowNavigation: ["*"]`（那会把原生接口开放给窗口里出现的任何网站）。安卓上服务器的页面
-  拿不到原生接口；iOS 上 Capacitor 会给窗口里的页面注入接口，外壳把接收原生调用的入口换成了只认启动页主框架的版本（`LauncherOnlyBridge`），服务器的页面发来的调用直接丢掉（比如 `CapacitorHttp` 这类不受 CORS 限制的原生请求）。
-- 安卓关掉了系统云备份和换机迁移（`allowBackup=false`）：聊天密钥在 WebView 的存储里，不该进 Google 的备份。
-  换手机用 Veil 自己的「添加新设备」。
-- 启动页自己有 CSP，不加载任何外部脚本。
+- The window can **only** open two things: the launcher, and the one https address that was entered. Any other link (including links in chats) goes to the system browser
+  and never opens in the app window. The native `VeilShell` plugin decides on every navigation
+  ([Android](../app/android/app/src/main/java/chat/veil/app/VeilShellPlugin.java),
+  [iOS](../app/ios/App/App/CapacitorView.swift)).
+- Capacitor's `allowNavigation: ["*"]` is not used (it would expose the native interfaces to any site that shows up in the window). On Android, the server's pages
+  get no native interface. On iOS, Capacitor injects the interface into pages in the window, so the shell replaces the entry point that receives native calls with one that accepts only the launcher's main frame (`LauncherOnlyBridge`); calls from the server's pages are dropped (such as `CapacitorHttp`, native requests not bound by CORS).
+- On Android, system cloud backup and device-to-device transfer are off (`allowBackup=false`): chat keys are in the WebView's storage and shouldn't end up in Google's backups.
+  To move to a new phone, use Veil's own "Add a device".
+- The launcher has its own CSP and loads no external scripts.
 
-### 对网页版的改动
+### Changes to the web version
 
-都很小，都不在聊天界面里：
+All small, none in the chat interface:
 
-- `web/app.ts`：App 在浏览器标识里加了 `VeilApp/<版本>`，`inApp` 据此判断。
-- `web/notify.ts`：在 App 里不再提示「添加到主屏幕」。
-- `web/components/AuthScreen.vue`：在 App 里登录页底部显示当前服务器和「更换服务器」（链接 `veilapp://change-server`，
-  由外壳接住，回到启动页）。
+- `web/app.ts`: the app adds `VeilApp/<version>` to the user agent, and `inApp` checks for it.
+- `web/notify.ts`: no "Add to Home Screen" prompt inside the app.
+- `web/components/AuthScreen.vue`: in the app, the bottom of the sign-in page shows the current server and "Change server" (a `veilapp://change-server` link,
+  caught by the shell, which goes back to the launcher).
 
-## passkey
+## Passkeys
 
-Veil 所有登录方式都要 passkey（登录、注册、用恢复密钥找回都会用到），只有「在已登录的设备上扫码添加新设备」不用。
-网页里的 passkey 接口（WebAuthn）在 App 的内嵌窗口里**默认不可用**，两个平台情况不同：
+Every way of signing in to Veil needs a passkey (sign-in, sign-up and recovery with the recovery phrase all use one); only "scan a code on a signed-in device to add a new device" doesn't.
+The web passkey API (WebAuthn) is **unavailable by default** in an app's embedded window, and the two platforms differ:
 
-**安卓：能做，服务器要声明一下。**
-- 外壳已经打开了 WebView 的 passkey 支持（`MainActivity` 里的 `setWebAuthenticationSupport`，androidx.webkit 1.12 起）。
-- 系统只在**网站声明信任这个 App** 时放行：服务器要在 `/.well-known/assetlinks.json` 里列出 App 的包名和签名证书
-  指纹。声明在服务器一侧，所以任意自己部署的域名都行，不需要 App 预先知道域名。
-- Veil 服务器提供这个文件（[`src/server/android.ts`](../src/server/android.ts)），默认列出官方 App
-  （`chat.veil.app` 和官方签名证书的 SHA-256）。在 App 里做的 passkey，签名数据里的来源不是 `https://<服务器>`，而是
-  `android:apk-key-hash:<签名证书 SHA-256>`，服务器两种都认（`npm run test:android`）。同一把 passkey 在浏览器和 App 里
-  都能用（认的是服务器域名）。
-- 部署者可以用仓库变量 `VEIL_ANDROID_APPS` 改信任哪些 App：`none` 一个都不信任（App 里就用不了 passkey）；
-  自己编译签名的 App 写 `包名=签名证书SHA256`，多个用逗号分隔，比如 `none,com.example.chat=AB:CD:…`。
-  信任一个 App 等于信任它的签名密钥持有人，见 [威胁模型](threat-model.zh-CN.md)。
-- 需要手机上的 Android System WebView 支持（较新的版本才有）；不支持时外壳不打开这个功能，App 里只能扫码添加设备。
-  2026-12 已在真机上登录成功。
-- 2026-12 起 App 里的 passkey 改走安卓的密钥管理器（Credential Manager，`VeilPasskey.java`，页面侧
-  `web/appPasskey.ts`）：真机上 WebView 自带的 WebAuthn 能用本机的 passkey，但选「其他设备上的通行密钥」（扫码）
-  会报「未知错误」，Chrome 里同样操作正常。页面把给浏览器的同一份 WebAuthn 选项 JSON 交给 App，拿回浏览器格式的
-  结果，服务器校验不变（来源仍是 `android:apk-key-hash`）。没有这个功能的旧版 App 照旧走 WebView。
-- 已知限制：WebView 里不支持 passkey 的「自动填充式」登录（conditional UI），Veil 没用到。
+**Android: possible, with a declaration on the server.**
+- The shell turns on passkey support in the WebView (`setWebAuthenticationSupport` in `MainActivity`, from androidx.webkit 1.12).
+- The system allows it only when **the website declares that it trusts the app**: the server lists the app's package name and signing certificate
+  fingerprint in `/.well-known/assetlinks.json`. The declaration is on the server side, so any self-hosted domain works, and the app doesn't need to know the domain in advance.
+- The Veil server provides this file ([`src/server/android.ts`](../src/server/android.ts)), listing the official app by default
+  (`chat.veil.app` and the SHA-256 of the official signing certificate). For a passkey used in the app, the origin in the signed data is not `https://<server>` but
+  `android:apk-key-hash:<signing certificate SHA-256>`, and the server accepts both (`npm run test:android`). The same passkey works in the browser and in the app
+  (it belongs to the server's domain).
+- Deployers can change which apps are trusted with the repository variable `VEIL_ANDROID_APPS`: `none` trusts none (so passkeys don't work in the app);
+  for an app you build and sign yourself, write `package=certificate SHA256`, comma-separated, for example `none,com.example.chat=AB:CD:…`.
+  Trusting an app means trusting whoever holds its signing key; see the [threat model](threat-model.md).
+- It needs Android System WebView support on the phone (only in newer versions). Without it, the shell doesn't turn the feature on, and the only way in from the app is adding it as a device by scanning a code.
+  Sign-in worked on a real device in 2026-12.
+- Since 2026-12, passkeys in the app go through Android's Credential Manager (`VeilPasskey.java`; on the page side,
+  `web/appPasskey.ts`): on real devices, the WebView's built-in WebAuthn could use passkeys on the phone, but choosing a passkey on another device (scanning a code)
+  failed with "unknown error", while the same steps worked in Chrome. The page hands the app the same WebAuthn options JSON it would give the browser and gets back a result
+  in browser format, so server verification is unchanged (the origin is still `android:apk-key-hash`). Older app versions without this keep going through the WebView.
+- Known limit: the WebView doesn't support passkey autofill sign-in (conditional UI), which Veil doesn't use.
 
-**iOS：内嵌窗口里做不到「任意域名」。**
-- 苹果只允许 App 使用它**关联域名**（Associated Domains）里的 passkey，而关联域名是编进 App 签名里的，
-  官方 App 不可能预先写上每个团队的域名。能对任意网站用 passkey 的只有拿到浏览器专用权限的浏览器 App。
-- 可行的三条路：
-  1. **系统登录窗口**（`ASWebAuthenticationSession`）：点登录时弹出系统的 Safari 小窗打开服务器的登录页，在那里用
-     passkey（和 Safari 里是同一把），成功后服务器给一个一次性代码带回 App 换成会话。要写一个小的原生插件和
-     服务端「一次性代码换会话」接口。这是推荐做法，体验接近「用 Safari 登录」。
-  2. **只用扫码添加设备**：不改任何东西，现在就能用，但第一台设备不能是 iPhone App，只能当第二台设备。
-     可以作为第一个测试版的权宜之计。
-  3. 团队**自己编 App** 并把自己的域名写进关联域名：对自己部署的团队可行，但每个团队都要有苹果开发者账号，
-     和「装官方 App、填地址」的目标相悖。
-- 还要注意：App 里的窗口和 Safari 的存储是分开的。每台设备是一个独立的 MLS 成员，所以 App 算一台新设备
-  （要恢复密钥或已有设备确认），这和现在「换个浏览器」的行为一致。
+**iOS: "any domain" is impossible in an embedded window.**
+- Apple only lets an app use passkeys for its **Associated Domains**, which are built into the app's signature.
+  The official app can't list every team's domain in advance. Only browser apps with the special browser entitlement can use passkeys for any site.
+- Three workable paths:
+  1. **The system sign-in window** (`ASWebAuthenticationSession`): tapping sign-in opens a small system Safari window with the server's sign-in page, where the
+     passkey is used (the same one as in Safari). On success, the server hands back a one-time code that the app exchanges for a session. This needs a small native plugin and
+     a server endpoint to exchange the one-time code for a session. This is the recommended path; it feels close to "sign in with Safari".
+  2. **Only add it as a device by scanning a code**: no changes needed and it works today, but the iPhone app can't be your first device, only a second one.
+     It could stand in for the first test build.
+  3. Teams **build their own app** with their domain in Associated Domains: workable for a team that self-hosts, but every team would need an Apple developer account,
+     which defeats "install the official app and enter the address".
+- Also note: the app's window and Safari have separate storage. Each device is a separate MLS member, so the app counts as a new device
+  (needing the recovery phrase or confirmation from an existing device), the same as switching browsers today.
 
-## 推送通知
+## Push notifications
 
-网页推送（Web Push，见 [notifications.md](notifications.zh-CN.md)）在 App 的内嵌窗口里收不到：安卓 WebView 没有
-推送接口，iOS 只给 Safari 和装到主屏幕的网页推送。所以 App 走系统通道。
+Web Push (see [notifications.md](notifications.md)) doesn't reach an app's embedded window: Android's WebView has no
+push API, and iOS only gives push to Safari and web pages added to the Home Screen. So the app uses the system channels.
 
-**安卓已做（2026-12，已真机收到推送）**：FCM + 官方推送中转，做法、谁能看到什么、怎么换成自己的中转见
-[push-relay.md](push-relay.zh-CN.md)。要点：
+**Android is done (2026-12, push received on a real device)**: FCM plus the official push relay. How it works, who can see what, and how to use your own relay are in
+[push-relay.md](push-relay.md). The main points:
 
-- 服务器端沿用网页推送的一切（同一张 `push_subs` 表、同样的 RFC 8291 加密、固定长度、免打扰、令牌失效即删），
-  只是订阅地址写成 `fcm:<令牌>`，发送时经中转转给 FCM。
-- 原生侧（`VeilPush.java`）只把消息通道 `window.VeilNative` 给 App 记住的那台服务器的网址
-  （`addWebMessageListener` 按来源限制），页面通过它要订阅、退订，App 通过它告诉页面「点了哪个群的通知」。
-  换服务器时删掉推送密钥和 FCM 令牌。
-- 收到推送后 `VeilMessagingService` 在本机解密，App 在前台时不弹通知，否则显示通知，点开进那个群。页面还在后台时，
-  通知的标题和文字由页面给（群名；打开预览时还有发送者和内容，和网页版一样）；页面不在时只说「你有新消息」。
-  锁屏上只显示「Veil · 你有新消息」。通知上有「回复」「标为已读」，见下一节。
-- 用户打开通知之前不向 Google 要令牌（关了 FCM 自动初始化）。
-- 没有 Google 服务的手机收不到，打开通知时会说明。以后可以考虑 UnifiedPush。
+- The server keeps everything from Web Push (the same `push_subs` table, the same RFC 8291 encryption, fixed length, muting, deleting expired tokens).
+  Only the subscription address is written as `fcm:<token>`, and sending goes through the relay to FCM.
+- The native side (`VeilPush.java`) offers the message channel `window.VeilNative` only to the address of the server the app remembers
+  (`addWebMessageListener` restricts it by origin). The page uses it to subscribe and unsubscribe, and the app uses it to tell the page which group's notification was tapped.
+  Changing servers deletes the push keys and the FCM token.
+- When a push arrives, `VeilMessagingService` decrypts it on the phone. With the app in the foreground no notification is shown; otherwise it shows one, and tapping opens that group. While the page is still running in the background,
+  the page supplies the notification's title and text (the group name, plus sender and content when previews are on, as in the web version); without the page, it only says "You have a new message".
+  The lock screen shows only "Veil · You have a new message". Notifications have "Reply" and "Mark as read"; see the next section.
+- The app asks Google for a token only once the user turns notifications on (FCM auto-init is off).
+- Phones without Google services don't receive pushes, and turning notifications on says so. UnifiedPush could be considered later.
 
-**iOS 未做**：要 APNs（需要 99 美元/年的开发者账号）和通知服务扩展，中转加一种发送目标即可。
+**iOS is not done**: it needs APNs (which needs the $99/year developer account) and a notification service extension; the relay only needs one more send target.
 
-## 安卓 App 的其他功能（2026-12，待真机验证）
+## Other features of the Android app (2026-12, need testing on a real device)
 
-原生代码只在 CI 里编过（`app.yml`），网页这一侧用模拟的原生通道测（`npm run test:app-features`，启动页部分在
-`npm run test:app`）。下面五项都要在真机上试一遍。
+The native code has only been compiled in CI (`app.yml`). The web side is tested with a simulated native channel (`npm run test:app-features`; the launcher part is in
+`npm run test:app`). All five items below need to be tried on a real device.
 
-**群聊的密钥只在网页里。** 下面凡是要加密、解密的事（回复、已读、通知文字、发送分享的文件），App 都通过
-`window.VeilNative` 通道交给 Veil 页面去做（`VeilPush.ask` → `web/appFeatures.ts`），App 自己从不碰群密钥。
-页面在后台开着时都能做；页面已经被系统关掉时，App 会说明并在下次打开时补上。
+**Group keys live only in the web page.** Anything that needs encryption or decryption below (replies, read state, notification text, sending shared files) the app hands to the Veil page through the
+`window.VeilNative` channel (`VeilPush.ask` → `web/appFeatures.ts`), and the app never touches group keys itself.
+All of it works while the page is open in the background. If the system has already closed the page, the app says so and catches up the next time it opens.
 
-**1. 链接在 App 里打开。** 每个团队的服务器地址不同，App 没法像普通 App 那样认领自己网站的链接（https 的
-App Links 要把域名编进 App 并通过 `assetlinks.json` 验证，官方 App 不可能预先写上每个团队的域名）。所以：
-- 在安卓手机的浏览器里打开 Veil 链接（群邀请 `#g=`、个人邀请 `#u=`、注册邀请 `#join=`、安全码 `#verify=`、
-  扫码加设备 `#link=`）时，页面底部出现「在 App 里打开」（`web/openInApp.ts`、`OpenInApp.vue`）。它用 Chrome 的
-  `intent:` 网址交给 App：`veilapp://open?url=<原链接>`；没装 App 时跳到 GitHub Releases 下载页。
-- App（`MainActivity.takeLink`）只认 https，只保留 `#` 后面的部分，所以只会打开那台服务器的首页加这个链接。
-  链接是 App 当前那台服务器的，直接打开；是别的服务器的（或者还没填过地址），启动页先问「要换到那台服务器吗」，
-  说明要重新登录、重新打开通知，同意并确认那里是 Veil 之后才换。这样别人发来的链接不会悄悄把 App 换到别的服务器。
-- 自己编译 App 的团队可以在 `AndroidManifest.xml` 里加上自己域名的 https App Links，直接点链接就进 App。
+**1. Links open in the app.** Every team's server has a different address, so the app can't claim its own website's links like an ordinary app (https
+App Links need the domain built into the app and verified through `assetlinks.json`, and the official app can't list every team's domain in advance). So:
+- When a Veil link is opened in a browser on an Android phone (group invite `#g=`, personal invite `#u=`, sign-up invite `#join=`, safety number `#verify=`,
+  scan to add a device `#link=`), "Open in app" appears at the bottom of the page (`web/openInApp.ts`, `OpenInApp.vue`). It uses a Chrome
+  `intent:` URL to hand the link to the app as `veilapp://open?url=<link>`; without the app installed, it goes to the GitHub Releases download page.
+- The app (`MainActivity.takeLink`) accepts only https and keeps only the part after `#`, so it can only open that server's home page with the link.
+  If the link belongs to the server the app is on, it opens directly. If it belongs to another server (or no address has been entered yet), the launcher first asks whether to switch to that server,
+  explaining that you will sign in there and turn notifications on again, and switches only after you agree and it confirms the address is Veil. That way a link from someone else can't quietly move the app to another server.
+- Teams building their own app can add https App Links for their domain in `AndroidManifest.xml`, so tapping a link goes straight into the app.
 
-**2. 分享到 Veil。** 在相册、文件管理、浏览器里选「分享 → Veil」（`ACTION_SEND` / `SEND_MULTIPLE`，任何类型）。
-App（`VeilShare.java`）先把文件复制到自己的缓存（别的 App 给的读取权限只在这一刻有效），每个最大 25 MB、一次最多
-10 个，超出的列出来不发。页面弹出「发送到…」选群（`ShareDialog.vue`），可以改附带的文字；选了群就在页面里分块
-取文件、加密、发送，发完 App 删掉缓存。没登录时等登录后再弹。
+**2. Share to Veil.** Choose "Share → Veil" in the gallery, a file manager or a browser (`ACTION_SEND` / `SEND_MULTIPLE`, any type).
+The app (`VeilShare.java`) first copies the files to its own cache (read permission from the other app only lasts for that moment), at most 25 MB each and at most
+10 at once; extras are listed and not sent. The page opens "Send to…" to pick a group (`ShareDialog.vue`), where the accompanying text can be edited. Once a group is picked, the page
+fetches the files in chunks, encrypts and sends them, and the app deletes its cache when done. If you are signed out, it opens after you sign in.
 
-**3. 检查更新。** 官方 App 不在应用商店，所以自己查（`VeilUpdate.java`）：正式签名版每天最多一次问 GitHub
-`releases/latest`（只有这个请求，不带账号、服务器、聊天的任何信息，GitHub 能看到手机 IP），有更新且带 APK 时
-弹窗「下载 / 以后再说 / 跳过这个版本」，下载交给浏览器，安装交给系统安装器——安卓只接受同一签名密钥的更新，
-所以下错文件也替换不了。查哪个仓库由 `app.yml` 编译时传入（`-PveilUpdateRepo`，就是编译它的仓库）；调试版和
-本地编译的版本不查。「App 设置」里可以关掉或手动检查。
+**3. Checking for updates.** The official app isn't in a store, so it checks by itself (`VeilUpdate.java`): the release-signed build asks GitHub for
+`releases/latest` at most once a day (that is the only request; it carries nothing about the account, server or chats, though GitHub sees the phone's IP). When there is an update with an APK,
+it shows "Download / Later / Skip this version". Downloading is handed to the browser and installing to the system installer; Android only accepts updates signed with the same key,
+so even a wrong download can't replace the app. Which repository it checks is passed in by `app.yml` at build time (`-PveilUpdateRepo`, the repository that built it). Debug builds and
+local builds don't check. It can be turned off or run by hand in "App settings".
 
-**4. 通知里回复、标为已读。** 消息通知上有「回复」（系统的快捷回复框）和「标为已读」（`NotifyActionReceiver.java`）。
-两者都要求手机先解锁（`setAuthenticationRequired`）。回复由页面加密发出，发出后这个群算读过；页面不在或 8 秒内没
-发出去，通知变成「回复没发出去」，点开进那个群，刚才打的字放在输入框里（不自动重发，免得重复）。「标为已读」由页面
-记下读到哪；打开了已读回执的话，群里会像平时一样看到回执。页面不在时先记着，下次打开 App 时补上。
+**4. Reply and mark as read from notifications.** Message notifications have "Reply" (the system's quick reply box) and "Mark as read" (`NotifyActionReceiver.java`).
+Both require the phone to be unlocked first (`setAuthenticationRequired`). A reply is encrypted and sent by the page, and the group then counts as read. If the page isn't there or doesn't
+send it within 8 seconds, the notification changes to "Reply not sent". Tapping it opens the group with what you typed in the message box (it isn't resent automatically, to avoid duplicates). "Mark as read" has the page
+record how far you've read; with read receipts on, the group sees a receipt as usual. Without the page, it is kept and applied the next time the app opens.
 
-**5. 应用锁、最近任务、截屏。** 「App 设置」（`AppPanel.vue`，设置存在 App 里，不在服务器也不在网页）：
-- 应用锁：打开 Veil 时要指纹、面容或锁屏密码（`androidx.biometric`，`BIOMETRIC_WEAK | DEVICE_CREDENTIAL`），
-  离开后「每次 / 1 分钟 / 30 分钟」再要。打开时先验证一次；手机没设锁屏时不能打开（之后锁屏被删掉，锁自动关，免得被
-  锁在外面）。它是盖在界面上的一层，挡的是拿到已解锁手机的人，不改变加密——密钥和聊天记录仍在 WebView 的存储里，和
-  网页版一样。已知不便：选「每次」时，从相册选完图片回来也会要求验证。
-- 在最近任务里隐藏聊天内容：安卓 13 起用 `setRecentsScreenshotEnabled(false)`；更早的版本只能用 `FLAG_SECURE`，
-  会同时禁止截屏。应用锁打开时总是隐藏。
-- 禁止截屏和录屏：`FLAG_SECURE`。
+**5. App lock, recent apps, screenshots.** "App settings" (`AppPanel.vue`; settings are stored in the app, not on the server or in the web page):
+- App lock: opening Veil asks for a fingerprint, face or the screen lock (`androidx.biometric`, `BIOMETRIC_WEAK | DEVICE_CREDENTIAL`),
+  and asks again after you leave ("Every time / 1 minute / 30 minutes"). Turning it on asks once first. It can't be turned on without a screen lock on the phone (and if the screen lock is later removed, the lock turns itself off so you aren't
+  locked out). It is a layer over the interface against someone holding your unlocked phone, and doesn't change the encryption: keys and chat history are still in the WebView's storage, as with
+  the web version. A known annoyance: with "Every time", coming back from picking a photo in the gallery also asks.
+- Hide chat content in recent apps: from Android 13, `setRecentsScreenshotEnabled(false)`; earlier versions only have `FLAG_SECURE`,
+  which also blocks screenshots. Always hidden when the app lock is on.
+- Block screenshots and screen recording: `FLAG_SECURE`.
 
-## 内嵌窗口里的其他差异（待真机验证）
+## Other differences in the embedded window (need testing on a real device)
 
-- iOS 内嵌窗口没有 Service Worker：没有离线界面缓存，不影响聊天（消息本来就不缓存在那里）。
-- 语音消息和扫码要麦克风、摄像头权限：两边的权限声明已经加上。
-- 下载附件：网页的「另存为」在内嵌窗口里通常不工作，需要走系统的分享 / 保存面板。属于手机端体验优化的范围。
-- 注册页的 Turnstile 人机验证在 App 窗口里一般能过，但 Cloudflare 对内嵌窗口有额外要求，要实测。
-- 安卓返回键、键盘遮挡、安全区：和手机端体验优化一起做。
+- The iOS embedded window has no Service Worker: no offline interface cache, which doesn't affect chatting (messages aren't cached there anyway).
+- Voice messages and scanning codes need microphone and camera permission: both platforms declare them.
+- Downloading attachments: the web "save as" usually doesn't work in an embedded window and needs the system share / save sheet. That belongs with the mobile experience work.
+- The Turnstile check on the sign-up page usually passes in the app window, but Cloudflare has extra requirements for embedded windows; this needs testing.
+- Android back button, keyboard covering content, safe areas: handled together with the mobile experience work.
 
-## 安卓正式签名
+## Android release signing
 
-官方 APK 由 GitHub Actions 签名（[`app.yml`](../.github/workflows/app.yml) 的「安卓（正式签名 APK）」），密钥放在
-仓库 Secret 里，从不进代码库：
+The official APK is signed by GitHub Actions (the "安卓（正式签名 APK）" (Android, release-signed APK) job in [`app.yml`](../.github/workflows/app.yml)). The key is in
+repository secrets and never enters the code:
 
-| Secret | 内容 |
+| Secret | Content |
 |---|---|
-| `VEIL_ANDROID_KEYSTORE` | PKCS12 密钥库文件的 base64 |
-| `VEIL_ANDROID_KEYSTORE_PASSWORD` | 密钥库密码（也是密钥密码） |
+| `VEIL_ANDROID_KEYSTORE` | The PKCS12 keystore file, base64 |
+| `VEIL_ANDROID_KEYSTORE_PASSWORD` | The keystore password (also the key password) |
 
-别名默认 `veil`，用别的别名就设仓库变量 `VEIL_ANDROID_KEY_ALIAS`。
+The alias defaults to `veil`; for another alias, set the repository variable `VEIL_ANDROID_KEY_ALIAS`.
 
-- **发版时自动附 APK**：`release.yml` 打完 tag、建好 Release 后启动 App 流程，几分钟后 Release 里出现
-  `veil-<版本>.apk`、它的 `.sha256`，以及内容相同的 `veil.apk`（README 和登录页的下载按钮直接指向最新版的它）。没设 Secret 就跳过，不影响发布。补发某个版本：Actions →「App」→ Run workflow，
-  `release` 填 tag（如 `v0.3.0`）。
-- **试某个分支**：Run workflow 选分支、`release` 留空，签名 APK 在那次运行的 Artifacts 里。
-- 流程会核对 APK 的签名证书和 `src/server/android.ts` 里的官方指纹，不一致就失败（fork 里只给警告）。
-- App 的版本号就是 Veil 的版本号；`versionCode` = 主×1000000 + 次×1000 + 修订。
+- **APKs are attached on release automatically**: after `release.yml` tags and creates the Release, it starts the App workflow, and a few minutes later the Release has
+  `veil-<version>.apk`, its `.sha256`, and `veil.apk` with the same content (the download buttons in the README and on the sign-in page point straight at the newest one). Without the secrets this is skipped, and the release isn't affected. To attach an APK to a specific version afterwards: Actions → "App" → Run workflow,
+  with `release` set to the tag (such as `v0.3.0`).
+- **To try a branch**: Run workflow on that branch with `release` empty; the signed APK is in that run's Artifacts.
+- The workflow checks the APK's signing certificate against the official fingerprint in `src/server/android.ts` and fails if they differ (in forks it only warns).
+- **Reproducible**: the APK is built unsigned by `scripts/apk-build.sh` in a pinned build image (`app/repro/Dockerfile`), then signed with
+  `apksigner` (Gradle itself no longer signs). The workflow checks that removing the signature gives that unsigned build back, and anyone can rebuild and compare with
+  `scripts/apk-verify.sh <tag>`. The Release also carries `veil-<version>-google-services.json`, which a rebuild needs.
+  See [reproducible-builds.md](reproducible-builds.md).
+- The app's version is Veil's version; `versionCode` = major×1000000 + minor×1000 + patch.
 
-生成密钥（只做一次，任何装了 Java 的电脑）：
+Generating the key (once, on any computer with Java):
 
 ```sh
 keytool -genkeypair -keystore veil-release.p12 -storetype PKCS12 -alias veil \
   -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=Veil"
-base64 < veil-release.p12 | tr -d '\n' > keystore-base64.txt   # 填进 VEIL_ANDROID_KEYSTORE
-keytool -list -v -keystore veil-release.p12 -alias veil | grep SHA256   # 写进 src/server/android.ts
+base64 < veil-release.p12 | tr -d '\n' > keystore-base64.txt   # goes into VEIL_ANDROID_KEYSTORE
+keytool -list -v -keystore veil-release.p12 -alias veil | grep SHA256   # goes into src/server/android.ts
 ```
 
-**密钥丢了就没法再给已安装的 App 发更新**（安卓拒绝另一把密钥签的更新，只能让大家卸载重装），服务器也是按它认 App 的。
-密钥库和密码要另外备份在安全的地方（密码管理器等），不要只放在 GitHub Secret 里（Secret 写进去就读不出来）。
+**If the key is lost, installed apps can never be updated again** (Android refuses updates signed by another key, so everyone would have to uninstall and reinstall), and servers recognize the app by it too.
+Back up the keystore and password somewhere safe (a password manager, for example), not only in the GitHub secret (a secret can't be read back once written).
 
-自己编译签名 App 的团队（fork）：设好上面两个 Secret，在自己服务器的 `VEIL_ANDROID_APPS` 里加上自己的
-`包名=指纹`；改包名见 [app/README.md](../app/README.md)。
+Teams building and signing their own app (forks): set the two secrets above, and add your own
+`package=fingerprint` to `VEIL_ANDROID_APPS` on your server. To change the package name, see [app/README.md](../app/README.md).
 
-## 签名、上架、费用
+## Signing, store listing, costs
 
-| | 苹果 App Store | Google Play | 安卓直接发 APK |
+| | Apple App Store | Google Play | Android APK, distributed directly |
 |---|---|---|---|
-| 费用 | 开发者账号 99 美元 / 年 | 注册费 25 美元，一次性 | 免费 |
-| 需要的设备 | 一台 Mac（Xcode）；或用 GitHub Actions 的 macOS 机器编译和上传 | 无 | 无 |
-| 签名 | 苹果签发的发布证书和描述文件 | 自己生成的上传密钥，Google 托管正式签名 | 自己生成的密钥，**丢了就没法再发更新** |
-| 上架前 | TestFlight 内测（100 名内部测试者免审核，外部测试要过一次简单审核） | 2023-11-13 之后注册的**个人**账号：必须先做封闭测试，至少 12 名测试者连续参与 14 天，才能申请正式发布 | 无 |
-| 审核 | 每个版本人工审核，通常 1 到 2 天 | 首次较慢（几天），之后较快 | 无 |
+| Cost | Developer account, $99 / year | $25 registration, once | Free |
+| Hardware | A Mac (Xcode), or GitHub Actions macOS runners to build and upload | None | None |
+| Signing | Distribution certificate and provisioning profile issued by Apple | Your own upload key; Google holds the release signing key | Your own key; **lose it and you can never ship another update** |
+| Before release | TestFlight (100 internal testers without review; external testing needs one light review) | **Personal** accounts registered after 2023-11-13 must first run a closed test with at least 12 testers for 14 days in a row before applying for production | None |
+| Review | Human review for every version, usually 1 to 2 days | Slower the first time (days), faster afterwards | None |
 
-需要提前知道的坑：
+Pitfalls to know in advance:
 
-- **苹果「套壳网页」条款（审核指南 4.2）**：只是把网站包一层的 App 会被拒。Veil 要靠原生功能过审：推送通知、
-  系统登录、分享面板等。**没做推送之前不建议提交审核。**
-- **审核员要能登录**：审核时要提供一台可用的演示服务器地址和测试账号（审核员没有 passkey，得准备一条审核用的
-  登录办法，或者录屏说明）。
-- **加密出口合规**：两个商店都会问 App 是否使用加密。Veil 是端到端加密应用，要如实申报；只用标准算法的 App
-  通常适用豁免，但要按苹果的问卷逐项填，个别国家（如法国）另有申报要求。没查到可以一句话带过的结论，提交前要
-  专门核对一次。
-- **中国大陆区**：苹果要求在大陆区上架的 App 提供 ICP 备案号（据我所知从 2023 年起，未重新核实）；2026-11 起
-  带生成式 AI 功能（聊天机器人等）的 App 还要在 App Store Connect 提交合规申报，已上架的最迟 2027-01-31。
-  Veil 有 @AI，两条都沾边。**建议第一版不上大陆区**，国内 iPhone 用户继续用 PWA。
-- **AGPL 和商店**：有观点认为 GPL 系许可证和 App Store 的使用条款冲突。版权都在自己手里时，作者可以另行授权
-  自己发布；一旦接受了外部贡献就要所有贡献者同意。接受外部 PR 之前值得定一个贡献者协议。
-- **包名 / Bundle ID**（现在是 `chat.veil.app`）和安卓签名密钥一旦上架就不能换。
+- **Apple's "repackaged website" rule (Review Guideline 4.2)**: apps that merely wrap a website are rejected. Veil has to pass on native features: push notifications,
+  system sign-in, the share sheet and so on. **Don't submit for review before push is done.**
+- **Reviewers need to sign in**: review needs a working demo server address and a test account (reviewers have no passkey, so a sign-in method for review is needed,
+  or a screen recording explaining it).
+- **Encryption export compliance**: both stores ask whether the app uses encryption. Veil is an end-to-end encrypted app and must declare it truthfully. Apps using only standard algorithms
+  usually qualify for an exemption, but Apple's questionnaire has to be answered item by item, and some countries (such as France) have their own filing requirements. No one-line answer was found;
+  check this carefully before submitting.
+- **Mainland China storefront**: Apple requires apps on the mainland China storefront to provide an ICP filing number (since 2023, as far as I know; not re-verified). From 2026-11,
+  apps with generative AI features (chatbots and the like) also need a compliance filing in App Store Connect, by 2027-01-31 at the latest for apps already listed.
+  Veil has @AI, so both apply. **Recommendation: leave the mainland China storefront out of the first version**; iPhone users in China keep using the PWA.
+- **AGPL and the stores**: some hold that GPL-family licenses conflict with the App Store's terms of use. While the author holds all the copyright, they can grant themselves
+  a separate license to publish; once outside contributions are accepted, every contributor has to agree. Worth settling a contributor agreement before accepting outside PRs.
+- **Package name / Bundle ID** (currently `chat.veil.app`) and the Android signing key can't change once listed.
 
-建议的顺序：
+Suggested order:
 
-1. ~~安卓调试版 APK 自己装着试~~（PR 上照常编调试版）。
-2. ~~定下安卓正式签名密钥，服务器加 `assetlinks.json`，通过 GitHub Releases 发 APK~~（已做，安卓 passkey 和推送已真机验证）。
-3. iOS 系统登录窗口 + 推送中转 + 通知。这之后才值得交 99 美元上 TestFlight。
-4. 商店上架放最后。
+1. ~~Install an Android debug APK yourself to try it~~ (PRs build a debug build as usual).
+2. ~~Settle the Android release signing key, add `assetlinks.json` on the server, ship APKs through GitHub Releases~~ (done; Android passkeys and push verified on a real device).
+3. iOS system sign-in window + push relay + notifications. Only after that is it worth paying $99 for TestFlight.
+4. Store listings last.
 
-## 构建
+## Building
 
-见 [`app/README.md`](../app/README.md)。GitHub Actions 的「App」流程（`.github/workflows/app.yml`）在 `app/` 有改动时
-编译两个平台，并把安卓调试版 APK 作为 Artifact 留 14 天。它不属于必须通过的 `ci`。
+See [`app/README.md`](../app/README.md). The "App" GitHub Actions workflow (`.github/workflows/app.yml`) builds both platforms when `app/` changes,
+and keeps the Android debug APK as an artifact for 14 days. It isn't part of the required `ci` check.
 
-App 内功能（分享、通知回复、设置、链接打开 App）的网页侧测试是 `npm run test:app-features`；原生的版本号比较有
-JUnit（`VeilUpdateTest`），CI 编译时跑。启动页的自动测试是 `npm run test:app`（已登记进 `npm run test:all`）：在 Chrome 里测填地址的各种情况、记住和更换
-服务器，用假的原生接口测 App 内的路径，并把本地 Veil 当成团队服务器从启动页一路打开到登录页。
+The web-side tests for in-app features (sharing, replying from notifications, settings, links opening the app) are `npm run test:app-features`; the native version comparison has a
+JUnit test (`VeilUpdateTest`), run when CI builds. The launcher's automated test is `npm run test:app` (registered in `npm run test:all`): in Chrome it covers the various cases of entering an address, remembering and changing
+servers, the in-app paths with a fake native interface, and goes all the way from the launcher to the sign-in page with a local Veil standing in for the team's server.
 
-## 参考
+## References
 
-- Android：[在 WebView 里用 passkey](https://developer.android.com/identity/sign-in/credential-manager-webview)、
-  [passkey 的几种接入方式](https://developer.android.com/identity/passkeys/architecture)
-- iOS：[passkeys.dev 的 iOS 说明](https://passkeys.dev/docs/reference/ios)（内嵌窗口只能用关联域名的 passkey，
-  系统登录窗口可以用任意域名的）
-- Google Play：[新个人账号的测试要求](https://support.google.com/googleplay/android-developer/answer/14151465)
-- 推送中转的先例：[Mattermost push proxy](https://docs.mattermost.com/deployment-guide/mobile/host-your-own-push-proxy-service.html)
-- 大陆区生成式 AI 申报：[TechNode 2026-11-17](https://technode.com/2026/11/17/apple-adds-generative-ai-compliance-filings-to-app-store-connect-in-china/)
+- Android: [passkeys in WebView](https://developer.android.com/identity/sign-in/credential-manager-webview),
+  [ways to integrate passkeys](https://developer.android.com/identity/passkeys/architecture)
+- iOS: [passkeys.dev on iOS](https://passkeys.dev/docs/reference/ios) (embedded windows can only use passkeys for Associated Domains;
+  the system sign-in window can use any domain)
+- Google Play: [testing requirements for new personal accounts](https://support.google.com/googleplay/android-developer/answer/14151465)
+- A precedent for a push relay: [Mattermost push proxy](https://docs.mattermost.com/deployment-guide/mobile/host-your-own-push-proxy-service.html)
+- Generative AI filings for the mainland China storefront: [TechNode 2026-11-17](https://technode.com/2026/11/17/apple-adds-generative-ai-compliance-filings-to-app-store-connect-in-china/)

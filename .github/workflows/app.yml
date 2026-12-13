@@ -10,14 +10,19 @@
 # 别名默认 veil（仓库变量 VEIL_ANDROID_KEY_ALIAS 可改）。步骤见 docs/app.md「安卓正式签名」。
 # 推送通知：仓库 Secret VEIL_GOOGLE_SERVICES_JSON（Firebase 的 google-services.json 全文）。没设也能编，只是 App 没有推送。
 # 见 docs/push-relay.md。
+#
+# 正式 APK 可复现（docs/reproducible-builds.md）：先在固定版本的构建镜像（app/repro/Dockerfile）里编出未签名的
+# APK（scripts/apk-build.sh），再用 apksigner 只加一个签名块。任何人用同一个 tag 编出的未签名 APK，和官方 APK
+# 去掉签名后逐字节相同（scripts/apk-verify.sh）。PR 和推送时「可复现」两个任务在两台机器、不同条件下各编一次，
+# 不一致就失败。
 name: App
 
 on:
   pull_request:
-    paths: ["app/**", ".github/workflows/app.yml"]
+    paths: ["app/**", "scripts/apk-*.sh", ".github/workflows/app.yml"]
   push:
     branches: [main]
-    paths: ["app/**", ".github/workflows/app.yml"]
+    paths: ["app/**", "scripts/apk-*.sh", ".github/workflows/app.yml"]
   workflow_dispatch:
     inputs:
       release:
@@ -110,11 +115,74 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO build | tail -40
 
+  reproducible:
+    name: 正式版可复现（第 ${{ matrix.n }} 次构建）
+    if: github.event_name != 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two builds that share nothing but the source: different machines and host
+        # systems, a different number of CPUs, another time zone.
+        include:
+          - n: 1
+            os: ubuntu-24.04
+            docker_args: ""
+          - n: 2
+            os: ubuntu-22.04
+            docker_args: "--cpus 1 -e TZ=Asia/Shanghai"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - name: 拉取代码
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
+      - name: 在构建镜像里编未签名的正式版 APK
+        env:
+          APK_BUILD_DOCKER_ARGS: ${{ matrix.docker_args }}
+        run: sh scripts/apk-build.sh --update-repo "$GITHUB_REPOSITORY" out
+      - uses: actions/upload-artifact@v5
+        with:
+          name: veil-android-reproducible-${{ matrix.n }}
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  reproducible-compare:
+    name: 正式版可复现（比对）
+    needs: reproducible
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: veil-android-reproducible-*
+      - name: 两次构建逐字节比对
+        run: |
+          a=$(ls veil-android-reproducible-1/*.apk); b=$(ls veil-android-reproducible-2/*.apk)
+          sha256sum "$a" "$b" | tee -a "$GITHUB_STEP_SUMMARY"
+          if cmp -s "$a" "$b"; then
+            echo "两次构建完全相同。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Which files differ, with the no-dependency script from the same commit.
+          git init -q --object-format=sha256 src
+          git -C src remote add origin "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git"
+          git -C src fetch -q --depth 1 origin "$GITHUB_SHA"
+          git -C src checkout -q --detach FETCH_HEAD
+          node src/app/repro/apk-unsign.mjs --diff "$a" "$b" | head -30 | tee diff.txt
+          echo "::error title=两次构建不一致::$(sed 's/$/%0A/' diff.txt | tr -d '\n')"
+          exit 1
+
   android-release:
     name: 安卓（正式签名 APK）
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: write # gh release upload
     env:
@@ -131,39 +199,7 @@ jobs:
           git checkout -q --detach FETCH_HEAD
       - name: 版本号
         id: v
-        run: |
-          version=$(node -p "require('./package.json').version")
-          code=$(node -p "const [a,b,c]='$version'.split('-')[0].split('.').map(Number); a*1000000+b*1000+c")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          # The web page knows it is inside the app by this (web/app.ts).
-          node -e "const f='app/capacitor.config.json',c=JSON.parse(require('fs').readFileSync(f));c.appendUserAgent='VeilApp/$version';require('fs').writeFileSync(f,JSON.stringify(c,null,2)+'\\n')"
-      - name: 取出签名密钥
-        env:
-          KEYSTORE: ${{ secrets.VEIL_ANDROID_KEYSTORE }}
-          PASSWORD: ${{ secrets.VEIL_ANDROID_KEYSTORE_PASSWORD }}
-        run: |
-          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
-            echo "::error::没有设置仓库 Secret VEIL_ANDROID_KEYSTORE / VEIL_ANDROID_KEYSTORE_PASSWORD（见 docs/app.md「安卓正式签名」）"
-            exit 1
-          fi
-          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/veil.p12"
-          echo "VEIL_ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/veil.p12" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: 安装 Capacitor
-        working-directory: app
-        run: npm ci
-      - name: 把启动页和设置同步进安卓工程
-        working-directory: app
-        run: npx cap sync android
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: 推送配置
         env:
           GOOGLE_SERVICES: ${{ secrets.VEIL_GOOGLE_SERVICES_JSON }}
@@ -171,23 +207,47 @@ jobs:
           if [ -z "$GOOGLE_SERVICES" ]; then
             echo "::warning::没有设置仓库 Secret VEIL_GOOGLE_SERVICES_JSON：这个 APK 没有推送通知（见 docs/push-relay.md）"
           else
-            printf '%s' "$GOOGLE_SERVICES" > app/android/app/google-services.json
-            node -e "const j=JSON.parse(require('fs').readFileSync('app/android/app/google-services.json'));if(!j.client?.some(c=>c.client_info?.android_client_info?.package_name==='chat.veil.app'))throw new Error('google-services.json 里没有 chat.veil.app')"
-            echo "推送：Firebase 项目 $(node -p "require('./app/android/app/google-services.json').project_info.project_id")" >> "$GITHUB_STEP_SUMMARY"
+            mkdir -p gs
+            printf '%s' "$GOOGLE_SERVICES" > gs/google-services.json
+            node -e "const j=JSON.parse(require('fs').readFileSync('gs/google-services.json'));if(!j.client?.some(c=>c.client_info?.android_client_info?.package_name==='chat.veil.app'))throw new Error('google-services.json 里没有 chat.veil.app')"
+            echo "推送：Firebase 项目 $(node -p "require('./gs/google-services.json').project_info.project_id")" >> "$GITHUB_STEP_SUMMARY"
+            echo "GS_ARG=--google-services gs/google-services.json" >> "$GITHUB_ENV"
           fi
-      - name: 构建
-        working-directory: app/android
-        env:
-          VEIL_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.VEIL_ANDROID_KEYSTORE_PASSWORD }}
-          VEIL_ANDROID_KEY_ALIAS: ${{ vars.VEIL_ANDROID_KEY_ALIAS }}
-        run: ./gradlew --no-daemon assembleRelease -PveilVersionName=${{ steps.v.outputs.version }} -PveilVersionCode=${{ steps.v.outputs.code }} -PveilUpdateRepo=${{ github.repository }}
-      - name: 检查签名
-        id: sig
+      # The same script anyone runs to check the APK (scripts/apk-verify.sh), in the same image.
+      - name: 在构建镜像里编未签名的正式版 APK
         run: |
-          rm -f "$VEIL_ANDROID_KEYSTORE_FILE" app/android/app/google-services.json
-          apk=app/android/app/build/outputs/apk/release/app-release.apk
-          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
-          "$apksigner" verify --print-certs "$apk" | tee sig.txt
+          sh scripts/apk-build.sh $GS_ARG --update-repo "$GITHUB_REPOSITORY" out | tee build.log
+          echo "IMAGE=$(sed -n 's/^image: //p' build.log)" >> "$GITHUB_ENV"
+      - name: 签名
+        env:
+          KEYSTORE: ${{ secrets.VEIL_ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.VEIL_ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ vars.VEIL_ANDROID_KEY_ALIAS || 'veil' }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::没有设置仓库 Secret VEIL_ANDROID_KEYSTORE / VEIL_ANDROID_KEYSTORE_PASSWORD（见 docs/app.md「安卓正式签名」）"
+            exit 1
+          fi
+          mkdir -m 700 "$RUNNER_TEMP/key"
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/key/veil.p12"
+          # --alignment-preserved: change nothing in the APK, only add the signing block
+          # (checked below). v2 and v3 only: minSdk 26 needs no v1 (JAR) signature.
+          docker run --rm --platform linux/amd64 --entrypoint apksigner -e PASSWORD \
+            -v "$RUNNER_TEMP/key:/key:ro" -v "$PWD/out:/out" "$IMAGE" \
+            sign --ks /key/veil.p12 --ks-type PKCS12 --ks-key-alias "$ALIAS" \
+            --ks-pass env:PASSWORD --key-pass env:PASSWORD \
+            --alignment-preserved true --v1-signing-enabled false --v2-signing-enabled true \
+            --v3-signing-enabled true --v4-signing-enabled false \
+            --out "/out/veil-$V.apk" "/out/veil-$V-unsigned.apk"
+          rm -rf "$RUNNER_TEMP/key"
+      - name: 检查签名，以及去掉签名后就是未签名的构建
+        id: sig
+        env:
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          docker run --rm --platform linux/amd64 --entrypoint apksigner -v "$PWD/out:/out:ro" "$IMAGE" \
+            verify --print-certs "/out/veil-$V.apk" | tee sig.txt
           got=$(grep -m1 'SHA-256 digest' sig.txt | sed 's/.*: //' | tr a-f A-F | sed 's/../&:/g; s/:$//')
           want=$(grep -oE 'sha256: "[0-9A-F:]+"' src/server/android.ts | head -1 | sed 's/sha256: "//; s/"//')
           echo "签名证书 SHA-256：$got" >> "$GITHUB_STEP_SUMMARY"
@@ -195,12 +255,18 @@ jobs:
             msg="签名证书和 src/server/android.ts 里的官方 App 指纹不一致（$want）。服务器不会信任这个 APK 的 passkey，除非在 VEIL_ANDROID_APPS 里加上 chat.veil.app=$got"
             if [ "${{ github.event.repository.fork }}" = "true" ]; then echo "::warning::$msg"; else echo "::error::$msg"; exit 1; fi
           fi
-          cp "$apk" "veil-${{ steps.v.outputs.version }}.apk"
-          sha256sum "veil-${{ steps.v.outputs.version }}.apk" | tee "veil-${{ steps.v.outputs.version }}.apk.sha256"
+          docker run --rm --platform linux/amd64 --entrypoint sh -v "$PWD/out:/out:ro" "$IMAGE" \
+            /usr/local/lib/veil/verify.sh "/out/veil-$V.apk" "/out/veil-$V-unsigned.apk"
+          cp "out/veil-$V.apk" .
+          sha256sum "veil-$V.apk" | tee "veil-$V.apk.sha256"
+          if [ -f gs/google-services.json ]; then cp gs/google-services.json "veil-$V-google-services.json"; fi
+          echo "未签名 APK SHA-256：$(sha256sum "out/veil-$V-unsigned.apk" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v5
         with:
           name: veil-android-${{ steps.v.outputs.version }}
-          path: veil-${{ steps.v.outputs.version }}.apk*
+          path: |
+            veil-${{ steps.v.outputs.version }}.apk*
+            veil-${{ steps.v.outputs.version }}-google-services.json
           if-no-files-found: error
           retention-days: 30
       - name: 附到 GitHub Release
@@ -208,6 +274,13 @@ jobs:
         run: |
           # Also as plain veil.apk, so that releases/latest/download/veil.apk always downloads
           # the newest APK directly (README, the login page in an Android browser).
-          cp veil-*.apk veil.apk
-          gh release upload "$RELEASE" veil-*.apk veil-*.apk.sha256 veil.apk --repo "$GITHUB_REPOSITORY" --clobber
+          # google-services.json goes with it: the APK already contains everything in it (it is
+          # not a secret), and without it nobody could rebuild the APK to check it.
+          v="${{ steps.v.outputs.version }}"
+          cp "veil-$v.apk" veil.apk
+          gh release upload "$RELEASE" "veil-$v.apk" "veil-$v.apk.sha256" veil.apk $(ls "veil-$v-google-services.json" 2>/dev/null) --repo "$GITHUB_REPOSITORY" --clobber
           echo "已附到 https://github.com/${GITHUB_REPOSITORY}/releases/tag/$RELEASE" >> "$GITHUB_STEP_SUMMARY"
+      # What anyone does to check it (docs/reproducible-builds.md), from the public download.
+      - name: 按文档从 Release 下载并核对一遍
+        if: inputs.release != ''
+        run: sh scripts/apk-verify.sh "$RELEASE" --repo "$GITHUB_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"

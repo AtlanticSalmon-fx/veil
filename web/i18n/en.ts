@@ -1059,6 +1059,14 @@ const en: Dict = {
   "在这台设备上解密后打包成 ZIP 保存，不经过服务器。只导出一个聊天的话，在那个聊天顶部点导出按钮。": "Decrypted on this device and saved as a ZIP file, without going through the server. To export just one chat, use the export button at the top of that chat.",
   "导出聊天记录（在本机解密后保存）": "Export chat history (decrypted on this device)",
   "附件加起来超过 4 GB，一次导出放不下。请不带附件导出，或者一个聊天一个聊天地导出。": "The attachments add up to more than 4 GB, too much for one export. Export without attachments, or one chat at a time.",
+  // Chat list: pin and archive
+  "置顶@@聊天": "Pin",
+  "归档": "Archive",
+  "取消归档": "Unarchive",
+  "已归档的聊天": "Archived chats",
+  "返回聊天列表": "Back to chats",
+  "已置顶": "Pinned",
+  "置顶、归档": "Pin, archive",
 };
 
 /** "You"/"Me" in the middle of a sentence. */

@@ -1,290 +1,294 @@
-# 手机端体验调查（2026-12-09）
+English | [中文](mobile-audit.zh-CN.md)
 
-这份文档只列问题和改法，没有改任何界面代码。后面做手机端优化时按这里的编号排队。
+# Mobile experience audit (2026-12-09)
 
-## 怎么查的
+This document only lists problems and fixes; no interface code was changed for it. Later mobile work was queued by the numbers here.
 
-- 代码：main 上的 `dc5c66d`（已含话题、置顶、收藏）。
-- 云端本地跑 `npm run dev`，用 Chrome 模拟触屏手机逐屏走一遍，共 53 屏、64 张截图。脚本是 `scripts/mobile-audit.ts`，改完界面后可以重跑对比。
-- 尺寸：iPhone 14（390×844）为主，另看了安卓（412×915）、小屏安卓（360×640）、最窄的 320×568、横屏（844×390）。
-- 键盘：把可视高度减掉 336px 来模拟「键盘弹出、页面跟着缩」的情况。
-- 每一屏自动量了三样：小于 44px 的可点元素、超出屏幕宽度的内容、小于 12px 的文字。
-- 慢速手机：Chrome 的 Slow 4G 加 4 倍 CPU 降速。
+Interface text below is quoted in English where the interface has it; at the time of the audit the interface was Chinese only.
 
-**模拟查不到的**（下面标了「需真机确认」）：真实键盘怎么顶页面、iOS Safari 的工具栏和底部横条、侧滑返回、推送是否送达、后台回来后的连接状态。这几项的结论来自代码和平台的已知行为，没有实测。
+## How it was checked
 
-全部原图和测量数据（`report.json`）在项目文件 `veil-mobile-audit/`。
+- Code: `dc5c66d` on main (threads, pins and starred messages included).
+- `npm run dev` run locally in the cloud, walking through every screen with Chrome emulating a touch-screen phone: 53 screens, 64 screenshots. The script is `scripts/mobile-audit.ts` and can be rerun after interface changes to compare.
+- Sizes: mainly iPhone 14 (390×844), plus Android (412×915), small Android (360×640), the narrowest 320×568, and landscape (844×390).
+- Keyboard: the visible height was reduced by 336px to emulate "the keyboard opens and the page shrinks".
+- Three things were measured automatically on every screen: clickable elements smaller than 44px, content wider than the screen, and text smaller than 12px.
+- Slow phone: Chrome's Slow 4G plus 4× CPU throttling.
 
-## 进度
+**What emulation can't check** (marked "needs a real device" below): how a real keyboard pushes the page, the iOS Safari toolbar and home indicator, swipe back, whether pushes arrive, and the connection state after returning from the background. Conclusions on these come from the code and known platform behavior, not from measurement.
 
-- 第 1 批（M3、M4、M11）已完成：回到前台立即重连加心跳、会话续期、请求持久存储、iOS 注册前提示、滚动不带动整页。测试在 `tests/resume.ts`。真机上还需要确认的：锁屏几分钟后解锁多久收到消息；iOS 是否答应持久存储（Safari 标签页里通常不答应，主屏幕版才行）。
+All screenshots and measurements (`report.json`) were kept in the project's files under `veil-mobile-audit/`.
 
-- 第 2 批（M1、M2、M6、M7）已完成：`web/viewport.ts`（可见高度、键盘状态）、`web/nav.ts`（返回键关最上层）、触屏回车换行。测试在 `tests/mobile-ui.ts`，键盘是用缩小可见高度代替的。真机上还需要确认的：iOS 上键盘弹出时顶栏是否留在原位、收起键盘后有没有留白；安卓返回手势和 iOS 侧滑是否逐层关闭。
+## Progress
 
-- 第 3 批（M5、M19，以及 M18 里的长按）已完成：手机上（窄屏或触屏）消息旁不再放操作按钮，气泡不会变窄；长按消息从底部升起操作表（`web/components/MessageActions.vue`、`web/longpress.ts`），顶上一排表情，下面是带文字的操作，「撤回」在最后并标红；话题里的回复同样长按。触屏上长按不再选中文字，所以操作表里加了「复制」。测试在 `tests/mobile-ui.ts`。真机上还需要确认的：长按的手感（约半秒）、长按时系统有没有另外弹出选字或图片菜单、按着滑动时不会误弹。
+- Batch 1 (M3, M4, M11) done: reconnect at once and heartbeat when returning to the foreground, session renewal, requesting persistent storage, an iOS prompt before sign-up, scrolling no longer drags the whole page. Tests in `tests/resume.ts`. Still to confirm on a real device: how long after unlocking (with the phone locked a few minutes) messages arrive; whether iOS grants persistent storage (usually not in a Safari tab, only in the Home Screen version).
 
-- 第 4 批（M8、M9、M10、M15、M20）已完成：触屏上按钮和图标按钮不小于 44px，故意做小的（文字链接、表情回应、话题条、已读）外观不变、点击范围撑到 40px 以上（`web/styles.css` 里 `(pointer: coarse)` 那一段，聊天记录里的在 `RoomView.vue`）；群顶栏的「更多」是带文字的菜单；群列表左下角只留头像一行，点开是带文字的设置列表（`web/components/SettingsMenu.vue`），退出登录在最后一行；提示移到屏幕顶部；手机上最小的字是 12px。测试在 `tests/mobile-ui.ts`。
+- Batch 2 (M1, M2, M6, M7) done: `web/viewport.ts` (visible height, keyboard state), `web/nav.ts` (back closes the top layer), Enter inserts a line break on touch screens. Tests in `tests/mobile-ui.ts`, with the keyboard emulated by shrinking the visible height. Still to confirm on a real device: whether the header stays in place on iOS when the keyboard opens and whether a gap is left after it closes; whether the Android back gesture and iOS swipe back close one layer at a time.
 
-- 第 6 批（M16）已完成，见下面 M16 的「结果」。
+- Batch 3 (M5, M19, and the long-press from M18) done: on phones (narrow or touch screens), action buttons are no longer placed next to messages, so bubbles don't get narrower. Long-pressing a message raises an action sheet from the bottom (`web/components/MessageActions.vue`, `web/longpress.ts`) with a row of emoji at the top and labeled actions below, "Unsend" last and in red. Replies in threads long-press the same way. Long-press no longer selects text on touch screens, so the sheet has "Copy". Tests in `tests/mobile-ui.ts`. Still to confirm on a real device: how the long-press feels (about half a second), whether the system shows its own text-selection or image menu as well, and that sliding while pressing doesn't open it by mistake.
 
-- 第 5 批（M12、M13、M14、M17）已完成：手机布局的条件改成「宽度不超过 720px，或高度不超过 500px 的触屏」（`web/layout.ts`，CSS 里同样写），横过来的手机仍是单栏，左右让开刘海；群设置在手机上每项收成一行（`web/components/SettingSection.vue`），一次只展开一项，邀请收进「邀请成员」一行（只有自己的群默认展开）；注册页说明收进「了解更多」，键盘弹出后把「创建账号」滚进视野；登录前的页面标志缩成一行，恢复密钥页三列、注意事项放在词下面，「继续」在 390×844 的首屏；iOS 提示缩成一行。测试在 `tests/mobile-ui.ts`、`tests/pwa.ts`。真机上还需要确认的：横屏时刘海一侧的留白、iOS 键盘弹出后「创建账号」是否露出来。
+- Batch 4 (M8, M9, M10, M15, M20) done: on touch screens, buttons and icon buttons are at least 44px; things deliberately small (text links, reactions, thread bars, read receipts) keep their look but their tap area grows to 40px or more (the `(pointer: coarse)` section in `web/styles.css`, and in `RoomView.vue` for the chat). "More" in the group header is a labeled menu. The bottom left of the chat list keeps only the avatar row, which opens a labeled settings list (`web/components/SettingsMenu.vue`) with sign out as the last row. Toasts moved to the top of the screen. The smallest text on phones is 12px. Tests in `tests/mobile-ui.ts`.
 
-## 结论
+- Batch 6 (M16) done; see "Result" under M16 below.
 
-没有发现内容横向溢出，基本布局是对的。问题集中在四处：
+- Batch 5 (M12, M13, M14, M17) done: the phone layout now applies at "width up to 720px, or a touch screen with height up to 500px" (`web/layout.ts`, and the same in CSS), so a phone turned sideways stays single-column and keeps clear of the notch. Group settings on phones collapse to one row per item (`web/components/SettingSection.vue`), one open at a time, with inviting folded into an "Invite people" row (open by default only in your own groups). The sign-up page's explanation is folded into "Learn more", and "Create account" scrolls into view when the keyboard opens. The logo before sign-in shrinks to one line; the recovery phrase page uses three columns with the notes below the words, and "Continue" fits on the first screen at 390×844. The iOS prompt shrinks to one line. Tests in `tests/mobile-ui.ts` and `tests/pwa.ts`. Still to confirm on a real device: the margin on the notch side in landscape, and whether "Create account" shows when the iOS keyboard opens.
 
-1. **键盘和返回键没有专门处理**，这是「键盘遮挡」「手势不顺」的主要来源。
-2. **消息操作是按桌面鼠标设计的**，搬到手机上又小又挤。
-3. **切到后台再回来不会立刻重连**，加上登录状态在 iOS 上容易丢，对应「通知不稳」「重复登录」。
-4. **可点的东西普遍偏小**：量到 96 种元素小于 44px。
+## Conclusion
 
-优先级：P0 影响基本使用，P1 明显别扭，P2 值得做，P3 顺手改。
+No content overflowed horizontally, and the basic layout was right. The problems concentrated in four places:
 
-| 编号 | 问题 | 优先级 | 依据 |
+1. **The keyboard and the back button weren't handled specifically**, the main source of "the keyboard covers things" and "gestures feel wrong".
+2. **Message actions were designed for a desktop mouse**, and were small and cramped on a phone.
+3. **Returning from the background didn't reconnect at once**, and sign-in was easily lost on iOS, matching "notifications are unreliable" and "I keep having to sign in".
+4. **Tappable things were generally too small**: 96 kinds of elements measured under 44px.
+
+Priority: P0 breaks basic use, P1 is clearly awkward, P2 is worth doing, P3 is a quick fix.
+
+| No. | Problem | Priority | Basis |
 | --- | --- | --- | --- |
-| M1 | 键盘弹出时页面不跟着缩 | P0 | 代码，需真机确认 |
-| M2 | 返回键和侧滑返回直接离开 Veil | P0 | 代码 |
-| M3 | 回到前台不会马上重连和补消息 | P0 | 代码，需真机确认 |
-| M4 | 登录状态容易丢（iOS 尤其） | P0 | 代码，需真机确认 |
-| M5 | 点消息后气泡被挤窄，操作按钮小而且没文字 | P0 | 实测 |
-| M6 | 键盘弹出后能看到的消息太少 | P1 | 实测 |
-| M7 | 回车直接发送，手机上没法换行 | P1 | 代码 |
-| M8 | 可点元素普遍小于 44px | P1 | 实测 |
-| M9 | 图标按钮没有文字，说明只在鼠标悬停时出现 | P1 | 实测 |
-| M10 | 退出登录点一下就退，夹在一排图标里 | P1 | 实测 |
-| M11 | 聊天滚到头会带动整页，安卓上会触发下拉刷新 | P1 | 代码，需真机确认 |
-| M12 | 横屏时变成电脑的两栏布局 | P2 | 实测 |
-| M13 | 群设置一页到底，约两屏半 | P2 | 实测 |
-| M14 | 注册和恢复密钥页太长，键盘会挡住「创建账号」 | P2 | 实测 |
-| M15 | 底部提示盖住弹窗的按钮 | P2 | 实测 |
-| M16 | 启动偏慢，每个群一条连接 | P2 | 实测加代码 |
-| M17 | iOS 安装和通知的提示占地方，时机不对 | P2 | 实测，需真机确认 |
-| M18 | 缺少手机上常见的手势 | P2 | 代码 |
-| M19 | 部分安卓机上所有气泡会一直很窄 | P2 | 实测（意外触发） |
-| M20 | 小字：时间、已读、ID 是 11px | P3 | 实测 |
+| M1 | The page doesn't shrink when the keyboard opens | P0 | Code, needs a real device |
+| M2 | Back button and swipe back leave Veil | P0 | Code |
+| M3 | Returning to the foreground doesn't reconnect and catch up at once | P0 | Code, needs a real device |
+| M4 | Sign-in is easily lost (especially on iOS) | P0 | Code, needs a real device |
+| M5 | Tapping a message squeezes the bubble; action buttons are small and unlabeled | P0 | Measured |
+| M6 | Too few messages visible with the keyboard open | P1 | Measured |
+| M7 | Enter sends, so there's no way to insert a line break on a phone | P1 | Code |
+| M8 | Tappable elements generally under 44px | P1 | Measured |
+| M9 | Icon buttons have no labels; descriptions only appear on mouse hover | P1 | Measured |
+| M10 | Sign out acts on one tap, squeezed into a row of icons | P1 | Measured |
+| M11 | Scrolling past the end of the chat drags the whole page and triggers pull-to-refresh on Android | P1 | Code, needs a real device |
+| M12 | Landscape switches to the two-column desktop layout | P2 | Measured |
+| M13 | Group settings are one long page, about two and a half screens | P2 | Measured |
+| M14 | Sign-up and recovery phrase pages are too long; the keyboard covers "Create account" | P2 | Measured |
+| M15 | Bottom toasts cover dialog buttons | P2 | Measured |
+| M16 | Slow start, one connection per group | P2 | Measured plus code |
+| M17 | iOS install and notification prompts take space and come at the wrong time | P2 | Measured, needs a real device |
+| M18 | Common phone gestures are missing | P2 | Code |
+| M19 | On some Android phones every bubble stays narrow | P2 | Measured (triggered by accident) |
+| M20 | Small text: times, read receipts and IDs at 11px | P3 | Measured |
 
 ## P0
 
-### M1 键盘弹出时页面不跟着缩
+### M1 The page doesn't shrink when the keyboard opens
 
-- **位置**：所有带输入框的界面，最要紧的是聊天输入栏和话题输入栏。
-- **现状**：`web/index.html` 的 viewport 没有 `interactive-widget`，`html, body, #app` 是 `height: 100%`，代码里没有用 `visualViewport`。安卓 Chrome 和 iOS 默认都是键盘盖在页面上、页面高度不变。浏览器为了让输入框露出来会把整页往上推，顶栏（群名、返回）被推出屏幕，收起键盘后有时停在半截。
-- **改法**：
-  - viewport 加 `interactive-widget=resizes-content`，安卓 Chrome 上页面会跟着键盘缩。
-  - iOS 不认这个值：监听 `visualViewport` 的 `resize`，把 `.shell` 的高度设成可视高度，并把 `body` 固定住不让整页滚动。
-  - 高度变化时，如果原来在底部就重新贴到底（`RoomView.vue` 现在没有监听尺寸变化）。
-- **文件**：`web/index.html`、`web/styles.css`、`web/components/ChatScreen.vue`、`web/components/RoomView.vue`、`web/components/ThreadPanel.vue`
-- **需真机确认**：iOS Safari 标签页里和添加到主屏幕后各试一次。
+- **Where**: every screen with an input, most importantly the chat and thread message boxes.
+- **Before**: the viewport in `web/index.html` had no `interactive-widget`, `html, body, #app` were `height: 100%`, and the code didn't use `visualViewport`. By default, on both Android Chrome and iOS, the keyboard covers the page and the page height stays the same. To show the input, the browser pushes the whole page up, the header (group name, back) goes off screen, and after the keyboard closes it sometimes stays halfway.
+- **Fix**:
+  - Add `interactive-widget=resizes-content` to the viewport, so Android Chrome shrinks the page with the keyboard.
+  - iOS ignores that value: listen to `visualViewport` `resize`, set the height of `.shell` to the visible height, and pin `body` so the whole page can't scroll.
+  - When the height changes, stick to the bottom again if it was at the bottom (`RoomView.vue` didn't listen for size changes).
+- **Files**: `web/index.html`, `web/styles.css`, `web/components/ChatScreen.vue`, `web/components/RoomView.vue`, `web/components/ThreadPanel.vue`
+- **Needs a real device**: try once in an iOS Safari tab and once added to the Home Screen.
 
-### M2 返回键和侧滑返回直接离开 Veil
+### M2 Back button and swipe back leave Veil
 
-- **位置**：进群、成员面板、话题、所有底部弹窗、图片查看器。
-- **现状**：进群用的是 `history.replaceState`（`web/session.ts` 的 `select`），面板和弹窗完全不进历史记录。结果是在群里按安卓返回键或 iOS 边缘右滑，不是回到群列表，而是直接退出应用或回到上一个网站。
-- **改法**：进群、打开面板或弹窗时 `pushState`，监听 `popstate` 关掉最上面一层。界面上的返回和关闭按钮改成 `history.back()`，两条路走同一段逻辑。
-- **文件**：`web/session.ts`、`web/components/ChatScreen.vue`、`web/components/RoomView.vue`
+- **Where**: opening a group, the members panel, threads, every bottom sheet, the image viewer.
+- **Before**: opening a group used `history.replaceState` (`select` in `web/session.ts`), and panels and dialogs never entered the history. So pressing Android back or swiping from the iOS edge inside a group didn't return to the chat list but left the app or went back to the previous website.
+- **Fix**: `pushState` when opening a group, panel or dialog, and listen for `popstate` to close the top layer. Back and close buttons in the interface call `history.back()`, so both paths run the same code.
+- **Files**: `web/session.ts`, `web/components/ChatScreen.vue`, `web/components/RoomView.vue`
 
-### M3 回到前台不会马上重连和补消息
+### M3 Returning to the foreground doesn't reconnect and catch up at once
 
-- **位置**：`src/client/veil.ts` 的连接部分。
-- **现状**：每个群一条 WebSocket，只在收到 `onclose` 时重连，等待时间从 1 秒翻倍到 30 秒。手机把后台页面冻住后连接常常是悄悄断的，没有心跳就发现不了。回到前台时只刷新群列表（`focus` 事件），不检查连接。表现是切回来看到的还是旧消息，顶栏「连接中…」最长挂 30 秒。
-- **改法**：页面重新可见、网络恢复（`visibilitychange`、`online`、`pageshow`）时立刻检查每条连接，断了马上重连并把等待时间重置；加一个应用层心跳，超时就主动断开重连。
-- **文件**：`src/client/veil.ts`、`web/session.ts`
-- **需真机确认**：锁屏几分钟后解锁，看多久收到新消息。
+- **Where**: the connection code in `src/client/veil.ts`.
+- **Before**: one WebSocket per group, reconnecting only on `onclose`, with the wait doubling from 1 second up to 30. When the phone freezes a background page, the connection often dies silently, and without a heartbeat that goes unnoticed. Returning to the foreground only refreshed the chat list (the `focus` event) without checking connections. The result: switching back showed old messages, and "Connecting…" in the header could hang for up to 30 seconds.
+- **Fix**: when the page becomes visible again or the network returns (`visibilitychange`, `online`, `pageshow`), check every connection at once, reconnect immediately if it's down, and reset the wait; add an application-level heartbeat that disconnects and reconnects on timeout.
+- **Files**: `src/client/veil.ts`, `web/session.ts`
+- **Needs a real device**: lock the phone for a few minutes, unlock it, and see how long new messages take.
 
-### M4 登录状态容易丢（iOS 尤其）
+### M4 Sign-in is easily lost (especially on iOS)
 
-三个原因叠在一起：
+Three causes add up:
 
-- **本地数据可能被系统清掉**。身份密钥和聊天记录在 IndexedDB 里，代码没有调用 `navigator.storage.persist()`。iOS Safari 对 7 天没打开的网站会清存储（添加到主屏幕的不受影响），清掉后要重新输 24 词。
-- **iOS 上 Safari 和主屏幕版是两套存储**。在 Safari 里注册，再添加到主屏幕，打开后是没登录的状态，而且算一台新设备，要用恢复密钥或另一台设备批准。现在的引导是先注册、再提示添加到主屏幕，正好踩中。
-- **会话固定 30 天过期，不续期**（`src/server/auth.ts` 的 `SESSION_TTL`，使用时不延长）。天天用也是每 30 天登录一次。
+- **The system may clear local data.** The identity key and chat history are in IndexedDB, and the code didn't call `navigator.storage.persist()`. iOS Safari clears storage for sites not opened in 7 days (Home Screen apps are exempt), after which the 24 words have to be entered again.
+- **On iOS, Safari and the Home Screen version have separate storage.** Sign up in Safari, add it to the Home Screen, and it opens signed out, and counts as a new device needing the recovery phrase or approval from another device. The onboarding at the time asked people to sign up first and then add to the Home Screen, walking right into this.
+- **Sessions expired after a fixed 30 days without renewal** (`SESSION_TTL` in `src/server/auth.ts`, not extended by use). Even daily users signed in again every 30 days.
 
-**改法**：
+**Fix**:
 
-- 登录后调用 `navigator.storage.persist()`。
-- 会话改成用到就续期。
-- iOS 上没装到主屏幕时，在注册页（而不是注册之后）提示「先添加到主屏幕再创建账号」。
+- Call `navigator.storage.persist()` after sign-in.
+- Renew sessions whenever they are used.
+- On iOS, when not installed to the Home Screen, prompt on the sign-up page (not after sign-up) to add it to the Home Screen before creating the account.
 
-**文件**：`web/session.ts`、`src/server/auth.ts`、`web/components/AuthScreen.vue`、`web/components/NotifyHint.vue`（原 IosInstallHint.vue）
+**Files**: `web/session.ts`, `src/server/auth.ts`, `web/components/AuthScreen.vue`, `web/components/NotifyHint.vue` (formerly IosInstallHint.vue)
 
-### M5 点消息后气泡被挤窄，操作按钮小而且没文字
+### M5 Tapping a message squeezes the bubble; action buttons are small and unlabeled
 
-![点消息前后](screenshots/mobile-audit/actions.png)
+![Before and after tapping a message](screenshots/mobile-audit/actions.png)
 
-- **位置**：聊天记录里点任意一条消息（`RoomView.vue` 的 `.acts`）。
-- **现状**：
-  - 操作按钮和气泡排在同一行。点一下，气泡宽度从 282px 变成 145px，文字当场重排（图 1 到图 2）。在 320px 宽的屏幕上气泡只剩一列字（图 4）。
-  - 一排 6 到 7 个 30px 的图标，没有文字：回复、话题、置顶、收藏、转待办、编辑、撤回。「撤回」紧挨着「编辑」。
-  - 加表情的小圆钮（26px）一直压在气泡右下角的时间上。
-- **改法**：手机宽度下不把操作放在行内。长按（或点一下）消息，从底部升起操作表：顶上一排常用表情，下面是带文字的列表，「撤回」放最后并用红色。气泡本身不变形，右下角的加表情钮在手机上去掉。
-- **文件**：`web/components/RoomView.vue`，建议新建 `web/components/MessageActions.vue`；话题里的撤回按钮（`ThreadPanel.vue`，24px）一起改。
+- **Where**: tapping any message in the chat (`.acts` in `RoomView.vue`).
+- **Before**:
+  - Action buttons sat on the same line as the bubble. One tap and the bubble went from 282px to 145px wide, reflowing the text on the spot (image 1 to image 2). On a 320px screen the bubble was down to one column of characters (image 4).
+  - A row of 6 to 7 unlabeled 30px icons: reply, thread, pin, star, make a task, edit, unsend. "Unsend" sat right next to "Edit".
+  - The small round add-reaction button (26px) always covered the time in the bubble's bottom right corner.
+- **Fix**: on phone widths, don't put actions inline. Long-press (or tap) a message to raise an action sheet from the bottom: a row of common emoji at the top, a labeled list below, "Unsend" last and in red. The bubble itself doesn't change shape, and the add-reaction button in the corner goes away on phones.
+- **Files**: `web/components/RoomView.vue`, with a new `web/components/MessageActions.vue` suggested; the unsend button in threads (`ThreadPanel.vue`, 24px) changes along with it.
 
 ## P1
 
-### M6 键盘弹出后能看到的消息太少
+### M6 Too few messages visible with the keyboard open
 
-![键盘弹出时](screenshots/mobile-audit/keyboard.png)
+![With the keyboard open](screenshots/mobile-audit/keyboard.png)
 
-- **现状**：390×844 的手机，键盘占 336px 后剩 508px。顶栏 57、置顶条 32、公告条 35、带回复条的输入栏 106，留给消息的只有 275px，大约两条半（图 1）。360×640 的小屏上只剩一条都放不全（图 3）。
-- **改法**：键盘弹出时收起置顶条和公告条（或者两条合成一行）；输入栏在手机上减小上下留白。
-- **文件**：`web/components/RoomView.vue`、`web/components/PinBar.vue`
+- **Before**: on a 390×844 phone, the keyboard takes 336px, leaving 508px. Header 57, pin bar 32, announcement bar 35, message box with reply bar 106: only 275px left for messages, about two and a half (image 1). On a 360×640 small screen, not even one fits (image 3).
+- **Fix**: hide the pin and announcement bars while the keyboard is open (or merge them into one line); reduce the vertical padding of the message box on phones.
+- **Files**: `web/components/RoomView.vue`, `web/components/PinBar.vue`
 
-### M7 回车直接发送，手机上没法换行
+### M7 Enter sends, so there's no way to insert a line break on a phone
 
-- **现状**：`onKey` 里回车就发送，`Shift+回车` 换行。手机键盘没有 Shift+回车，想换行只会把半句话发出去。话题输入框一样。
-- **改法**：触屏设备上回车换行，发送只用按钮；给输入框加 `enterkeyhint`。
-- **文件**：`web/components/RoomView.vue`、`web/components/ThreadPanel.vue`
+- **Before**: `onKey` sent on Enter, with `Shift+Enter` for a line break. Phone keyboards have no Shift+Enter, so trying to start a new line sent half a sentence. Same in the thread message box.
+- **Fix**: on touch devices, Enter inserts a line break and only the button sends; add `enterkeyhint` to the inputs.
+- **Files**: `web/components/RoomView.vue`, `web/components/ThreadPanel.vue`
 
-### M8 可点元素普遍小于 44px
+### M8 Tappable elements generally under 44px
 
-实测有 96 种。按使用频率挑出来的：
+96 kinds were measured. The most used:
 
-| 元素 | 实测大小 |
+| Element | Measured size |
 | --- | --- |
-| 顶栏、输入栏、群列表上方和左下角的图标按钮 | 36×36 |
-| 消息操作按钮 | 30×30 |
-| 表情回应 | 高 26 |
-| 气泡角上的加表情 | 26×26 |
-| 「2 条回复」话题条 | 高 26 |
-| 已读回执 | 高 17 |
-| 置顶条、公告条 | 高 32、35 |
-| 待办的勾选圈、删除 | 22×22、30×30 |
-| 语音播放键 | 34×34 |
-| 复选框 | 16×16 |
-| 「跳过」「下一步」「看怎么添加」 | 高 24 到 30 |
-| 文字链接「撤回」「原消息」「改用自己的 Key」 | 高 16 到 25 |
+| Icon buttons in the header, message box, above the chat list and at the bottom left | 36×36 |
+| Message action buttons | 30×30 |
+| Reactions | 26 high |
+| Add reaction in the bubble corner | 26×26 |
+| "2 replies" thread bar | 26 high |
+| Read receipts | 17 high |
+| Pin bar, announcement bar | 32, 35 high |
+| Task check circle, delete | 22×22, 30×30 |
+| Voice play button | 34×34 |
+| Checkboxes | 16×16 |
+| "Skip", "Next", "Show me how" | 24 to 30 high |
+| Text links "Unsend", "Source message", "Use my own key" | 16 to 25 high |
 
-- **改法**：在 `(pointer: coarse)` 下把 `.icon-btn` 加到 44px，普通按钮最小高度 44px；小标签类（回应、话题条、回执）保持外观，用内边距或伪元素把点击范围扩到 40px 以上。
-- **文件**：`web/styles.css` 为主，`RoomView.vue`、`TasksPanel.vue`、`VoiceBubble.vue`、`GuideCard.vue`
+- **Fix**: under `(pointer: coarse)`, grow `.icon-btn` to 44px and give ordinary buttons a minimum height of 44px; keep the look of small tags (reactions, thread bars, receipts) and extend their tap area to 40px or more with padding or a pseudo-element.
+- **Files**: mainly `web/styles.css`, plus `RoomView.vue`, `TasksPanel.vue`, `VoiceBubble.vue`, `GuideCard.vue`
 
-### M9 图标按钮没有文字，说明只在鼠标悬停时出现
+### M9 Icon buttons have no labels; descriptions only appear on mouse hover
 
-![顶栏、更多菜单、列表](screenshots/mobile-audit/bars.png)
+![Header, More menu, list](screenshots/mobile-audit/bars.png)
 
-- **现状**：按钮的说明都写在 `title` 里，手机上看不到。群顶栏 3 个加「更多」里 4 个（图 2），群列表上方 4 个、左下角 5 个（图 4：设备、通知、AI、管理、退出），全是纯图标。新用户分不清哪个是哪个。
-- **改法**：
-  - 「更多」改成带文字的下拉菜单。
-  - 左下角手机上只留头像，点进去是一个设置列表（个人资料、我的设备、通知、AI 设置、管理、退出登录），每行有文字。
-- **文件**：`web/components/RoomView.vue`、`web/components/ChatScreen.vue`
+- **Before**: button descriptions were all in `title`, invisible on phones. The group header had 3 plus 4 under "More" (image 2), above the chat list 4, at the bottom left 5 (image 4: devices, notifications, AI, admin, sign out), all icons only. New users couldn't tell which was which.
+- **Fix**:
+  - Make "More" a labeled dropdown menu.
+  - On phones, keep only the avatar at the bottom left, opening a settings list (Profile, My devices, Notifications, AI settings, Admin, Sign out) with a label on every row.
+- **Files**: `web/components/RoomView.vue`, `web/components/ChatScreen.vue`
 
-### M10 退出登录点一下就退，夹在一排图标里
+### M10 Sign out acts on one tap, squeezed into a row of icons
 
-- **现状**：左下角最右边的图标，36px，旁边紧挨着别的图标，点到就立刻退出，要重新走 passkey。
-- **改法**：随 M9 挪进设置列表的最后一行。挪走之后误触的机会就很小，不需要再加确认。
-- **文件**：`web/components/ChatScreen.vue`
+- **Before**: the rightmost icon at the bottom left, 36px, right next to other icons. Touching it signed out immediately, and signing back in meant going through the passkey again.
+- **Fix**: move it to the last row of the settings list with M9. Once moved, the chance of a mistaken tap is small enough that no confirmation is needed.
+- **Files**: `web/components/ChatScreen.vue`
 
-### M11 聊天滚到头会带动整页，安卓上会触发下拉刷新
+### M11 Scrolling past the end of the chat drags the whole page and triggers pull-to-refresh on Android
 
-- **现状**：没有设置 `overscroll-behavior`。消息列表滚到顶再往下拉，安卓 Chrome 会触发整页刷新，iOS 会整页回弹。
-- **改法**：`body` 设 `overscroll-behavior: none`，各滚动区设 `contain`。
-- **文件**：`web/styles.css`
-- **需真机确认**。
+- **Before**: no `overscroll-behavior` was set. Pulling down at the top of the message list triggered a full page reload in Android Chrome and a whole-page bounce on iOS.
+- **Fix**: `overscroll-behavior: none` on `body`, `contain` on each scrolling area.
+- **Files**: `web/styles.css`
+- **Needs a real device**.
 
 ## P2
 
-### M12 横屏时变成电脑的两栏布局
+### M12 Landscape switches to the two-column desktop layout
 
-![横屏](screenshots/mobile-audit/landscape.png)
+![Landscape](screenshots/mobile-audit/landscape.png)
 
-- **现状**：手机布局的条件只有「宽度不超过 720px」。iPhone 横过来是 844×390，走的是电脑布局，消息区只剩约 170px 高。
-- **改法**：媒体查询加上高度条件，比如 `(max-width: 720px), (max-height: 500px)`。
-- **文件**：`ChatScreen.vue`、`RoomView.vue`、`MembersPanel.vue`、`FilesPanel.vue`、`web/styles.css` 里的同一个断点
+- **Before**: the only condition for the phone layout was "width up to 720px". An iPhone turned sideways is 844×390, so it got the desktop layout, leaving the message area about 170px high.
+- **Fix**: add a height condition to the media query, such as `(max-width: 720px), (max-height: 500px)`.
+- **Files**: the same breakpoint in `ChatScreen.vue`, `RoomView.vue`, `MembersPanel.vue`, `FilesPanel.vue`, `web/styles.css`
 
-### M13 群设置一页到底，约两屏半
+### M13 Group settings are one long page, about two and a half screens
 
-![长页面](screenshots/mobile-audit/long.png)
+![Long pages](screenshots/mobile-audit/long.png)
 
-- **现状**：成员面板在手机上高 2073px（图 1）。邀请、成员、群名、公告、撤回和编辑、@AI、定时消失、保留时间、安全码、群指纹全在一页，每项带一大段说明。想找「邀请」或「定时消失」要滚很久。
-- **改法**：顶上是成员和邀请，下面是设置项列表（每行一个标题加当前值），点进去再看说明和修改。
-- **文件**：`web/components/MembersPanel.vue`
+- **Before**: the members panel was 2073px tall on a phone (image 1). Invite, members, group name, announcement, unsend and edit, @AI, disappearing messages, retention, safety number and group fingerprint were all on one page, each with a long explanation. Finding "invite" or "disappearing messages" took a lot of scrolling.
+- **Fix**: members and invite at the top, then a list of settings (one row each with a title and the current value), tapping in for the explanation and changes.
+- **Files**: `web/components/MembersPanel.vue`
 
-### M14 注册和恢复密钥页太长，键盘会挡住「创建账号」
+### M14 Sign-up and recovery phrase pages are too long; the keyboard covers "Create account"
 
-- **现状**：恢复密钥页高 1271px，「继续」在一屏半以下（上图 2）。注册页点进显示名后，键盘弹出，「创建账号」只露出一半（M6 的图 4）。
-- **改法**：恢复密钥页把注意事项压成一两行，24 个词用三列，让「我已抄好」和「继续」尽量在首屏；注册页把说明文字收进「了解更多」，按钮紧跟输入框。
-- **文件**：`web/components/PhraseScreen.vue`、`web/components/AuthScreen.vue`
+- **Before**: the recovery phrase page was 1271px tall, with "Continue" a screen and a half down (image 2 above). On the sign-up page, tapping into the display name opened the keyboard and left "Create account" only half visible (image 4 under M6).
+- **Fix**: compress the recovery phrase notes to a line or two and show the 24 words in three columns, so the "I've written it down" checkbox and "Continue" fit on the first screen if possible; fold the sign-up explanation into "Learn more" and put the button right after the input.
+- **Files**: `web/components/PhraseScreen.vue`, `web/components/AuthScreen.vue`
 
-### M15 底部提示盖住弹窗的按钮
+### M15 Bottom toasts cover dialog buttons
 
-![弹窗](screenshots/mobile-audit/sheets.png)
+![Dialogs](screenshots/mobile-audit/sheets.png)
 
-- **现状**：操作提示固定在屏幕底部往上 1.4rem 的位置。手机上弹窗从底部升起，主按钮正好在那里（图 1：提示盖在「发布」旁边）。也没有避开 iPhone 底部横条。
-- **改法**：手机上提示改到顶部，避开刘海。
-- **文件**：`web/components/ChatScreen.vue` 的 `.toast`
+- **Before**: toasts were fixed 1.4rem above the bottom of the screen. On phones, dialogs rise from the bottom with the main button exactly there (image 1: the toast covers the area beside "Post"). Toasts didn't avoid the iPhone home indicator either.
+- **Fix**: on phones, show toasts at the top, clear of the notch.
+- **Files**: `.toast` in `web/components/ChatScreen.vue`
 
-### M16 启动偏慢，每个群一条连接
+### M16 Slow start, one connection per group
 
-- **实测**（Slow 4G 加 4 倍 CPU 降速，本地服务，线上还要加上到 Cloudflare 的往返）：
-  - 第一次打开到出现登录页：约 3.5 秒，7 个请求，传输 192KB。
-  - 已登录再打开到出现群列表：约 3.8 秒。
-  - 点进一个群到看到消息：约 0.25 秒。
-- **现状**：
-  - 主程序是一个 550KB 的文件（压缩后约 181KB），所有面板都在里面。AI SDK 和扫码库已经是用到才加载。
-  - 加载期间只有一行「加载中…」。
-  - 登录后给每个群各开一条 WebSocket 并各自补消息，群越多启动越慢、越费电。
-- **改法**（从省事到费事）：
-  - 加载时先画出外壳和上次的群列表。
-  - 设置类面板（成员、设备、通知、AI、管理、文件、待办）改成用到才加载。
-  - 只给当前群和最近活跃的几个群保持连接，其余的靠轮询或推送唤醒。这一条改动大，要单独设计。
-- **文件**：`web/App.vue`、`web/session.ts`、`vite.config.ts`、各面板组件
-- **结果（第 6 批）**：用 `scripts/startup-bench.ts` 测（同样是 Slow 4G 加 4 倍 CPU 降速、本地服务，8 个群，各跑 5 次取中位数）：
+- **Measured** (Slow 4G with 4× CPU throttling, local server; production adds the round trip to Cloudflare):
+  - First open until the sign-in page: about 3.5 seconds, 7 requests, 192KB transferred.
+  - Reopening while signed in until the chat list: about 3.8 seconds.
+  - Tapping into a group until messages show: about 0.25 seconds.
+- **Before**:
+  - The main program was one 550KB file (about 181KB compressed) with every panel inside. The AI SDK and the QR scanning library already loaded on demand.
+  - While loading, there was only a single line, "Loading…".
+  - After sign-in, a WebSocket opened for every group, each catching up separately, so the more groups, the slower the start and the more battery used.
+- **Fix** (from easy to hard):
+  - Draw the shell and the last chat list first while loading.
+  - Load settings-like panels (members, devices, notifications, AI, admin, files, tasks) on demand.
+  - Keep connections only for the current group and a few recently active ones, waking the rest by polling or push. A big change that needs its own design.
+- **Files**: `web/App.vue`, `web/session.ts`, `vite.config.ts`, the panel components
+- **Result (batch 6)**: measured with `scripts/startup-bench.ts` (also Slow 4G with 4× CPU throttling, local server, 8 groups, median of 5 runs each):
 
-  | | 之前 | 之后 |
+  | | Before | After |
   |---|---|---|
-  | 第一次打开到出现登录页 | 4.0 秒，传输 239KB | 2.8 秒，传输 118KB |
-  | 已登录再打开到画出聊天外壳 | 0.8 秒 | 0.4 秒 |
-  | 已登录再打开到群列表和最后一条消息都出来 | 2.8 秒 | 0.5 秒 |
-  | 已登录再打开到全部连上（能发消息） | 4.1 秒 | 2.5 秒 |
-  | 点进一个群到看到消息 | 0.25 秒 | 0.3 秒（误差范围内） |
+  | First open until the sign-in page | 4.0 s, 239KB transferred | 2.8 s, 118KB transferred |
+  | Reopening while signed in until the chat shell is drawn | 0.8 s | 0.4 s |
+  | Reopening while signed in until the chat list and each last message show | 2.8 s | 0.5 s |
+  | Reopening while signed in until everything is connected (can send) | 4.1 s | 2.5 s |
+  | Tapping into a group until messages show | 0.25 s | 0.3 s (within noise) |
 
-  做法：
-  - 登录过的浏览器再打开，不等服务器先用本机数据画出群列表和每个群的最后一条消息（`web/session.ts` 的 `openLocal`；上次服务器给的群信息存在本机 `ui:rooms`，群名、私聊对象等都对）。同时问服务器会话还在不在，不在或换了人就清掉记录、刷新回登录页。
-  - 启动时的请求从一个接一个改成同时发：登录检查、注册设置、设备登记、群列表一起出去；设备登记后查 key package 只查一次（原来查两次）。
-  - 主程序拆成两块：登录页只要 113KB（压缩后，原来 227KB）；MLS 加密库和聊天界面登录后才加载，在登录页空闲时先下载好。聊天代码还没到时显示群列表形状的占位（`ChatSkeleton.vue`，不用渐变，只是轻微的明暗）。
-  - `/assets/` 下带哈希的文件加了长期缓存头，没装 Service Worker 的浏览器也不用每次重新确认。
-  - Service Worker 打开页面时最多等网络 3 秒，没回应就先用缓存的页面（信号差时不再一直转圈）。
-  - 没做：设置类面板单独懒加载（聊天代码已经在登录页时预先下载，从缓存打开时再拆收益很小）；「只给当前和最近活跃的群保持连接」要单独设计，群多时仍是每个群一条连接。
-- **需真机确认**：真实手机上打开的快慢，尤其是 iOS 主屏幕版；信号差时打开页面不卡住。
+  How:
+  - When a browser that has signed in before reopens, it draws the chat list and each group's last message from local data without waiting for the server (`openLocal` in `web/session.ts`; the group details the server gave last time are stored locally as `ui:rooms`, so group names, one-to-one partners and so on are right). At the same time it asks the server whether the session is still valid; if not, or if it's someone else, it clears the data and reloads to the sign-in page.
+  - Startup requests went from one after another to all at once: the sign-in check, sign-up settings, device registration and the chat list go out together; after device registration, key packages are checked once (previously twice).
+  - The main program is split in two: the sign-in page needs only 113KB (compressed, previously 227KB); the MLS encryption library and the chat interface load after sign-in, downloaded in advance while the sign-in page is idle. Until the chat code arrives, a placeholder shaped like the chat list shows (`ChatSkeleton.vue`, no gradient, just slight shading).
+  - Hashed files under `/assets/` got long-lived cache headers, so browsers without a Service Worker don't revalidate them every time.
+  - When opening the page, the Service Worker waits at most 3 seconds for the network before using the cached page (no more endless spinning on a poor signal).
+  - Not done: loading settings panels separately on demand (the chat code is already downloaded in advance on the sign-in page, so splitting further when opening from cache gains little); "keep connections only for the current and recently active groups" needs its own design, and with many groups it's still one connection per group.
+- **Needs a real device**: how fast it opens on a real phone, especially the iOS Home Screen version; that opening the page doesn't hang on a poor signal.
 
-### M17 iOS 安装和通知的提示占地方，时机不对
+### M17 iOS install and notification prompts take space and come at the wrong time
 
-- **现状**：群列表顶上的「添加到主屏幕才能收到通知」卡片高约 130px，不手动关就一直在（M9 的图 4）。更大的问题是它出现在注册之后，见 M4。通知面板里的三步说明本身清楚（M15 的图 4）。
-- **平台限制**：iOS 上网页不装到主屏幕就完全收不到推送，装了之后送达也不如原生 App 稳。这一点界面改不了，是做 App 外壳的主要理由。
-- **改法**：卡片压成一行，可点开；提示挪到注册之前。
-- **文件**：`web/components/NotifyHint.vue`（原 IosInstallHint.vue）、`web/components/AuthScreen.vue`
-- **需真机确认**：安卓和 iOS 各装一次，锁屏时互发消息看通知。
+- **Before**: the "Add to Home Screen to get notifications" card at the top of the chat list was about 130px tall and stayed until closed by hand (image 4 under M9). The bigger problem was that it appeared after sign-up; see M4. The three steps in the notifications panel were clear in themselves (image 4 under M15).
+- **Platform limit**: on iOS, a web page not installed to the Home Screen gets no push at all, and even installed, delivery is less reliable than a native app. The interface can't change that, and it is the main reason for an app shell.
+- **Fix**: shrink the card to one line that can be expanded; move the prompt before sign-up.
+- **Files**: `web/components/NotifyHint.vue` (formerly IosInstallHint.vue), `web/components/AuthScreen.vue`
+- **Needs a real device**: install on Android and iOS, and send messages to each other with the phones locked to check notifications.
 
-### M18 缺少手机上常见的手势
+### M18 Common phone gestures are missing
 
-- **现状**：没有长按菜单（M5）、没有右滑回复、底部弹窗不能下滑关闭、图片查看器只能点按钮翻页和关闭。
-- **改法**：按这个顺序做：长按菜单（随 M5）、弹窗下滑关闭、图片左右滑和下滑关闭、右滑回复。
-- **文件**：`RoomView.vue`、`FilesPanel.vue`、`web/styles.css` 里的 `.overlay`
+- **Before**: no long-press menu (M5), no swipe right to reply, bottom sheets couldn't be swiped down to close, and the image viewer could only page and close with buttons.
+- **Fix**: in this order: long-press menu (with M5), swipe down to close sheets, swipe left/right and down in the image viewer, swipe right to reply.
+- **Files**: `RoomView.vue`, `FilesPanel.vue`, `.overlay` in `web/styles.css`
 
-### M19 部分安卓机上所有气泡会一直很窄
+### M19 On some Android phones every bubble stays narrow
 
-- **现状**：操作按钮靠 `@media (hover: none)` 隐藏。有些触屏设备（比如部分三星手机）会报告自己支持悬停，这时按钮是透明的但仍占位置，所有气泡一直是 145px 宽。我在模拟时意外进入过这个状态，效果和 M5 图 2 一样，只是每一条都这样。
-- **改法**：随 M5 一起解决，手机宽度下操作不再放在行内，就不依赖这个判断了。
-- **文件**：`web/components/RoomView.vue`
+- **Before**: action buttons were hidden with `@media (hover: none)`. Some touch devices (such as some Samsung phones) report that they support hover; then the buttons are transparent but still take space, and every bubble stays 145px wide. I got into this state by accident while emulating; it looks like image 2 under M5, but for every message.
+- **Fix**: solved together with M5. Once actions aren't inline on phone widths, nothing depends on that check.
+- **Files**: `web/components/RoomView.vue`
 
 ## P3
 
-### M20 小字
+### M20 Small text
 
-时间和已读回执 11px、左下角和成员列表里的 ID 11px、未读数和状态标签 10.5 到 11.5px。手机上建议最小 12px。文件：`RoomView.vue`、`ChatScreen.vue`、`MembersPanel.vue`、`web/styles.css`。
+Times and read receipts at 11px, IDs at the bottom left and in the member list at 11px, unread counts and status tags at 10.5 to 11.5px. 12px is the suggested minimum on phones. Files: `RoomView.vue`, `ChatScreen.vue`, `MembersPanel.vue`, `web/styles.css`.
 
-## 建议的做法顺序
+## Suggested order
 
-界面文件容易互相冲突，建议一批一批排队做，每批一个 PR：
+Interface files conflict easily, so the suggestion was to queue the work in batches, one PR each:
 
-1. **不动聊天界面的**：M3（重连）、M4（登录保持）、M11（滚动）。可以和别的界面工作同时做。
-2. **键盘和返回**：M1、M2、M6、M7。
-3. **消息操作**：M5、M19，顺带 M18 的长按。
-4. **按钮和文字**：M8、M9、M10、M20、M15。
-5. **页面结构**：M12、M13、M14、M17。
-6. **启动速度**：M16。
+1. **Not touching the chat interface**: M3 (reconnecting), M4 (staying signed in), M11 (scrolling). Can run alongside other interface work.
+2. **Keyboard and back**: M1, M2, M6, M7.
+3. **Message actions**: M5, M19, plus the long-press from M18.
+4. **Buttons and text**: M8, M9, M10, M20, M15.
+5. **Page structure**: M12, M13, M14, M17.
+6. **Startup speed**: M16.
 
-第 1、2 批做完后请在真机上过一遍标了「需真机确认」的几项，再继续。
+After batches 1 and 2, go through the items marked "needs a real device" on real phones before continuing.
 
-## 和 App 外壳的关系
+## Relation to the app shell
 
-用 Capacitor 包一层能解决的只有两件：iOS 上不装到主屏幕也能收通知（M17），本地数据不会被系统清掉（M4 的第一条）。其余各项在 App 里和网页里是同一套界面，都得先改。所以顺序上先做上面的优化，再考虑外壳。
+Wrapping in Capacitor solves only two things: notifications on iOS without installing to the Home Screen (M17), and local data not being cleared by the system (the first point of M4). Everything else is the same interface in the app and on the web and has to be fixed first. So the order is the improvements above first, then the shell.

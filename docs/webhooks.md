@@ -37,7 +37,7 @@ Store the configuration string as a repository secret named `VEIL_WEBHOOK` (**Se
       # ... your build and tests ...
       - name: Tell the team
         if: always()            # also when an earlier step failed
-        uses: AtlanticSalmon-fx/veil/notify@main
+        uses: AtlanticSalmon-fx/veil/notify@v0.5.0
         with:
           config: ${{ secrets.VEIL_WEBHOOK }}
           status: ${{ job.status }}
@@ -62,14 +62,14 @@ jobs:
   notify:
     runs-on: ubuntu-latest
     steps:
-      - uses: AtlanticSalmon-fx/veil/notify@main
+      - uses: AtlanticSalmon-fx/veil/notify@v0.5.0
         with:
           config: ${{ secrets.VEIL_WEBHOOK }}
 ```
 
 Things to know:
 
-- `@main` follows the newest version. To update only when you choose, replace it with a release tag (`v0.5.0` or later) or a commit SHA.
+- `@v0.5.0` is a release tag, so the step only changes when you change it. Newer versions are on the [Releases](https://github.com/AtlanticSalmon-fx/veil/releases) page. For the strictest pinning, use the commit SHA of a release instead of its tag. `@main` also works and follows the newest unreleased code, which can change at any time.
 - GitHub does not give secrets to workflows started by a pull request from a fork, so the step fails there with a message that says so. Add `if: github.event.pull_request.head.repo.fork != true`, or notify from a `workflow_run` workflow.
 - What is sent is exactly what you see in the notification. The repository name, branch and commit message are encrypted like everything else, so the Veil server does not learn which repository a group follows.
 
@@ -78,7 +78,7 @@ Things to know:
 Download the file once (or copy it from a checkout of this repository):
 
 ```sh
-curl -fsSLo veil-notify.mjs https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/notify/veil-notify.mjs
+curl -fsSLo veil-notify.mjs https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/v0.5.0/notify/veil-notify.mjs
 ```
 
 Put the configuration string in the environment variable `VEIL_WEBHOOK`, or in a file only you can read, and send:
