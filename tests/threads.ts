@@ -10,6 +10,7 @@ import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
 import { FAV_TEXT_MAX, cleanSaved, cleanSavedEntry } from "../src/client/saved.ts";
+import type { ChatFlags } from "../src/shared/chatlist.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
@@ -199,8 +200,23 @@ async function main() {
   await F2.keep(favText(F2)!, false);
   await waitFor(() => F.pins.length === 1 && F2.pins.length === 1);
   check("在一台设备上取消收藏，另一台同步", F.pins.length === 1 && F2.pins.length === 1 && F.pins[0].kind === "file");
+  // Pinned and archived chats travel the same way (docs/chatlist.md).
+  const heard: { on: string; set: ChatFlags; full: boolean }[] = [];
+  F.onChats = (set, full) => heard.push({ on: "F", set, full });
+  F2.onChats = (set, full) => heard.push({ on: "F2", set, full });
+  C.onChats = A.onChats = (set, full) => heard.push({ on: "group", set, full });
+  const at = Date.now();
+  await F.post({ type: "chats", set: { [ROOM]: { pin: true, at } }, ts: at });
+  await waitFor(() => heard.some((h) => h.on === "F2"));
+  const got = heard.find((h) => h.on === "F2");
+  check("聊天置顶/归档：我的另一台设备收到", got?.set[ROOM]?.pin === true && got.set[ROOM].at === at && !got.full, JSON.stringify(got));
+  await A.post({ type: "chats", set: { [ROOM]: { arch: true, at: at + 1 } }, ts: at });
+  await A.sendText("之后的一条");
+  await waitFor(() => !!find(C, "之后的一条"));
+  check("在普通群里发的置顶/归档列表没人理会", !heard.some((h) => h.on === "group"));
   const selfLog = (await dump(SELF)).log as { kind: string; sender: string }[];
   check("收藏在服务器上只是没有发送者的密文", selfLog.filter((l) => l.kind === "app").every((l) => l.sender === "") && !JSON.stringify(selfLog).includes("预算"));
+  check("置顶/归档哪个聊天，服务器上看不到", !JSON.stringify(selfLog).includes(ROOM) && !JSON.stringify(selfLog).includes("chats"));
 
   // Pins follow edits and recalls (docs/edit.md).
   await A.sendText("周三上线");

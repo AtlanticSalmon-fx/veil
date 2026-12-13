@@ -30,7 +30,7 @@ export function favoritesState(): "ready" | "none" | "waiting" {
   return !r ? "none" : r.client.state && !r.client.removed ? "ready" : "waiting";
 }
 
-async function openFavorites(fresh = false): Promise<VeilClient> {
+export async function openFavorites(fresh = false): Promise<VeilClient> {
   let r = fresh ? undefined : selfRoom();
   let created = false;
   if (!r) {

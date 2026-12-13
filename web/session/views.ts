@@ -103,11 +103,12 @@ export function jumpTo(roomId: string, messageId: string) {
   if (ui.activeId !== roomId) select(roomId);
 }
 
+/** Every chat but my own room: pinned ones first, then by the newest message. (Archived ones are in it too.) */
 export function sortedRooms(): RoomEntry[] {
   void ui.tick;
   return ui.roomIds
     .map((id) => rooms.get(id)!)
     .filter((r) => r && !isSelf(r))
-    .sort((a, b) => (lastText(b)?.ts ?? b.info?.addedAt ?? 0) - (lastText(a)?.ts ?? a.info?.addedAt ?? 0));
+    .sort((a, b) => Number(!!ui.chats[b.id]?.pin) - Number(!!ui.chats[a.id]?.pin) || (lastText(b)?.ts ?? b.info?.addedAt ?? 0) - (lastText(a)?.ts ?? a.info?.addedAt ?? 0));
 }
 

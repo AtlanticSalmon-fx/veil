@@ -13,6 +13,7 @@ import { cleanTaskOp, type TaskOp } from "../shared/tasks.js";
 import { cleanHookOp, type HookLevel, type HookOp } from "../shared/hook.js";
 import { $t } from "../shared/i18n/index.js";
 import { plainOf } from "../shared/markdown.js";
+import { type ChatFlags, cleanChatFlags } from "../shared/chatlist.js";
 import { type Forwarded, type Poll, type PollState, POLL_OPTS_MAX as POLL_OPTS_LIMIT, cleanChoice, cleanForwarded, cleanPoll } from "../shared/poll.js";
 
 const td = new TextDecoder();
@@ -252,6 +253,12 @@ export type Payload =
   | { type: "vote"; target: string; choice: number[]; ts: number }
   /** End the poll with id `target`: its author, the owner or an admin. */
   | { type: "pollEnd"; target: string; ts: number }
+  /**
+   * Which chats the sender pinned or archived (shared/chatlist.ts). Only
+   * counts in the room that holds my own devices. `full`: the whole list, for
+   * a device that just joined.
+   */
+  | { type: "chats"; set: ChatFlags; full?: boolean; ts: number }
   /** Something a newer client sent that this one does not know: ignored. */
   | { type: "unknown" };
 
@@ -355,6 +362,7 @@ function parseObject(v: any): Payload {
     const item = cleanSaved(v.item);
     return item ? { type: "pin", on: v.on !== false, item, ts: tsOf(v.ts) } : { type: "unknown" };
   }
+  if (v?.type === "chats") return { type: "chats", set: cleanChatFlags(v.set), ts: tsOf(v.ts), ...(v.full === true ? { full: true } : {}) };
   if (v?.type === "pins") {
     const list = (Array.isArray(v.list) ? v.list.slice(0, FAVS_MAX) : []).map(cleanSavedEntry).filter((x: Saved | null): x is Saved => !!x);
     return { type: "pins", list, ts: tsOf(v.ts) };
