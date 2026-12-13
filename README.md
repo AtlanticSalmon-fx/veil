@@ -267,7 +267,7 @@ Once you have deployed and registered, this is how day-to-day use works. The bot
 9. **Disappearing messages.** In the members panel, set **Disappearing messages** to a duration (5 minutes to 4 weeks; owners and admins can set it). New messages are then deleted from every device and the server after that time. This cannot stop someone from taking a screenshot.
 10. **Search.** The magnifier above the group list searches all groups; the one in a group's title bar searches that group. Search runs only on your device, over messages it has already decrypted.
 
-More detail: [notifications and installing](docs/notifications.md), [webhooks from CI and monitoring](docs/webhooks.md), [disappearing messages](docs/vanish.md), [design notes](docs/development.md) (in Chinese).
+More detail: [notifications and installing](docs/notifications.md), [webhooks from CI and monitoring](docs/webhooks.md), [disappearing messages](docs/vanish.md), [design notes](docs/development.md).
 
 ## Security
 
@@ -289,7 +289,7 @@ npm run test:all   # every suite, each on its own fresh local server (what CI ru
 
 Every pull request runs type checks, the build and all Node and Chrome test suites in GitHub Actions ([ci.yml](.github/workflows/ci.yml)).
 
-The architecture is in [docs/architecture.md](docs/architecture.md). The full test list and the design of accounts, devices, attachments and metadata protection are in [docs/development.md](docs/development.md) (Chinese).
+The architecture is in [docs/architecture.md](docs/architecture.md). The full test list and the design of accounts, devices, attachments and metadata protection are in [docs/development.md](docs/development.md).
 
 Built with Cloudflare Workers, Durable Objects (one per group, orders MLS commits and stores ciphertext), D1, R2, Workers AI, [ts-mls](https://github.com/LukaJCB/ts-mls), [Hono](https://hono.dev) and Vue 3.
 

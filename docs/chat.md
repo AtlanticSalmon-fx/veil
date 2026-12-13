@@ -1,30 +1,32 @@
-# 回复、@成员、已读回执
+English | [中文](chat.zh-CN.md)
 
-三样东西都在 MLS 消息里面，和消息正文一起加密。服务器只多看到一些没有发送者的密文，分不出哪条是回复、提到了谁、哪条是回执。
+# Replies, @mentions, and read receipts
 
-## 回复
+All three live inside MLS messages, encrypted with the message text. The server only sees some more ciphertexts without a sender, and cannot tell which is a reply, who was mentioned, or which is a receipt.
 
-- 文字消息的负载多一个 `re`：被回复消息的编号（服务器日志的 seq，所有设备一致）、作者，以及原文的前 140 个字。
-- 带上原文开头，是为了让**后加入的成员**（手里没有原消息）也能看懂在回复什么。本机有原消息时，界面显示本机的那一份，点一下跳过去。
-- **开了定时消失时不带原文**，只带编号：否则引用会比原消息活得久。原消息消失后，引用处显示「原消息不在这台设备上」。
-- 引用里的作者和原文是回复者写的，接收方只在自己没有原消息时才显示它（和 Signal 一样，回复者理论上可以编造一段引用）。
+## Replies
 
-## @成员
+- A text message's payload gains an `re`: the number of the message being replied to (the seq in the server's log, the same on every device), its author, and the first 140 characters of the original.
+- The opening is included so that **members who joined later** (and don't have the original) can still follow the reply. When the original is on the device, the interface shows the local copy, and tapping it jumps there.
+- **With disappearing messages on, the text is left out** and only the number is sent: otherwise the quote would outlive the original. Once the original disappears, the quote shows "The message isn't on this device".
+- The author and text in the quote are written by whoever replies, and receivers show them only when they don't have the original (as in Signal, a replier could in principle make up a quote).
 
-- 输入 `@` 弹出成员列表（开了 @AI 的群里，AI 在同一个列表最上面，只在消息开头出现）。
-- 正文里是 `@显示名` 的普通文字，负载另带 `at`：被提到成员的 ID 列表。界面按名单把对应的 `@名字` 高亮；对方之后改了名，文字不变，只是不再高亮。
-- 被提到的人：群列表里标出「有人@我」，本机生成的通知写「有人提到了你」；页面开着时，**免打扰的群也会提醒**。
-- 做不到：页面关着、群又设了免打扰时，提到你也不会有推送。服务器不知道谁被提到（这正是目的），而免打扰是服务器不给这台设备发推送。
+## @mentions
 
-## 已读回执
+- Typing `@` opens the member list (in groups with @AI on, the AI is at the top of the same list, and only at the start of a message).
+- The text contains a plain `@display name`, and the payload also carries `at`: the IDs of the members mentioned. The interface highlights the matching `@name` from that list. If the person later changes their name, the text stays the same but is no longer highlighted.
+- For the person mentioned: the chat list marks "[Mentioned you]", and notifications generated on the device say "Someone mentioned you". While the page is open, **even muted groups alert**.
+- What it can't do: when the page is closed and the group is muted, a mention brings no push notification. The server doesn't know who was mentioned (that is the point), and muting means the server sends this device no push.
 
-- 打开一个群、页面在前台时，过一小会儿发一条 `{ type: "read", upTo }`：我读到了第几条。它和聊天消息走同一条路：MLS 加密、长度填充、不带登录身份（密封发送者），并标记为不触发推送。
-- 每个成员的客户端记下「谁读到了哪」，在自己的消息下面显示「已读」「N 人已读」「全部已读」，点一下看是谁。只算现在还在群里的人。
-- 回执声称的位置不能超过它自己在日志里的位置；同一位置不重复发；自己的另一台设备发过也不再发。另一台设备的回执还会把这台设备上的未读数清掉。
-- **可以关**：个人资料里的「已读回执」。关掉后这台设备不发回执，也不显示别人的（和 WhatsApp 一样对等）。这是每台设备各自的设置。
-- 代价和局限：
-  - 每人每读一批消息，群日志里多一条小密文（和消息一样到期删除）。几十人的群没问题，很大的群会比较啰嗦。
-  - 服务器看不到内容和发送者，但看得到「某个 IP 在消息之后不久发了一条不触发推送的小密文」，实时盯着流量的运营方可以猜这是回执（见 metadata.md 的「IP 和时间关联」）。介意的话关掉回执。
-  - 回执是对方客户端自己报的：改过的客户端可以读了不报。
+## Read receipts
 
-测试：`npm run test:chat`（协议）、`npm run test:chat-ui`（Chrome 里走界面）。
+- When a group is open and the page is in the foreground, after a short while the client sends `{ type: "read", upTo }`: how far I have read. It travels the same way as chat messages: MLS-encrypted, length-padded, without the sign-in identity (sealed sender), and marked as not triggering a push.
+- Each member's client records who has read up to where, and shows "Read", "Read by N" or "Read by everyone" under your own messages; tap to see who. Only people still in the group count.
+- A receipt cannot claim a position beyond its own position in the log. The same position is not sent twice, nor when another of your devices has already sent it. A receipt from another of your devices also clears the unread count on this one.
+- **It can be turned off**: "Read receipts" in your profile. When off, this device neither sends receipts nor shows other people's (symmetrical, as in WhatsApp). It is a per-device setting.
+- Costs and limits:
+  - Each person reading a batch of messages adds one small ciphertext to the group's log (deleted on the same schedule as messages). Fine for groups of a few dozen; chatty for very large groups.
+  - The server can't see the content or sender, but it can see that "some IP sent a small ciphertext that triggers no push shortly after a message". An operator watching traffic in real time could guess it is a receipt (see "Correlating IP and time" in [metadata.md](metadata.md)). If that matters to you, turn receipts off.
+  - Receipts are self-reported by the other client: a modified client can read without reporting.
+
+Tests: `npm run test:chat` (protocol), `npm run test:chat-ui` (through the interface in Chrome).

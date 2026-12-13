@@ -1,36 +1,38 @@
-# 无障碍（WCAG 2.2 AA）检查
+English | [中文](accessibility.zh-CN.md)
 
-2026-12-10 对网页界面做的一次无障碍检查：哪些已经修了、哪些还没做、怎么重新检查。
+# Accessibility review (WCAG 2.2 AA)
 
-## 怎么检查的
+An accessibility review of the web interface done on 2026-12-10: what has been fixed, what hasn't been done yet, and how to check again.
 
-- **自动扫描**：`tests/a11y.ts` 用 [axe-core](https://github.com/dequelabs/axe-core) 按 WCAG 2.0/2.1/2.2 的 A 和 AA 规则扫描主要页面：登录页、恢复密钥页、新手引导、群列表、新建群、聊天、消息操作（电脑上悬停、手机上长按的操作表）、手机「更多」菜单和设置菜单、成员和群设置、图片和文件、待办、群内搜索、个人资料、通知、AI 设置、管理面板、收藏、全部搜索。每页都在 **电脑 / 手机 × 浅色 / 深色 × 中文 / 英文** 8 种组合下扫一遍。
-- **键盘和读屏**（同一个测试里，axe 查不到的部分）：Tab 能一路走到输入框，每个获得焦点的控件都有看得见的变化；打开对话框后焦点进到里面、对话框有名字、按 Tab 不会跑到后面的页面、Esc 关掉后焦点回到打开它的按钮；群列表能用 Tab 选中、回车打开；别人发来的新消息会被读屏软件朗读，自己发的和打开群时已有的不读。
-- 另外人工看了代码里所有「能点但不是按钮」的元素、颜色变量的对比度。
+## How it was checked
 
-`npm run test:a11y`（先 `npm run build`、`npm run dev`）。已登记到 `npm run test:all`，CI 每次都跑；以后新加的界面有 axe 能查出的问题会直接让 CI 失败。`A11Y_REPORT=a11y.json` 把所有发现写成 JSON，`A11Y_ONLY=手机·深色` 只跑某几种组合。
+- **Automated scans**: `tests/a11y.ts` uses [axe-core](https://github.com/dequelabs/axe-core) to scan the main screens against the WCAG 2.0/2.1/2.2 A and AA rules: sign-in, recovery phrase, onboarding, chat list, new group, chat, message actions (hover on a computer, the long-press action sheet on a phone), the phone "More" menu and settings menu, members and group settings, images and files, tasks, search in a group, profile, notifications, AI settings, admin panel, starred messages, and search everywhere. Each screen is scanned in 8 combinations: **computer / phone × light / dark × Chinese / English**.
+- **Keyboard and screen reader** (in the same test, for what axe can't check): Tab reaches the message box, and every focused control visibly changes; when a dialog opens, focus moves into it, the dialog has a name, Tab doesn't escape to the page behind it, and after Esc closes it, focus returns to the button that opened it; groups in the chat list can be reached with Tab and opened with Enter; new messages from others are read out by screen readers, while your own and those already there when the group opens are not.
+- In addition, every element in the code that is clickable but not a button, and the contrast of the color variables, were reviewed by hand.
 
-## 发现和处理
+`npm run test:a11y` (after `npm run build` and `npm run dev`). It is registered in `npm run test:all` and runs in CI every time, so a new screen with a problem axe can detect fails CI directly. `A11Y_REPORT=a11y.json` writes every finding as JSON, and `A11Y_ONLY=手机·深色` (phone · dark) runs only some combinations.
 
-| # | 问题 | WCAG | 处理 |
+## Findings and fixes
+
+| # | Problem | WCAG | Fix |
 |---|---|---|---|
-| A1 | 深色模式的主色按钮（登录、新建群、引导「下一步」、生成群链接、保存等）白字对比度 4.2:1，不到 4.5:1 | 1.4.3 | 已修：深色的 `--fill` 改为和浅色一样的 `#2f6bf6`（4.6:1），悬停色 `#2a64ec`。肉眼几乎看不出差别 |
-| A2 | 输入框占位文字、恢复密钥的序号、文件页签上的数量用 `--faint`，对比度 2.7:1 | 1.4.3 | 已修：改用 `--muted`（浅色 5.3:1，深色 6.9:1）。`--faint` 只留给边框和图标 |
-| A3 | 群设置里的下拉框（撤回和编辑时限、定时消失、服务器保留）、个人资料的「谁能把我拉进群」、邀请链接输入框没有名字，读屏只念「弹出式按钮」 | 4.1.2 / 1.3.1 | 已修：加 `aria-label`，用旁边标题的原文（中英文都有） |
-| A4 | 手机的消息操作表、设置菜单用了 `role="menu"`，但里面的结构不是菜单（表情按钮、列表），读屏会乱 | 4.1.2 / 1.3.1 | 已修：改成对话框，以消息作者和预览 / 「设置」为名字 |
-| A5 | 18 个弹窗都没有对话框语义（读屏不知道打开了弹窗），焦点不进去，按 Tab 会走到弹窗后面的页面；其中 12 个按 Esc 关不掉；关掉后焦点丢到页面开头 | 2.1.1 / 2.4.3 / 4.1.2 | 已修：新增 `web/a11y.ts` 统一处理所有 `.overlay`：加 `role="dialog"`、`aria-modal`、以标题命名；打开时焦点进去（有输入框的仍由组件自己聚焦输入框）；Tab 在弹窗内循环；Esc 等同于点弹窗外面（所以正在生成的 AI 摘要这类「点外面不关」的弹窗，Esc 也不会误关）；关掉后焦点回到打开它的按钮。没有逐个改组件 |
-| A6 | 群列表里的群是 `<li>`，只能用鼠标点，键盘选不了群 | 2.1.1 | 已修：可以 Tab 到、回车或空格打开，当前群有 `aria-current`，有焦点框 |
-| A7 | 搜索结果、收藏里的消息、置顶栏、话题面板顶部的原消息只能用鼠标点 | 2.1.1 | 已修：可以 Tab 到、回车跳转 |
-| A8 | 聊天消息旁的操作按钮平时透明，用 Tab 走到其中一个时，同一条消息的其他操作还看不见 | 2.4.7 | 已修：焦点在某条消息里时，它的全部操作按钮都显示 |
-| A9 | 新消息到达时读屏软件没有任何提示 | 4.1.3 | 已修：聊天区有一个看不见的 `aria-live="polite"` 区域，别人（包括 AI 回答）发来新消息时朗读「名字：内容」；打开群、加载历史、自己发的都不读 |
-| A10 | 提示条（toast）和出错提示不会被读出来 | 4.1.3 | 已修：提示 `role="status"`，出错 `role="alert"` |
+| A1 | In dark mode, primary buttons (sign in, new group, onboarding "Next", create group link, save, …) had white text at 4.2:1 contrast, below 4.5:1 | 1.4.3 | Fixed: dark `--fill` is now `#2f6bf6`, the same as light (4.6:1), with hover `#2a64ec`. The difference is barely visible |
+| A2 | Placeholder text in inputs, the numbers on the recovery phrase and the counts on the file tabs used `--faint`, at 2.7:1 | 1.4.3 | Fixed: they use `--muted` (5.3:1 light, 6.9:1 dark). `--faint` is kept for borders and icons |
+| A3 | Selects in group settings (unsend and edit limit, disappearing messages, server retention), "Who can add me to groups" in the profile, and the invite link input had no name; screen readers said only "pop-up button" | 4.1.2 / 1.3.1 | Fixed: added `aria-label` using the text of the nearby heading (in both languages) |
+| A4 | The phone message action sheet and settings menu used `role="menu"`, but their contents weren't menus (emoji buttons, lists), confusing screen readers | 4.1.2 / 1.3.1 | Fixed: they are dialogs now, named after the message author and preview, or "Settings" |
+| A5 | None of the 18 pop-ups had dialog semantics (screen readers didn't know one had opened), focus didn't move into them, and Tab went to the page behind; 12 of them couldn't be closed with Esc; after closing, focus jumped to the start of the page | 2.1.1 / 2.4.3 / 4.1.2 | Fixed: the new `web/a11y.ts` handles every `.overlay` in one place: adds `role="dialog"` and `aria-modal`, and names it after its heading; moves focus inside on open (components with an input still focus the input themselves); keeps Tab inside the dialog; treats Esc like a click outside (so a dialog that doesn't close on an outside click, such as an AI summary being generated, doesn't close on Esc by mistake either); returns focus to the button that opened it on close. No component was changed one by one |
+| A6 | Groups in the chat list were `<li>` elements that could only be clicked with a mouse; a keyboard couldn't select a group | 2.1.1 | Fixed: reachable with Tab, opened with Enter or Space; the current group has `aria-current` and a focus ring |
+| A7 | Search results, messages in the starred list, the pin bar and the original message at the top of the thread panel could only be clicked with a mouse | 2.1.1 | Fixed: reachable with Tab, Enter jumps |
+| A8 | Action buttons next to chat messages are normally transparent; when Tab reached one, the message's other actions were still invisible | 2.4.7 | Fixed: when focus is inside a message, all its action buttons show |
+| A9 | Screen readers gave no sign when new messages arrived | 4.1.3 | Fixed: the chat area has an invisible `aria-live="polite"` region that reads "name: text" when someone else (including an AI answer) sends a message; opening a group, loading history and your own messages are not read |
+| A10 | Toasts and error messages weren't read out | 4.1.3 | Fixed: notices have `role="status"`, errors `role="alert"` |
 
-axe 扫描结果：第一次扫描 5 条规则共 68 处（`color-contrast` 48、`select-name` 8、`label` 4、`aria-required-children` 4、`aria-required-parent` 4，大多是同一处在不同组合里重复），修之后 0。
+axe results: the first scan found 68 instances across 5 rules (`color-contrast` 48, `select-name` 8, `label` 4, `aria-required-children` 4, `aria-required-parent` 4, mostly the same spot repeated across combinations). After the fixes, 0.
 
-## 还没做（建议）
+## Not done yet (suggestions)
 
-- **每条消息的操作按钮都是 Tab 停靠点**（电脑上每条 5–8 个），键盘用户要按很多次 Tab 才能穿过一屏消息。更好的做法是消息列表整体只占一个停靠点、用方向键在消息之间移动、按回车或菜单键打开操作表（手机已有的那张）。改动集中在 RoomView，但影响所有消息的交互，适合单独做一个 PR。
-- **电脑上的成员 / 群设置侧栏**不是弹窗，打开时焦点留在按钮上（Esc 能关，焦点会回来）。可以改成打开时聚焦侧栏标题。
-- **语音消息的进度条**只能用鼠标点跳转；播放 / 暂停按钮键盘可用。
-- **消息的发送时间**电脑上只在悬停提示（`title`）里，读屏不一定读。
-- **没测的**：真实读屏软件（VoiceOver、TalkBack、NVDA）的实际朗读效果；系统放大到 200% 和 320px 宽的重排；Windows 高对比度模式。自动测试只能证明标记正确，真机读屏需要人试。
+- **Every message's action buttons are Tab stops** (5–8 per message on a computer), so keyboard users press Tab many times to get through a screen of messages. Better: the message list as a whole takes one stop, arrow keys move between messages, and Enter or the menu key opens the action sheet (the one phones already have). The change is concentrated in RoomView but affects how every message is used, so it suits a PR of its own.
+- **The members / group settings side panel on a computer** isn't a dialog. When it opens, focus stays on the button (Esc closes it and focus comes back). It could focus the panel's heading on open.
+- **The voice message progress bar** can only be seeked with a mouse; the play / pause button works with a keyboard.
+- **A message's send time** is only in the hover tooltip (`title`) on a computer, which screen readers may not read.
+- **Not tested**: how real screen readers (VoiceOver, TalkBack, NVDA) actually read it; reflow at 200% system zoom and 320px width; Windows high-contrast mode. Automated tests can only show the markup is right; real screen readers need a person to try them.

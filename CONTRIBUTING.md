@@ -38,7 +38,7 @@ Where things are:
 | `migrations/` | D1 database schema |
 | `docs/` | Guides for people who deploy Veil, and design notes |
 
-[docs/architecture.md](docs/architecture.md) explains how the parts fit together, how a message travels and where data lives. The design notes in [docs/development.md](docs/development.md) go into much more detail. They are in Chinese for now; a browser's page translation handles them well.
+[docs/architecture.md](docs/architecture.md) explains how the parts fit together, how a message travels and where data lives. The design notes in [docs/development.md](docs/development.md) go into much more detail.
 
 ## Tests
 
@@ -94,7 +94,7 @@ Do not change the version number. Releases are made by the maintainer.
 
 ## Docs
 
-The guides for people who deploy Veil exist in two languages: `docs/<name>.md` in English and `docs/<name>.zh-CN.md` in Chinese, like the README. Please change both. If you can only write one, change that one and say so in the pull request.
+The documents in `docs/` (guides for deployers and the feature design notes) exist in two languages: `docs/<name>.md` in English and `docs/<name>.zh-CN.md` in Chinese, like the README. Please change both. If you can only write one, change that one and say so in the pull request.
 
 ## Pull requests
 

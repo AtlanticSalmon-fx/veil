@@ -38,7 +38,7 @@ npm run dev        # 本地服务 http://localhost:8787
 | `migrations/` | D1 数据库表结构 |
 | `docs/` | 给部署者看的文档，以及设计说明 |
 
-各部分怎么配合、一条消息怎么走、数据存在哪见 [docs/architecture.md](docs/architecture.zh-CN.md)；更细的结构和各部分的设计见 [docs/development.md](docs/development.md)。
+各部分怎么配合、一条消息怎么走、数据存在哪见 [docs/architecture.md](docs/architecture.zh-CN.md)；更细的结构和各部分的设计见 [docs/development.md](docs/development.zh-CN.md)。
 
 ## 测试
 
@@ -93,7 +93,7 @@ Veil 已经有别的团队在自己部署，他们的数据库跑过现有的迁
 
 ## 文档
 
-给部署者看的文档有两种语言：英文是 `docs/<名字>.md`，中文是 `docs/<名字>.zh-CN.md`，和 README 的做法一样，请两份一起改。只会写其中一种的话，改那一份，并在 PR 里说明。
+`docs/` 里的文档（给部署者看的指南和各功能的设计说明）都有两种语言：英文是 `docs/<名字>.md`，中文是 `docs/<名字>.zh-CN.md`，和 README 的做法一样，请两份一起改。只会写其中一种的话，改那一份，并在 PR 里说明。
 
 ## 提 PR
 

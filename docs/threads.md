@@ -1,41 +1,43 @@
-# 话题、置顶、收藏
+English | [中文](threads.zh-CN.md)
 
-三样东西都在 MLS 消息里面，和消息正文一起加密。服务器只多看到一些没有发送者的密文，分不出哪条是话题回复、置顶了什么、谁收藏了什么。没有新的数据库表，也没有迁移。
+# Threads, pins, and starred messages
 
-## 话题
+All three live inside MLS messages, encrypted with the message text. The server only sees some more ciphertexts without a sender, and cannot tell which is a thread reply, what was pinned, or who starred what. There are no new database tables and no migration.
 
-对一条消息展开讨论，不刷屏主聊天。
+## Threads
 
-- 把鼠标移到一条消息上（手机上长按消息），点「话题」，右边打开话题面板（手机上是整屏）。在里面发的回复只出现在话题里；主聊天里那条消息下面显示「N 条回复」，有没看过的回复时会标出来。
-- 话题回复是一条普通的文字消息，负载多一个 `th`：话题所在消息的编号、作者和原文前 140 个字（和回复的 `re` 同一个格式）。它照常推送通知、计入未读、能被搜到（点搜索结果会打开所在的话题）。
-- 话题只有一层：在话题里回复某条回复，仍在同一个话题里。
-- **后加入的成员**没有话题所在的那条消息。话题里再有新回复时，第一条新回复会带着话题开头出现在他的主聊天里，点开就是这个话题，他也能在里面回复。
-- 开了定时消失时，`th` 不带原文，只带编号。原消息到期后，话题回复各自按自己的时间消失。
-- 「哪些回复我看过」只记在这台设备上，不发给任何人。
-- 话题里自己的回复可以撤回（规则和主聊天一样）；话题所在的消息被撤回后，话题里显示「原消息已撤回」，已有的回复还在。
-- 还没做：话题里发文件、语音、@成员、@AI 和编辑。
+Discuss one message without flooding the main chat.
 
-## 置顶
+- Hover over a message (long-press it on a phone) and choose "Thread". The thread panel opens on the right (full screen on a phone). Replies sent there appear only in the thread. Under the message in the main chat, "N replies" shows, marked when there are replies you haven't seen.
+- A thread reply is an ordinary text message whose payload has an extra `th`: the number, author and first 140 characters of the message the thread belongs to (the same format as a reply's `re`). It sends push notifications, counts as unread and shows up in search as usual (tapping a search result opens its thread).
+- Threads are one level deep: replying to a reply inside a thread stays in the same thread.
+- **Members who joined later** don't have the message the thread belongs to. When the thread gets a new reply, the first new reply shows up in their main chat with the start of the thread; tapping it opens the thread, and they can reply there too.
+- With disappearing messages on, `th` carries only the number, not the text. When the original expires, thread replies each disappear on their own schedule.
+- Which replies you have seen is recorded only on this device and sent to no one.
+- You can unsend your own replies in a thread (same rules as the main chat). When the thread's message is unsent, the thread shows "The original message was unsent." and existing replies remain.
+- Not done yet: files, voice messages, @mentions, @AI and editing inside threads.
 
-群顶部固定显示的消息或文件，所有成员看到的一样。
+## Pins
 
-- 任何成员都可以置顶和取消置顶（和飞书的默认一样），群里会有一行「某某置顶了一条消息」。一个群最多 50 条。
-- 置顶是一条 `{ type: "pin", on, item }` 消息：`item` 是被置顶消息的一份副本（编号、作者、前 300 个字；文件则带着文件的密钥）。带副本是为了让后加入的成员也能看到置顶的内容、打开置顶的文件。本机有原消息时，界面显示本机的那一份，点一下跳过去。
-- **后加入的成员和新设备**读不到之前的置顶消息，所以拉人的那台设备（别人拉的话，由群主的设备）会把当前的置顶列表再发一遍（`{ type: "pins", list }`）。收到的人只采纳「自己加入之前」置顶的那些；加入之后的置顶和取消，自己已经从日志里看到了，不会被这份列表改回去。
-- 定时消失的消息可以置顶，置顶带着原消息的到期时间，到点一起消失。
-- 置顶的消息被编辑，置顶里的副本跟着变；被撤回，置顶一起撤下（后加入、只有副本的成员也一样）。
-- 副本是置顶的人写的：和回复的引用一样，改过的客户端理论上可以编一份副本。本机有原消息的成员看到的始终是原消息。
+Messages or files fixed at the top of a group, the same for every member.
 
-## 收藏
+- Any member can pin and unpin (as in Lark's default), and the group gets a line such as "Dana pinned a message". At most 50 per group.
+- A pin is a `{ type: "pin", on, item }` message, where `item` is a copy of the pinned message (number, author, first 300 characters; for a file, the file's key). The copy lets members who joined later see what was pinned and open pinned files. When the original is on the device, the interface shows the local copy, and tapping it jumps there.
+- **Members who joined later and new devices** can't read earlier pin messages, so the device that added them (or, if someone else added them, the owner's device) sends the current pin list again (`{ type: "pins", list }`). Receivers adopt only pins made before they joined. Pins and unpins after that they have already seen in the log, and the list cannot undo them.
+- Disappearing messages can be pinned. The pin carries the original's expiry time and disappears with it.
+- When a pinned message is edited, the copy in the pin follows. When it is unsent, the pin is removed too (including for members who joined later and only have the copy).
+- The copy is written by whoever pinned it: as with quotes in replies, a modified client could in principle make one up. Members who have the original on their device always see the original.
 
-只有自己看得到的消息副本，在自己的所有设备之间同步。
+## Starred messages
 
-- 点消息旁的星标收藏；左上角的星标打开收藏列表，点一条跳回原消息。最多 200 条，每条存前 2000 个字（文件存的是文件的密钥，文件本身仍在原来的群里，退群后下载不了）。
-- 实现上，收藏放在一个**只有你自己的设备**的 MLS 群里：对服务器来说是一个「和自己的私聊」房间，收藏就是这个房间里的置顶。所以它和群消息用的是同一套加密，别的成员不在这个群里，读不到；服务器看到的是一个只有你一个人的房间里有一些密文，能猜到「这个人在用收藏」，看不到收藏了什么、来自哪个群。
-- 服务器不让第二个人进这个房间（私聊房间不能加人），客户端也会核对群里只有自己的设备。
-- **新设备**加入后，已有的设备把收藏列表发给它（和置顶同一个机制），所以要等你的另一台设备在线一次。
-- **所有设备都丢了**（只靠恢复密钥回来）：旧的收藏没有任何设备能解开，找不回来，和聊天记录一样。这时收藏面板里可以「从空的收藏重新开始」，服务器会清空旧房间、换一个新的。
-- 定时消失的消息被收藏后，副本同样到点消失。
-- 收藏是你自己的副本：原消息之后被编辑或撤回，收藏里的不变（撤回本来就管不到别人已经存下的内容，见 [edit.md](edit.md)）。
+Copies of messages only you can see, synced across all your devices.
 
-测试：`npm run test:threads`（协议）、`npm run test:threads-ui`（Chrome 里走界面）。
+- Tap the star next to a message to star it. The star at the top left opens the starred list; tap an entry to jump back to the message. At most 200, and each keeps the first 2000 characters (for a file, it keeps the file's key; the file itself stays in the original group and can't be downloaded after you leave it).
+- Under the hood, starred messages live in an MLS group containing **only your own devices**: to the server it is a "chat with yourself" room, and starring is pinning in that room. So it uses the same encryption as group messages, and no other member is in the group to read it. The server sees a room with only you in it holding some ciphertext. It can guess "this person uses starred messages", but not what was starred or from which group.
+- The server doesn't let a second person into this room (people can't be added to one-to-one rooms), and the client also checks that the group holds only your own devices.
+- When a **new device** joins, your existing devices send it the starred list (the same mechanism as pins), so one of your other devices needs to be online once.
+- **If you lose every device** (and come back with only the recovery phrase), no device can decrypt the old starred messages, and they can't be recovered, just like chat history. The starred panel then offers "Start over with an empty list", and the server clears the old room and creates a new one.
+- A starred disappearing message disappears on the same schedule.
+- A starred message is your own copy: if the original is later edited or unsent, the starred copy stays the same (unsend never reaches content others have already saved; see [edit.md](edit.md)).
+
+Tests: `npm run test:threads` (protocol), `npm run test:threads-ui` (through the interface in Chrome).

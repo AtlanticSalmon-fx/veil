@@ -1,56 +1,58 @@
-# 消息格式
+English | [中文](formatting.zh-CN.md)
 
-消息里可以用一小部分 Markdown 写法。没有工具栏，也没有新的消息类型：格式只是「懂的客户端怎么把这段文字画出来」。
+# Message formatting
 
-## 能写什么
+Messages can use a small subset of Markdown. There is no toolbar and no new message type: formatting is only how a client that understands it draws the text.
 
-| 写法 | 效果 |
+## What you can write
+
+| Syntax | Result |
 |---|---|
-| `**加粗**` | 加粗 |
-| `*斜体*` 或 `_斜体_` | 斜体 |
-| `~~删除线~~` | 删除线 |
-| `` `代码` `` | 行内代码 |
-| 三个反引号（可以跟语言名，如 ` ```js `）起一行，再用三个反引号结束 | 代码块，写了语言就按语言上色，右上角有复制按钮 |
-| `- ` 或 `* ` 开头 | 无序列表，缩进两格是下一级 |
-| `1. ` 开头 | 有序列表，显示的是你写的数字 |
-| `> ` 开头 | 引用 |
-| `[文字](https://网址)` | 链接；直接贴网址也会变成链接 |
-| `# 标题`、`---`、`\| a \| b \|` 表格 | 标题、分隔线、表格（主要是 AI 的回答里会有） |
-| `\*` | 反斜杠取消后面那个符号的作用 |
+| `**bold**` | Bold |
+| `*italic*` or `_italic_` | Italic |
+| `~~strikethrough~~` | Strikethrough |
+| `` `code` `` | Inline code |
+| A line of three backticks (optionally followed by a language name, such as ` ```js `), ended by another three backticks | Code block, highlighted for the language if one is given, with a copy button at the top right |
+| Lines starting with `- ` or `* ` | Bulleted list; indent two spaces for the next level |
+| Lines starting with `1. ` | Numbered list, showing the numbers you wrote |
+| Lines starting with `> ` | Quote |
+| `[text](https://address)` | Link; a pasted address becomes a link too |
+| `# Heading`, `---`, `\| a \| b \|` tables | Headings, rules and tables (mostly found in AI answers) |
+| `\*` | A backslash cancels the meaning of the following character |
 
-电脑上：选中文字按 Ctrl/Cmd+B、I、E，在两边加上（或去掉）加粗、斜体、代码的符号。
+On a computer: select text and press Ctrl/Cmd+B, I or E to add (or remove) the markers for bold, italic or code around it.
 
-显示格式的地方：聊天气泡、话题、收藏、@AI 的回答（包括还在生成的）、AI 摘要。
-只显示纯文本（去掉符号）的地方：回复时引用的原文、聊天列表里的最后一条、通知、搜索结果、置顶、从消息转成的待办、长按菜单顶上的预览。编辑消息时输入框里是原文。复制消息复制的也是原文。
+Where formatting is shown: chat bubbles, threads, starred messages, @AI answers (including ones still being generated), AI summaries.
+Where only plain text is shown (markers removed): quoted text in replies, the last message in the chat list, notifications, search results, pins, tasks made from messages, and the preview at the top of the long-press menu. When you edit a message, the box holds the original text. Copying a message copies the original text too.
 
-## 和标准 Markdown 不一样的地方
+## Where it differs from standard Markdown
 
-聊天不是写文档，所以故意没照 CommonMark 做：
+Chatting isn't writing documents, so this deliberately doesn't follow CommonMark:
 
-- 换一行就是换一行，不用空两格或空一行。
-- `2 * 3 * 4`、`5*3`、`snake_case_name`、`__init__` 保持原样。`_` 要在词的两头才算斜体，没有 `__加粗__`。
-- `>` 后面要有空格才是引用，`>_<` 不是。`#` 后面要有空格才是标题，`#话题` 不是。`-` 后面要有空格才是列表，`-5 度` 不是。
-- 没闭合的符号（`**没写完`）原样显示。
-- 引用和列表最多嵌套 6 层，再深的按原文显示。
+- A new line is a new line. No need for two trailing spaces or a blank line.
+- `2 * 3 * 4`, `5*3`, `snake_case_name` and `__init__` stay as they are. `_` makes italics only at both ends of a word, and there is no `__bold__`.
+- `>` needs a space after it to be a quote, so `>_<` isn't one. `#` needs a space after it to be a heading, so `#topic` isn't one. `-` needs a space after it to be a list, so `-5 degrees` isn't one.
+- Unclosed markers (`**unfinished`) show as written.
+- Quotes and lists nest at most 6 levels; anything deeper shows as written.
 
-## 消息本身没变
+## The message itself is unchanged
 
-格式符号就在消息的文字里，负载、加密、存储都和以前一样，服务器没有任何改动。所以：
+The formatting markers are just part of the message text. Payload, encryption and storage are all as before, and nothing changed on the server. So:
 
-- 还没刷新到新版本的页面（或者别人写的客户端）看到的是带符号的原文，Markdown 本来就是按「当纯文本读也通顺」设计的。
-- 搜索在原文和去掉符号的文字里都找：`发**布**计划` 搜「发布计划」找得到，链接的网址也搜得到。
-- 回复时带上的原文开头（给后加入的成员看的那 140 个字）发出去之前就去掉了符号。
+- Pages not yet reloaded to the new version (or clients written by others) see the original text with markers. Markdown was designed to read well as plain text anyway.
+- Search looks in both the original text and the text with markers removed: searching "release plan" finds `release **plan**`, and link addresses are searchable too.
+- The opening of the original included in a reply (the 140 characters for members who joined later) has its markers removed before sending.
 
-## 安全
+## Security
 
-消息是别人写的（或者是 AI、Webhook 写的），画出来之前当作不可信的输入处理，做法和其他解析别人数据的地方一样（见 [security-review.zh-CN.md](security-review.zh-CN.md)）：
+Messages are written by others (or by the AI, or a webhook), so they are treated as untrusted input before being drawn, as everywhere else that parses other people's data (see [security-review.md](security-review.md)):
 
-- **不生成 HTML**。`src/shared/markdown.ts` 把文字解析成一棵只有固定几种节点的树（段落、加粗、代码、链接……），`web/components/MessageText.vue` 用 Vue 的 `h()` 一个节点建一个元素，文字作为文字放进去。全程没有 `v-html`、没有 `innerHTML`，所以消息里写的 `<script>`、`<img onerror=…>` 只会原样显示成文字，不存在「净化漏了一种写法」的问题。CSP 仍然是第二道防线。
-- **不加载图片**。`![说明](网址)` 显示成一个链接，文字是「说明」。从别人指定的服务器加载图片，会把读消息的人的 IP 地址和读的时间告诉那台服务器，等于给每条消息装了一个已读追踪器。要发图片请用附件（加密后经 Veil 的服务器传）。同样，链接没有预览卡片。
-- **链接只认 `http:`、`https:`、`mailto:`**，而且地址是 URL 解析器重新写出来的，不是原样照搬。`javascript:`、`data:`、`file:` 等一律不是链接；带用户名的地址（`https://bank.example@evil.example/`）和含有隐藏字符、双向覆盖字符的地址也不是。链接在新标签页打开，带 `rel="noopener noreferrer"` 和 `referrerpolicy="no-referrer"`，对方网站不知道你是从哪个 Veil 站点点过去的。
-- **链接文字不能冒充网址**。`[https://bank.example](https://evil.example)` 这种「文字是一个网址、实际去另一个站」的写法不做成链接，原样显示，真实地址单独可点。其他带文字的链接，鼠标停上去显示真实地址；手机上没有悬停，点之前看不到地址，这一点和其他支持 Markdown 链接的聊天软件一样，没有另加确认弹窗。链接文字里的隐藏字符会去掉。
-- **工作量有上限**。任何成员都能发任意文字，所以解析耗时大致和长度成正比，没有会被特制输入拖成平方时间的地方；超过 20 万字的文字不解析，原样显示。代码超过 2 万字不上色。
-- **@提及照旧**：哪段文字算提到了谁，仍然只看消息负载里声明的成员名单，格式不会让一段文字变成提及；代码里的 `@名字` 不算。系统提示（「某某加入了群聊」）不经过格式解析。
-- 代码上色用 lowlight（底层是 highlight.js），只在第一次遇到写了语言的代码块时才加载。它给出的也是一棵树而不是 HTML，界面只取其中的文字和 `hljs-` 开头的类名。
+- **No HTML is generated.** `src/shared/markdown.ts` parses text into a tree with only a fixed set of node kinds (paragraph, bold, code, link, …), and `web/components/MessageText.vue` builds one element per node with Vue's `h()`, inserting text as text. There is no `v-html` and no `innerHTML` anywhere along the way, so a `<script>` or `<img onerror=…>` in a message shows up as literal text, and there is no "the sanitizer missed a case" problem. CSP is still the second line of defense.
+- **No images are loaded.** `![caption](address)` shows as a link with the text "caption". Loading an image from a server someone else picks would tell that server the reader's IP address and when they read it, which amounts to a read tracker on every message. To send an image, use an attachment (encrypted and sent through Veil's server). For the same reason, links have no preview cards.
+- **Links only accept `http:`, `https:` and `mailto:`**, and the address is rewritten by a URL parser rather than copied as written. `javascript:`, `data:`, `file:` and the like never become links; neither do addresses with a username (`https://bank.example@evil.example/`) or with hidden or bidirectional override characters. Links open in a new tab with `rel="noopener noreferrer"` and `referrerpolicy="no-referrer"`, so the other site doesn't learn which Veil site you came from.
+- **Link text can't pose as an address.** Something like `[https://bank.example](https://evil.example)`, where the text is one address and the link goes to another site, isn't made into a link: it shows as written, with the real address clickable on its own. For other links with text, hovering shows the real address. Phones have no hover, so you can't see the address before tapping, as in other chat apps that support Markdown links; there is no extra confirmation dialog. Hidden characters in link text are removed.
+- **The work is bounded.** Any member can send any text, so parsing time grows roughly in proportion to length, with nothing a crafted input can push to quadratic time. Text over 200,000 characters isn't parsed and shows as written. Code over 20,000 characters isn't highlighted.
+- **@mentions work as before**: which text counts as mentioning whom is still decided only by the member list declared in the message payload. Formatting can't turn text into a mention, and an `@name` inside code doesn't count. System notices ("Dana joined the group") don't go through the formatter.
+- Code highlighting uses lowlight (built on highlight.js), loaded only the first time a code block with a language appears. It also produces a tree rather than HTML, and the interface takes only its text and class names starting with `hljs-`.
 
-测试：`npm run test:markdown`（解析规则、不能成为链接的地址、耗时上限）、`npm run test:fuzz`（随机符号堆：不抛异常、只有认识的节点、链接只指向允许的地址）、`npm run test:format-ui`（Chrome 里发各种格式和恶意 HTML，检查页面上没有多出来的元素、没有任何请求发往别的网站）。
+Tests: `npm run test:markdown` (parsing rules, addresses that must not become links, the time bound), `npm run test:fuzz` (random piles of markers: no exceptions, only known node kinds, links only to allowed addresses), `npm run test:format-ui` (sends all kinds of formatting and malicious HTML in Chrome, and checks that no extra elements appear on the page and no request goes to another site).
