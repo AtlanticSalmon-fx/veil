@@ -196,5 +196,5 @@ spelled out in [metadata.md](metadata.md).
   state, so splitting them apart would mean passing that state back and
   forth. `VeilClient` is about 940 lines, mostly short methods the interface
   calls.
-- The deeper design notes per feature (`docs/development.md`, `chat.md`,
-  `threads.md`, ...) are in Chinese.
+- The deeper design notes per feature are in [development.md](development.md),
+  [chat.md](chat.md), [threads.md](threads.md) and the other feature documents.

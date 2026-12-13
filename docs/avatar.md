@@ -1,29 +1,31 @@
-# 头像
+English | [中文](avatar.zh-CN.md)
 
-成员可以上传自己的头像，群主和管理员可以给群设头像。没设的仍然是自动生成的头像（名字第一个字加颜色）。
+# Profile and group pictures
 
-## 怎么用
+Members can upload their own picture, and the owner and admins can set a picture for a group. Anyone without one keeps the generated picture (the first letter of the name on a color).
 
-- **我的头像**：左下角「个人资料」里上传。选图后拖动、缩放选位置，确定即可。在一台设备上换了，自己的其他设备会从群里收到并跟着换。
-- **群头像**：成员面板里的「群头像」，群主和管理员可以更换或去掉，群里会有一条提示。一对一聊天没有群头像，列表里显示的是对方的头像。
-- 头像显示在群列表、聊天顶栏、消息旁边、成员列表、话题、待办和 @ 选人列表里。
+## How to use it
 
-## 服务器看得到什么
+- **Your picture**: upload it under "Profile" at the bottom left. After choosing an image, drag and zoom to frame it, then confirm. When you change it on one device, your other devices receive it through the groups and switch too.
+- **Group picture**: "Group picture" in the members panel. The owner and admins can change or remove it, and the group gets a notice. One-to-one chats have no group picture: the list shows the other person's picture.
+- Pictures appear in the chat list, the chat header, next to messages, in the member list, threads, tasks, and the @ picker.
 
-头像和显示名走同一条路，服务器打不开：
+## What the server can see
 
-1. 图片在浏览器里裁成 256×256 的方图并重新编码（WebP，浏览器不支持时 JPEG），一般几 KB 到二十几 KB。重新编码会丢掉原图里的拍摄时间、地点等附带信息。
-2. 补齐到固定的 64 KiB，用一把随机的 AES-256-GCM 密钥加密，密文上传到 R2（`avatars/<随机编号>`）。**所有头像的密文一样大**，从大小看不出任何东西。
-3. 编号和密钥放在 MLS 消息里：个人头像跟显示名一起（`type: "profile"`），群头像跟群名一起（`type: "meta"`）。新成员、新设备进群时，和显示名一样会重新收到；新设备同步历史记录时也带着。
+Pictures travel the same way as display names, which the server cannot open:
 
-服务器知道的：谁在什么时候上传过头像；是群头像的话，是哪个群的。服务器不知道图片内容，也不知道谁在看谁的头像：**下载头像不带登录信息**（编号是 128 位随机数，密文没有密钥也没用），服务器只看到有人取了某个编号的密文（以及请求的 IP 和时间，这一点和其他请求一样，见 [metadata.md](metadata.zh-CN.md)）。
+1. The browser crops the image to a 256×256 square and re-encodes it (WebP, or JPEG where the browser lacks WebP), usually a few KB to a few tens of KB. Re-encoding drops metadata in the original such as when and where the photo was taken.
+2. It is padded to a fixed 64 KiB, encrypted with a random AES-256-GCM key, and the ciphertext is uploaded to R2 (`avatars/<random id>`). **Every picture's ciphertext is the same size**, so the size reveals nothing.
+3. The id and key travel inside an MLS message: a profile picture with the display name (`type: "profile"`), a group picture with the group name (`type: "meta"`). New members and new devices receive them again when they join, as with display names, and a new device's history sync carries them too.
 
-## 细节
+What the server knows: who uploaded a picture and when, and for a group picture, which group. It does not know what the picture shows, or who looks at whose picture: **downloading a picture carries no sign-in** (the id is a 128-bit random number, and the ciphertext is useless without the key). The server only sees that someone fetched the ciphertext for some id (plus the request's IP address and time, as with every request; see [metadata.md](metadata.md)).
 
-- 换头像时，服务器上旧的那份密文立即删除；去掉头像也一样。还没收到新头像的成员在这段时间里看到的是自动生成的头像。
-- 群头像只认群主和管理员发出的：服务器按角色拒绝其他人上传，成员的客户端也会忽略普通成员发来的群头像。
-- 收到的头像只按 JPEG、PNG、WebP 显示（看文件开头判断），放在 `<img>` 里；其他内容（比如 SVG）一律当作没有头像。
-- 每人每小时最多上传 30 次。头像不计入附件空间限额，也不受消息保留期和定时消失影响。
-- 还开着旧版本页面的成员看不到头像（看到的是自动生成的头像），刷新即可。
+## Details
 
-测试：`npm run test:avatar`（加密、分发、权限）、`npm run test:avatar-ui`（Chrome 里上传和裁剪；`VEIL_SHOTS=<目录>` 出截图）。
+- When a picture changes, the old ciphertext on the server is deleted at once, and the same happens when a picture is removed. Members who have not received the new one yet see the generated picture in the meantime.
+- Group pictures count only when the owner or an admin sent them: the server refuses uploads from anyone else by role, and members' clients ignore a group picture sent by an ordinary member.
+- A received picture is shown only as JPEG, PNG or WebP (judged by the start of the file), inside an `<img>`. Anything else, such as SVG, is treated as no picture.
+- Each person can upload at most 30 times an hour. Pictures do not count toward the attachment storage limit and are not affected by message retention or disappearing messages.
+- Members who still have an old version of the page open don't see pictures (they see the generated one) until they reload.
+
+Tests: `npm run test:avatar` (encryption, distribution, permissions), `npm run test:avatar-ui` (upload and crop in Chrome; `VEIL_SHOTS=<dir>` saves screenshots).

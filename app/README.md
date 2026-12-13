@@ -5,7 +5,7 @@
 
 **安卓**：每个版本的 [GitHub Release](https://github.com/AtlanticSalmon-fx/veil/releases) 里有正式签名的
 `veil-<版本>.apk`，能填地址、能用 passkey 登录。推送通知、iOS 登录、上架还没做，现状和方案见
-[docs/app.md](../docs/app.md)。网页版和 PWA 不受影响，App 只是多一种打开方式。
+[docs/app.md](../docs/app.zh-CN.md)。网页版和 PWA 不受影响，App 只是多一种打开方式。
 
 ```
 www/                 启动页：填地址、检查是不是 Veil、记住、跳转（纯 HTML/CSS/JS，没有构建步骤）

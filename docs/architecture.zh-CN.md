@@ -116,4 +116,4 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 ## 已知的毛糙之处
 
 - `RoomView.vue`（约 940 行，五分之一是样式）里还有消息列表和输入框：两者共用回复、编辑、@成员的状态，拆开就得把这些状态来回传。`VeilClient` 约 940 行，大多是界面调用的短方法。
-- 各功能更细的设计说明（`docs/development.md`、`chat.md`、`threads.md` 等）目前只有中文。
+- 各功能更细的设计说明见 [development.zh-CN.md](development.zh-CN.md)、[chat.zh-CN.md](chat.zh-CN.md)、[threads.zh-CN.md](threads.zh-CN.md) 等功能文档。

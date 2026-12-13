@@ -1,34 +1,36 @@
-# 撤回、编辑、@所有人、群公告
+English | [中文](edit.zh-CN.md)
 
-四样东西都是 MLS 应用消息，和聊天正文一样加密、补齐长度、匿名送达。服务器只多看到几条没有发送者的密文，分不出哪条是撤回、哪条是公告，也不知道谁有权限：**权限由每个成员的客户端各自检查**（发送者身份由 MLS 认证，群主和管理员是谁来自服务器的成员表）。
+# Unsend, edit, @all, and announcements
 
-## 撤回和编辑
+All four are MLS application messages, encrypted, length-padded and delivered anonymously like chat messages. The server only sees a few more ciphertexts without a sender. It cannot tell which one unsends a message and which is an announcement, and does not know who has permission: **each member's client checks permissions itself** (the sender's identity is authenticated by MLS, and who the owner and admins are comes from the server's member list).
 
-- 指令：`{ type: "edit", target, text, at? }` 和 `{ type: "recall", target }`，`target` 是消息编号（服务器日志的 seq）。
-- 客户端只在这些情况下照做：
-  - 指令来自消息的作者，并且在时限内；编辑只对文字消息有效。
-  - 撤回还可以来自群主或管理员（不受时限限制，但管理员撤不了群主的；两个人的聊天里各自只能撤回自己的）。
-- **时限**默认 24 小时，群主在「成员」面板的「撤回和编辑」里改（2 分钟 / 1 小时 / 24 小时 / 不限）。它随群设置加密下发，新成员进群时重发。时限按服务器收到消息的时间算，所有成员得出的结论一致。
-- 编辑后消息显示「已编辑」，不再发通知；被编辑掉的 @ 不再高亮。
-- 撤回后各台设备删掉原文、附件信息和表情回应，原位置留一行「某某撤回了一条消息」；引用它的回复显示「消息已撤回」。
-- 局限：
-  - 撤回是请对方的客户端删除：对方可能已经看过、截图，改过的客户端也可以不删。
-  - 离线设备上线后才会执行；收不到原消息的设备（后加入的）直接忽略指令。
-  - 回复里附带的原文开头（给没有原消息的成员看的）不会被撤回或更新。
-  - 撤回附件只删各设备上的记录和密钥，服务器上的密文到保留期限才删（没有密钥也打不开）。
-  - 旧版本客户端不认识这些指令，会继续显示原文。
+## Unsend and edit
 
-## @所有人
+- Commands: `{ type: "edit", target, text, at? }` and `{ type: "recall", target }`, where `target` is the message number (the seq in the server's log).
+- A client carries one out only when:
+  - it comes from the message's author within the time limit; edits apply to text messages only.
+  - or, for unsend, it comes from the owner or an admin (no time limit, but admins cannot unsend the owner's messages; in a one-to-one chat, each person can unsend only their own).
+- The **time limit** is 24 hours by default. The owner changes it under "Unsend and edit" in the Members panel (2 minutes / 1 hour / 24 hours / no limit). It is sent encrypted with the group settings and sent again when someone joins. The limit is measured from when the server received the message, so every member reaches the same verdict.
+- An edited message shows "edited" and sends no new notification. An @ mention edited out is no longer highlighted.
+- After an unsend, every device deletes the text, attachment details and reactions, and leaves a line such as "Dana unsent a message" in its place. Replies quoting it show "Message unsent".
+- Limits:
+  - Unsend asks the other clients to delete. People may already have read it or taken a screenshot, and a modified client can simply not delete.
+  - Offline devices carry it out when they come back. Devices that never had the message (they joined later) ignore the command.
+  - The opening of the original text included in a reply (for members who don't have the original) is not unsent or updated.
+  - Unsending an attachment deletes only the record and key on each device. The ciphertext on the server is deleted when it reaches the retention period (it can't be opened without the key).
+  - Older clients don't understand these commands and keep showing the original text.
 
-- 群主和管理员在 @ 列表里选「所有人」（或直接输入 `@所有人`），消息负载带 `all: true`。普通成员发来的同样内容只当普通文字。
-- 效果和被单独提到一样：群列表标出「@所有人」，页面开着时免打扰的群也提醒。和 @成员、@AI 共用一个列表，互不影响。
-- 和 @成员一样，页面关着且群设了免打扰时没有推送：服务器不知道消息里提到了谁。
+## @all
 
-## 群公告
+- The owner and admins pick "all" in the @ list (or type `@all`, or `@所有人`), and the payload carries `all: true`. The same text from an ordinary member is plain text.
+- The effect is the same as being mentioned by name: the chat list marks "[@all]", and while the page is open, even a muted group alerts. It shares one list with @member and @AI, and they don't interfere with each other.
+- As with @member, when the page is closed and the group is muted, there is no push notification: the server doesn't know who a message mentions.
 
-- 指令：`{ type: "notice", text }`，只认群主和管理员发的；空内容表示撤下。最多 2000 字。
-- 当前公告是群状态的一部分，显示在聊天顶部，点开看全文和发布人；有人进群时由群主或拉人的管理员重发一份（带原发布人和时间，老成员不会再被提醒）。
-- 发布新公告会提醒所有成员（和 @所有人一样），群里留一行「某某发布了群公告」。
-- 公告不受消息定时消失影响，直到被更新或撤下。
+## Announcements
 
-测试：`npm run test:edit`（协议）、`npm run test:edit-ui`（Chrome 里走界面）。
+- Command: `{ type: "notice", text }`, accepted only from the owner and admins. Empty text takes the announcement down. At most 2000 characters.
+- The current announcement is part of the group's state and shows at the top of the chat; tap it to see the full text and who posted it. When someone joins, the owner or the admin who added them sends it again (with the original poster and time, so existing members aren't alerted again).
+- Posting a new announcement alerts every member (like @all) and leaves a line such as "Dana posted an announcement" in the chat.
+- Announcements are not affected by disappearing messages. They stay until updated or taken down.
+
+Tests: `npm run test:edit` (protocol), `npm run test:edit-ui` (through the interface in Chrome).
