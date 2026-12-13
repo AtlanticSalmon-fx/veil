@@ -208,8 +208,8 @@ async function main() {
   const at = Date.now();
   await F.post({ type: "chats", set: { [ROOM]: { pin: true, at } }, ts: at });
   await waitFor(() => heard.some((h) => h.on === "F2"));
-  const got = heard.find((h) => h.on === "F2");
-  check("聊天置顶/归档：我的另一台设备收到", got?.set[ROOM]?.pin === true && got.set[ROOM].at === at && !got.full, JSON.stringify(got));
+  const heardOn2 = heard.find((h) => h.on === "F2");
+  check("聊天置顶/归档：我的另一台设备收到", heardOn2?.set[ROOM]?.pin === true && heardOn2.set[ROOM].at === at && !heardOn2.full, JSON.stringify(heardOn2));
   await A.post({ type: "chats", set: { [ROOM]: { arch: true, at: at + 1 } }, ts: at });
   await A.sendText("之后的一条");
   await waitFor(() => !!find(C, "之后的一条"));
