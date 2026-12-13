@@ -18,6 +18,7 @@ Both are built on the existing encrypted attachments (one AES-256-GCM key per fi
 
 - The folder icon in the group header. Three tabs: Images (thumbnails grouped by month; tap to enlarge, arrow keys to page), Files (tap to save), and Links (http/https links found in text messages). Every item can jump back to its message.
 - **The lists are built entirely on the device**: they scan the chat history already decrypted on this device. No query goes to the server, and the server has no endpoint to "list a group's attachments". Thumbnails and files are downloaded and decrypted on the device only when viewed or saved.
+  Older history comes from the device's search index (see [developer guide, "Local search"](development.md#local-search)) instead of reading the whole group's history into memory; the lists draw 60 items first and more as you scroll.
 - So whatever this device doesn't have isn't here either: messages from before you joined, history not synced to this device, and messages that have already disappeared. Once an attachment on the server passes the retention period and is deleted, its entry remains, but opening it says the attachment is gone.
 - Voice messages are not listed under Files. SVG goes under Files (download only, never shown inline, as in the chat).
 - Links open in a new window without referrer information (`noopener noreferrer`).

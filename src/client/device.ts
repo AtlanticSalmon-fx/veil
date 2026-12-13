@@ -713,7 +713,7 @@ export class VeilDevice {
    * it was revoked, or is being replaced by a new device in the same browser.
    */
   static async wipe(store: Store): Promise<void> {
-    for (const prefix of ["kp:", "room:", "msg:", "pin:", "ui:", "ai:", "vfy:", "kchg:", "lnk:"]) {
+    for (const prefix of ["kp:", "room:", "msg:", "ix:", "pin:", "ui:", "ai:", "vfy:", "kchg:", "lnk:"]) {
       for (const [k] of await store.list(prefix)) await store.del(k);
     }
     await store.del("device");

@@ -71,6 +71,7 @@ tests/resume.ts            Staying connected and signed in on phones: session re
 tests/mobile-ui.ts         Phone layout (touch emulation): back closes one layer at a time, Enter inserts a line break, height and stick-to-bottom with the keyboard open
 tests/startup.ts           Startup: the first script has no MLS library, a signed-in browser draws the chat list before the server answers, an expired session goes back to sign-in, the placeholder while chat code loads
 scripts/startup-bench.ts   Measures startup time (slow 4G + 4× CPU throttling); reports numbers, doesn't pass or fail
+scripts/search-bench.ts    Measures search and opening a group's files in a long history (4× CPU throttling); reports numbers, doesn't pass or fail
 tests/i18n.ts              Interface language: every message has English, no Chinese left unextracted (no server or browser needed)
 tests/i18n-ui.ts           English interface (Chrome): no Chinese left on any screen or panel, switching language takes effect at once and is remembered, server errors follow the page language
 tests/latency.ts           Latency measurement, with VEIL_URL pointing at a deployment
@@ -96,6 +97,7 @@ npm run test:vanish         # disappearing messages: permissions, sync, local/se
 npm run test:push           # push notifications: payload encrypted with the group id only, no push while present, mute, none after sign-out
 npm run test:pwa            # Chrome: installable, opens offline, pushes shown as notifications (npm run build first)
 npm run test:search         # local search: matching rules + searching, highlighting and jumping in Chrome (npm run build first)
+npm run test:search-index   # search index: building, updates on write/edit/recall/disappear, merging with messages in memory (no server or browser)
 npm run test:safety         # safety numbers: both sides match, verified, key change warning; comparing, opening links, scanning with a camera in Chrome (npm run build first)
 npm run test:onboarding     # onboarding, the recovery phrase reminder in the profile, blocking a recovery phrase pasted into a chat (npm run build first)
 npm run test:invites        # invite-only sign-up: codes work once, revoking, racing for a code; signing up with an invite link in Chrome (npm run build first)
@@ -316,6 +318,13 @@ Previews (sender and content) are off by default, and individual groups can be m
 The server has only ciphertext, so search can only happen on the device: "Search" on the left searches all groups, and the magnifier in a group's header searches only that group by default. It matches against records already decrypted on this device
 (every space-separated term must appear, quotes make a phrase, case and full/half width are ignored, and sender names can be searched too). Attachment file names and AI answers are found;
 system notices and messages that have disappeared aren't. Tapping a result jumps to the message. Search terms never leave the device. Only records on this device can be found.
+
+**Search index** (`src/client/searchIndex.ts`): each group keeps a small index on the device, one entry for every message that search or "Images, files and links" can show:
+its text, the text without formatting marks, its attachment (not voice messages), its links, and when it disappears. It lives in the same encrypted local store as the history (`ix:<group>:<bucket>`, 256 log sequence numbers per bucket),
+never leaves the device, and the server doesn't know it exists. It is updated as messages are written on the device (in `saveRoom`, right after the messages): an edit replaces the entry, a recall removes it, and disappearing messages leave the index together with the history
+(any code that deletes stored messages must call `dropped()`). Search and the files panel use "the newest messages in memory + the rest from the index", with the copy in memory winning,
+so the whole history is no longer read into memory and decrypted message by message. History from before the index existed is indexed once per group in the background, one group at a time, 20 seconds after starting; opening search before that builds it on the spot.
+Bump `IX_VERSION` when what an entry holds changes, and every group is indexed again. Benchmark: `scripts/search-bench.ts` (writes made-up messages straight into the local store, 4× CPU throttling, reports numbers only).
 
 ## @AI in groups
 

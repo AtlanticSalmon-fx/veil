@@ -1,6 +1,8 @@
 // A long history in the real page, in Chrome: only the newest messages are
 // drawn; scrolling up draws (and reads) older ones; a search result, a quote,
 // a pin and a thread further back than what is read still lead to their message.
+// Search and the room's files find them through the search index, without
+// reading the whole history into memory.
 // The history is put straight into the device's store (as in
 // scripts/history-bench.ts), as real messages become.
 // Run: npm run build && npm run dev, then npm run test:older-ui
@@ -60,6 +62,9 @@ async function main() {
         const m: any = { id: String(seq), seq, kind: "text", sender: me, text: `记录 #${i} 号`, epoch: 1, ts: base + i * 60_000 };
         if (i === n - 1) m.re = { id: String(1_000_005), sender: me, text: "记录 #5 号" };
         if (i >= n - 3 && i < n - 1) m.th = { id: String(1_000_008), sender: me, text: "记录 #8 号" };
+        if (i === 20) Object.assign(m, { kind: "file", text: "很早的报告.pdf", file: { id: "early", name: "很早的报告.pdf", mime: "application/pdf", size: 10, key: "AAAA", iv: "AAAA" } });
+        if (i === 30) m.text += " https://early.example/doc";
+        if (i >= n - 110 && i < n - 10) m.text += ` https://late.example/${i}`;
         await store.put(key(seq), m);
       }
       const saved = await store.get(`room:${room}`);
@@ -111,6 +116,40 @@ async function main() {
   await p.click(`#searchResults li[data-id="${seqId(3)}"]`).catch(() => {});
   await p.waitForSelector(`#log li[data-id="${seqId(3)}"]`, { timeout: 5000 }).catch(() => {});
   check("…and leads to it", await has(p, seqId(3)));
+
+  // Search and files go through the index: the history stays where it is.
+  await reopen();
+  await p.click("#searchRoom");
+  await p.fill("#searchInput", "很早的报告");
+  await p.waitForSelector(`#searchResults li[data-id="${seqId(20)}"]`, { timeout: 10000 }).catch(() => {});
+  const afterSearch = await p.evaluate((room) => (window as any).veilApp.client(room).messages.length, room);
+  check("search finds an old file by name, without reading the history into memory", !!(await p.$(`#searchResults li[data-id="${seqId(20)}"]`)) && afterSearch < N / 2, `${afterSearch} in memory`);
+  await p.evaluate((room) => (window as any).veilApp.client(room).sendText("索引之后来的 新消息"), room);
+  await p.fill("#searchInput", "索引之后来的");
+  await p.waitForFunction(() => document.querySelectorAll("#searchResults li").length === 1, null, { timeout: 10000 }).catch(() => {});
+  check("…and a message sent while it is open", (await p.locator("#searchResults li").count()) === 1);
+  await p.keyboard.press("Escape");
+  await p.click("#openFiles");
+  await p.click('#filesPanel [data-tab="files"]');
+  await p.waitForSelector("#sharedFiles li", { timeout: 10000 }).catch(() => {});
+  const filesText = (await p.textContent("#sharedFiles").catch(() => "")) ?? "";
+  await p.click('#filesPanel [data-tab="links"]');
+  await p.waitForSelector("#sharedLinks li", { timeout: 10000 }).catch(() => {});
+  const firstDrawn = await p.locator("#sharedLinks li").count();
+  for (let i = 0; i < 10 && !((await p.textContent("#sharedLinks")) ?? "").includes("early.example"); i++) {
+    await p.evaluate(() => {
+      const b = document.querySelector<HTMLElement>("#filesPanel .body")!;
+      b.scrollTop = b.scrollHeight;
+    });
+    await p.waitForTimeout(200);
+  }
+  const linksText = (await p.textContent("#sharedLinks").catch(() => "")) ?? "";
+  check("a long list is drawn a part at a time, more as it scrolls", firstDrawn <= 60 && (await p.locator("#sharedLinks li").count()) === 101, `${firstDrawn} first, ${await p.locator("#sharedLinks li").count()} after`);
+  const afterFiles = await p.evaluate((room) => (window as any).veilApp.client(room).messages.length, room);
+  check("the room's files list an old file and link, without reading the history into memory", filesText.includes("很早的报告.pdf") && linksText.includes("early.example") && afterFiles < N / 2, `${afterFiles} in memory`);
+  const ixKeys = await p.evaluate(async (room) => (await (window as any).veilApp.device.store.keys(`ix:${room}:`)).length, room);
+  check("…the index is kept on this device", ixKeys >= 2, `${ixKeys}`);
+  await p.click("#filesPanel header button");
 
   // A pin further back.
   await reopen();

@@ -12,6 +12,7 @@ import type { Hook } from "../shared/hook.js";
 import type { Saved } from "./saved.js";
 import type { VeilClient } from "./veil.js";
 import * as older from "./older.js";
+import * as searchIndex from "./searchIndex.js";
 import { scheduleSweep } from "./timeline.js";
 import type { Store } from "./store.js";
 import { type ChatMessage, type Notice, type Payload, type Profile, type TeamAi, cleanEditWindow, cleanTimer } from "./messages.js";
@@ -211,6 +212,7 @@ export async function initRoom(c: VeilClient, loaded?: LoadedRoom) {
   const now = Date.now();
   const gone = all.filter((m) => m.expiresAt !== undefined && m.expiresAt <= now);
   for (const m of gone) await c.device.store.del(msgKey(c.room, m));
+  searchIndex.dropped(c, gone.map((m) => m.id));
   c.messages = all.filter((m) => !gone.includes(m));
   await older.peekPins(c);
   // Older ones that disappear: found in the background, after starting.
@@ -218,6 +220,8 @@ export async function initRoom(c: VeilClient, loaded?: LoadedRoom) {
     const t = setTimeout(() => older.scanOlder(c).catch((e) => c.log(`[${c.name}/${c.room}] older history: ${e}`)), 3000);
     (t as { unref?: () => void }).unref?.();
   }
+  // A long history from before the search index: indexed once, in the background.
+  if (c.older.length) searchIndex.buildLater(c);
   scheduleSweep(c);
 }
 
@@ -233,6 +237,7 @@ export function saveRoom(c: VeilClient) {
     // History first: if we stop in between, the next start replays from the
     // old position and rewrites the same keys, so nothing is lost.
     for (const m of msgs) await c.device.store.put(msgKey(c.room, m), m);
+    await searchIndex.written(c, msgs);
     await c.device.store.put(`room:${c.room}`, rec);
   }).catch((e) => c.fail(e));
 }

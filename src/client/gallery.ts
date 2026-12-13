@@ -5,6 +5,7 @@
 // disappeared) is not here either.
 import type { ChatMessage } from "./veil.js";
 import { type FileRef, isInlineImage, isVoice } from "./files.js";
+import type { Entry } from "./searchIndex.js";
 
 export interface SharedFile {
   /** The message it came in. */
@@ -55,22 +56,42 @@ export function findLinks(text: string): string[] {
   return out;
 }
 
-/** Newest first. Voice messages are left out: they are talk, not files. */
-export function collectShared(messages: ChatMessage[]): Shared {
+/**
+ * Newest first: the messages in memory (the newest part of the history),
+ * then the older ones from the room's search index (`indexed`, in log
+ * order; ones also in `messages` are taken from there). Voice messages are
+ * left out: they are talk, not files.
+ */
+export function collectShared(messages: readonly ChatMessage[], indexed: readonly Entry[] = []): Shared {
   const out: Shared = { images: [], files: [], links: [] };
+  const now = Date.now();
+  const add = (id: string, sender: string, ts: number, file: FileRef | undefined, links: () => string[], text: string) => {
+    if (file) {
+      if (isVoice(file)) return;
+      (isInlineImage(file) ? out.images : out.files).push({ id, sender, ts, file });
+      return;
+    }
+    const seen = new Set<string>();
+    for (const url of links()) {
+      if (seen.has(url)) continue;
+      seen.add(url);
+      out.links.push({ id, sender, ts, url, host: new URL(url).host, text });
+    }
+  };
+  const inMemory = new Set<string>();
   for (let i = messages.length; i-- > 0; ) {
     const m = messages[i];
-    if (m.kind === "file" && m.file) {
-      if (isVoice(m.file)) continue;
-      (isInlineImage(m.file) ? out.images : out.files).push({ id: m.id, sender: m.sender, ts: m.ts, file: m.file });
-    } else if (m.kind === "text") {
-      const seen = new Set<string>();
-      for (const url of findLinks(m.text)) {
-        if (seen.has(url)) continue;
-        seen.add(url);
-        out.links.push({ id: m.id, sender: m.sender, ts: m.ts, url, host: new URL(url).host, text: m.text });
-      }
-    }
+    inMemory.add(m.id);
+    if (m.expiresAt !== undefined && m.expiresAt <= now) continue;
+    if (m.kind === "file" && m.file) add(m.id, m.sender, m.ts, m.file, () => [], m.text);
+    else if (m.kind === "text") add(m.id, m.sender, m.ts, undefined, () => findLinks(m.text), m.text);
+  }
+  for (let i = indexed.length; i-- > 0; ) {
+    const e = indexed[i];
+    if (inMemory.has(e.id) || (e.exp !== undefined && e.exp <= now)) continue;
+    if (e.kind === "file") {
+      if (e.file) add(e.id, e.sender, e.ts, e.file, () => [], e.text);
+    } else if (e.links) add(e.id, e.sender, e.ts, undefined, () => e.links!, e.text);
   }
   return out;
 }
