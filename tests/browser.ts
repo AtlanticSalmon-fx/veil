@@ -443,7 +443,7 @@ async function main() {
       options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
     });
     d.on("pageerror", (e) => consoleErrors.push(`alice#2: ${e.message}`));
-    d.on("console", (m) => m.type() === "error" && consoleErrors.push(`alice#2: ${m.text()}`));
+    d.on("console", (m) => m.type() === "error" && consoleErrors.push(`alice#2: ${m.text()}${m.location()?.url ? ` (${m.location().url})` : ""}`));
     t = Date.now();
     await a.click("#devicesBtn");
     await a.click("#addDevice");

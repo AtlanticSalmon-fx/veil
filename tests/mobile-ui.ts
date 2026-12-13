@@ -394,6 +394,9 @@ async function main() {
   check("点菜单外面收起「更多」，不会点到下面的东西", !(await p.isVisible("#moreMenu")) && !(await p.isVisible("#messageActions")) && (await active()) === room);
   await p.tap("#moreBtn");
   await p.tap("#muteRoom");
+  // The label changes once the server has the setting (notify.ts setMuted): a
+  // PUT that took longer than the next tap made this fail now and then.
+  await p.waitForFunction(() => document.querySelector("#muteRoom")?.textContent?.includes("取消免打扰"), null, { timeout: 5000 }).catch(() => {});
   await p.tap("#moreBtn");
   check("免打扰之后菜单里是「取消免打扰」", ((await p.innerText("#muteRoom")) ?? "").trim() === "取消免打扰");
   await p.tap("#muteRoom");

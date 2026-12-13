@@ -42,7 +42,7 @@ async function open(viewport: { width: number; height: number }, who: string): P
     options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
   });
   page.on("pageerror", (e) => errors.push(`${who}: ${e.message}`));
-  page.on("console", (m) => m.type() === "error" && !expected.test(m.text()) && !(loggedOut.has(who) && /status of 401/.test(m.text())) && errors.push(`${who}: ${m.text()}`));
+  page.on("console", (m) => m.type() === "error" && !expected.test(m.text()) && !(loggedOut.has(who) && /status of 401/.test(m.text())) && errors.push(`${who}: ${m.text()}${m.location()?.url ? ` (${m.location().url})` : ""}`));
   const d = { ctx, page, cdp, authenticatorId };
   all.push(d);
   return d;
