@@ -395,7 +395,8 @@ export async function checkStepUp(c: C, proof: { flowId?: string; response?: Aut
 // words), so nobody has to remember a random ID. Older clients send the
 // name instead; that still works.
 auth.post("/recover/options", async (c) => {
-  const body = await c.req.json<{ name?: unknown; identityKey?: unknown }>().catch(() => ({}) as { name?: unknown; identityKey?: unknown });
+  // A body that is not JSON: 400 (worker.ts onError).
+  const body = await c.req.json<{ name?: unknown; identityKey?: unknown }>();
   let name: string;
   if (typeof body.identityKey === "string" && body.identityKey) {
     const ik = body.identityKey.slice(0, 64);
