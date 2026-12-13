@@ -186,6 +186,10 @@ The alias defaults to `veil`; for another alias, set the repository variable `VE
   with `release` set to the tag (such as `v0.3.0`).
 - **To try a branch**: Run workflow on that branch with `release` empty; the signed APK is in that run's Artifacts.
 - The workflow checks the APK's signing certificate against the official fingerprint in `src/server/android.ts` and fails if they differ (in forks it only warns).
+- **Reproducible**: the APK is built unsigned by `scripts/apk-build.sh` in a pinned build image (`app/repro/Dockerfile`), then signed with
+  `apksigner` (Gradle itself no longer signs). The workflow checks that removing the signature gives that unsigned build back, and anyone can rebuild and compare with
+  `scripts/apk-verify.sh <tag>`. The Release also carries `veil-<version>-google-services.json`, which a rebuild needs.
+  See [reproducible-builds.md](reproducible-builds.md).
 - The app's version is Veil's version; `versionCode` = major×1000000 + minor×1000 + patch.
 
 Generating the key (once, on any computer with Java):
