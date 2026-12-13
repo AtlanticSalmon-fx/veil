@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { containsRecoveryPhrase } from "../../src/shared/recovery.js";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import NoticeDialog from "./NoticeDialog.vue";
-import { draftOf, flushDrafts, forwardable, setDraft, avatarOf, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, isBlocked, setBlocked, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, senderOf, room, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
+import { draftOf, forwardable, avatarOf, askAiInRoom, cancelAi, dismissAiRun, dismissUnread, dmPeer, isBlocked, setBlocked, summarizable, unreadWhenOpened, guard, isFavorite, markRead, mentionsMe, nameOf, senderOf, room, setFavorite, systemText, toast, trustOf, ui } from "../session.js";
 import { shorten, type Quote } from "../../src/shared/chat.js";
 import { plainOf } from "../../src/shared/markdown.js";
-import { isAiMention } from "../../src/client/ai.js";
 import MembersPanel from "./MembersPanel.vue";
 import FileBubble from "./FileBubble.vue";
 import AiConfirm from "./AiConfirm.vue";
@@ -28,15 +26,13 @@ import ExportDialog from "./ExportDialog.vue";
 import VoiceBubble from "./VoiceBubble.vue";
 import VoiceRecorder from "./VoiceRecorder.vue";
 import { isVoice } from "../../src/client/files.js";
-import { hasAllTag, previewText, timerText } from "../../src/client/veil.js";
+import { previewText, timerText } from "../../src/client/veil.js";
 import MessageText from "./MessageText.vue";
 import { useFormatKeys } from "../room/formatKeys.js";
 import { backCloses } from "../nav.js";
-import { enterSends } from "../viewport.js";
 import { $t, listJoin } from "../i18n/index.js";
 import T from "../i18n/T.vue";
 import MessageActions, { type Action } from "./MessageActions.vue";
-import { onHold, sheetMode } from "../longpress.js";
 import { isPhone } from "../layout.js";
 import { clock, dayLabel as dayLine, time, until } from "../room/format.js";
 import { useMentions } from "../room/mentions.js";
@@ -45,6 +41,8 @@ import { useReceipts } from "../room/receipts.js";
 import { useStickyBottom } from "../room/scroll.js";
 import { useAttachments } from "../room/attachments.js";
 import { useHistory } from "../room/history.js";
+import { useComposer } from "../room/composer.js";
+import { useActionSheet } from "../room/sheet.js";
 import type { Msg } from "../room/types.js";
 
 const props = defineProps<{ id: string }>();
@@ -52,18 +50,6 @@ const entry = computed(() => (void ui.tick, room(props.id)));
 const c = computed(() => entry.value?.client);
 // What I typed here and did not send is still there when I come back (session/drafts.ts).
 const text = ref(draftOf(props.id));
-/** The draft, put aside while the input holds a message being edited. */
-let draftAside = "";
-watch(text, (v) => !editing.value && setDraft(props.id, v));
-onBeforeUnmount(flushDrafts);
-// Opened straight from a link while this device's drafts were still being read.
-watch(() => ui.drafts[props.id], (d) => d && !text.value && !editing.value && (text.value = d));
-// A reply typed into a notification that could not be sent there (appFeatures.ts).
-watch(() => ui.draft, (d) => {
-  if (d?.room !== props.id) return;
-  text.value = text.value ? `${text.value}\n${d.text}` : d.text;
-  ui.draft = null;
-}, { immediate: true });
 const showMembers = ref(false);
 /** The open thread: id of the message it hangs off. */
 const thread = ref("");
@@ -200,55 +186,10 @@ async function jump() {
   showShared([id]);
 }
 
-const send = guard(async () => {
-  const v = text.value.trim();
-  if (!v || !c.value) return;
-  if (containsRecoveryPhrase(v)) throw new Error($t("这条消息里有一整串恢复密钥，已经拦下，没有发出。恢复密钥只抄在纸上，不要发给任何人。"));
-  if (editing.value) {
-    const m = byId.value.get(editing.value);
-    const at = mentionedIn(v);
-    const id = editing.value;
-    cancelEdit();
-    if (m && v !== m.text) await c.value.editText(id, v, at);
-    return;
-  }
-  if (isAiMention(v)) {
-    if (!aiOn.value) throw new Error(c.value.role === "owner" ? $t("本群还没开启 @AI：在「成员」里打开") : $t("群主没有开启本群的 @AI"));
-    asking.value = v; // confirm first: this leaves the encryption
-    return;
-  }
-  // Members picked from the @ list whose "@name" is still in the text.
-  const at = mentionedIn(v);
-  const re = replyTo.value;
-  text.value = "";
-  replyTo.value = "";
-  mentioned.clear();
-  scrollDown(true);
-  // "@所有人" from the owner or an admin reaches everyone (others' is plain text).
-  const all = c.value.canManage && !peer.value && hasAllTag(v);
-  await c.value.sendText(v, { re: re || undefined, at, all });
-});
-
 // ---- edit and recall ------------------------------------------------------------------
 
-/** Id of my message being edited: its text is in the input until sent or cancelled. */
+/** Id of my message being edited: its text is in the input until sent or cancelled (room/composer.ts). */
 const editing = ref("");
-function startEdit(m: Msg) {
-  if (!editing.value) draftAside = text.value;
-  editing.value = m.id;
-  replyTo.value = "";
-  tapped.value = "";
-  text.value = m.text;
-  mentioned.clear();
-  for (const u of m.at ?? []) mentioned.set(u, c.value!.displayName(u));
-  input.value?.focus();
-}
-function cancelEdit() {
-  editing.value = "";
-  text.value = draftAside;
-  draftAside = "";
-  mentioned.clear();
-}
 const recall = guard(async (m: Msg) => {
   tapped.value = "";
   await c.value!.recall(m.id);
@@ -289,39 +230,13 @@ const replying = computed(() => {
   const m = replyTo.value && byId.value.get(replyTo.value);
   return m && m.kind !== "system" ? quoteOf({ id: m.id, sender: m.sender }) : null;
 });
-// The message being edited was recalled or disappeared meanwhile.
-watch(() => !editing.value || byId.value.get(editing.value)?.kind === "text", (ok) => !ok && cancelEdit());
 // The answered message disappeared (timer) before the reply was sent.
 watch(replying, (r) => !r && (replyTo.value = ""));
-function reply(m: Msg) {
-  replyTo.value = m.id;
-  tapped.value = "";
-  input.value?.focus();
-}
 const openQuote = (q: Quote) => goTo(q.id);
 
 // ---- actions on a phone ---------------------------------------------------------------
 
-// Holding a message brings its actions up in a sheet from the bottom
-// (MessageActions.vue). On a wide screen with a mouse they sit beside the
-// bubble instead, shown on hover.
-/** Id of the message whose sheet is open. */
-const sheet = ref("");
-const sheetMsg = computed(() => {
-  const m = sheet.value ? byId.value.get(sheet.value) : undefined;
-  return m && m.kind !== "system" ? m : undefined;
-});
-// Recalled or disappeared while the sheet was open.
-watch(sheetMsg, (m) => !m && (sheet.value = ""));
-onHold(logEl, "li[data-id] .bubble", (el) => {
-  input.value?.blur(); // the keyboard would cover half the sheet
-  sheet.value = el.closest<HTMLElement>("li[data-id]")?.dataset.id ?? "";
-});
-function tapBubble(m: Msg) {
-  // A narrow window with a mouse: there is nothing to hold with, a click opens the sheet.
-  if (sheetMode()) return void (!window.matchMedia("(pointer: coarse)").matches && (sheet.value = m.id));
-  tapped.value = tapped.value === m.id ? "" : m.id;
-}
+// The sheet itself is room/sheet.ts (set up at the end, once the actions are); which actions it offers:
 const sheetActions = computed<Action[]>(() => {
   void ui.tick;
   const m = sheetMsg.value;
@@ -341,26 +256,6 @@ const sheetActions = computed<Action[]>(() => {
   if (reportable(m)) out.push({ key: "report", label: $t("举报"), icon: Flag, danger: true });
   return out;
 });
-function sheetPick(key: string) {
-  const m = sheetMsg.value;
-  sheet.value = "";
-  if (!m) return;
-  if (key === "reply") reply(m);
-  else if (key === "thread") openThread(threadId(m));
-  else if (key === "copy") copyText(m);
-  else if (key === "forward") forward(m);
-  else if (key === "pin") togglePin(m);
-  else if (key === "fav") toggleFav(m);
-  else if (key === "task") toTask(m);
-  else if (key === "edit") startEdit(m);
-  else if (key === "recall") recall(m);
-  else if (key === "report") report(m);
-}
-function sheetReact(emoji: string) {
-  const m = sheetMsg.value;
-  sheet.value = "";
-  if (m) react(m, emoji);
-}
 // ---- forward and polls --------------------------------------------------------------
 
 /** The message being forwarded (ForwardDialog.vue). */
@@ -431,6 +326,25 @@ async function showShared(ids: string[]) {
   setTimeout(() => (highlight.value = []), 2500);
 }
 
+// ---- the message box ------------------------------------------------------------------
+
+// Ctrl/Cmd+B, I, E around the selection (there is no toolbar: the syntax is typed).
+const { formatKey } = useFormatKeys(text, input);
+const { send, startEdit, cancelEdit, reply, onKey } = useComposer({
+  id: props.id, c, text, input, editing, replyTo, tapped, byId, aiOn, peer, asking,
+  mentions: { mentioned, mentionedIn, pick, cands, choose },
+  formatKey,
+  scrollDown,
+});
+
+const { sheet, sheetMsg, tapBubble, sheetPick, sheetReact } = useActionSheet({
+  byId, logEl, input, tapped, react,
+  actions: {
+    reply, copy: copyText, forward, pin: togglePin, fav: toggleFav, task: toTask, edit: startEdit, recall, report,
+    thread: (m) => openThread(threadId(m)),
+  },
+});
+
 const showFiles = ref(false);
 const showExport = ref(false);
 // The back button closes these one at a time, the last opened first.
@@ -450,43 +364,7 @@ for (const [isOpen, close] of [
   [forwarding, () => (forwarding.value = undefined)],
   [showPoll, () => (showPoll.value = false)],
 ] as const) backCloses(isOpen, close);
-// Ctrl/Cmd+B, I, E around the selection (there is no toolbar: the syntax is typed).
-const { formatKey } = useFormatKeys(text, input);
-// The input grows with its text, up to a few lines.
-watch(text, async () => {
-  await nextTick();
-  const el = input.value;
-  if (!el) return;
-  el.style.height = "auto";
-  el.style.height = Math.min(el.scrollHeight, 160) + "px";
-});
 
-function onKey(e: KeyboardEvent) {
-  if (pick.value && cands.value.length && !e.isComposing) {
-    const n = cands.value.length;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      pick.value.index = (pick.value.index + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
-      return;
-    }
-    if (e.key === "Enter" || e.key === "Tab") {
-      e.preventDefault();
-      choose(cands.value[Math.min(pick.value.index, n - 1)]);
-      return;
-    }
-    if (e.key === "Escape") {
-      pick.value = null;
-      return;
-    }
-  }
-  if (formatKey(e)) return;
-  if (e.key === "Escape" && replyTo.value) replyTo.value = "";
-  if (e.key === "Escape" && editing.value) cancelEdit();
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && enterSends()) {
-    e.preventDefault();
-    send();
-  }
-}
 </script>
 
 <template>
