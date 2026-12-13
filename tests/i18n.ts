@@ -41,7 +41,7 @@ const CALLS = new Set(["$t", "tr", "translate"]);
 const PASS_THROUGH = ["src/shared/i18n/index.ts", "src/server/lang.ts", "web/i18n/T.vue"];
 
 function scanJs(ast: any, file: string, src: string) {
-  const walk = (node: any, parent: any, key: string | null) => {
+  const walk = (node: any, _parent: any, _key: string | null) => {
     if (!node || typeof node.type !== "string") return;
     if (node.type === "ImportDeclaration" || node.type.startsWith("TS")) {
       if (node.type !== "TSAsExpression" && node.type !== "TSNonNullExpression" && node.type !== "TSSatisfiesExpression") return;

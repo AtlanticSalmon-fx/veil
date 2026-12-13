@@ -44,9 +44,11 @@ npm run dev        # 本地服务 http://localhost:8787
 
 ```bash
 npm run typecheck                # 服务端（tsc）和界面，含 .vue 模板（vue-tsc）
+npm run lint                     # ESLint；`npm run lint -- --fix` 自动修能修的
 npm run test:all                 # 全部，和 CI 跑的一样，要几分钟
 npm run test:all -- node         # 只跑不需要 Chrome 的
 npm run test:all -- e2e links    # 只跑点名的几套
+npm run coverage                 # 带覆盖率跑 Node 端测试，报告在 coverage/index.html
 ```
 
 先停掉 `npm run dev`：`test:all` 会给每套测试各起一份全新的本地服务，用的是同一个端口。Chrome 不在 `/usr/bin/google-chrome` 的话，用 `CHROME_PATH` 指定路径。

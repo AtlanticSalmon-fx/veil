@@ -74,7 +74,7 @@ moderation.post("/reports", requireUser, async (c) => {
   if (!NAME_RE.test(user) || user === c.var.user) return c.json({ error: "bad user" }, 400);
   if (!REASONS.includes(b.reason as (typeof REASONS)[number])) return c.json({ error: "bad reason" }, 400);
   if (b.note !== undefined && (typeof b.note !== "string" || b.note.length > NOTE_MAX)) return c.json({ error: "bad note" }, 400);
-  let messages: { text: string; at: number }[] = [];
+  const messages: { text: string; at: number }[] = [];
   if (b.messages !== undefined) {
     if (!Array.isArray(b.messages) || b.messages.length > MESSAGES_MAX) return c.json({ error: "bad messages" }, 400);
     for (const m of b.messages as { text?: unknown; at?: unknown }[]) {

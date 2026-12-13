@@ -136,6 +136,8 @@ class InlineParser {
   /** "delimiter:end" for which no closing delimiter was found: do not look again. */
   private dead = new Set<string>();
   private cands: { user: string; tag: string }[];
+  /** See addressEnd(). */
+  private addrEnd?: Int32Array;
 
   constructor(private s: string, mentions: Mentions) {
     this.cands = mentions
@@ -269,6 +271,30 @@ class InlineParser {
     return out;
   }
 
+  /**
+   * For every index i: where a link address that starts at i ends, that is
+   * the first space, or the first ")" not closing a "(" opened after i
+   * (s.length if neither). Worked out once, from the end backwards, so that
+   * text with many "[x](" in a row does not scan the same stretch again for
+   * each of them.
+   */
+  private addressEnd(): Int32Array {
+    if (this.addrEnd) return this.addrEnd;
+    const s = this.s;
+    const f = new Int32Array(s.length + 1);
+    f[s.length] = s.length;
+    for (let i = s.length - 1; i >= 0; i--) {
+      const c = s[i];
+      if (c === ")" || isSpace(c)) f[i] = i;
+      else if (c === "(") {
+        // The part after "(" ends at the ")" that closes it: go on from there.
+        const inner = f[i + 1];
+        f[i] = s[inner] === ")" ? f[inner + 1] : inner;
+      } else f[i] = f[i + 1];
+    }
+    return (this.addrEnd = f);
+  }
+
   /** "[label](address)" starting at the "[" at `open`. */
   private link(open: number, end: number, depth: number): { nodes: Inline[]; end: number } | null {
     const s = this.s;
@@ -282,16 +308,8 @@ class InlineParser {
     }
     if (j >= end || s[j] !== "]" || s[j + 1] !== "(" || j === open + 1) return null;
     // The address: no spaces, brackets inside it balanced; then maybe a "title".
-    let k = j + 2;
-    let level = 0;
-    const stop = Math.min(end, k + URL_MAX);
-    for (; k < stop; k++) {
-      if (s[k] === "(") level++;
-      else if (s[k] === ")") {
-        if (level === 0) break;
-        level--;
-      } else if (isSpace(s[k])) break;
-    }
+    const stop = Math.min(end, j + 2 + URL_MAX);
+    let k = Math.min(this.addressEnd()[j + 2], stop);
     const dest = s.slice(j + 2, k);
     if (k < stop && s[k] !== ")") {
       const m = /^[ \t]+(?:"[^"\n]{0,200}"|'[^'\n]{0,200}')[ \t]*\)/.exec(s.slice(k, k + 220));

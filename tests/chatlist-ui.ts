@@ -1,7 +1,7 @@
 // Pinning and archiving chats in the list, through the real page, in Chrome.
 // Run: npm run build && npm run dev, then npm run test:chatlist-ui
 // VEIL_SHOTS=<folder> also saves screenshots.
-import { chromium, type Page } from "playwright-core";
+import { chromium } from "playwright-core";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const SHOTS = process.env.VEIL_SHOTS;

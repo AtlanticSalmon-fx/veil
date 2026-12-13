@@ -44,9 +44,11 @@ Where things are:
 
 ```bash
 npm run typecheck                # server (tsc) and the browser app, .vue templates included (vue-tsc)
+npm run lint                     # ESLint; `npm run lint -- --fix` fixes what it can
 npm run test:all                 # everything, the way CI runs it; takes several minutes
 npm run test:all -- node         # only the suites that do not need Chrome
 npm run test:all -- e2e links    # only the suites you name
+npm run coverage                 # the Node-side suites with coverage; report in coverage/index.html
 npm run test:all -- --runtime workerd   # the same against the self-hosted server (needs Python 3 and `pip install pycapnp`)
 ```
 

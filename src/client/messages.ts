@@ -158,6 +158,8 @@ export const REACTIONS_MAX = 20;
  */
 export function cleanReaction(x: unknown): string {
   if (typeof x !== "string" || !x || x.length > 32) return "";
+  // The class lists the parts emoji are made of, joiners and keycap mark included, on purpose.
+  // eslint-disable-next-line no-misleading-character-class
   if (!/^(?:[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200d\ufe0f\u20e3#*0-9]|[\u{e0020}-\u{e007f}])+$/u.test(x)) return "";
   if (!/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(x)) return "";
   // One grapheme where the browser can tell; otherwise the pattern above has to do.

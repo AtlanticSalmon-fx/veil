@@ -6,3 +6,4 @@ wrangler.deploy.jsonc
 backups/
 .selfhost/
 tests/interop/openmls/target/
+coverage/

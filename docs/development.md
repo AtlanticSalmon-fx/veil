@@ -131,11 +131,18 @@ New tests must be registered in `SUITES` in `scripts/test-all.mjs` for CI to run
 
 | Job | What it does |
 |---|---|
-| Type check, build, version record | `tsc`, `vite build`, @AI unit tests; the version in `package.json` has a CHANGELOG entry; PRs can't change or delete existing migration files, and new migrations must be numbered last |
+| Type check, build, version record | `tsc`, ESLint, `vite build`, @AI unit tests; the version in `package.json` has a CHANGELOG entry; PRs can't change or delete existing migration files, and new migrations must be numbered last |
 | Tests (node 1/2, 2/2) | Those without a browser: e2e, devices, metadata, security, chat and so on (`chrome: false` in `SUITES` in `scripts/test-all.mjs`), split in two and run at once (`--shard`) |
 | Tests (browser 1/3–3/3) | Those driving Chrome (`chrome: true`), split in three and run at once, using the runner's own Chrome |
 | Self-hosted (workerd 1/2, 2/2) | The Node tests again against workerd (in two parts); the first part also builds the Docker image, runs e2e on docker compose, and tries backup and restore |
-| ci | Summary: fails if any job above fails. **Branch protection only needs this one as required** |
+| Coverage | Merges the coverage the Node test parts recorded and reports it (numbers in the job summary, full report as the `coverage-report` artifact). No threshold, and not part of `ci` |
+| ci | Summary: fails if any job above (except Coverage) fails. **Branch protection only needs this one as required** |
+
+### Lint and coverage
+
+`npm run lint` runs ESLint (`eslint.config.js`): the recommended rules of ESLint, typescript-eslint and eslint-plugin-vue, minus a few that fight the house style (`a && b()` as a statement, empty `catch {}`, control characters in sanitizing regexes). Errors fail CI; warnings (`any` in src/ and web/, a prop named like an import) only show up. `npm run lint -- --fix` fixes what it can. It goes through `scripts/lint.cjs` because typescript-eslint needs the TypeScript compiler API, which TypeScript 7 does not have: the script points it at the TypeScript 6 from `@typescript/typescript6` (the same trick as `npm run typecheck:web`), and `overrides` in `package.json` lets typescript-eslint install next to TypeScript 7.
+
+`npm run coverage` runs the Node-side suites with V8 coverage on and writes `coverage/index.html` (`npm run coverage -- e2e persist` for some suites only). It measures `src/client/` and `src/shared/` as those suites run them; the server (in workerd) and the page (in Chrome) are not measured yet.
 
 ### Fuzz testing
 

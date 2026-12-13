@@ -39,7 +39,6 @@ type Person = Awaited<ReturnType<typeof person>>;
 const deviceFor = (p: Person, store = new MemoryStore()) =>
   new VeilDevice({ name: p.name, baseUrl: BASE, identityKey: p.keyPair, fetch: p.http.fetch, wsHeaders: p.http.wsHeaders, store });
 const find = (c: VeilClient, text: string) => c.messages.find((m) => m.kind === "text" && m.text === text);
-const dump = (room: string) => fetch(`${BASE}/api/rooms/${room}/debug/dump`).then((r) => r.json() as Promise<any>);
 
 
 /** Send a payload as-is, the way a modified client could. */

@@ -48,7 +48,7 @@ export const clientIp = (req: Request) => req.headers.get("cf-connecting-ip") ??
  */
 export function ipBucket(ip: string): string {
   if (!ip.includes(":")) return ip;
-  let [head, tail] = ip.toLowerCase().split("::");
+  const [head, tail] = ip.toLowerCase().split("::");
   const h = head ? head.split(":") : [];
   const t = tail !== undefined && tail ? tail.split(":") : [];
   const groups = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t];

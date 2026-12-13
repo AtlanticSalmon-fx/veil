@@ -68,7 +68,6 @@ export function literal(v: unknown): string {
   if (typeof v === "number") return Number.isFinite(v) ? String(v) : "NULL";
   if (typeof v === "boolean") return v ? "1" : "0";
   if (typeof v === "string") {
-    // eslint-disable-next-line no-control-regex
     if (/[\x00-\x1f]/.test(v)) return `CAST(X'${hex(te.encode(v))}' AS TEXT)`;
     return `'${v.replace(/'/g, "''")}'`;
   }

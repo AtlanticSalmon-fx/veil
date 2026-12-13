@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, watchEffect } from "vue";
-import { draftOf, roomAvatar, createRoom, dmPeer, guard, isArchived, isPinned, lastText, setArchived, setPinned, logout, nameOf, senderOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
+import { draftOf, roomAvatar, createRoom, dmPeer, guard, isArchived, isPinned, lastText, setArchived, setPinned, logout, senderOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
 import { previewText } from "../../src/client/veil.js";
 import { plainOf } from "../../src/shared/markdown.js";
 import ScanDialog from "./ScanDialog.vue";

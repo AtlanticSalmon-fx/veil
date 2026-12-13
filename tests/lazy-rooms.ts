@@ -304,13 +304,33 @@ async function main() {
   // 7. A room that keeps waking becomes hot and stays connected.
   const H = rooms[7];
   await waitFor(() => LB.open.length === 0, 10000);
+  // The three wakes have to fall within hotMs (9 s here). Between them the
+  // test used to wait for the room to go idle; but each connect also starts
+  // a device sync after a random 2.5-6 s (defaultSyncDelay, for a member),
+  // and the room counts as busy until it has run, so two rounds took 7-14 s
+  // and the first wake was sometimes too old by the third. Here the device
+  // sync runs at once and the sweep runs as if idleMs had passed: what is
+  // tested is the counting, not the timers.
+  LB.c(H).syncDelay = () => 0;
+  // Alice keeps the room open, so that her sends do not wait for her side to connect.
+  LA.lazy.setActive(H);
+  await waitFor(() => LA.c(H).connected);
+  const trace: string[] = [];
+  const t7 = Date.now();
   for (let i = 0; i < 3; i++) {
+    const h0 = LB.heard.length, w0 = LB.lazy.warmed;
+    trace.push(`${i}@${Date.now() - t7}ms:${LB.c(H).open ? "open" : "closed"}`);
     await LA.c(H).sendText(`吵 ${i}`);
+    trace.push(`sent@${Date.now() - t7}`);
     await waitFor(() => texts(LB.c(H)).includes(`吵 ${i}`), 4000);
-    if (i < 2) await waitFor(() => !LB.c(H).open, 8000);
+    trace.push(`got@${Date.now() - t7} heard ${LB.heard.slice(h0).filter((e) => e.room === H).map((e) => e.t).join("+") || "-"} warmed +${LB.lazy.warmed - w0}`);
+    if (i < 2) {
+      await waitFor(() => (LB.lazy.sweep(Date.now() + FAST.idleMs + 1), !LB.c(H).open), 8000);
+    }
   }
+  LA.lazy.setActive("");
   await sleep(FAST.idleMs + 1500);
-  check("10 分钟内被叫醒 3 次的群：升为热群，不再断开", LB.c(H).open && LB.c(H).connected);
+  check("10 分钟内被叫醒 3 次的群：升为热群，不再断开", LB.c(H).open && LB.c(H).connected, trace.join(" "));
 
   // 8. The room on screen stays connected; the one before it stays hot.
   LB.lazy.setActive(rooms[0]);
