@@ -63,6 +63,12 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
     return;
   }
   if (p.type === "unknown") return;
+  if (p.type === "chats") {
+    // My own list of pinned and archived chats, from another device of
+    // mine. In any other room, or from anyone else, it means nothing.
+    if (c.personal && sender === c.name) c.onChats?.(p.set, !!p.full);
+    return;
+  }
   if (p.type === "pin") {
     const k = savedKey(p.item);
     const had = c.pins.some((x) => savedKey(x) === k);
@@ -591,6 +597,7 @@ export function noteMembership(c: VeilClient, seq: number, by: string, before: L
   if (added && !byMe && c.role === "owner" && c.groupAvatar) {
     people.resendMeta(c).catch((e) => c.log(`[${c.name}] resend avatar: ${e}`));
   }
+  if (added && !byMe) c.onAdded?.();
   // Nor anyone's display name: everyone introduces themselves again
   // (whoever added them already did, in afterAdd()).
   if (added && !byMe) people.scheduleProfile(c);

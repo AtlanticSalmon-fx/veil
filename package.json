@@ -44,6 +44,8 @@
     "test:chat-ui": "tsx tests/chat-ui.ts",
     "test:threads": "tsx tests/threads.ts",
     "test:threads-ui": "tsx tests/threads-ui.ts",
+    "test:chatlist": "tsx tests/chatlist.ts",
+    "test:chatlist-ui": "tsx tests/chatlist-ui.ts",
     "test:edit": "tsx tests/edit.ts",
     "test:polls": "tsx tests/polls.ts",
     "test:polls-ui": "tsx tests/polls-ui.ts",

@@ -37,7 +37,7 @@ Webhook 让群外的程序（CI、监控工具、备份脚本）往群里发通�
       # ... 你的构建和测试 ...
       - name: 通知团队
         if: always()            # 前面的步骤失败了也发
-        uses: AtlanticSalmon-fx/veil/notify@main
+        uses: AtlanticSalmon-fx/veil/notify@v0.5.0
         with:
           config: ${{ secrets.VEIL_WEBHOOK }}
           status: ${{ job.status }}
@@ -63,7 +63,7 @@ jobs:
   notify:
     runs-on: ubuntu-latest
     steps:
-      - uses: AtlanticSalmon-fx/veil/notify@main
+      - uses: AtlanticSalmon-fx/veil/notify@v0.5.0
         with:
           config: ${{ secrets.VEIL_WEBHOOK }}
           lang: zh
@@ -71,7 +71,7 @@ jobs:
 
 需要知道的几点：
 
-- `@main` 跟随最新版本。想自己决定什么时候更新，就换成某个版本的 tag（`v0.5.0` 或之后的）或提交的 SHA。
+- `@v0.5.0` 是一个发布版本的 tag，只有你改它时这一步才会变。更新的版本见 [Releases](https://github.com/AtlanticSalmon-fx/veil/releases) 页面。想锁得最死，可以把 tag 换成那个版本的提交 SHA。也可以写 `@main`，它跟随还没发布的最新代码，随时可能变。
 - 从 fork 提的 PR 触发的 workflow 拿不到 secret，这一步在那种情况下会失败并说明原因。可以加 `if: github.event.pull_request.head.repo.fork != true`，或者改在 `workflow_run` 触发的 workflow 里通知。
 - 发出去的就是你在通知里看到的那些内容。仓库名、分支、提交说明和其他内容一样被加密，所以 Veil 服务器不知道一个群在关注哪个仓库。
 
@@ -80,7 +80,7 @@ jobs:
 下载这个文件一次（或者从本仓库的代码里复制）：
 
 ```sh
-curl -fsSLo veil-notify.mjs https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/notify/veil-notify.mjs
+curl -fsSLo veil-notify.mjs https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/v0.5.0/notify/veil-notify.mjs
 ```
 
 把配置串放进环境变量 `VEIL_WEBHOOK`，或者放进一个只有你能读的文件，然后发送：

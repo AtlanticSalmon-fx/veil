@@ -1,77 +1,79 @@
-# 抗量子加密（X-Wing）
+English | [中文](pq.zh-CN.md)
 
-要防的是「现在截获，将来解密」：有人现在录下服务器上的密文或网络流量，等将来有了能用的量子计算机，再破解当时的密钥交换。
-所以密钥交换（KEM）要现在就换；签名只防将来的实时冒充，可以晚些再换。完整的设计和取舍见设计文档（项目内部，2026-12）。
+# Post-quantum encryption (X-Wing)
 
-## 用的套件
+The threat is "harvest now, decrypt later": someone records ciphertext on the server or network traffic today, and once usable quantum computers exist, breaks the key exchange from back then.
+So the key exchange (KEM) has to change now. Signatures only protect against live impersonation in the future, so they can change later. The full design and trade-offs are in the design document (internal to the project, 2026-12).
 
-| | 原来的 | 抗量子 |
+## Cipher suites
+
+| | Original | Post-quantum |
 |---|---|---|
-| 名字 | `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` | `MLS_256_XWING_AES128GCM_SHA256_Ed25519` |
-| 编号 | 1 | 0xf013（ts-mls 的私有编号，IANA 还没分配正式编号） |
-| 密钥交换 | X25519 | X-Wing：X25519 + ML-KEM-768 混合，两种都被攻破才失守 |
-| 加密、哈希、签名 | AES-128-GCM、SHA-256、Ed25519 | 相同 |
+| Name | `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` | `MLS_256_XWING_AES128GCM_SHA256_Ed25519` |
+| Number | 1 | 0xf013 (a private number in ts-mls; IANA hasn't assigned an official one yet) |
+| Key exchange | X25519 | X-Wing: a hybrid of X25519 and ML-KEM-768, broken only if both are |
+| Encryption, hash, signature | AES-128-GCM, SHA-256, Ed25519 | The same |
 
-抗量子套件对应 [draft-ietf-mls-pq-ciphersuites](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/) 的第一个套件
-（`MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519`，KEM 0x647a 就是 X-Wing）。签名仍是 Ed25519，所以**每台设备现有的 MLS 签名密钥和设备证书在两种套件里都能用**，
-不用重新签发。哈希都是 SHA-256，所以 KeyPackageRef 的算法也一样。
+The post-quantum suite matches the first suite in [draft-ietf-mls-pq-ciphersuites](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/)
+(`MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519`, where KEM 0x647a is X-Wing). Signatures are still Ed25519, so **each device's existing MLS signing key and device certificate work in both suites**,
+with nothing to reissue. Both hash with SHA-256, so KeyPackageRef uses the same algorithm too.
 
-## 分几步上线
+## Rollout steps
 
-MLS 规定一个群的套件终身不变，而且旧页面（Service Worker 缓存、没关的标签页）收到 X-Wing 的 Welcome 会直接失败，所以分步做：
+MLS fixes a group's suite for its whole life, and old pages (Service Worker caches, tabs left open) fail outright on an X-Wing Welcome, so it happens in steps:
 
-1. **双套件支持**（已上线）：客户端能读写两种套件的群，每台设备两种 KeyPackage 各备 5 个，新设备的历史记录用 X-Wing 加密。
-2. **新群用 X-Wing**：服务器默认告诉客户端新群用 X-Wing（`GET /api/keypackages` 返回 `pq: true`）。部署者可以用仓库变量 `VEIL_PQ=off` 关掉，新群就仍用原套件、老群也不升级。
-3. **老群自动升级**：群主或管理员的设备在群里所有设备都有 X-Wing KeyPackage 时，用 MLS 的 ReInit 把群换到 X-Wing。成员、群名、设置、本地聊天记录都不变。
+1. **Both suites supported** (live): clients can read and write groups in either suite, each device keeps 5 KeyPackages of each kind, and a new device's history is encrypted with X-Wing.
+2. **New groups use X-Wing**: by default the server tells clients to create new groups with X-Wing (`GET /api/keypackages` returns `pq: true`). Deployers can turn this off with the repository variable `VEIL_PQ=off`, so new groups keep the original suite and old groups are not upgraded.
+3. **Old groups upgrade automatically**: once every device in a group has an X-Wing KeyPackage, a device of the owner or an admin moves the group to X-Wing with MLS ReInit. Members, the group name, settings and local chat history stay the same.
 
-第 2、3 步在同一版里。拉人进 X-Wing 群时，如果对方的设备还是旧页面（只有原套件的 KeyPackage），会提示「需要对方刷新一次页面或更新 App」。
+Steps 2 and 3 shipped in the same version. When adding someone to an X-Wing group whose device is still on an old page (with only original-suite KeyPackages), the interface says they need to reload the page once or update the app.
 
-## 老群怎么升级（ReInit）
+## How old groups upgrade (ReInit)
 
-MLS（RFC 9420 §11.2）不能改一个群的套件，只能「结束旧群、开一个接续它的新群」：
+MLS (RFC 9420 §11.2) can't change a group's suite; it can only "end the old group and start a new one that continues it":
 
-1. **结束旧群**：群主或管理员的设备先问服务器，旧群里的设备是不是都有 X-Wing KeyPackage（`POST /api/keypackages/pq-ready`，只查不领；一个月没打开过的设备、已吊销的设备不算）。都有就提交一个只含 ReInit 提议的提交（新套件、新群 id `<房间>/pq1`）。
-   服务器只接受群主和管理员的 ReInit，接受后把群的 epoch 归零、清掉发送令牌，**在新群开始之前不接受任何消息和提交**。每个成员处理完这个提交，旧群就「暂停」了。
-2. **开新群**：同一台设备马上领取旧群里其他每台设备的 X-Wing KeyPackage，建新群并把它们都加进来。这个提交带着从旧群导出的 resumption PSK，所以加入的人能确认新群确实接续旧群。服务器检查：只能是群主或管理员、新群 id 和 ReInit 声明的一致、只加现有成员的设备。之后服务器只认新群的帧（按 MLS 帧头里的群 id），旧群迟到的消息和提交都被退回。
-3. **加入新群**：每台设备用 Welcome 和暂停的旧群加入（`joinGroupFromReinit`），并核对新群里的设备都在旧群里。
+1. **End the old group**: the owner's or an admin's device first asks the server whether every device in the old group has an X-Wing KeyPackage (`POST /api/keypackages/pq-ready`, which checks without claiming; devices not opened for a month and revoked devices don't count). If so, it sends a commit containing only a ReInit proposal (new suite, new group id `<room>/pq1`).
+   The server accepts ReInit only from the owner and admins. Once it accepts, it resets the group's epoch to zero, clears the send tokens, and **accepts no messages or commits until the new group starts**. As each member processes this commit, the old group is "suspended" for them.
+2. **Start the new group**: the same device immediately claims an X-Wing KeyPackage for every other device in the old group, creates the new group and adds them all. This commit carries a resumption PSK exported from the old group, so those joining can confirm the new group really continues the old one. The server checks that it comes from the owner or an admin, that the new group id matches the one declared in the ReInit, and that it adds only devices of existing members. From then on the server accepts only frames for the new group (by the group id in the MLS frame header), and late messages and commits for the old group are rejected.
+3. **Join the new group**: each device joins with the Welcome and the suspended old group (`joinGroupFromReinit`), and checks that every device in the new group was in the old one.
 
-几种情况：
+Some cases:
 
-- **升级过程中写的消息**不会丢：先存在发件箱里，新群建好后从新群发出。加人、移人等提交会等升级完成（最多等 1 分钟）。
-- **当时离线的设备**：回来后先处理 ReInit，再用一直留在服务器上的 Welcome 加入新群。Welcome 可能先于 ReInit 到（连上时服务器先发 Welcome），客户端会先存着。
-- **没能马上加进新群的设备**（领不到 X-Wing KeyPackage）：和新设备一样，等它上传了 KeyPackage，由群里其他设备加进来。
-- **结束旧群的设备在第 2 步前断开**：其他在线的群主或管理员等 20 到 40 秒，没等到新群就自己建。它回来后照常用 Welcome 加入。
-- 群里没有群主或管理员在线时，旧群一直不升级，照常使用。
+- **Messages written during the upgrade** aren't lost: they wait in the outbox and are sent in the new group once it exists. Commits that add or remove people wait for the upgrade to finish (up to 1 minute).
+- **Devices offline at the time**: when they come back, they process the ReInit first, then join the new group with the Welcome that stays on the server. The Welcome may arrive before the ReInit (the server sends Welcomes first on connect), so the client holds on to it.
+- **Devices that couldn't be added to the new group right away** (no X-Wing KeyPackage available): like a new device, they are added by other devices in the group once they upload KeyPackages.
+- **The device that ended the old group disconnects before step 2**: other online owners or admins wait 20 to 40 seconds, and if no new group appears, create it themselves. When the first device comes back, it joins with the Welcome as usual.
+- If no owner or admin is online, the old group simply isn't upgraded and keeps working.
 
-客户端代码在 `src/client/upgrade.ts`，服务器在 `src/server/room.ts`（`reinit`、`newGroup`）。成员核对提交时（`src/client/commit.ts`）只接受服务器同意过的 ReInit。
+The client code is in `src/client/upgrade.ts`, the server in `src/server/room.ts` (`reinit`, `newGroup`). When members check commits (`src/client/commit.ts`), they accept only a ReInit the server has approved.
 
-## 第 1 步改了什么
+## What step 1 changed
 
-- **KeyPackage 池按套件分开**（迁移 `0018_pq_suite.sql`）：服务器接受两种套件，每个用户每种最多 50 个；领取时按群的套件领，不带 `suite` 就是原套件（旧客户端）。
-  `GET /api/keypackages` 新增 `counts`（按套件 id 计数），`count` 仍只算原套件，旧页面照常补充。
-- **客户端**：`VeilDevice` 同时加载两种套件（X-Wing 的代码 `@hpke/hybridkem-x-wing` 约 11 KB gzip，登录后才加载；加载失败就只用原套件）。
-  每个群按自己的套件取 MLS 上下文（`VeilClient.ctx`、`device.ctxFor`）。新群的套件由 `VeilDeviceOptions.groupSuite` 决定，默认原套件。
-- **新设备历史同步 v2**：新设备请求时同时给出 X25519 和 X-Wing 两把 HPKE 公钥（各自签名，D1 新列 `pub2`/`sig2`）。认识 v2 的设备用 X-Wing 加密（包头 `VH2`），旧设备照旧用 X25519。
-- **更大的提交**：X-Wing 下加人、换密钥的提交约大 4 倍（200 台设备的群，换密钥提交约 330 KB、Welcome 约 430 KB，base64）。
-  提交和 Welcome 的上限从 256 KB 提到 1 MB（`MAX_COMMIT_FRAME`）；聊天消息仍是 256 KB。
-- **Welcome 只存一份**：一个提交加几台设备，内容存在 `welcome_data`，`welcome` 只记给谁。
+- **KeyPackage pools are split by suite** (migration `0018_pq_suite.sql`): the server accepts both suites, at most 50 per user per suite. Claims take the group's suite; a claim without `suite` means the original suite (old clients).
+  `GET /api/keypackages` gains `counts` (per suite id), while `count` still counts only the original suite, so old pages top up as before.
+- **Client**: `VeilDevice` loads both suites (the X-Wing code, `@hpke/hybridkem-x-wing`, is about 11 KB gzipped and loads only after sign-in; if it fails to load, only the original suite is used).
+  Each group gets the MLS context for its own suite (`VeilClient.ctx`, `device.ctxFor`). The suite for new groups comes from `VeilDeviceOptions.groupSuite`, defaulting to the original.
+- **New-device history sync v2**: when a new device asks for history, it offers two HPKE public keys, X25519 and X-Wing (each signed; new D1 columns `pub2`/`sig2`). Devices that know v2 encrypt with X-Wing (header `VH2`); older devices keep using X25519.
+- **Larger commits**: under X-Wing, commits that add people or rotate keys are about 4 times larger (in a group of 200 devices, a key rotation commit is about 330 KB and a Welcome about 430 KB, base64).
+  The limit for commits and Welcomes went from 256 KB to 1 MB (`MAX_COMMIT_FRAME`); chat messages stay at 256 KB.
+- **Welcomes are stored once**: when a commit adds several devices, the content is stored in `welcome_data`, and `welcome` records only who it is for.
 
-顺带做了元数据清单里的 A、B（见 [metadata.md](metadata.zh-CN.md) §4.5）：
+Items A and B from the metadata list were done along the way (see [metadata.md](metadata.md) §4.5):
 
-- **B**：设备入群、状态存好后发 `{t: "joined", seq}`，群删掉它的 Welcome。已入群的设备再收到旧 Welcome 时也会回这一条，所以旧数据也会清掉。
-- **A**：提交的提交人（账号、设备）过了群的保留期就清空（消息永久保留时按 30 天）。客户端从 MLS 签名读出提交人；认自己的提交靠发送时的随机 id。
+- **B**: after a device joins a group and saves its state, it sends `{t: "joined", seq}` and the group deletes its Welcome. A device already in the group that receives an old Welcome answers the same way, so old data gets cleaned up too.
+- **A**: a commit's committer (account, device) is cleared once it passes the group's retention period (30 days when messages are kept forever). Clients read the committer from the MLS signature, and recognize their own commits by a random id chosen when sending.
 
-## 测试
+## Tests
 
-`npm run test:pq`：两种 KeyPackage、X-Wing 群加人和收发消息、新设备自动入群、同一设备上两种群并存、历史记录 v2、提交大小上限、Welcome 去重和入群后删除、提交人清空后离线设备照常追上。
+`npm run test:pq`: both kinds of KeyPackage, adding people and sending messages in an X-Wing group, new devices joining automatically, both kinds of group on one device, history v2, the commit size limit, Welcome deduplication and deletion after joining, and offline devices catching up after committers are cleared.
 
-`npm run test:pq-upgrade`：新群默认 X-Wing；普通成员的 ReInit 被拒；有设备没有 X-Wing KeyPackage 时不升级；群主升级、升级中发的消息从新群发出；离线成员回来后加入新群；升级后新设备用 X-Wing 入群；结束旧群的群主离开后管理员接手、群主回来也能加入。
+`npm run test:pq-upgrade`: new groups default to X-Wing; an ordinary member's ReInit is refused; no upgrade while some device lacks an X-Wing KeyPackage; the owner upgrades, and messages sent during the upgrade go out in the new group; offline members join the new group when they come back; after the upgrade, new devices join with X-Wing; when the owner who ended the old group leaves, an admin takes over, and the owner can still join on return.
 
-还没做：X-Wing 本身的官方测试向量（[draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/)）。
-IETF 的 MLS 测试向量不含私有编号的套件，`npm run test:mls-vectors` 只覆盖原套件。
+Not done yet: the official test vectors for X-Wing itself ([draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/)).
+The IETF MLS test vectors don't include suites with private numbers, so `npm run test:mls-vectors` covers only the original suite.
 
-## 风险
+## Risks
 
-- **套件编号将来会变**：IANA 分配正式编号后，ts-mls 可能改用新编号。锁定 ts-mls 版本，到时再用 ReInit 换一次。
-- **实现未审计**：ts-mls 和 `@hpke/hybridkem-x-wing`（0.7 版）都没有审计。混合方案的好处是 ML-KEM 部分出问题时，仍有 X25519 兜底。
-- **不改的**：推送（RFC 8291，浏览器标准）、Passkey、身份密钥和设备证书的签名（Ed25519）。
+- **The suite number will change**: once IANA assigns an official number, ts-mls may switch to it. ts-mls is pinned, and a ReInit can switch again when the time comes.
+- **The implementations are unaudited**: neither ts-mls nor `@hpke/hybridkem-x-wing` (version 0.7) has been audited. The upside of the hybrid is that if the ML-KEM part fails, X25519 still holds.
+- **Unchanged**: push (RFC 8291, a browser standard), passkeys, and the signatures on identity keys and device certificates (Ed25519).
