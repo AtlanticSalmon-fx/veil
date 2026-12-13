@@ -3,10 +3,11 @@
 // The list is built from messages this device has already decrypted
 // (src/client/gallery.ts); pictures and files are fetched and decrypted
 // here only when looked at or saved.
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { backCloses } from "../nav.js";
 import { jumpTo, nameOf, room, ui } from "../session.js";
 import { collectShared, type SharedFile } from "../../src/client/gallery.js";
+import * as searchIndex from "../../src/client/searchIndex.js";
 import { formatSize, safeMime } from "../../src/client/files.js";
 import { ChevronLeft, ChevronRight, Download, EyeOff, FileText, FolderOpen, Link2, MessageSquareText, X } from "@lucide/vue";
 import { cachedFile } from "../fileCache.js";
@@ -17,7 +18,9 @@ const props = defineProps<{ room: string }>();
 const emit = defineEmits<{ close: [] }>();
 
 const c = computed(() => (void ui.tick, room(props.room)?.client));
-const shared = computed(() => (void ui.tick, collectShared(c.value?.messages ?? [])));
+/** Bumped when the room's search index (the older part of the history) has been read. */
+const indexed = ref(0);
+const shared = computed(() => (void ui.tick, void indexed.value, collectShared(c.value?.messages ?? [], c.value ? searchIndex.entries(c.value) : [])));
 type Tab = "images" | "files" | "links";
 const tab = ref<Tab>("images");
 const TABS: { id: Tab; label: () => string }[] = [
@@ -25,9 +28,13 @@ const TABS: { id: Tab; label: () => string }[] = [
   { id: "files", label: () => $t("文件") },
   { id: "links", label: () => $t("链接") },
 ];
-// Open on the first tab that has something, once the whole history is read.
+// Open on the first tab that has something, once the whole history is there.
 onMounted(async () => {
-  await c.value?.loadAll().catch((e) => console.warn("older messages", e));
+  const cl = c.value;
+  if (cl?.hasOlder && !searchIndex.isLoaded(cl)) {
+    await searchIndex.load(cl).catch((e) => console.warn("search index", e));
+    indexed.value++;
+  }
   tab.value = TABS.find((t) => shared.value[t.id].length)?.id ?? "images";
 });
 
@@ -39,11 +46,32 @@ function when(ts: number) {
   if (now.getFullYear() === d.getFullYear()) return d.toLocaleDateString(locale(), { month: "numeric", day: "numeric" });
   return d.toLocaleDateString(locale());
 }
-/** Pictures by month, newest first. */
+// A long history can share hundreds of files and thousands of links:
+// drawing them all at once took most of the time the panel needed to open
+// (scripts/search-bench.ts). A step at a time, more as the list scrolls.
+const STEP = 60;
+const limit = ref(STEP);
+watch(tab, () => (limit.value = STEP));
+const shownFiles = computed(() => shared.value.files.slice(0, limit.value));
+const shownLinks = computed(() => shared.value.links.slice(0, limit.value));
+const more = computed(() => shared.value[tab.value].length > limit.value);
+const sentinel = ref<HTMLElement>();
+let moreIo: IntersectionObserver | undefined;
+watch(sentinel, (el) => {
+  moreIo?.disconnect();
+  if (!el) return;
+  moreIo = new IntersectionObserver((es) => {
+    if (es.some((e) => e.isIntersecting)) limit.value += STEP;
+  }, { root: el.closest(".body"), rootMargin: "300px" });
+  moreIo.observe(el);
+});
+onBeforeUnmount(() => moreIo?.disconnect());
+
+/** Pictures by month, newest first (as many as are drawn). */
 const months = computed(() => {
   const out: { label: string; items: SharedFile[] }[] = [];
   const now = new Date();
-  for (const f of shared.value.images) {
+  for (const f of shared.value.images.slice(0, limit.value)) {
     const d = new Date(f.ts);
     const label = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? $t("本月") : d.toLocaleDateString(locale(), { year: "numeric", month: "long" });
     if (out[out.length - 1]?.label === label) out[out.length - 1].items.push(f);
@@ -139,7 +167,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
         </template>
 
         <ul v-else-if="tab === 'files'" id="sharedFiles" class="list">
-          <li v-for="f in shared.files" :key="f.id" :data-id="f.id">
+          <li v-for="f in shownFiles" :key="f.id" :data-id="f.id">
             <span class="ficon"><FileText /></span>
             <button type="button" class="info" :disabled="busy === f.id" :title="$t('保存到这台设备')" @click="save(f)">
               <span class="fname">{{ f.file.name }}</span>
@@ -152,7 +180,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
         </ul>
 
         <ul v-else id="sharedLinks" class="list">
-          <li v-for="(l, i) in shared.links" :key="l.id + i" :data-id="l.id">
+          <li v-for="(l, i) in shownLinks" :key="l.id + i" :data-id="l.id">
             <span class="ficon"><Link2 /></span>
             <a class="info" :href="l.url" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" :title="l.url">
               <span class="fname">{{ l.host }}</span>
@@ -163,6 +191,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
           </li>
           <p v-if="!shared.links.length" class="muted small empty">{{ $t('还没有链接。') }}</p>
         </ul>
+        <div v-if="more" ref="sentinel" class="more-sentinel" aria-hidden="true"></div>
       </div>
     </section>
 
@@ -190,6 +219,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--side-hover); }
 .tabs button { flex: 1; min-height: 0; margin: 0; padding: .35rem .5rem; border: 0; border-radius: 9px; background: none; box-shadow: none; color: var(--muted); font-weight: 500; cursor: pointer; }
 .tabs button.on { background: var(--raised); color: var(--text); box-shadow: var(--shadow-1); }
+.more-sentinel { height: 1px; }
 .tabs .n { margin-left: .35rem; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .note { gap: .35rem; align-items: flex-start; margin: 0; }
 .note svg { margin-top: .2rem; flex: none; }

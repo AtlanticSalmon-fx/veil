@@ -36,6 +36,7 @@ const SUITES = [
   { name: "markdown", server: false, chrome: false },
   { name: "export", server: false, chrome: false },
   { name: "persist", server: false, chrome: false },
+  { name: "search-index", server: false, chrome: false },
   { name: "chatlist", server: false, chrome: false },
   { name: "e2e", server: true, chrome: false },
   { name: "older", server: true, chrome: false },

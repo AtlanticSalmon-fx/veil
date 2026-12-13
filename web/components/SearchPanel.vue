@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { jumpTo, room, roomTitle, search, ui } from "../session.js";
 import { highlightParts, terms } from "../../src/client/search.js";
+import * as searchIndex from "../../src/client/searchIndex.js";
 import { Bot, EyeOff, Paperclip, Search, X } from "@lucide/vue";
 import { $t, locale } from "../i18n/index.js";
 
@@ -13,16 +14,20 @@ const q = ref("");
 const scope = ref<"room" | "all">(props.room ? "room" : "all");
 const input = ref<HTMLInputElement>();
 onMounted(() => input.value?.focus());
-// Search covers the whole history on this device: read what is not read yet.
+// Search covers the whole history on this device: the part not in memory
+// through each room's search index (read once; built first if not there yet).
 const reading = ref(false);
+/** Bumped when an index has been read, so the results include it. */
+const indexed = ref(0);
 watch(
   scope,
   async (s) => {
-    const list = (s === "room" && props.room ? [props.room] : [...ui.roomIds]).map((id) => room(id)?.client).filter((x) => x?.hasOlder);
+    const list = (s === "room" && props.room ? [props.room] : [...ui.roomIds]).map((id) => room(id)?.client).filter((x) => x?.hasOlder && !searchIndex.isLoaded(x));
     if (!list.length) return;
     reading.value = true;
-    await Promise.all(list.map((x) => x!.loadAll().catch((e) => console.warn("older messages", e))));
+    await Promise.all(list.map((x) => searchIndex.load(x!).catch((e) => console.warn("search index", e))));
     reading.value = false;
+    indexed.value++;
   },
   { immediate: true },
 );
@@ -34,6 +39,7 @@ const roomName = computed(() => {
 const words = computed(() => terms(q.value));
 const result = computed(() => {
   void ui.tick; // new messages, disappearing ones
+  void indexed.value;
   return search(q.value, scope.value === "room" ? props.room : undefined);
 });
 
