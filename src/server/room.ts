@@ -353,7 +353,12 @@ export class Room extends RoomBase {
     if (msg.t === "joined") return this.onJoined(user, device, msg);
     if (msg.t === "commit" || msg.t === "app") {
       const max = msg.t === "commit" ? MAX_COMMIT_FRAME : MAX_FRAME;
-      if (typeof msg.data !== "string" || msg.data.length > max || (msg.t === "commit" && msg.welcome !== undefined && String(msg.welcome).length > MAX_COMMIT_FRAME)) {
+      // A welcome that is not a string is junk: String() of it can throw
+      // (an object whose toString is not a function), so it is refused as is.
+      if (msg.t === "commit" && msg.welcome !== undefined && typeof msg.welcome !== "string") {
+        return this.send(ws, { t: "error", id: msg.id, error: "bad welcome" });
+      }
+      if (typeof msg.data !== "string" || msg.data.length > max || (msg.t === "commit" && typeof msg.welcome === "string" && msg.welcome.length > MAX_COMMIT_FRAME)) {
         return this.send(ws, { t: "error", id: msg.id, error: "frame too large" });
       }
       const h = frameHeader(msg.data);

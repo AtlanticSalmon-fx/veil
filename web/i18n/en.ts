@@ -36,6 +36,7 @@ const en: Dict = {
 
   // ---- before signing in (App, AuthScreen, PhraseScreen, UnlockScreen, LinkScreen) ----
   "演示站：所有数据每天清空，请不要存放真实内容": "Demo: everything is wiped daily. Don't put anything real here",
+  "了解 Veil": "About Veil",
   "端到端加密的团队聊天": "End-to-end encrypted team chat",
   "这台设备已被移除": "This device was removed",
   "你在另一台设备上移除了它。它已退出登录，并离开了所有的群；这台设备上的密钥和聊天记录已清除。":

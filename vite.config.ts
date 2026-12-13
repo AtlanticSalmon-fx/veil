@@ -3,6 +3,7 @@ import vue from "@vitejs/plugin-vue";
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import type { Plugin } from "vite";
+import { headersFile } from "./src/shared/pageHeaders";
 
 // Shown in the admin panel, so a deployer can tell which release is running.
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
@@ -43,11 +44,30 @@ function llmsTxt(): Plugin {
   };
 }
 
+// Security headers for static assets (src/shared/pageHeaders.ts, which the
+// Worker also uses for the pages it serves itself).
+function headers(): Plugin {
+  return {
+    name: "veil-headers",
+    apply: "build",
+    closeBundle() {
+      writeFileSync(new URL("./dist/_headers", import.meta.url), headersFile());
+    },
+  };
+}
+
 // The web app lives in web/ and is built into dist/, which the Worker serves
 // as static assets (wrangler.jsonc). Run `npm run build` before `npm run dev`.
 export default defineConfig({
   root: "web",
-  plugins: [vue(), serviceWorkerBuild(), llmsTxt()],
+  plugins: [vue(), serviceWorkerBuild(), llmsTxt(), headers()],
   define: { __VEIL_VERSION__: JSON.stringify(version) },
-  build: { outDir: "../dist", emptyOutDir: true, sourcemap: true, target: "es2022" },
+  build: {
+    outDir: "../dist",
+    emptyOutDir: true,
+    sourcemap: true,
+    target: "es2022",
+    // The app, and a short page about Veil (/about, linked from a demo's notice).
+    rollupOptions: { input: { main: "web/index.html", about: "web/about.html" } },
+  },
 });

@@ -11,6 +11,8 @@ export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_
   /** One per user: tells their devices what changed (sync.ts). */
   SYNC: DurableObjectNamespace<Sync>;
   DB: D1Database;
+  /** The web app's files (wrangler.jsonc assets.binding): / and /about are served through page.ts. */
+  ASSETS?: Fetcher;
   /** "1" turns on /debug routes. Set only by `npm run dev`, never in production. */
   VEIL_DEBUG?: string;
   RP_ID?: string;

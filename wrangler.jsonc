@@ -3,7 +3,10 @@
   "name": "veil-poc",
   "main": "src/server/worker.ts",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./dist" },
+  // / and /about go through the Worker first, which adds the link-preview
+  // details only the request knows (src/server/page.ts); everything else is
+  // served as it is.
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/", "/about"] },
   "durable_objects": {
     "bindings": [
       { "name": "ROOM", "class_name": "Room" },

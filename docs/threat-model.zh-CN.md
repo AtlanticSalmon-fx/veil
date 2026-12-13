@@ -102,7 +102,7 @@
 
 - 全部走 HTTPS（Cloudflare）。会话 Cookie 是 `__Host-` 前缀、`HttpOnly`、`Secure`、`SameSite=Strict`。
 - 改数据的接口检查 `Origin`，WebSocket 也检查。
-- 网页有 CSP：只运行本站下发的脚本，不允许内联脚本和 `eval`，不允许被其他网站嵌入（防点击劫持），见 `web/public/_headers`。
+- 网页有 CSP：只运行本站下发的脚本，不允许内联脚本和 `eval`，不允许被其他网站嵌入（防点击劫持），见 `src/shared/pageHeaders.ts`。
 - 登录、注册、找回、链接设备、上传附件、建群、领取 KeyPackage、生成注册邀请都有频率限制。
 - 注册默认开放，但要过 Cloudflare Turnstile 人机验证，每个 IP 每小时有注册上限；可以改成只限邀请，见 [deploy.md](deploy.zh-CN.md#谁能注册)。
 - 新账号默认不能用部署者的 Workers AI（管理员开通），每人每天有上限。

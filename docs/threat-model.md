@@ -103,7 +103,7 @@ A member can see every message in the group; that is what a chat is for. They ca
 
 - Everything goes over HTTPS (Cloudflare). The session cookie has the `__Host-` prefix and is `HttpOnly`, `Secure` and `SameSite=Strict`.
 - Endpoints that change data check `Origin`, and so does the WebSocket.
-- The pages have a CSP: only scripts served by the site run, inline scripts and `eval` are not allowed, and other sites cannot embed the pages (against clickjacking). See `web/public/_headers`.
+- The pages have a CSP: only scripts served by the site run, inline scripts and `eval` are not allowed, and other sites cannot embed the pages (against clickjacking). See `src/shared/pageHeaders.ts`.
 - Sign-in, registration, recovery, device linking, attachment upload, group creation, KeyPackage claims and sign-up invitations are all rate-limited.
 - Sign-up is open by default but goes through Cloudflare Turnstile, with an hourly cap per IP. It can be made invite-only: see [deploy.md](deploy.md#who-can-sign-up).
 - New accounts cannot use the deployer's Workers AI by default (an admin enables it), and each person has a daily cap.

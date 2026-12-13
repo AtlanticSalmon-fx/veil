@@ -1,0 +1,135 @@
+/* The about page (web/about.html): the app's "frost" look (web/styles.css)
+   on one scrolling page. Solid blue, no gradient fills, line icons. */
+:root {
+  --fill: #2f6bf6;
+  --fill-hover: #2459dc;
+  --bg: #eef0f7;
+  --mesh:
+    radial-gradient(50% 55% at 5% 0%, #dbe6ff, transparent 70%),
+    radial-gradient(45% 50% at 100% 100%, #dfe9fb, transparent 70%);
+  --panel: rgba(255, 255, 255, .6);
+  --glass-line: rgba(255, 255, 255, .8);
+  --glass-shadow: 0 10px 40px rgba(30, 35, 90, .08), 0 1px 2px rgba(30, 35, 90, .05);
+  --line: rgba(20, 24, 50, .08);
+  --text: #171a2b;
+  --muted: #646a84;
+  --accent: #2a5fe8;
+  --accent-soft: rgba(47, 107, 246, .1);
+  --warn-bg: rgba(255, 196, 87, .2);
+  --warn-text: #6b4a05;
+  --warn-line: rgba(214, 158, 46, .45);
+  --ring: 0 0 0 3px rgba(47, 107, 246, .22);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b0d18;
+    --mesh:
+      radial-gradient(50% 55% at 5% 0%, rgba(60, 100, 230, .26), transparent 70%),
+      radial-gradient(45% 50% at 100% 100%, rgba(50, 90, 200, .16), transparent 70%);
+    --panel: rgba(28, 31, 52, .55);
+    --glass-line: rgba(255, 255, 255, .09);
+    --glass-shadow: 0 10px 40px rgba(0, 0, 0, .35);
+    --line: rgba(255, 255, 255, .08);
+    --text: #eef0fa;
+    --muted: #a0a5c0;
+    --accent: #8eb0ff;
+    --accent-soft: rgba(110, 150, 255, .16);
+    --warn-bg: rgba(255, 196, 87, .12);
+    --warn-text: #ffdd9c;
+    --warn-line: rgba(255, 196, 87, .3);
+    color-scheme: dark;
+  }
+}
+
+/* Both languages are in the page; the other one is hidden. */
+html[lang^="zh"] .en,
+html:not([lang^="zh"]) .zh,
+[hidden] {
+  display: none !important;
+}
+
+* { box-sizing: border-box; }
+html { background: var(--bg) var(--mesh) fixed; min-height: 100%; }
+body {
+  margin: 0;
+  color: var(--text);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  padding: 0 max(20px, env(safe-area-inset-left)) env(safe-area-inset-bottom) max(20px, env(safe-area-inset-right));
+}
+a { color: var(--accent); }
+:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 8px; }
+
+.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.ic.big { width: 26px; height: 26px; color: var(--fill); stroke-width: 1.8; }
+
+.top, main, footer { max-width: 920px; margin: 0 auto; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-weight: 650; font-size: 18px; }
+.top-links { display: flex; align-items: center; gap: 4px; }
+.lang, .gh {
+  font: inherit; font-size: 14px; color: var(--muted); background: none; border: 0; cursor: pointer;
+  padding: 6px 10px; border-radius: 10px; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+}
+.lang:hover, .gh:hover { color: var(--text); background: var(--accent-soft); }
+.lang[aria-pressed="true"] { color: var(--text); font-weight: 600; }
+
+.hero { padding: 48px 0 32px; }
+h1 { font-size: clamp(32px, 6vw, 52px); line-height: 1.12; letter-spacing: -.02em; margin: 0 0 18px; font-weight: 700; }
+.lead { font-size: clamp(17px, 2.2vw, 19px); color: var(--muted); max-width: 720px; margin: 0 0 28px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.btn {
+  display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border-radius: 999px;
+  text-decoration: none; font-weight: 600; font-size: 15px; color: var(--text);
+  background: var(--panel); border: 1px solid var(--glass-line); box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(30px) saturate(1.4); -webkit-backdrop-filter: blur(30px) saturate(1.4);
+}
+.btn:hover { border-color: var(--line); }
+.btn.primary { background: var(--fill); color: #fff; border-color: transparent; }
+.btn.primary:hover { background: var(--fill-hover); }
+.demo-note {
+  margin: 24px 0 0; padding: 12px 16px; border-radius: 14px; max-width: 720px; font-size: 14px;
+  background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-line);
+}
+
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 8px 0 14px; }
+.card, .panel {
+  background: var(--panel); border: 1px solid var(--glass-line); box-shadow: var(--glass-shadow);
+  border-radius: 22px; backdrop-filter: blur(30px) saturate(1.4); -webkit-backdrop-filter: blur(30px) saturate(1.4);
+}
+.card { padding: 22px; }
+.card h2 { font-size: 17px; margin: 12px 0 6px; }
+.card p { margin: 0; color: var(--muted); font-size: 15px; }
+.panel { padding: 26px 26px 24px; margin-bottom: 14px; }
+.panel h2 { font-size: 20px; margin: 0 0 16px; }
+
+.flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; counter-reset: f; }
+.flow li { position: relative; padding: 16px; border-radius: 16px; border: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+.flow li strong { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
+/* A thin arrow between the boxes. */
+.flow li + li::before {
+  content: ""; position: absolute; left: -22px; top: 50%; width: 16px; height: 1.5px; background: var(--muted); opacity: .6;
+}
+.flow li + li::after {
+  content: ""; position: absolute; left: -11px; top: calc(50% - 4px); width: 6px; height: 6px;
+  border-top: 1.5px solid var(--muted); border-right: 1.5px solid var(--muted); transform: rotate(45deg); opacity: .6;
+}
+.small { font-size: 14px; color: var(--muted); margin: 16px 0 0; }
+
+.steps { margin: 0 0 20px; padding-left: 22px; }
+.steps li { margin: 6px 0; }
+.steps li::marker { color: var(--fill); font-weight: 700; }
+
+.warn { font-size: 14px; color: var(--muted); margin: 18px 0 0; }
+footer { padding: 28px 0 40px; font-size: 13px; color: var(--muted); }
+footer a { color: inherit; }
+
+@media (max-width: 720px) {
+  .hero { padding: 24px 0 24px; }
+  .cards { grid-template-columns: 1fr; }
+  .flow { grid-template-columns: 1fr; gap: 22px; }
+  .flow li + li::before { left: 50%; top: -17px; width: 1.5px; height: 12px; }
+  .flow li + li::after { left: calc(50% - 3px); top: -10px; transform: rotate(135deg); }
+  .panel { padding: 20px; }
+}

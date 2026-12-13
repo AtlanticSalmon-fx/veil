@@ -21,7 +21,10 @@ watchEffect(() => document.documentElement.classList.toggle("demo", !!ui.registr
 </script>
 
 <template>
-  <p v-if="ui.registration.demo" id="demoBanner" class="demo-banner">{{ $t('演示站：所有数据每天清空，请不要存放真实内容') }}</p>
+  <p v-if="ui.registration.demo" id="demoBanner" class="demo-banner">
+    <span class="demo-text">{{ $t('演示站：所有数据每天清空，请不要存放真实内容') }}</span>
+    <a id="demoAbout" href="/about">{{ $t('了解 Veil') }}</a>
+  </p>
   <OpenInApp />
   <ChatScreen v-if="ui.view === 'chat'" />
   <main v-else class="center">
