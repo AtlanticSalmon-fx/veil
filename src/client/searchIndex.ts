@@ -19,7 +19,6 @@ import type { Store } from "./store.js";
 import { type FileRef, isVoice } from "./files.js";
 import { findLinks } from "./gallery.js";
 import { plainOf } from "../shared/markdown.js";
-import { keySeq } from "./persist.js";
 
 /** Bump when what an entry holds changes: every index is built again. */
 export const IX_VERSION = 1;
@@ -66,6 +65,8 @@ const bucketOf = (seq: number) => Math.floor(seq / BUCKET);
 const prefix = (room: string) => `ix:${room}:`;
 const bucketKey = (room: string, b: number) => prefix(room) + String(b).padStart(8, "0");
 const versionKey = (room: string) => prefix(room) + "v";
+/** The log seq in a message key (persist.ts keySeq; not imported from there, which brings the MLS library into the first page load). */
+const keySeq = (k: string) => parseInt(k.slice(k.lastIndexOf(":") + 1), 10);
 /** The room in a message key `msg:<room>:<seq>.<n>` (room ids may contain ":"). */
 const keyRoom = (k: string) => k.slice(4, k.lastIndexOf(":"));
 
