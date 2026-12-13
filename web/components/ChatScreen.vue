@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch, watchEffect } from "vue";
-import { draftOf, roomAvatar, createRoom, dmPeer, guard, lastText, logout, nameOf, senderOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
+import { computed, nextTick, ref, watch, watchEffect } from "vue";
+import { draftOf, roomAvatar, createRoom, dmPeer, guard, isArchived, isPinned, lastText, setArchived, setPinned, logout, nameOf, senderOf, roomTitle, select, sortedRooms, systemText, ui, unread, unreadMention, unseenNotice, type RoomEntry } from "../session.js";
 import { previewText } from "../../src/client/veil.js";
 import { plainOf } from "../../src/shared/markdown.js";
 import ScanDialog from "./ScanDialog.vue";
+import RoomMenu from "./RoomMenu.vue";
+import { onHold, sheetMode } from "../longpress.js";
 import RoomView from "./RoomView.vue";
 import AiSettings from "./AiSettings.vue";
 import DevicesPanel from "./DevicesPanel.vue";
@@ -28,7 +30,7 @@ import InviteDialog from "./InviteDialog.vue";
 import SafetyDialog from "./SafetyDialog.vue";
 import VeilLogo from "./VeilLogo.vue";
 import Avatar from "./Avatar.vue";
-import { Bell, BellOff, Bot, LockKeyhole, LogOut, MonitorSmartphone, Plus, ScanLine, Search, Settings, ShieldCheck, Smartphone, Star, X } from "@lucide/vue";
+import { Archive, Bell, BellOff, Bot, ChevronLeft, ChevronRight, Ellipsis, LockKeyhole, Pin, LogOut, MonitorSmartphone, Plus, ScanLine, Search, Settings, ShieldCheck, Smartphone, Star, X } from "@lucide/vue";
 import { $t, locale } from "../i18n/index.js";
 
 const showAi = ref(false);
@@ -74,9 +76,43 @@ watch(waitingDevices, (n, before) => {
 const creating = ref(false);
 const newName = ref("");
 const busy = ref(false);
-const list = computed(sortedRooms);
+const all = computed(sortedRooms);
+// Archived chats are out of the list, behind one line at its top.
+const archived = computed(() => (void ui.tick, all.value.filter((r) => isArchived(r.id))));
+const showArchived = ref(false);
+backCloses(showArchived, () => (showArchived.value = false));
+watch(() => archived.value.length, (n) => !n && (showArchived.value = false));
+const list = computed(() => (showArchived.value ? archived.value : all.value.filter((r) => !isArchived(r.id))));
+const archivedUnread = computed(() => archived.value.reduce((n, r) => n + unread(r), 0));
 // Unread count on the installed app's icon.
-watchEffect(() => setBadge(list.value.reduce((n, r) => n + unread(r), 0)));
+watchEffect(() => setBadge(all.value.reduce((n, r) => n + unread(r), 0)));
+
+// One chat's menu (pin, archive): hold the chat on a phone; on a computer,
+// right-click it or use the button that shows on the line.
+const roomList = ref<HTMLElement>();
+const menu = ref<{ id: string; at?: { x: number; y: number } } | null>(null);
+const menuRoom = computed(() => all.value.find((r) => r.id === menu.value?.id));
+backCloses(() => !!menu.value, () => (menu.value = null));
+onHold(roomList, "li[data-room]", (el) => (menu.value = { id: el.dataset.room! }));
+function openMenu(e: MouseEvent, id: string, fromButton = false) {
+  if (sheetMode()) return fromButton ? void (menu.value = { id }) : undefined; // held: onHold opens the sheet
+  e.preventDefault();
+  const b = fromButton ? (e.currentTarget as HTMLElement).getBoundingClientRect() : null;
+  menu.value = { id, at: b ? { x: b.right - 176, y: b.bottom + 4 } : { x: e.clientX, y: e.clientY } };
+}
+function closeMenu() {
+  const id = menu.value?.id;
+  menu.value = null;
+  // Back to the line the menu was about (if it is still in the list).
+  if (id) void nextTick(() => roomList.value?.querySelector<HTMLElement>(`li[data-room="${id}"]`)?.focus());
+}
+function menuPickRoom(key: "pin" | "archive") {
+  const id = menu.value?.id;
+  if (!id) return;
+  if (key === "pin") setPinned(id, !isPinned(id));
+  else setArchived(id, !isArchived(id));
+  closeMenu();
+}
 // The open room's notifications are read once it is on screen.
 const clearShown = () => document.visibilityState === "visible" && void clearRoomNotifications(ui.activeId);
 watch(() => ui.activeId, clearShown, { immediate: true });
@@ -123,24 +159,40 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "app"
       <NotifyHint :guide="!onboarding.guideDone" @open="showNotify = true" />
       <GuideCard v-if="!onboarding.guideDone" @open="(p) => (p === 'notify' ? (showNotify = true) : (showProfile = true))" />
       <RoomInvites />
-      <ul id="rooms" class="rooms">
+      <div v-if="showArchived" class="arch-head row">
+        <button id="archivedBack" type="button" class="icon-btn" :title="$t('返回聊天列表')" @click="showArchived = false"><ChevronLeft /><span class="sr-only">{{ $t('返回聊天列表') }}</span></button>
+        <b class="grow">{{ $t('已归档的聊天') }}</b>
+      </div>
+      <ul id="rooms" ref="roomList" class="rooms">
+        <li v-if="!showArchived && archived.length" class="arch-row">
+          <button id="archivedRow" type="button" @click="showArchived = true">
+            <span class="arch-ico"><Archive :size="18" /></span>
+            <span class="grow">{{ $t('已归档的聊天') }}</span>
+            <span v-if="archivedUnread" class="count unread">{{ archivedUnread }}</span>
+            <span v-else class="arch-n">{{ archived.length }}</span>
+            <ChevronRight :size="16" class="arch-go" />
+          </button>
+        </li>
         <li
           v-for="r in list"
           :key="r.id"
           :data-room="r.id"
-          :class="{ active: r.id === ui.activeId, gone: r.client.removed || !r.info }"
+          :class="{ active: r.id === ui.activeId, gone: r.client.removed || !r.info, pinned: isPinned(r.id), 'menu-open': menu?.id === r.id }"
           tabindex="0"
           :aria-current="r.id === ui.activeId ? 'true' : undefined"
           @click="select(r.id)"
           @keydown.enter.self.prevent="select(r.id)"
           @keydown.space.self.prevent="select(r.id)"
+          @contextmenu="openMenu($event, r.id)"
         >
           <Avatar v-if="dmPeer(r)" :id="dmPeer(r)" :name="roomTitle(r)" :img="roomAvatar(r)" :size="42" />
           <Avatar v-else :id="r.id" :name="roomTitle(r)" :img="roomAvatar(r)" :size="42" square />
           <div class="grow">
             <div class="row line">
               <b class="grow title">{{ roomTitle(r) }}</b>
+              <Pin v-if="isPinned(r.id)" class="pin" :size="13" :aria-label="$t('已置顶')" />
               <span class="when">{{ when(r) }}</span>
+              <button type="button" class="row-more" :title="$t('置顶、归档')" aria-haspopup="menu" @click.stop="openMenu($event, r.id, true)"><Ellipsis :size="17" /><span class="sr-only">{{ $t('置顶、归档') }}</span></button>
             </div>
             <div class="row line">
               <span class="grow preview">
@@ -155,7 +207,7 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "app"
             </div>
           </div>
         </li>
-        <li v-if="!list.length" class="empty">
+        <li v-if="!all.length" class="empty">
           <p>{{ $t('还没有群') }}</p>
           <p class="small">{{ $t('新建一个再生成邀请链接拉人，或者打开（扫）别人发来的群邀请。') }}</p>
           <button v-if="!creating" class="primary ico-btn" @click="creating = true"><Plus />{{ $t('新建群') }}</button>
@@ -198,6 +250,7 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "app"
     <AppPanel v-if="showApp" @close="showApp = false" />
     <ShareDialog v-if="appUi.share" />
     <SettingsMenu v-if="showMenu" :notify-on="notifyOn" :waiting-devices="waitingDevices" @pick="menuPick" @close="showMenu = false" />
+    <RoomMenu v-if="menu && menuRoom" :title="roomTitle(menuRoom)" :pinned="isPinned(menuRoom.id)" :archived="isArchived(menuRoom.id)" :at="menu.at" @pick="menuPickRoom" @close="closeMenu" />
     <InviteDialog v-if="ui.invite" />
     <ScanDialog v-if="ui.scanning" />
     <SafetyDialog v-if="ui.verify" :key="ui.verify.user + (ui.verify.scanned ?? '')" :user="ui.verify.user" :scanned="ui.verify.scanned" @close="ui.verify = null" />
@@ -224,6 +277,22 @@ function menuPick(key: "profile" | "devices" | "notify" | "ai" | "admin" | "app"
 .rooms li.empty p { margin: 0 0 .35rem; }
 .rooms li.empty p:first-child { color: var(--text); font-weight: 600; }
 .rooms li.empty button { margin-top: .9rem; }
+.rooms li.pinned:not(.active) { background: rgba(120, 130, 170, .08); }
+.rooms li.pinned:not(.active):hover, .rooms li.pinned.menu-open:not(.active) { background: rgba(120, 130, 170, .15); }
+.rooms li.menu-open:not(.active):not(.pinned) { background: var(--side-hover); }
+.pin { color: var(--muted); flex: none; }
+/* The menu button takes the time's place while the pointer (or the keyboard) is on the line. */
+.row-more { display: none; flex: none; width: 26px; height: 22px; min-height: 0; padding: 0; margin: 0 -4px 0 0; border: 0; border-radius: 7px; background: none; box-shadow: none; color: var(--muted); place-items: center; cursor: pointer; }
+.row-more:hover, .row-more:focus-visible { background: var(--line); color: var(--text); }
+@media (hover: hover) and (pointer: fine) {
+  .rooms li:hover .row-more, .rooms li:focus-within .row-more, .rooms li.menu-open .row-more { display: inline-grid; }
+  .rooms li:hover .when, .rooms li:focus-within .when, .rooms li.menu-open .when { display: none; }
+}
+.rooms li.arch-row { padding: 0; margin-bottom: .15rem; }
+.arch-row button { display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 44px; padding: .3rem .6rem; border: 0; border-radius: 16px; background: none; box-shadow: none; color: var(--text); font-size: 14.5px; font-weight: 500; text-align: left; cursor: pointer; }
+.arch-ico { display: grid; place-items: center; flex: none; width: 42px; height: 32px; color: var(--muted); }
+.arch-n, .arch-go { color: var(--muted); font-size: 13px; flex: none; font-variant-numeric: tabular-nums; }
+.arch-head { padding: 0 .75rem .35rem .6rem; gap: .2rem; }
 .line { gap: .4rem; min-height: 22px; }
 .title { font-weight: 600; }
 .preview .draft { color: var(--danger); margin-right: .15rem; }

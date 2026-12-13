@@ -13,6 +13,7 @@ import type { VeilClient, VeilDevice } from "../../src/client/veil.js";
 import type { AvatarRef } from "../../src/shared/avatar.js";
 import { AI_DEFAULTS, type AiProvider } from "../../src/client/ai.js";
 import type { RoomInvite } from "./invites.js";
+import type { ChatFlags } from "../../src/shared/chatlist.js";
 import { appAuthenticator } from "../appPasskey.js";
 
 export type View = "loading" | "auth" | "phrase" | "unlock" | "link" | "revoked" | "chat";
@@ -74,6 +75,8 @@ export const ui = reactive({
   jump: "",
   /** What I typed in each room and did not send (session/drafts.ts): room id -> text. */
   drafts: {} as Record<string, string>,
+  /** Chats I pinned or archived (session/chatlist.ts): room id -> its record. */
+  chats: {} as ChatFlags,
   /** Threads: how far I have read each one on this device ("room:root" -> log seq). */
   threadSeen: {} as Record<string, number>,
   /** AI settings shown in the UI. The key itself is never put here. */

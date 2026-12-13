@@ -8,6 +8,7 @@
 //   people.ts     display names, avatars, safety numbers
 //   views.ts      derived values: titles, unread counts, search, mentions
 //   favorites.ts  favourites (a room that holds only my own devices)
+//   chatlist.ts   chats I pinned or archived
 //   ai.ts         @AI and AI summaries
 //   sync.ts       hearing about changes to the group list and device requests
 // This file itself: signing in and out, opening the chat, and links opened
@@ -33,11 +34,13 @@ import { clearAiKey, loadAiSettings } from "./session/ai.js";
 import { resumeSync, setSyncAway, startSync, stopSync } from "./session/sync.js";
 import { lazy } from "./session/lazy.js";
 import { loadBlocks } from "./session/blocks.js";
+import { loadChatFlags } from "./session/chatlist.js";
 
 export * from "./session/core.js";
 export * from "./session/devices.js";
 export * from "./session/rooms.js";
 export * from "./session/favorites.js";
+export * from "./session/chatlist.js";
 export * from "./session/views.js";
 export * from "./session/people.js";
 export * from "./session/invites.js";
@@ -352,7 +355,7 @@ async function openLocal(name: string): Promise<boolean> {
   const lastReadSoon = store.get<Record<string, string>>("ui:lastRead");
   // Each room's newest messages, and all those not read yet (for the counts).
   const readUpTo = lastReadSoon.then((r) => Object.fromEntries(Object.entries(r ?? {}).map(([id, m]) => [id, parseInt(m, 10)])), () => ({}));
-  const [profile, lastRead, receipts, threadSeen, noticeSeen, local, known, drafts] = await Promise.all([
+  const [profile, lastRead, receipts, threadSeen, noticeSeen, local, known, drafts, chats] = await Promise.all([
     store.get<{ name: string; avatar?: AvatarRef }>("profile"),
     lastReadSoon,
     store.get<boolean>("ui:receipts"),
@@ -361,7 +364,9 @@ async function openLocal(name: string): Promise<boolean> {
     loadRooms(store, readUpTo),
     store.get<RoomInfo[]>("ui:rooms"),
     store.get<Record<string, string>>("ui:drafts"),
+    store.get<unknown>("ui:chats"),
   ]);
+  loadChatFlags(chats);
   ui.displayName = profile?.name ?? "";
   ui.avatar = profile?.avatar ?? null;
   ui.lastRead = lastRead ?? {};

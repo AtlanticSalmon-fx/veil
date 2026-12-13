@@ -67,6 +67,7 @@ export async function afterAdd(c: VeilClient) {
   if (c.canManage && c.notice?.text) await resendNotice(c);
   if (c.canManage) await c.resendHooks();
   await c.syncProfile(true);
+  c.onAdded?.();
 }
 
 /** Tell the group the timer again, unchanged (new members cannot read the earlier one). */
