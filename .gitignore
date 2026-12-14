@@ -7,3 +7,4 @@ backups/
 .selfhost/
 tests/interop/openmls/target/
 coverage/
+.dev.vars

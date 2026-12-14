@@ -105,8 +105,9 @@ const SUITES = [
   { name: "hooks-ui", server: true, chrome: true },
 ];
 // Not in test:all: latency and live measure or check a real deployment;
-// interop needs Rust and has its own workflow (.github/workflows/interop.yml).
-const MANUAL = ["latency", "live", "interop"];
+// interop needs Rust and has its own workflow (.github/workflows/interop.yml);
+// real-idp needs a real Keycloak running (see the top of tests/real-idp.ts).
+const MANUAL = ["latency", "live", "interop", "real-idp"];
 // Same settings as `npm run dev`.
 const DEV_VARS = ["VEIL_DEBUG:1", "AI_FAKE:1", "REGISTER_PER_HOUR:0", "AI_NEW_USERS:on", "ADD_POLICY:anyone"];
 

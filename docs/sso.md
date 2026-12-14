@@ -117,7 +117,7 @@ If your IdP supports **OpenID Connect Back-Channel Logout**, give the applicatio
 https://<your Veil address>/api/sso/logout
 ```
 
-The IdP then tells Veil, server to server, when someone signs out there or (with most IdPs) is deactivated, and Veil signs the person out on every device at once instead of at the next check. The deploy summary says whether your IdP announces support.
+The IdP then tells Veil, server to server, when someone signs out there or (with most IdPs) is deactivated, and Veil signs the person out on every device at once instead of at the next check. The deploy summary says whether your IdP announces support. Announcing support is not the same as sending them in your setup: Keycloak, for one, sends none while the scheduled check is on (see [Keycloak](#keycloak)).
 
 - A notification **signs out; it does not lock.** It says the person's sign-in at the IdP ended, not that they are gone. They can sign in again straight away if the IdP lets them. Whether the account is still good is still decided by the scheduled check, and only that starts the 30 days.
 - **All of the person's Veil sessions end**, not only the browser that shared the IdP session: Veil does not keep track of the IdP's sessions. A notification that names only a session (`sid`) and no person (`sub`) is refused.
@@ -144,14 +144,17 @@ Turning SSO on makes the IdP trusted for *who gets in*, not for *who can read*. 
 
 ## Notes per provider
 
-**Read this first.** These notes come from each vendor's documentation as of December 2026. Veil's SSO has been run against the identity provider built into its test suite (`tests/fake-idp.ts`) and against **none of these products**. Screens and names change; if something here is wrong, please open an issue.
+**Read this first.** These notes come from each vendor's documentation as of December 2026. Veil's SSO has been run against the identity provider built into its test suite (`tests/fake-idp.ts`) and against a real **Keycloak** (26.8, see below); **the other products have not been tried**. Screens and names change; if something here is wrong, please open an issue.
 
 ### Keycloak
 
 - Create a client: type **OpenID Connect**, **Client authentication** on, **Standard flow** on. Valid redirect URI: the callback above.
 - Issuer: `https://<host>/realms/<realm>`.
 - Refresh tokens: `offline_access` is an optional client scope of new clients and Keycloak lists it, so Veil asks for it and gets an offline token, which survives the person signing out of Keycloak. Its idle time ("Offline Session Idle", 30 days by default) is renewed by every check.
-- Logout notifications: put the URL above in the client's **Backchannel logout URL**.
+- Logout notifications: put the URL above in the client's **Backchannel logout URL**. **But Keycloak only sends them to a client that does not hold an offline token.** With the scheduled check on (the default) Veil holds one, and Keycloak then sends nothing, neither when the person signs out nor when an admin ends their sessions. You get one or the other:
+  - **Scheduled check on (default, recommended).** Someone disabled or deleted in Keycloak is locked at the next check. An admin's "Sign out" for a user also ends their offline session, so Veil signs them out at the next check (they can sign in again). A person signing out of Keycloak themselves changes nothing in Veil. Lower `VEIL_SSO_RECHECK_HOURS` if six hours is too long.
+  - **`VEIL_SSO_RECHECK_HOURS=0`.** Logout notifications arrive and sign the person out of Veil at once, for their own sign-out and for an admin's. But nobody is locked or suspended automatically: a removed person stays signed in on their devices until a notification or an admin's suspension.
+- **Tried with Keycloak 26.8.2** (December 2026, a local instance, `tests/real-idp.ts`): registering through Keycloak, the same account in a second browser, removing a device (Keycloak asks for the password again), linking an older passkey account, the scheduled check locking a disabled and a deleted user and letting a re-enabled one back in, logout notifications with the check off, and the sign-in for the Android app in a simulated app. The defaults of a new client worked; no mapper or extra scope was needed.
 
 ### authentik
 
