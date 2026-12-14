@@ -117,7 +117,7 @@ Cloudflare 上的 Veil 要从公网访问 IdP。只在内网的 IdP 要用 [Dock
 https://<你的 Veil 地址>/api/sso/logout
 ```
 
-这样某个人在 IdP 那边退出登录、或者（多数 IdP）被停用时，IdP 会直接通知 Veil 的服务器，Veil 马上让这个人在所有设备上退出，不用等下一次核对。部署摘要里会说明你的 IdP 是否声明支持。
+这样某个人在 IdP 那边退出登录、或者（多数 IdP）被停用时，IdP 会直接通知 Veil 的服务器，Veil 马上让这个人在所有设备上退出，不用等下一次核对。部署摘要里会说明你的 IdP 是否声明支持。声明支持不等于在你的设置下真的会发：比如 Keycloak 在开着定时核对时一条都不发（见 [Keycloak](#keycloak)）。
 
 - 登出通知**只是让人退出，不算锁定**。它说的是这个人在 IdP 的登录结束了，不是这个人不在了。IdP 允许的话他可以马上重新登录。账号还有没有效仍然由定时核对决定，30 天也只从那时算起。
 - **这个人在 Veil 的所有会话都结束**，不只是和 IdP 共用那次登录的浏览器：Veil 不记录 IdP 那边的会话。只写了会话（`sid`）、没写人（`sub`）的通知会被拒绝。
@@ -144,14 +144,17 @@ https://<你的 Veil 地址>/api/sso/logout
 
 ## 各家 IdP 的说明
 
-**先看这一段。** 下面的内容来自各家 2026 年 12 月的官方文档。Veil 的 SSO 只用测试里自带的 IdP（`tests/fake-idp.ts`）跑过，**这些产品一家都没有实际接过**。界面和名字会变；发现哪里不对，请提 issue。
+**先看这一段。** 下面的内容来自各家 2026 年 12 月的官方文档。Veil 的 SSO 用测试里自带的 IdP（`tests/fake-idp.ts`）跑过，也接过真实的 **Keycloak**（26.8，见下）；**其他几家没有实际接过**。界面和名字会变；发现哪里不对，请提 issue。
 
 ### Keycloak
 
 - 新建客户端：类型 **OpenID Connect**，打开 **Client authentication**，打开 **Standard flow**。Valid redirect URI 填上面的回调地址。
 - 签发方：`https://<主机>/realms/<realm>`。
 - 刷新令牌：新客户端默认把 `offline_access` 列为可选范围，Keycloak 的发现文档里也有，所以 Veil 会要，拿到的是离线令牌，这个人在 Keycloak 退出登录后仍然有效。它的闲置期限（「Offline Session Idle」，默认 30 天）每次核对都会续上。
-- 登出通知：把上面的地址填到客户端的 **Backchannel logout URL**。
+- 登出通知：把上面的地址填到客户端的 **Backchannel logout URL**。**但是 Keycloak 只给没有离线令牌的客户端发登出通知。** 开着定时核对（默认）时 Veil 拿的就是离线令牌，Keycloak 这时什么都不发，本人退出、管理员结束会话都一样。所以只能二选一：
+  - **开着定时核对（默认，推荐）。** 在 Keycloak 里停用或删除的人，下一次核对时被锁定。管理员对某个用户点「Sign out」也会结束他的离线会话，所以下一次核对时 Veil 让他退出（可以重新登录）。本人自己在 Keycloak 退出，Veil 这边没有变化。嫌 6 小时太长可以调小 `VEIL_SSO_RECHECK_HOURS`。
+  - **`VEIL_SSO_RECHECK_HOURS=0`。** 登出通知能收到，本人退出或管理员结束会话时 Veil 马上让他退出。但不会自动锁定或停用：被删掉的人在他的设备上一直登录着，直到收到通知或管理员手动停用。
+- **用 Keycloak 26.8.2 实际试过**（2026 年 12 月，本地实例，`tests/real-idp.ts`）：通过 Keycloak 注册、同一账号在第二个浏览器登录、移除设备（Keycloak 会再要一次密码）、passkey 老账号关联、定时核对锁定被停用和被删除的用户并让恢复的用户重新进来、关掉核对时的登出通知、以及模拟 App 里的安卓 App 登录方式。新建客户端的默认设置就能用，不需要加 mapper 或额外的范围。
 
 ### authentik
 
