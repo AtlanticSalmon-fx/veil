@@ -114,7 +114,7 @@
 | `VEIL_RETENTION_DAYS` | 服务器保留消息密文和附件的天数，默认 `30`，`0` 表示永久。群主可以给自己的群设更短的，不能更长。见 [metadata.md](metadata.zh-CN.md) |
 | `VEIL_REGISTRATION` | 设成 `invite` 改为只限邀请注册。默认开放注册，见下面「谁能注册」 |
 | `VEIL_REGISTER_PER_HOUR` | 每个 IP 每小时最多注册几个账号，默认 10，`0` 不限 |
-| `VEIL_SSO_ISSUER` / `VEIL_SSO_CLIENT_ID` / `VEIL_SSO_MODE` / `VEIL_SSO_NAME` / `VEIL_SSO_REQUIRE` | 用单位的 OIDC 身份提供方做单点登录。不填签发方就是关闭；客户端密钥放在仓库 **Secret** `VEIL_SSO_CLIENT_SECRET`。见 [sso.zh-CN.md](sso.zh-CN.md) |
+| `VEIL_SSO_ISSUER` / `VEIL_SSO_CLIENT_ID` / `VEIL_SSO_MODE` / `VEIL_SSO_NAME` / `VEIL_SSO_REQUIRE` / `VEIL_SSO_RECHECK_HOURS` / `VEIL_SSO_REMOVE_DAYS` | 用单位的 OIDC 身份提供方做单点登录。不填签发方就是关闭；客户端密钥放在仓库 **Secret** `VEIL_SSO_CLIENT_SECRET`。见 [sso.zh-CN.md](sso.zh-CN.md) |
 | `VEIL_TURNSTILE` | 设成 `off` 关掉注册时的人机验证。默认自动配置，见「人机验证（Turnstile）」 |
 | `VEIL_TURNSTILE_SITE_KEY` / `VEIL_TURNSTILE_DOMAINS` | 手动配置 Turnstile 时填站点密钥；额外的域名（逗号分隔，绑定自己域名时用） |
 | `VEIL_AI_NEW_USERS` | 设成 `on` 让新账号默认就能用本站 Workers AI。默认关，由管理员逐个开通 |

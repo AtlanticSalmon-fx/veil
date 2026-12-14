@@ -26,6 +26,7 @@ Worker 每 15 分钟检查一次，出现下面的情况就往你给的地址发
 | 30 分钟内出错的请求 | 20 个 | `VEIL_ALERT_ERRORS`（`0` = 不报） |
 | 24 小时内本站 Workers AI 调用 | 500 次 | `VEIL_ALERT_AI_PER_DAY`（`0` = 不报） |
 | 数据库备份失败，或超过 36 小时没备份 | — | — |
+| 开了单点登录时：连续 6 小时没能向身份提供方核对账号（[sso.zh-CN.md](sso.zh-CN.md#有人离职)） | — | — |
 
 报警消息默认是中文；仓库变量 `VEIL_LANG` 设成 `en` 改成英文。
 
@@ -50,7 +51,7 @@ Worker 每 15 分钟检查一次，出现下面的情况就往你给的地址发
 | Telegram | 找 @BotFather 建机器人，地址写成 `https://api.telegram.org/bot<令牌>/sendMessage?chat_id=<你的 chat id>` |
 | 手机推送（不想用上面这些） | 装 [ntfy](https://ntfy.sh) App，订阅一个别人猜不到的主题名，地址填 `https://ntfy.sh/<主题名>` |
 | Veil 的群 | 在群里添加一个报警用的 Webhook，把它的配置串（`veilhook1:...`）填成这个 secret 的值，见[下文](#报警发进-veil-的群) |
-| 其他 | 任何接受 `POST` JSON 的地址，收到 `{"text": "...", "kind": "errors" \| "ai" \| "backup", "site": "<Worker 名>"}` |
+| 其他 | 任何接受 `POST` JSON 的地址，收到 `{"text": "...", "kind": "errors" \| "ai" \| "backup" \| "sso", "site": "<Worker 名>"}` |
 
 想要邮件：ntfy、Slack、飞书都能把消息转成邮件；下面的「在线检查」和「预算提醒」本身就是发邮件的。
 

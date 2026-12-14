@@ -78,6 +78,11 @@ export function dropped(c: VeilClient, ws: WebSocket, code: number) {
     c.wantOpen = false;
     c.device.onRevoked?.();
   }
+  // The server ended this account's sessions.
+  if (code === 4012) {
+    c.wantOpen = false;
+    c.device.onSignedOut?.();
+  }
   c.onChange?.();
   if (c.wantOpen && c.autoReconnect && !c.removed) {
     c.retryTimer = setTimeout(() => {

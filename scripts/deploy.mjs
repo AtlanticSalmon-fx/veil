@@ -40,7 +40,9 @@
 //   VEIL_SSO_ISSUER         optional, the issuer URL of an OpenID Connect identity provider: turns on single
 //                           sign-on (docs/sso.md). With it: VEIL_SSO_CLIENT_ID, VEIL_SSO_CLIENT_SECRET (a secret),
 //                           and optionally VEIL_SSO_MODE ("required", the default, or "optional"), VEIL_SSO_NAME
-//                           (what the sign-in button calls the accounts) and VEIL_SSO_REQUIRE (claims the ID
+//                           (what the sign-in button calls the accounts), VEIL_SSO_RECHECK_HOURS (how often each
+//                           account is checked at the provider, default 6, 0 = off), VEIL_SSO_REMOVE_DAYS (days a
+//                           locked account waits before it is suspended, default 30, 0 = never) and VEIL_SSO_REQUIRE (claims the ID
 //                           token must carry, e.g. "hd=example.com"; needed for issuers shared by everyone)
 //   VEIL_PQ                 optional, "off": new groups keep the original MLS suite and old ones are not
 //                           upgraded to post-quantum (default on; docs/pq.md)
@@ -203,6 +205,8 @@ const deployCfg = {
     ...(sso ? { SSO_ISSUER: sso.issuer, SSO_CLIENT_ID: sso.clientId, SSO_MODE: sso.mode } : {}),
     ...(sso && setting("VEIL_SSO_NAME") ? { SSO_NAME: setting("VEIL_SSO_NAME") } : {}),
     ...(sso && setting("VEIL_SSO_REQUIRE") ? { SSO_REQUIRE: setting("VEIL_SSO_REQUIRE") } : {}),
+    ...(sso && setting("VEIL_SSO_RECHECK_HOURS") ? { SSO_RECHECK_HOURS: setting("VEIL_SSO_RECHECK_HOURS") } : {}),
+    ...(sso && setting("VEIL_SSO_REMOVE_DAYS") ? { SSO_REMOVE_DAYS: setting("VEIL_SSO_REMOVE_DAYS") } : {}),
     SITE_NAME: workerName,
   },
 };
@@ -301,6 +305,9 @@ async function checkSso() {
   if (u.protocol !== "https:") fail("VEIL_SSO_ISSUER must start with https://");
   if (!clientId || !secret) fail("single sign-on needs both VEIL_SSO_CLIENT_ID (a variable) and VEIL_SSO_CLIENT_SECRET (a secret). To turn single sign-on off, remove VEIL_SSO_ISSUER.");
   if (mode !== "required" && mode !== "optional") fail(`VEIL_SSO_MODE must be "required" or "optional", not "${mode}"`);
+  for (const k of ["VEIL_SSO_RECHECK_HOURS", "VEIL_SSO_REMOVE_DAYS"]) {
+    if (setting(k) && !/^\d+(\.\d+)?$/.test(setting(k))) fail(`${k} must be a number (0 turns it off), not "${setting(k)}"`);
+  }
   if (require.some(([k, v]) => !k || !v)) fail('VEIL_SSO_REQUIRE must look like "claim=value" (several separated by commas), for example hd=example.com');
   // Providers that give everyone the same issuer: without a rule, any account there could sign in.
   const host = u.hostname.toLowerCase();
@@ -326,8 +333,11 @@ async function checkSso() {
   }
   if (doc.issuer !== issuer) fail(`the identity provider says its issuer is "${doc.issuer}", but VEIL_SSO_ISSUER is "${issuer}". They must be the same, character for character (mind a trailing slash): set VEIL_SSO_ISSUER to "${doc.issuer}".`);
   for (const k of ["authorization_endpoint", "token_endpoint", "jwks_uri"]) if (!/^https:\/\//.test(doc[k] ?? "")) fail(`the identity provider's discovery document has no https ${k}`);
+  // Asking later whether an account is still good takes a refresh token (ssoRecheck.ts).
+  const recheck = setting("VEIL_SSO_RECHECK_HOURS") === "" ? 6 : Number(setting("VEIL_SSO_RECHECK_HOURS"));
+  const offline = Array.isArray(doc.scopes_supported) && doc.scopes_supported.includes("offline_access");
   console.log(`OK: ${issuer} (${mode})`);
-  return { issuer, clientId, secret, mode };
+  return { issuer, clientId, secret, mode, recheck, offline };
 }
 
 /** The client secret is a Worker secret. Without VEIL_SSO_ISSUER a secret left from before is removed. */
@@ -343,7 +353,12 @@ function setUpSso(url) {
     on: true,
     note:
       `Single sign-on is on (${sso.mode}). In your identity provider, the application's redirect URI must be ${base}/api/sso/callback` +
-      " (if people open Veil at a custom domain, add the same path on that domain too). See docs/sso.md.",
+      " (if people open Veil at a custom domain, add the same path on that domain too). See docs/sso.md." +
+      (sso.recheck > 0
+        ? sso.offline
+          ? `\nEvery ${sso.recheck} hours Veil asks the identity provider whether each account is still good; one it refuses is signed out. Allow the application the offline_access scope (refresh tokens) there.`
+          : "\nThis identity provider does not list the offline_access scope, so Veil cannot ask it later whether an account is still good: people removed there keep the devices that are already signed in until an admin suspends the account."
+        : "\nChecking accounts at the identity provider is off (VEIL_SSO_RECHECK_HOURS=0)."),
   };
 }
 

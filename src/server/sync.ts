@@ -35,6 +35,7 @@ export type SyncEvent = "rooms" | "links" | "history" | "blocks";
 
 /** WebSocket close code: this device was revoked (as rooms use it, see socket.ts). */
 const REVOKED = 4010;
+const SIGNED_OUT = 4012;
 
 /** lazy: connects only to the groups it has open. away: its page is in the background (push instead). */
 type Attachment = { device: string; lazy?: boolean; away?: boolean };
@@ -109,6 +110,20 @@ export class Sync extends DurableObject<Env> {
         // on a busy machine), and the device would keep its connection.
         ws.send(JSON.stringify({ t: "revoked" }));
         ws.close(REVOKED, "revoked");
+      } catch {}
+    }
+  }
+
+  /**
+   * The account's sessions were ended (ssoRecheck.ts: the identity provider no
+   * longer vouches for it). Its devices stay registered; they are told to go
+   * back to the sign-in page.
+   */
+  async signedOut() {
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(JSON.stringify({ t: "signedOut" }));
+        ws.close(SIGNED_OUT, "signed out");
       } catch {}
     }
   }

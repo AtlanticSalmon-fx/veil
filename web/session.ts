@@ -429,6 +429,9 @@ async function openLocal(name: string): Promise<boolean> {
   loadOnboarding(name);
   const d = setDevice(markRaw(new VeilDevice({ name, baseUrl: location.origin, identityKey, store, label: deviceLabel(), log: console.log })));
   d.onRevoked = () => void revoked();
+  // The server ended our sessions (single sign-on: the identity provider no longer vouches for
+  // the account). Nothing is lost on this device: back to the sign-in page.
+  d.onSignedOut = () => location.reload();
   d.onProfile = () => {
     ui.displayName = d.profile.name;
     ui.avatar = d.profile.avatar ?? null;

@@ -127,3 +127,5 @@ jobs:
           VEIL_SSO_MODE: ${{ vars.VEIL_SSO_MODE }}
           VEIL_SSO_NAME: ${{ vars.VEIL_SSO_NAME }}
           VEIL_SSO_REQUIRE: ${{ vars.VEIL_SSO_REQUIRE }}
+          VEIL_SSO_RECHECK_HOURS: ${{ vars.VEIL_SSO_RECHECK_HOURS }}
+          VEIL_SSO_REMOVE_DAYS: ${{ vars.VEIL_SSO_REMOVE_DAYS }}

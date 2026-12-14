@@ -49,6 +49,8 @@ export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_
   SSO_MODE?: string;
   SSO_NAME?: string;
   SSO_REQUIRE?: string;
+  SSO_RECHECK_HOURS?: string;
+  SSO_REMOVE_DAYS?: string;
   /** Push relay for the Android app (push.ts): a URL, or "off". Default: the official app's relay. */
   PUSH_RELAY?: string;
 }

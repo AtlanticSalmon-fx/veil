@@ -70,6 +70,7 @@ const SUITES = [
   { name: "search", server: true, chrome: true },
   { name: "invites", server: true, chrome: true },
   { name: "sso", server: true, chrome: true },
+  { name: "sso-recheck", server: true, chrome: true },
   { name: "abuse", server: true, chrome: true },
   { name: "safety", server: true, chrome: true },
   { name: "onboarding", server: true, chrome: true },

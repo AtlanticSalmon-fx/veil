@@ -7,6 +7,8 @@ import { scheduled as opsScheduled, status as opsStatus, bump, type OpsEnv } fro
 import { DAY, expireFiles } from "./retention.js";
 import { roomStub } from "./room.js";
 import { tidyMetadata } from "./tidy.js";
+import { recheck } from "./ssoRecheck.js";
+import { ssoConfig } from "./ssoConfig.js";
 import type { Env } from "./env.js";
 
 export const debug = new Hono<{ Bindings: Env; Variables: Vars }>();
@@ -40,6 +42,18 @@ debug.post("/debug/tidy", async (c) => {
   const deleted = await tidyMetadata(c.env.DB, now);
   const keys = await c.env.DB.prepare("SELECT key FROM rate_limits").all<{ key: string }>();
   return c.json({ deleted, rateLimitKeys: keys.results.map((r) => r.key) });
+});
+
+// Debug only: run the single sign-on recheck (ssoRecheck.ts) as if it were
+// `now`, with the provider named in the test header; `forget=<user>` drops
+// that account's refresh token first.
+debug.post("/debug/sso-recheck", async (c) => {
+  const now = Number(c.req.query("now")) || Date.now();
+  const forget = c.req.query("forget");
+  if (forget) await c.env.DB.prepare("DELETE FROM sso_tokens WHERE user=?").bind(forget).run();
+  const result = await recheck(c.env, ssoConfig(c), now);
+  const tokens = await c.env.DB.prepare("SELECT user, token FROM sso_tokens").all<{ user: string; token: string }>();
+  return c.json({ ...result, tokens: tokens.results });
 });
 
 // Debug only: send Android app pushes to this relay (a local one in tests/push-relay.ts); "" = back to normal.

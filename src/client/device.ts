@@ -228,6 +228,8 @@ export class VeilDevice {
   isNew = false;
   /** Called when a room tells us this device was revoked (on another device). */
   onRevoked?: () => void;
+  /** The server ended this account's sessions (single sign-on: the identity provider no longer vouches for it). The device stays registered. */
+  onSignedOut?: () => void;
   /**
    * My display name, as I show it to the groups I am in. It is sent only
    * inside MLS (VeilClient.syncProfile), never to the server. ts orders

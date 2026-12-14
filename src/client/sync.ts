@@ -45,7 +45,7 @@ export class SyncSocket {
    * this socket (not the groups') to tell whether the device needs a push.
    */
   constructor(
-    private device: Pick<VeilDevice, "baseUrl" | "wsHeaders" | "onRevoked" | "log">,
+    private device: Pick<VeilDevice, "baseUrl" | "wsHeaders" | "onRevoked" | "onSignedOut" | "log">,
     private h: SyncHandlers,
     private lazy = false,
   ) {}
@@ -112,6 +112,14 @@ export class SyncSocket {
           } catch {}
           return;
         }
+        if (msg.t === "signedOut") {
+          // The server ended this account's sessions: the close (4012) follows.
+          this.drop(ws, 4012);
+          try {
+            ws.close();
+          } catch {}
+          return;
+        }
         if (msg.t === "rooms" || msg.t === "links" || msg.t === "history" || msg.t === "blocks") this.h.onEvent(msg.t);
         else if (msg.t === "room" && typeof msg.r === "string") this.h.onRoom?.(msg.r, Number(msg.seq) || 0, msg.loud === true);
         else if (msg.t === "work" && typeof msg.r === "string") this.h.onWork?.(msg.r, String(msg.user ?? ""));
@@ -131,6 +139,12 @@ export class SyncSocket {
     if (code === 4010) {
       this.want = false;
       this.device.onRevoked?.();
+      return;
+    }
+    // Signed out by the server (the identity provider no longer vouches for the account): retrying cannot work.
+    if (code === 4012) {
+      this.want = false;
+      this.device.onSignedOut?.();
       return;
     }
     if (!this.want) return;

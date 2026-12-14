@@ -48,6 +48,12 @@ export interface AdminUser {
   reports: number;
   /** Where single sign-on is on: linked to an account at the identity provider (src/server/sso.ts). */
   sso?: boolean;
+  /** The identity provider stopped vouching for the account: signed out everywhere since then (src/server/ssoRecheck.ts). */
+  ssoLockedAt?: number | null;
+  /** Suspended because it stayed locked too long, not by an admin: a sign-in at the provider lifts it. */
+  ssoRemoved?: boolean;
+  /** The provider gave no refresh token, so the account cannot be checked there. */
+  ssoUnchecked?: boolean;
 }
 
 /** A report to the admins (src/server/moderation.ts). `messages` is what the reporter chose to attach. */

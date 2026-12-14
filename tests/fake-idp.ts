@@ -16,7 +16,12 @@ const body = (req: IncomingMessage) =>
 
 export type Tamper = "" | "nonce" | "aud" | "iss" | "expired" | "none" | "wrongkey" | "hs256" | "nosub";
 
-export async function startIdp(opts: { authMethods?: string[]; clientId?: string; clientSecret?: string } = {}) {
+/**
+ * `offline`: the provider knows the offline_access scope and gives refresh
+ * tokens (for src/server/ssoRecheck.ts). `rotate`: each refresh replaces the
+ * refresh token. `refreshIdToken`: a refresh also returns a new ID token.
+ */
+export async function startIdp(opts: { authMethods?: string[]; clientId?: string; clientSecret?: string; offline?: boolean; rotate?: boolean; refreshIdToken?: boolean } = {}) {
   const clientId = opts.clientId ?? "veil-test";
   const clientSecret = opts.clientSecret ?? "s3cret:/+ %&=é";
   const makeKey = () => crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
@@ -35,11 +40,27 @@ export async function startIdp(opts: { authMethods?: string[]; clientId?: string
     /** How each /token request authenticated: "basic" | "post" | "bad". */
     token: [] as string[],
     discoveries: 0,
+    /** Scope of each /authorize request is in `authorize`; each refresh grant: who it was for and what was answered. */
+    refreshes: [] as { sub: string; answer: string }[],
+    /** People removed or disabled at the provider: their refresh tokens are refused (invalid_grant). */
+    removed: new Set<string>(),
+    /** The token endpoint is broken: "" | "down" (503) | "client" (401 invalid_client) | "garbage" (200, not JSON). */
+    broken: "" as "" | "down" | "client" | "garbage",
+    /** Claims the next refreshed ID tokens carry instead of the ones from sign-in, by sub. */
+    refreshClaims: new Map<string, Record<string, unknown>>(),
+    /** Refreshed ID tokens name this subject instead. */
+    refreshSub: "",
   };
-  const codes = new Map<string, { sub: string; claims: Record<string, unknown>; authTime: number; nonce: string; challenge: string; redirectUri: string }>();
+  const refreshTokens = new Map<string, { sub: string; claims: Record<string, unknown>; authTime: number }>();
+  const newRefresh = (c: { sub: string; claims: Record<string, unknown>; authTime: number }) => {
+    const t = `rt-${b64u(crypto.getRandomValues(Buffer.alloc(24)))}`;
+    refreshTokens.set(t, { sub: c.sub, claims: c.claims, authTime: c.authTime });
+    return t;
+  };
+  const codes = new Map<string, { sub: string; claims: Record<string, unknown>; authTime: number; nonce: string; challenge: string; redirectUri: string; offline: boolean }>();
   let url = "";
 
-  async function idToken(c: { sub: string; claims: Record<string, unknown>; authTime: number; nonce: string }) {
+  async function idToken(c: { sub: string; claims: Record<string, unknown>; authTime: number; nonce: string | null }) {
     const now = Math.floor(Date.now() / 1000);
     const t = state.tamper;
     const claims: Record<string, unknown> = {
@@ -53,6 +74,7 @@ export async function startIdp(opts: { authMethods?: string[]; clientId?: string
       ...c.claims,
     };
     if (t === "nosub") delete claims.sub;
+    if (c.nonce === null) delete claims.nonce;
     const alg = t === "none" ? "none" : t === "hs256" ? "HS256" : "RS256";
     const head = `${b64u(JSON.stringify({ alg, kid: "k1", typ: "JWT" }))}.${b64u(JSON.stringify(claims))}`;
     if (t === "none") return `${head}.`;
@@ -73,6 +95,7 @@ export async function startIdp(opts: { authMethods?: string[]; clientId?: string
         token_endpoint: `${url}/token`,
         jwks_uri: `${url}/jwks`,
         ...(opts.authMethods ? { token_endpoint_auth_methods_supported: opts.authMethods } : {}),
+        ...(opts.offline ? { scopes_supported: ["openid", "profile", "offline_access"] } : {}),
       });
     }
     if (u.pathname === "/jwks") return json(200, { keys: [{ kty: "RSA", kid: "enc-only", use: "enc", n: jwk.n, e: jwk.e }, jwk] });
@@ -84,7 +107,7 @@ export async function startIdp(opts: { authMethods?: string[]; clientId?: string
       if (state.deny) back.searchParams.set("error", "access_denied");
       else {
         const code = b64u(crypto.getRandomValues(Buffer.alloc(16)));
-        codes.set(code, { sub: state.next.sub, claims: state.next.claims, authTime: state.next.authTime ?? Math.floor(Date.now() / 1000), nonce: q.nonce, challenge: q.code_challenge, redirectUri: q.redirect_uri });
+        codes.set(code, { sub: state.next.sub, claims: state.next.claims, authTime: state.next.authTime ?? Math.floor(Date.now() / 1000), nonce: q.nonce, challenge: q.code_challenge, redirectUri: q.redirect_uri, offline: !!opts.offline && (q.scope ?? "").split(" ").includes("offline_access") });
         back.searchParams.set("code", code);
       }
       return res.writeHead(302, { location: back.toString() }).end();
@@ -100,11 +123,28 @@ export async function startIdp(opts: { authMethods?: string[]; clientId?: string
       } else if (form.get("client_id") === clientId && form.get("client_secret") === clientSecret) how = "post";
       state.token.push(how);
       if (how === "bad" || (opts.authMethods && !opts.authMethods.includes(`client_secret_${how}`))) return json(401, { error: "invalid_client" });
+      if (form.get("grant_type") === "refresh_token") {
+        const old = form.get("refresh_token") ?? "";
+        const rt = refreshTokens.get(old);
+        const say = (answer: string) => state.refreshes.push({ sub: rt?.sub ?? "?", answer });
+        if (state.broken === "down") return say("503"), json(503, { error: "temporarily_unavailable" });
+        if (state.broken === "client") return say("invalid_client"), json(401, { error: "invalid_client" });
+        if (state.broken === "garbage") return say("garbage"), res.writeHead(200, { "content-type": "text/html" }).end("<html>maintenance</html>");
+        if (!rt || state.removed.has(rt.sub)) return say("invalid_grant"), json(400, { error: "invalid_grant", error_description: "Token is not active" });
+        say("ok");
+        if (opts.rotate) refreshTokens.delete(old);
+        return json(200, {
+          token_type: "Bearer",
+          access_token: "unused",
+          ...(opts.rotate ? { refresh_token: newRefresh(rt) } : {}),
+          ...(opts.refreshIdToken ? { id_token: await idToken({ sub: state.refreshSub || rt.sub, claims: state.refreshClaims.get(rt.sub) ?? rt.claims, authTime: rt.authTime, nonce: null }) } : {}),
+        });
+      }
       const c = codes.get(form.get("code") ?? "");
       codes.delete(form.get("code") ?? ""); // single use
       const pkce = b64u(createHash("sha256").update(form.get("code_verifier") ?? "").digest());
       if (!c || form.get("grant_type") !== "authorization_code" || form.get("redirect_uri") !== c.redirectUri || pkce !== c.challenge) return json(400, { error: "invalid_grant" });
-      return json(200, { token_type: "Bearer", access_token: "unused", id_token: await idToken(c) });
+      return json(200, { token_type: "Bearer", access_token: "unused", id_token: await idToken(c), ...(c.offline ? { refresh_token: newRefresh(c) } : {}) });
     }
     res.writeHead(404).end();
   });
@@ -117,7 +157,10 @@ export async function startIdp(opts: { authMethods?: string[]; clientId?: string
     clientSecret,
     state,
     /** The x-veil-sso header that points a local test server at this provider. */
-    header: (mode: "required" | "optional" = "required", require = "", name = "") => [url, clientId, clientSecret, mode, require, name].map(encodeURIComponent).join("|"),
+    header: (mode: "required" | "optional" = "required", require = "", name = "", recheckHours = "", removeDays = "") =>
+      [url, clientId, clientSecret, mode, require, name, recheckHours, removeDays].map(encodeURIComponent).join("|"),
+    /** Refresh tokens the provider has handed out and still honours (to check nothing stores them in clear). */
+    refreshTokens: () => [...refreshTokens.keys()],
     close: () => new Promise<void>((r) => server.close(() => r())),
   };
 }

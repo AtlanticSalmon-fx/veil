@@ -13,6 +13,7 @@ export interface Provider {
   token_endpoint: string;
   jwks_uri: string;
   token_endpoint_auth_methods_supported?: string[];
+  scopes_supported?: string[];
 }
 
 interface Jwk {
@@ -85,7 +86,8 @@ export async function discover(issuer: string, allowHttp = false, now = Date.now
     throw new OidcError("provider", "discovery document lacks https endpoints");
   }
   const methods = Array.isArray(d.token_endpoint_auth_methods_supported) ? d.token_endpoint_auth_methods_supported.filter((m) => typeof m === "string") : undefined;
-  const p: Provider = { issuer, authorization_endpoint: d.authorization_endpoint, token_endpoint: d.token_endpoint, jwks_uri: d.jwks_uri, token_endpoint_auth_methods_supported: methods };
+  const scopes = Array.isArray(d.scopes_supported) ? d.scopes_supported.filter((m) => typeof m === "string") : undefined;
+  const p: Provider = { issuer, authorization_endpoint: d.authorization_endpoint, token_endpoint: d.token_endpoint, jwks_uri: d.jwks_uri, token_endpoint_auth_methods_supported: methods, scopes_supported: scopes };
   providers.set(issuer, { at: now, p });
   return p;
 }
@@ -112,13 +114,16 @@ export const pkceChallenge = async (verifier: string) =>
   isoBase64URL.fromBuffer(new Uint8Array(await crypto.subtle.digest("SHA-256", te.encode(verifier))));
 
 /** Where to send the browser. `fresh`: the provider must ask the person to sign in again now. */
-export async function authorizeUrl(p: Provider, o: { clientId: string; redirectUri: string; state: string; nonce: string; verifier: string; fresh?: boolean }): Promise<string> {
+export async function authorizeUrl(p: Provider, o: { clientId: string; redirectUri: string; state: string; nonce: string; verifier: string; fresh?: boolean; offline?: boolean }): Promise<string> {
   const u = new URL(p.authorization_endpoint);
   const q = u.searchParams;
   q.set("response_type", "code");
   q.set("client_id", o.clientId);
   q.set("redirect_uri", o.redirectUri);
-  q.set("scope", "openid");
+  // offline_access: a refresh token, for asking later whether the account is
+  // still good (ssoRecheck.ts). Only where the provider says it knows the
+  // scope: some refuse a sign-in that names one they do not.
+  q.set("scope", o.offline && p.scopes_supported?.includes("offline_access") ? "openid offline_access" : "openid");
   q.set("state", o.state);
   q.set("nonce", o.nonce);
   q.set("code_challenge", await pkceChallenge(o.verifier));
@@ -132,9 +137,10 @@ export async function authorizeUrl(p: Provider, o: { clientId: string; redirectU
 
 const formEncode = (s: string) => encodeURIComponent(s).replace(/%20/g, "+").replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
-/** Swap the authorization code for an ID token. */
-export async function exchangeCode(p: Provider, o: { clientId: string; clientSecret: string; redirectUri: string; code: string; verifier: string }): Promise<string> {
-  const form = new URLSearchParams({ grant_type: "authorization_code", code: o.code, redirect_uri: o.redirectUri, code_verifier: o.verifier });
+type Client = { clientId: string; clientSecret: string };
+
+/** POST to the token endpoint as this client (secret in the header, or in the form where the provider only takes that). */
+async function tokenRequest(p: Provider, o: Client, form: URLSearchParams): Promise<{ status: number; body: unknown }> {
   const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded", accept: "application/json" };
   const methods = p.token_endpoint_auth_methods_supported;
   // client_secret_basic is the default when the provider lists nothing (OpenID Connect Discovery §3).
@@ -142,17 +148,49 @@ export async function exchangeCode(p: Provider, o: { clientId: string; clientSec
     form.set("client_id", o.clientId);
     form.set("client_secret", o.clientSecret);
   } else headers.authorization = `Basic ${btoa(`${formEncode(o.clientId)}:${formEncode(o.clientSecret)}`)}`;
-  let r: { status: number; body: unknown };
   try {
-    r = await getJson(p.token_endpoint, { method: "POST", headers, body: form.toString() });
+    return await getJson(p.token_endpoint, { method: "POST", headers, body: form.toString() });
   } catch (e) {
     throw new OidcError("provider", `token request failed: ${(e as Error)?.message ?? e}`);
   }
-  const b = r.body as { id_token?: unknown; error?: unknown } | null;
+}
+
+const tokenString = (v: unknown) => (typeof v === "string" && v && v.length <= 8192 ? v : null);
+
+/** Swap the authorization code for an ID token (and a refresh token, if the provider gives one). */
+export async function exchangeCode(p: Provider, o: Client & { redirectUri: string; code: string; verifier: string }): Promise<{ idToken: string; refreshToken: string | null }> {
+  const r = await tokenRequest(p, o, new URLSearchParams({ grant_type: "authorization_code", code: o.code, redirect_uri: o.redirectUri, code_verifier: o.verifier }));
+  const b = r.body as { id_token?: unknown; refresh_token?: unknown; error?: unknown } | null;
   if (r.status !== 200 || typeof b?.id_token !== "string") {
     throw new OidcError("token", `token endpoint answered ${r.status}${typeof b?.error === "string" ? ` ${b.error.slice(0, 80)}` : ""}`);
   }
-  return b.id_token;
+  return { idToken: b.id_token, refreshToken: tokenString(b.refresh_token) };
+}
+
+export type Refreshed =
+  /** Still good. The provider may have replaced the refresh token, and may send a new ID token. */
+  | { ok: true; refreshToken: string | null; idToken: string | null }
+  /** `refused`: the provider said this grant is no longer valid (the person was removed or disabled, or the sign-in there ended). Anything else is a fault, not an answer. */
+  | { ok: false; refused: boolean; detail: string };
+
+/**
+ * Ask the provider whether a sign-in is still good, by using its refresh
+ * token. Only a clear "invalid_grant" counts as no (RFC 6749 §5.2): a
+ * provider that is down, misconfigured or rate limiting has not said
+ * anything about the person.
+ */
+export async function refresh(p: Provider, o: Client & { refreshToken: string }): Promise<Refreshed> {
+  let r: { status: number; body: unknown };
+  try {
+    r = await tokenRequest(p, o, new URLSearchParams({ grant_type: "refresh_token", refresh_token: o.refreshToken }));
+  } catch (e) {
+    return { ok: false, refused: false, detail: (e as Error).message };
+  }
+  const b = r.body as { access_token?: unknown; id_token?: unknown; refresh_token?: unknown; error?: unknown } | null;
+  // A real answer carries a token (RFC 6749 §5.1); a 200 with something else in it is a fault.
+  if (r.status === 200 && (typeof b?.access_token === "string" || typeof b?.id_token === "string")) return { ok: true, refreshToken: tokenString(b.refresh_token), idToken: tokenString(b.id_token) };
+  const error = typeof b?.error === "string" ? b.error.slice(0, 80) : "";
+  return { ok: false, refused: r.status === 400 && error === "invalid_grant", detail: `token endpoint answered ${r.status}${error ? ` ${error}` : ""}` };
 }
 
 // Signature algorithms accepted for ID tokens. Never "none", never the HS*
@@ -201,7 +239,7 @@ export interface IdClaims {
  * Check an ID token: signed by one of the provider's keys, issued by it, for
  * this client, not expired, and carrying the nonce of this sign-in.
  */
-export async function verifyIdToken(p: Provider, token: string, o: { clientId: string; nonce: string }, now = Date.now()): Promise<IdClaims> {
+export async function verifyIdToken(p: Provider, token: string, o: { clientId: string; nonce: string | null }, now = Date.now()): Promise<IdClaims> {
   const bad = (why: string) => new OidcError("idtoken", why);
   const parts = token.split(".");
   if (parts.length !== 3 || token.length > 20_000) throw bad("not a signed token");
@@ -239,7 +277,8 @@ export async function verifyIdToken(p: Provider, token: string, o: { clientId: s
   if (typeof claims.exp !== "number" || claims.exp + SKEW < secs) throw bad("expired");
   if (typeof claims.iat === "number" && claims.iat - 5 * 60 > secs) throw bad("issued in the future");
   if (typeof claims.nbf === "number" && claims.nbf - SKEW > secs) throw bad("not valid yet");
-  if (typeof claims.nonce !== "string" || claims.nonce !== o.nonce) throw bad("not for this sign-in (nonce)");
+  // null: a token from a refresh, which answers no sign-in request (OpenID Connect Core §12.2).
+  if (o.nonce !== null && (typeof claims.nonce !== "string" || claims.nonce !== o.nonce)) throw bad("not for this sign-in (nonce)");
   if (typeof claims.sub !== "string" || !claims.sub || claims.sub.length > 255) throw bad("no subject");
   return { sub: claims.sub, authTime: typeof claims.auth_time === "number" ? claims.auth_time : null, all: claims };
 }

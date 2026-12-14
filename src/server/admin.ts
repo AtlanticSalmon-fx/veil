@@ -48,12 +48,13 @@ admin.get("/users", async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT u.name, u.created_at AS createdAt, u.admin, u.ai_allowed AS ai, u.suspended_at AS suspendedAt,
             (SELECT COUNT(*) FROM reports r WHERE r.reported = u.name AND r.handled_at IS NULL) AS reports,
-            (SELECT l.iss FROM sso_links l WHERE l.user = u.name) AS ssoIss
-     FROM users u
+            l.iss AS ssoIss, l.locked_at AS ssoLockedAt, l.removed_at AS ssoRemovedAt,
+            EXISTS (SELECT 1 FROM sso_tokens t WHERE t.user = u.name) AS ssoToken
+     FROM users u LEFT JOIN sso_links l ON l.user = u.name
      WHERE (?1 = '' OR instr(u.name, ?1) > 0) ORDER BY u.created_at DESC LIMIT 200`,
   )
     .bind(q)
-    .all<{ name: string; createdAt: number; admin: number; ai: number; suspendedAt: number | null; reports: number; ssoIss: string | null }>();
+    .all<{ name: string; createdAt: number; admin: number; ai: number; suspendedAt: number | null; reports: number; ssoIss: string | null; ssoLockedAt: number | null; ssoRemovedAt: number | null; ssoToken: number }>();
   const cfg = ssoConfig(c);
   const total = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<number>("n");
   return c.json({
@@ -67,6 +68,10 @@ admin.get("/users", async (c) => {
       reports: r.reports,
       // Where SSO is on: linked to an account at the identity provider (sso.ts).
       ...(cfg ? { sso: r.ssoIss === cfg.issuer } : {}),
+      // The provider stopped vouching for it (ssoRecheck.ts): locked since; suspended by that, not by an admin.
+      ...(cfg && r.ssoIss === cfg.issuer
+        ? { ssoLockedAt: r.ssoLockedAt, ssoRemoved: !!r.ssoRemovedAt && !!r.suspendedAt, ssoUnchecked: cfg.recheckHours > 0 && !r.ssoToken && !r.ssoLockedAt && !r.suspendedAt }
+        : {}),
     })),
   });
 });
@@ -84,13 +89,15 @@ admin.put("/users/:name", async (c) => {
     if (name === c.var.user) return c.json({ error: tr(c, "不能停用自己的账号") }, 409);
     if (u.admin || listed(c.env, name, c)) return c.json({ error: tr(c, "不能停用管理员的账号") }, 409);
     await suspend(c.env, name);
+    // An admin's decision now: signing in at the identity provider no longer lifts it (ssoRecheck.ts).
+    await c.env.DB.prepare("UPDATE sso_links SET removed_at=NULL WHERE user=?").bind(name).run();
   } else if (body.suspended === false) await unsuspend(c.env.DB, name);
   // Unlink from the identity provider: the account is an ordinary one again
   // (its owner gets back in with the recovery key and, where SSO is required,
   // links it again), and the provider account is free for another Veil
   // account. Its sessions end, so whoever is signed in has to come back the new way.
   if (body.sso === false) {
-    await c.env.DB.batch([c.env.DB.prepare("DELETE FROM sso_links WHERE user=?").bind(name), c.env.DB.prepare("DELETE FROM sessions WHERE user=?").bind(name)]);
+    await c.env.DB.batch([c.env.DB.prepare("DELETE FROM sso_links WHERE user=?").bind(name), c.env.DB.prepare("DELETE FROM sso_tokens WHERE user=?").bind(name), c.env.DB.prepare("DELETE FROM sessions WHERE user=?").bind(name)]);
   }
   if (typeof body.ai === "boolean") await c.env.DB.prepare("UPDATE users SET ai_allowed=? WHERE name=?").bind(body.ai ? 1 : 0, name).run();
   return c.json({ ok: true });

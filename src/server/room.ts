@@ -245,6 +245,14 @@ export class Room extends RoomBase {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
+  /** The account's sessions were ended (ssoRecheck.ts lock): close its connections here. It stays a member. */
+  async signedOut(user: string) {
+    for (const s of this.ctx.getWebSockets()) {
+      const a = s.deserializeAttachment() as Attachment | null;
+      if (a?.user === user) s.close(4012, "signed out");
+    }
+  }
+
   /**
    * A user's devices changed (devices.ts): tell members, whose clients add the
    * new device to the MLS group or remove the revoked one. A revoked device

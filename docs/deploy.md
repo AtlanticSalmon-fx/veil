@@ -116,7 +116,7 @@ Add these as repository variables on the **Variables** tab (not Secrets):
 | `VEIL_RETENTION_DAYS` | Days the server keeps message ciphertext and attachments. Default `30`; `0` keeps them forever. A group owner can set a shorter period for their group, never a longer one. See [metadata.md](metadata.md) |
 | `VEIL_REGISTRATION` | `invite` makes sign-up invite-only. Open by default; see [Who can sign up](#who-can-sign-up) |
 | `VEIL_REGISTER_PER_HOUR` | Accounts one IP may register per hour. Default 10; `0` means no limit |
-| `VEIL_SSO_ISSUER` / `VEIL_SSO_CLIENT_ID` / `VEIL_SSO_MODE` / `VEIL_SSO_NAME` / `VEIL_SSO_REQUIRE` | Single sign-on with your organisation's OIDC identity provider. Off unless the issuer is set; the client secret is the repository **secret** `VEIL_SSO_CLIENT_SECRET`. See [sso.md](sso.md) |
+| `VEIL_SSO_ISSUER` / `VEIL_SSO_CLIENT_ID` / `VEIL_SSO_MODE` / `VEIL_SSO_NAME` / `VEIL_SSO_REQUIRE` / `VEIL_SSO_RECHECK_HOURS` / `VEIL_SSO_REMOVE_DAYS` | Single sign-on with your organisation's OIDC identity provider. Off unless the issuer is set; the client secret is the repository **secret** `VEIL_SSO_CLIENT_SECRET`. See [sso.md](sso.md) |
 | `VEIL_TURNSTILE` | `off` disables the sign-up bot check. Configured automatically by default; see [Turnstile](#turnstile) |
 | `VEIL_TURNSTILE_SITE_KEY` / `VEIL_TURNSTILE_DOMAINS` | The site key, when you set Turnstile up by hand; extra domains (comma-separated, for a custom domain) |
 | `VEIL_AI_NEW_USERS` | `on` lets new accounts use the built-in Workers AI straight away. Off by default: an admin enables accounts one by one |
