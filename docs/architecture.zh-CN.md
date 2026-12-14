@@ -52,7 +52,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 | `env.ts` | Worker 拿到的全部绑定和设置 |
 | `retention.ts` | 密文保留多久；定时任务里的附件清理 |
 | `auth.ts`、`registration.ts`、`invites.ts`、`accounts.ts`、`admin.ts` | Passkey 账号和会话；谁能注册；管理员 |
-| `sso.ts`、`ssoConfig.ts`、`oidc.ts` | 单点登录：登录、注册、关联的接口；设置；OIDC 客户端（发现、换令牌、核对 ID token） |
+| `sso.ts`、`ssoConfig.ts`、`oidc.ts`、`ssoRecheck.ts`、`ssoToken.ts` | 单点登录：登录、注册、关联的接口；设置；OIDC 客户端（发现、换令牌、核对 ID token）；定时向身份提供方核对（锁定，再停用）；刷新令牌怎么保存 |
 | `devices.ts`、`keypackages.ts`、`notify.ts`、`history.ts` | 设备、设备的 KeyPackage、设备变化时通知各群、给新设备的历史记录 |
 | `consent.ts`、`links.ts` | 进群要本人同意；邀请链接和私聊 |
 | `files.ts`、`avatars.ts` | R2 里的加密附件和头像 |

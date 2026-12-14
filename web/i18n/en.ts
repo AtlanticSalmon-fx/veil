@@ -1104,6 +1104,11 @@ const en: Dict = {
   "已关联{name}": "Linked to {name}",
   "确认解除": "Confirm unlink",
   "解除关联": "Unlink",
+  "{name}那边不再认可这个账号，它已在所有设备上退出；重新登录后恢复": "{name} no longer vouches for this account, so it was signed out on every device. Signing in again undoes this",
+  "{day} 起已锁定": "Locked since {day}",
+  "（锁定太久自动停用，重新用{name}登录即恢复）": "(suspended after staying locked; signing in with {name} again restores it)",
+  "{name}没有给刷新令牌，没法定时核对这个账号": "{name} gave no refresh token, so this account cannot be checked on a schedule",
+  "无法核对": "Cannot be checked",
 };
 
 /** "You"/"Me" in the middle of a sentence. */

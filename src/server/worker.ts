@@ -53,6 +53,8 @@ import { moderation } from "./moderation.js";
 import { sso } from "./sso.js";
 import { sync } from "./sync.js";
 import { demoEnv, wipeDue, wipeIfDue } from "./demo.js";
+import { recheck } from "./ssoRecheck.js";
+import { ssoConfigOf } from "./ssoConfig.js";
 import { ops, health, countErrors, scheduled as opsScheduled } from "./ops.js";
 import { strictJson } from "./body.js";
 import { langOf, tr } from "./lang.js";
@@ -273,6 +275,8 @@ export default {
         await opsScheduled(env, () => (demoEnv(env) ? wipeDue(env) : expireAll(env, ev.scheduledTime)), ev.scheduledTime);
         // Rate-limit counters (some keyed by a hash of the IP) live about an hour (tidy.ts).
         await sweepRateLimits(env.DB, ev.scheduledTime).catch((e) => console.log(`rate limit sweep failed: ${(e as Error)?.message ?? e}`));
+        // Single sign-on: ask the identity provider about the accounts that are due (ssoRecheck.ts).
+        await recheck(env, ssoConfigOf(env), ev.scheduledTime).catch((e) => console.log(`sso recheck failed: ${(e as Error)?.message ?? e}`));
         if (demoEnv(env)) await wipeIfDue(env).catch((e) => console.log(`demo wipe failed: ${(e as Error)?.message ?? e}`));
       })(),
     );

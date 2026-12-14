@@ -190,6 +190,9 @@ const size = (n = 0) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFix
             <span v-if="u.admin" class="muted small">{{ $t('管理员') }}</span>
             <span v-if="u.suspendedAt" class="badge suspended">{{ $t('已停用') }}</span>
             <span v-if="u.sso" class="badge sso">{{ $t('已关联{name}', { name: ssoName() }) }}</span>
+            <span v-if="u.ssoLockedAt && !u.suspendedAt" class="badge suspended sso-locked" :title="$t('{name}那边不再认可这个账号，它已在所有设备上退出；重新登录后恢复', { name: ssoName() })">{{ $t('{day} 起已锁定', { day: day(u.ssoLockedAt) }) }}</span>
+            <span v-if="u.ssoRemoved" class="muted small sso-removed">{{ $t('（锁定太久自动停用，重新用{name}登录即恢复）', { name: ssoName() }) }}</span>
+            <span v-if="u.ssoUnchecked" class="muted small sso-unchecked" :title="$t('{name}没有给刷新令牌，没法定时核对这个账号', { name: ssoName() })">{{ $t('无法核对') }}</span>
             <br /><span class="muted small">{{ $t('{day} 注册', { day: day(u.createdAt) }) }}</span><span v-if="u.reports" class="muted small">{{ $t('，{n} 条待处理举报', { n: u.reports }) }}</span>
           </span>
           <button v-if="u.sso" class="small unlink" :disabled="busy === u.name" @click="unlink(u.name)">{{ confirming === `sso:${u.name}` ? $t('确认解除') : $t('解除关联') }}</button>

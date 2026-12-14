@@ -35,6 +35,9 @@ import { OidcError, authorizeUrl, discover, exchangeCode, verifyIdToken } from "
 import { limitByIp } from "./ratelimit.js";
 import { claimsOk, ssoConfig, ssoNameFor, type SsoConfig, type SsoEnv } from "./ssoConfig.js";
 import { tr } from "./lang.js";
+import { signedInStatements } from "./ssoRecheck.js";
+import { sealToken } from "./ssoToken.js";
+import { unsuspend } from "./moderation.js";
 
 export interface SsoRoutesEnv extends AuthEnv, SsoEnv {}
 
@@ -47,7 +50,7 @@ const startLimit = limitByIp("sso", 120);
 const callbackLimit = limitByIp("ssocb", 120);
 const PURPOSES = ["login", "link", "stepup"] as const;
 type Purpose = (typeof PURPOSES)[number];
-type Flow = { id: string; purpose: Purpose; user: string | null; state: string; verifier: string; nonce: string; iss: string | null; sub: string | null; error: string | null };
+type Flow = { id: string; purpose: Purpose; user: string | null; state: string; verifier: string; nonce: string; iss: string | null; sub: string | null; error: string | null; refresh: string | null };
 
 const flowCookie = (c: C) => (rp(c).secure ? "__Host-veil_sso" : "veil_sso");
 function setFlowCookie(c: C, value: string, maxAge: number) {
@@ -62,7 +65,7 @@ const nameOf = (c: C, cfg: SsoConfig) => ssoNameFor(c, cfg);
 async function currentFlow(c: C): Promise<Flow | null> {
   const v = readCookie(c, flowCookie(c));
   if (!v) return null;
-  return c.env.DB.prepare("SELECT id, purpose, user, state, verifier, nonce, iss, sub, error FROM sso_flows WHERE id=? AND expires_at>?")
+  return c.env.DB.prepare("SELECT id, purpose, user, state, verifier, nonce, iss, sub, error, refresh FROM sso_flows WHERE id=? AND expires_at>?")
     .bind(await sha256b64(v), Date.now())
     .first<Flow>();
 }
@@ -131,7 +134,7 @@ sso.post("/start", sameOrigin, startLimit, async (c) => {
   ]);
   setFlowCookie(c, secret, FLOW_TTL / 1000);
   // Step-up: the provider must ask the person to sign in again, now.
-  const url = await authorizeUrl(provider, { clientId: cfg.clientId, redirectUri: redirectUri(c), ...flow, fresh: purpose === "stepup" });
+  const url = await authorizeUrl(provider, { clientId: cfg.clientId, redirectUri: redirectUri(c), ...flow, fresh: purpose === "stepup", offline: cfg.recheckHours > 0 });
   return c.json({ url });
 });
 
@@ -162,7 +165,7 @@ sso.get("/callback", callbackLimit, async (c) => {
   try {
     const provider = await discover(cfg.issuer, cfg.allowHttp);
     const token = await exchangeCode(provider, { clientId: cfg.clientId, clientSecret: cfg.clientSecret, redirectUri: redirectUri(c), code, verifier: flow.verifier });
-    const id = await verifyIdToken(provider, token, { clientId: cfg.clientId, nonce: flow.nonce });
+    const id = await verifyIdToken(provider, token.idToken, { clientId: cfg.clientId, nonce: flow.nonce });
     if (!claimsOk(cfg.require, id.all)) return fail("require", "a required claim is missing");
     if (flow.purpose === "stepup") {
       // The same provider account as the one linked, and signed in just now.
@@ -171,7 +174,9 @@ sso.get("/callback", callbackLimit, async (c) => {
       if (id.authTime === null || age > FRESH || age < -60) return fail("stale", "step-up without a fresh sign-in at the provider");
     }
     // Used once: a second callback finds the flow already answered.
-    await c.env.DB.prepare("UPDATE sso_flows SET iss=?, sub=? WHERE id=? AND sub IS NULL AND error IS NULL").bind(cfg.issuer, id.sub, flow.id).run();
+    // The refresh token (if any) waits here, encrypted, until the page finishes; it is for ssoRecheck.ts.
+    const sealed = token.refreshToken && cfg.recheckHours > 0 ? await sealToken(cfg.clientSecret, token.refreshToken) : null;
+    await c.env.DB.prepare("UPDATE sso_flows SET iss=?, sub=?, refresh=? WHERE id=? AND sub IS NULL AND error IS NULL").bind(cfg.issuer, id.sub, sealed, flow.id).run();
     return back();
   } catch (e) {
     return fail(e instanceof OidcError ? e.code : "idtoken", (e as Error)?.message ?? String(e));
@@ -193,8 +198,14 @@ sso.post("/finish", sameOrigin, async (c) => {
     if (!user) return c.json({ register: true });
     await endFlow(c, flow.id);
     if (await c.env.DB.prepare("SELECT suspended_at FROM users WHERE name=?").bind(user).first<number | null>("suspended_at")) {
-      return c.json({ error: tr(c, "这个账号已被本站管理员停用"), suspended: true }, 403);
+      // Suspended because the provider had dropped the account for a long time (ssoRecheck.ts), not by an
+      // admin: the provider vouching for it again undoes that. The devices are gone; the recovery key adds one.
+      const auto = await c.env.DB.prepare("SELECT removed_at FROM sso_links WHERE user=?").bind(user).first<number | null>("removed_at");
+      if (!auto) return c.json({ error: tr(c, "这个账号已被本站管理员停用"), suspended: true }, 403);
+      await unsuspend(c.env.DB, user);
     }
+    // Good at the provider as of now: unlocked, and the new refresh token replaces the old.
+    await c.env.DB.batch(signedInStatements(c.env.DB, user, flow.refresh, Date.now()));
     await startSession(c, user);
     return c.json({ name: user });
   }
@@ -204,6 +215,8 @@ sso.post("/finish", sameOrigin, async (c) => {
     return c.json({ error: tr(c, "登录流程已过期，请重试"), expired: true }, 400);
   }
   if (flow.purpose === "link") return c.json({ link: { iss: cfg.issuer, sub, challenge: flow.state } });
+  // The same provider account as the linked one (checked in the callback): keep its newer refresh token.
+  if (flow.refresh) await c.env.DB.batch(signedInStatements(c.env.DB, s.user, flow.refresh, Date.now()));
   return c.json({ stepUp: true });
 });
 
@@ -244,6 +257,7 @@ sso.post("/register", sameOrigin, async (c) => {
       db.prepare("INSERT INTO users (name, identity_key, user_handle, created_at, admin, ai_allowed, add_policy) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(
         name, body.identityKey as string, randomB64url(32), Date.now(), flags.admin, flags.ai, newAccountPolicy(c as never),
       ),
+      ...signedInStatements(db, name, flow.refresh, Date.now()),
     ]);
   } catch {
     return c.json({ error: tr(c, "用户名已被占用，或者这个{name}刚刚已经注册过了", { name: nameOf(c, cfg) }) }, 409);
@@ -281,6 +295,7 @@ sso.post("/link", sameOrigin, requireUser, async (c) => {
       // From now on this account signs in through the provider only.
       db.prepare("DELETE FROM passkeys WHERE user=?").bind(c.var.user),
       db.prepare("DELETE FROM sessions WHERE user=? AND device IS NULL AND token_hash != ?").bind(c.var.user, c.var.sessionHash),
+      ...signedInStatements(db, c.var.user, flow.refresh, Date.now()),
     ]);
   } catch {
     return c.json({ error: tr(c, "这个{name}已经关联了另一个 Veil 账号", { name }) }, 409);

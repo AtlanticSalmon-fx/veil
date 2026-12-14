@@ -246,6 +246,8 @@ const en: Dict = {
   "最近 24 小时本站 Workers AI 被调用了 {n} 次，阈值 {max}。费用记在部署者账户上。":
     "This server's Workers AI was called {n} times in the last 24 hours. Threshold: {max}. The cost goes to the deployer's account.",
   "最近一次数据库备份失败：{error}": "The last database backup failed: {error}",
+  "已经 {hours} 小时没能向单点登录的身份提供方核对账号（{error}）。这期间在那边被移除的人还能继续使用。":
+    "For {hours} hours the single sign-on identity provider could not be asked about accounts ({error}). People removed there in the meantime can still use Veil.",
   "数据库已经 {hours} 小时没有备份成功。": "The database hasn't been backed up successfully for {hours} hours.",
   "部署以来还没有成功备份过数据库。": "The database has never been backed up successfully since deployment.",
   "没有配置报警地址（ALERT_WEBHOOK）": "No alert address is configured (ALERT_WEBHOOK)",

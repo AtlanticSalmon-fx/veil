@@ -53,6 +53,8 @@ const DAY = 86400_000;
 const REPEAT_MS = 6 * HOUR;
 /** A daily backup this late is a problem. */
 const BACKUP_LATE_MS = 36 * HOUR;
+/** The identity provider could not be asked about accounts for this long: say so (ssoRecheck.ts). */
+const SSO_LATE_MS = 6 * HOUR;
 
 export type CounterKey = "err" | "ai";
 
@@ -95,7 +97,7 @@ export const countErrors: MiddlewareHandler<{ Bindings: OpsEnv }> = async (c, ne
 };
 
 export interface Warning {
-  kind: "errors" | "ai" | "backup";
+  kind: "errors" | "ai" | "backup" | "sso";
   text: string;
 }
 export interface Status {
@@ -109,12 +111,14 @@ export interface Status {
 
 export async function status(env: OpsEnv, now = Date.now(), lang: Lang = deployLang(env)): Promise<Status> {
   const cur = now - (now % WIN);
-  const [e30, e24, ai24, last, since] = await Promise.all([
+  const [e30, e24, ai24, last, since, sso] = await Promise.all([
     sumSince(env.DB, "err", cur - WIN),
     sumSince(env.DB, "err", now - DAY),
     sumSince(env.DB, "ai", now - DAY),
     getState<BackupResult>(env.DB, "backup"),
     getState<number>(env.DB, "since"),
+    // Single sign-on: since when the identity provider could not be asked about accounts (ssoRecheck.ts).
+    getState<{ since: number; error: string }>(env.DB, "sso_trouble"),
   ]);
   const errMax = threshold(env.ALERT_ERRORS, 20);
   const aiMax = threshold(env.ALERT_AI_PER_DAY, 500);
@@ -125,6 +129,9 @@ export async function status(env: OpsEnv, now = Date.now(), lang: Lang = deployL
   if (enabled) {
     if (last && !last.ok) warnings.push({ kind: "backup", text: tr(lang, "最近一次数据库备份失败：{error}", { error: last.error ?? tr(lang, "未知错误") }) });
     else if (now - (last?.at ?? since ?? now) > BACKUP_LATE_MS) warnings.push({ kind: "backup", text: last ? tr(lang, "数据库已经 {hours} 小时没有备份成功。", { hours: Math.floor((now - last.at) / HOUR) }) : tr(lang, "部署以来还没有成功备份过数据库。") });
+  }
+  if (sso && now - sso.since >= SSO_LATE_MS) {
+    warnings.push({ kind: "sso", text: tr(lang, "已经 {hours} 小时没能向单点登录的身份提供方核对账号（{error}）。这期间在那边被移除的人还能继续使用。", { hours: Math.floor((now - sso.since) / HOUR), error: sso.error }) });
   }
   return {
     checkedAt: now,

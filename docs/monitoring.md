@@ -26,6 +26,7 @@ The Worker checks every 15 minutes and posts a message to the URL you give it wh
 | Failed requests within 30 minutes | 20 | `VEIL_ALERT_ERRORS` (`0` = never) |
 | Built-in Workers AI calls within 24 hours | 500 | `VEIL_ALERT_AI_PER_DAY` (`0` = never) |
 | A database backup failed, or none for more than 36 hours | n/a | n/a |
+| With single sign-on: the identity provider could not be asked about accounts for 6 hours ([sso.md](sso.md#when-someone-leaves)) | n/a | n/a |
 
 Alert messages are in Chinese by default. Set the repository variable `VEIL_LANG` to `en` for English.
 
@@ -50,7 +51,7 @@ Supported destinations (the format is detected from the hostname; just paste the
 | WeCom group | Top right of the group → Add group bot, copy the webhook URL |
 | DingTalk group | Group settings → Bots → Custom; for security choose "custom keywords" and enter `Veil`; copy the webhook |
 | A Veil group | In the group, add a webhook for alerts and paste its configuration string (`veilhook1:...`) as the secret's value. See [below](#alerts-into-a-veil-group) |
-| Anything else | Any URL that accepts a JSON `POST`. It receives `{"text": "...", "kind": "errors" \| "ai" \| "backup", "site": "<worker name>"}` |
+| Anything else | Any URL that accepts a JSON `POST`. It receives `{"text": "...", "kind": "errors" \| "ai" \| "backup" \| "sso", "site": "<worker name>"}` |
 
 Want email? ntfy, Slack and Feishu can all forward messages to email, and the uptime check and budget alert below send email on their own.
 
