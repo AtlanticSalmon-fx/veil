@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { guard, login, recover, register, ssoLogin, ssoName, ui } from "../session.js";
+import { guard, login, recover, register, ssoLogin, ssoName, ssoWaitingText, ui } from "../session.js";
 import { Building2, ChevronRight, KeyRound, MonitorSmartphone, Smartphone, UserPlus, UsersRound } from "@lucide/vue";
 import { mountTurnstile } from "../turnstile.js";
 import { notifyUi } from "../notify.js";
@@ -108,6 +108,7 @@ const androidBrowser = !inApp && /\bAndroid\b/.test(navigator.userAgent);
       <h3>{{ $t('登录') }}</h3>
       <template v-if="sso">
         <button id="ssoLogin" class="primary block" :disabled="busy" @click="doSso"><Building2 />{{ $t('用{name}登录', { name: ssoName() }) }}</button>
+        <p v-if="ui.ssoWaiting" id="ssoWaiting" class="small sso-note" role="status">{{ ssoWaitingText() }}</p>
         <p class="muted small sso-note">{{ $t('第一次用也点这里：登录后会为你创建 Veil 账号。{name}只用来确认你是谁，读消息的密钥只在你的设备上。', { name: ssoName() }) }}</p>
       </template>
       <button v-if="!ssoOnly" id="login" class="block" :class="{ primary: !sso }" :disabled="busy" @click="doLogin"><KeyRound />{{ $t('用 passkey 登录') }}</button>

@@ -7,6 +7,7 @@ import { IdbStore, MemoryStore } from "../../src/client/store.js";
 import type { DeviceLink } from "../../src/client/device.js";
 import { $t } from "../i18n/index.js";
 import { openChat } from "../session.js";
+import { goToProvider } from "./sso.js";
 import { api, bump, device, mls, setReady, showError, sleep, toast, ui } from "./core.js";
 import { ensureRoom } from "./rooms.js";
 
@@ -134,14 +135,15 @@ export async function removePasskey(id: string) {
 /** The device to remove once the person is back from confirming at the identity provider. */
 const SSO_REVOKE = "veil:ssoRevoke";
 
-export async function revokeDevice(id: string) {
+/** Resolves to false when the device is not removed yet: the person is confirming in the phone's browser first. */
+export async function revokeDevice(id: string): Promise<boolean> {
   // An account linked to the identity provider has no passkey: it confirms
   // by signing in there again. The page leaves and comes back (/#sso), and
   // resumeSsoRevoke() then removes the device.
   if (ui.me?.sso?.linked) {
     sessionStorage.setItem(SSO_REVOKE, id);
-    location.href = await account.ssoStart(api, "stepup");
-    return new Promise<void>(() => {}); // the page is on its way out
+    await goToProvider("stepup"); // only comes back inside the phone app, where the browser took over
+    return false;
   }
   // The server wants a fresh passkey confirmation, not just the session.
   let proof;
@@ -153,6 +155,7 @@ export async function revokeDevice(id: string) {
   }
   await device!.revokeDevice(id, proof);
   await loadDevices();
+  return true;
 }
 
 /** Back from the identity provider (`confirmed`: it vouched for a fresh sign-in): remove the device that was waiting. */

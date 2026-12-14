@@ -13,6 +13,8 @@
 //   - settings that are refused (a shared issuer without a rule)
 //   - admin pages need a registered device; an admin can unlink an account
 //   - Chrome: the sign-in page, registering, a second browser, linking
+//   - inside the phone app: the provider opens in the phone's browser and the
+//     sign-in comes back as a one-time code that only the page that started it can use
 // With VEIL_DEBUG=1 a request picks the SSO settings with x-veil-sso.
 // Run: npm run dev  (in another shell), then npm run test:sso (Chrome tests need npm run build first)
 import { chromium, type BrowserContext, type Page } from "playwright-core";
@@ -303,6 +305,94 @@ async function main() {
   const offRec = await account.recover(browser("").api, alice.phrase).then((x) => x.name, (e) => String(e.message));
   check("部署者关掉 SSO：已关联的账号用恢复密钥找回（并得到 passkey）", offRec === alice.name, offRec);
 
+  // ---- inside the phone app: the provider in the phone's browser, back with a one-time code --
+  const b64u = (b: Uint8Array) => Buffer.from(b).toString("base64url");
+  const pair = async () => {
+    const verifier = b64u(crypto.getRandomValues(new Uint8Array(32)));
+    return { verifier, challenge: b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)))) };
+  };
+  /** The phone's browser goes to the provider and on to the callback: the page it ends on, and the code in its button. */
+  const inPhoneBrowser = async (phone: Browser, url: string) => {
+    const at = await fetch(url, { redirect: "manual" });
+    const r = await phone.fetch(at.headers.get("location") ?? "", { redirect: "manual" });
+    const html = await r.text();
+    const href = (html.match(/id="back" href="([^"]+)"/)?.[1] ?? "").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n));
+    const link = href.startsWith("veilapp://open?url=") ? decodeURIComponent(href.slice("veilapp://open?url=".length)) : "";
+    return { status: r.status, location: r.headers.get("location"), html, link, code: link.startsWith(`${BASE}/#ssoapp=`) ? link.slice(`${BASE}/#ssoapp=`.length) : "", csp: r.headers.get("content-security-policy") ?? "", cookie: r.headers.get("set-cookie") };
+  };
+  const appSub = sub("app");
+  idp.state.next = { sub: appSub, claims: {}, authTime: undefined };
+  const app1 = browser(REQ); // the page inside the app
+  const phone = browser(REQ); // the phone's browser: other cookies
+  const k1 = await pair();
+  const badApp = await Promise.all(["", "short", k1.challenge + "=", 5].map((app) => app1.call("/sso/start", "POST", { purpose: "login", app })));
+  check("App 发起：挑战值格式不对被拒（400）", badApp.every((r) => r.status === 400), badApp.map((r) => r.status).join());
+  const appUrl = await account.ssoStart(app1.api, "login", k1.challenge);
+  check("App 发起的登录：App 里的页面拿不到流程 cookie，直接问结果是过期", (await err(account.ssoFinish(app1.api))).startsWith("400"));
+  const landed = await inPhoneBrowser(phone, appUrl);
+  check("手机浏览器登录完：停在「回到 Veil App」页面（不跳转、不带脚本、不设 cookie），按钮是 veilapp://open 链接，带一次性代码",
+    landed.status === 200 && landed.location === null && !landed.cookie && landed.code.length >= 40 && !/<script/i.test(landed.html) && landed.csp.includes("default-src 'none'") && landed.html.includes("回到 Veil App"), `${landed.status} ${landed.link.slice(0, 60)}`);
+  check("手机浏览器自己拿不到这次登录", (await err(account.ssoFinish(phone.api))).startsWith("400") && (await account.me(phone.api)) === null);
+  const again2 = await phone.fetch(`${BASE}/api/sso/callback?state=${new URL(appUrl).searchParams.get("state")}&code=x`, { redirect: "manual" });
+  const again2Html = await again2.text();
+  check("回调地址再打开一次：不再给代码", again2.status === 200 && !again2Html.includes("veilapp://") && again2Html.includes("已经用过或者过期"));
+  const thief = browser(REQ);
+  const k2 = await pair();
+  const wrong = await Promise.all([
+    thief.call("/sso/claim", "POST", { code: landed.code, verifier: k2.verifier }),
+    thief.call("/sso/claim", "POST", { code: landed.code, verifier: k1.challenge }),
+    thief.call("/sso/claim", "POST", { code: landed.code }),
+    app1.call("/sso/claim", "POST", { code: landed.code + "x", verifier: k1.verifier }),
+    app1.call("/sso/claim", "POST", { code: "", verifier: k1.verifier }),
+  ]);
+  check("只有代码、没有发起页面的秘密：领不走（400），也不会把代码作废", wrong.every((r) => r.status === 400) && (await account.me(thief.api)) === null, wrong.map((r) => r.status).join());
+  await account.ssoClaim(app1.api, landed.code, k1.verifier);
+  const appFirst = await account.ssoFinish(app1.api);
+  check("App 里的页面用代码加秘密领回登录：和浏览器里一样进入注册", "register" in appFirst, JSON.stringify(appFirst));
+  check("代码只能用一次", (await err(account.ssoClaim(browser(REQ).api, landed.code, k1.verifier))).startsWith("400"));
+  const appAcct = await account.ssoRegister(app1.api);
+  const appDev = device(app1, appAcct.name, appAcct.keyPair);
+  await appDev.init();
+  check("App 里注册成功：账号已关联", (await account.me(app1.api))?.sso?.linked === true);
+
+  // The same account in another copy of the app; the phone's browser still holds a sign-in of its own.
+  idp.state.next = { sub: appSub, claims: {}, authTime: undefined };
+  await account.ssoStart(phone.api, "login"); // leaves a flow cookie in the phone's browser
+  const app2 = browser(REQ);
+  const k3 = await pair();
+  const landed2 = await inPhoneBrowser(phone, await account.ssoStart(app2.api, "login", k3.challenge));
+  await account.ssoClaim(app2.api, landed2.code, k3.verifier);
+  const appAgain = await account.ssoFinish(app2.api);
+  check("手机浏览器里还留着自己的登录流程也不碍事：App 登录到原账号", "name" in appAgain && appAgain.name === appAcct.name, JSON.stringify(appAgain));
+
+  // Removing a device from inside the app: confirmed in the phone's browser.
+  const appDev2 = device(app2, appAcct.name, await account.unlockWithPhrase(appAcct.phrase, (await account.me(app2.api))!.identityKey));
+  await appDev2.init();
+  idp.state.next = { sub: appSub, claims: {}, authTime: Math.floor(Date.now() / 1000) };
+  const k4 = await pair();
+  const landed3 = await inPhoneBrowser(phone, await account.ssoStart(app1.api, "stepup", k4.challenge));
+  await account.ssoClaim(app1.api, landed3.code, k4.verifier);
+  const stepped = await account.ssoFinish(app1.api);
+  await appDev.revokeDevice(appDev2.id);
+  check("App 里移除设备：在手机浏览器里确认后可以移除", "stepUp" in stepped && (await appDev.myDevices()).devices.filter((d) => !d.revokedAt).length === 1, JSON.stringify(stepped));
+
+  // Someone talked into finishing a sign-in that another person's app started.
+  idp.state.next = { sub: appSub, claims: {}, authTime: undefined };
+  const appThief = browser(REQ);
+  const k5 = await pair();
+  const lured = await inPhoneBrowser(browser(REQ), await account.ssoStart(appThief.api, "login", k5.challenge));
+  check("别人发起、骗本人完成的登录：代码只到本人手机上，发起的人问不到结果", lured.code.length >= 40 && (await err(account.ssoFinish(appThief.api))).startsWith("400") && (await account.me(appThief.api)) === null);
+
+  // Refused at the provider: the app is still told.
+  idp.state.deny = true;
+  const k6 = await pair();
+  const app3 = browser(REQ);
+  const appDenied = await inPhoneBrowser(phone, await account.ssoStart(app3.api, "login", k6.challenge));
+  idp.state.deny = false;
+  await account.ssoClaim(app3.api, appDenied.code, k6.verifier);
+  const deniedSaid = await err(account.ssoFinish(app3.api));
+  check("在 IdP 那边取消：照样回到 App，App 里说明没登录成", appDenied.code.length >= 40 && !deniedSaid.startsWith("ok") && (await account.me(app3.api)) === null, deniedSaid);
+
   // ---- Chrome ---------------------------------------------------------------------------
   // The site is on localhost and the provider on 127.0.0.1: another site, as
   // in real life, so the cookies' SameSite rules are really in play.
@@ -410,6 +500,50 @@ async function main() {
   const shown = (await p4.textContent("#authError").catch(() => "")) ?? "";
   idp.state.tamper = "";
   check("网页：登录没通过验证时回到登录页并说明", shown.includes("没有通过验证") && (await meOf(p4)).user === null, shown);
+
+  // Inside the phone app (the shell marks itself in the user agent): the
+  // provider's page is handed to the phone's browser, the app's page stays.
+  const appWebSub = sub("app-web");
+  idp.state.next = { sub: appWebSub, claims: {}, authTime: undefined };
+  const UA = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 VeilApp/1.0";
+  const ctxApp = await chrome.newContext({ locale: "zh-CN", userAgent: UA, viewport: { width: 400, height: 800 }, extraHTTPHeaders: { "x-veil-sso": REQ } });
+  const pa = await open(ctxApp);
+  // What the shell does with another site's address: it does not load it (here: 204), the phone's browser gets it.
+  let handed = "";
+  await pa.route(`${idp.url}/**`, (r) => ((handed = r.request().url()), r.fulfill({ status: 204 })));
+  await pa.goto(`${BASE}/`);
+  await ready(pa, "auth");
+  await pa.click("#ssoLogin");
+  await pa.waitForSelector("#ssoWaiting");
+  check("App 里点登录：IdP 的地址交给手机浏览器，App 停在登录页并提示，按钮可以再点", handed.startsWith(`${idp.url}/`) && new URL(pa.url()).origin === BASE && ((await pa.textContent("#ssoWaiting")) ?? "").includes("已在浏览器里打开") && (await pa.isEnabled("#ssoLogin")), handed.slice(0, 60));
+  await shot(pa, "sso-app-waiting");
+  const ctxPhone = await chrome.newContext({ locale: "zh-CN", viewport: { width: 400, height: 800 }, extraHTTPHeaders: { "x-veil-sso": REQ } });
+  const pp = await open(ctxPhone);
+  await pp.goto(handed);
+  await pp.waitForSelector("#back");
+  const backHref = (await pp.getAttribute("#back", "href")) ?? "";
+  await shot(pp, "sso-app-back");
+  // The shell opens veilapp://open?url=<link> by loading that link of the saved server (MainActivity.takeLink).
+  const appLink = new URL(backHref).searchParams.get("url") ?? "";
+  check("手机浏览器：登录后是「回到 Veil App」页面，链接指向本站的 #ssoapp=", backHref.startsWith("veilapp://open?url=") && appLink.startsWith(`${BASE}/#ssoapp=`) && ((await pp.textContent("#back")) ?? "").includes("回到 Veil App"), backHref.slice(0, 60));
+  // Another copy of the app (no secret) is given the link first: nothing comes of it.
+  const ctxOther = await chrome.newContext({ locale: "zh-CN", userAgent: UA, extraHTTPHeaders: { "x-veil-sso": REQ } });
+  const po = await open(ctxOther);
+  await po.goto(appLink);
+  await ready(po, "auth");
+  check("没有发起过登录的 App 拿到这个链接：还在登录页，地址里不留代码", (await meOf(po)).user === null && new URL(po.url()).hash === "");
+  await pa.evaluate((l) => (location.href = l), appLink); // the page is still open: only the part after # changes
+  await ready(pa, "ssoRegister");
+  check("App 收到链接：领回登录，进入创建账号页，地址里不留代码", new URL(pa.url()).hash === "" && (await pa.isVisible("#ssoRegister")));
+  await pa.click("#ssoRegister");
+  await ready(pa, "phrase");
+  await confirmPhrase(pa);
+  await ready(pa, "chat");
+  const appMe = (await meOf(pa)).user;
+  check("App 里注册完进入聊天，账号已关联", appMe?.sso?.linked === true && !!appMe.device, JSON.stringify(appMe?.sso));
+  await pa.evaluate((l) => (location.href = l), appLink);
+  await ready(pa, "chat");
+  check("同一个链接再来一次：没有效果，还在聊天里", (await meOf(pa)).user?.name === appMe?.name && new URL(pa.url()).hash === "");
 
   // English.
   const ctx5 = await chrome.newContext({ locale: "en-US", extraHTTPHeaders: { "x-veil-sso": REQ } });

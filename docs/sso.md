@@ -12,7 +12,7 @@ SSO replaces one thing: proving who you are in order to get in. It does not touc
 
 - **When the IdP removes someone, Veil signs them out** within a few hours, and suspends the account if they stay removed. See [When someone leaves](#when-someone-leaves).
 
-> **Not in this version yet.** Signing in with SSO inside the Android app is not finished either: the sign-in runs in the app's built-in web view, which some providers refuse; use the browser for now. SAML is not supported and not planned.
+> **Not supported.** SAML, and it is not planned.
 
 ## Set it up
 
@@ -80,6 +80,8 @@ In both modes the rules go by account: a linked account signs in through the IdP
 **Removing a device.** Passkey accounts confirm with a passkey. A linked account confirms by signing in at the IdP again: the page leaves and comes back. Veil asks the IdP to really ask again (`prompt=login`, `max_age=0`) and only accepts an answer that says the sign-in happened in the last five minutes.
 
 **Adding a device by QR code** works as before, and the new device is signed in by the device that approved it, without a trip to the IdP.
+
+**In the Android app.** The IdP's sign-in page opens in the phone's browser, not inside the app: many IdPs refuse to show it in an app's built-in window, and the browser is where the phone's saved sign-ins and passkeys are. When the sign-in is done the browser shows a page with one button, **Back to the Veil app**; tap it, and the app carries on (creating the account, linking, or removing the device). The same happens for linking and for confirming a device removal. Nothing needs to be set up for this, at the IdP or in Veil, and it works with the app versions already released. How it is kept safe is in [docs/app.md](app.md#single-sign-on-in-the-app-needs-testing-on-a-real-device). It has been tested with a simulated app and browser, not yet on a real phone.
 
 ## For admins
 

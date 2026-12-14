@@ -73,6 +73,8 @@ export const ui = reactive({
   /** Group announcements this device has shown: room id -> the announcement's log seq. */
   noticeSeen: {} as Record<string, number>,
   toast: "",
+  /** Inside the phone app: the identity provider's page was opened in the phone's browser, this page waits for the link back. */
+  ssoWaiting: false,
   /** Read receipts: tell groups what I have read, and see who read mine. This device's setting. */
   receipts: true,
   /** A message to scroll to and flash once its room is open (from search). */

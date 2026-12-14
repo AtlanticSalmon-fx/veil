@@ -6,7 +6,7 @@
 // the 24 words (they stay in this browser).
 import { onMounted, ref } from "vue";
 import { Building2 } from "@lucide/vue";
-import { guard, hasIdentityHere, logout, ssoLinkAccount, ssoName, ui } from "../session.js";
+import { guard, hasIdentityHere, logout, ssoLinkAccount, ssoName, ssoWaitingText, ui } from "../session.js";
 import { $t } from "../i18n/index.js";
 import T from "../i18n/T.vue";
 
@@ -37,6 +37,7 @@ const out = guard(logout);
         <p class="muted small">{{ $t('关联要用恢复密钥签名，证明账号是你的。输入 24 个词的恢复密钥；它只在本地使用，不会发给服务器。') }}</p>
         <textarea id="ssoLinkPhrase" v-model="phrase" rows="3" :placeholder="$t('24 个词，用空格隔开')"></textarea>
       </template>
+      <p v-if="ui.ssoWaiting" id="ssoWaiting" class="small" role="status">{{ ssoWaitingText() }}</p>
       <div class="row actions">
         <button id="ssoLink" class="primary" :disabled="busy || (!hasKey && !phrase.trim())" @click="go"><Building2 />{{ $t('去关联') }}</button>
         <span class="grow"></span>

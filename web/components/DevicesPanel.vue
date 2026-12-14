@@ -94,8 +94,7 @@ const revoke = (id: string) => {
   }
   confirmRevoke.value = "";
   run(async () => {
-    await revokeDevice(id);
-    toast($t("已移除这台设备"));
+    if (await revokeDevice(id)) toast($t("已移除这台设备"));
   });
 };
 const addDevice = () => run(async () => (link.value = await createDeviceLink()));

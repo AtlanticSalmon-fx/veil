@@ -137,8 +137,18 @@ export async function me(api: AccountApi): Promise<Me | null> {
 // session: the keys are made and kept here, as with a passkey.
 
 /** Where to send the browser: to sign in, to link the signed-in account, or to confirm a sensitive action. */
-export async function ssoStart(api: AccountApi, purpose: "login" | "link" | "stepup"): Promise<string> {
-  return (await call<{ url: string }>(api, "/start", { purpose }, "/api/sso")).url;
+export async function ssoStart(api: AccountApi, purpose: "login" | "link" | "stepup", app?: string): Promise<string> {
+  return (await call<{ url: string }>(api, "/start", app ? { purpose, app } : { purpose }, "/api/sso")).url;
+}
+
+/**
+ * Inside the phone app the provider's page opens in the phone's browser, so
+ * the sign-in comes back as a one-time code in a link (/#ssoapp=<code>).
+ * `app` above is the SHA-256 (base64url) of a secret this page keeps; code
+ * and secret together hand the sign-in to this page, and ssoFinish() goes on.
+ */
+export async function ssoClaim(api: AccountApi, code: string, verifier: string): Promise<void> {
+  await call(api, "/claim", { code, verifier }, "/api/sso");
 }
 
 export type SsoOutcome =

@@ -29,7 +29,7 @@ src/server/devices.ts      Devices: registration, list, revocation; adding a dev
 src/server/notify.ts       Tells every room a user is in when their devices change
 src/server/push.ts         Push notifications: VAPID, RFC 8291 encryption (group id only), subscription and mute endpoints
 src/server/invites.ts      Sign-up invites: create / list / revoke one-time codes (with REGISTRATION=invite; registration.ts decides who may sign up and checks Turnstile)
-src/server/sso.ts          Single sign-on (OIDC): /api/sso/start, callback, finish, register, link, logout (notifications from the provider); ssoConfig.ts reads the settings, oidc.ts talks to the identity provider. requireDevice in auth.ts: routes a session without a registered device may not use
+src/server/sso.ts          Single sign-on (OIDC): /api/sso/start, callback, finish, register, link, claim (the phone app taking over a sign-in made in the phone's browser), logout (notifications from the provider); ssoConfig.ts reads the settings, oidc.ts talks to the identity provider. requireDevice in auth.ts: routes a session without a registered device may not use
 src/server/ssoRecheck.ts   SSO: from the cron, asks the provider with each account's refresh token whether it is still good; a refusal locks the account (sessions end), 30 days locked suspends it. ssoToken.ts encrypts the stored tokens
 src/server/accounts.ts     Admins, built-in AI access, who can add me to groups
 src/server/admin.ts        Admin endpoints: search accounts, turn built-in AI on or off
