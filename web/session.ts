@@ -27,6 +27,7 @@ import { loadOnboarding, markBackedUp } from "./onboarding.js";
 import { $t } from "./i18n/index.js";
 import { LAST_USER, api, bump, device, mls, preloadChat, rooms, setDevice, setReady, showError, sleep, ssoName, toast, ui, w } from "./session/core.js";
 import { collectHistory, deviceLabel, linkThisBrowser, refreshLinks, resumeSsoRevoke } from "./session/devices.js";
+import { claimSsoApp, goToProvider } from "./session/sso.js";
 import { ensureRoom, queueReceipt, refreshRooms, select } from "./session/rooms.js";
 import { describeRoom, unread } from "./session/views.js";
 import { setDisplayName } from "./session/people.js";
@@ -50,6 +51,7 @@ export * from "./session/forward.js";
 export * from "./session/drafts.js";
 export * from "./session/export.js";
 export { syncLive } from "./session/sync.js";
+export { ssoWaitingText } from "./session/sso.js";
 
 let pendingAccount: account.Account | undefined;
 
@@ -196,12 +198,12 @@ export function parseJoinCode(input: string): string {
 
 // ---- single sign-on (src/server/sso.ts) ---------------------------------------
 // Signing in at the identity provider takes the page away and brings it back
-// to /#sso. start() then asks the server what came of it.
+// to /#sso. start() then asks the server what came of it. (Inside the phone
+// app the provider opens in the phone's browser instead: session/sso.ts.)
 
 /** Go to the identity provider to sign in. */
 export async function ssoLogin() {
-  location.href = await account.ssoStart(api, "login");
-  await new Promise(() => {}); // the page is on its way out
+  await goToProvider("login");
 }
 
 /**
@@ -216,8 +218,7 @@ export async function ssoLinkAccount(phrase = "") {
     await account.saveIdentity(me.name, await account.unlockWithPhrase(phrase, me.identityKey));
     markBackedUp(me.name);
   }
-  location.href = await account.ssoStart(api, "link");
-  await new Promise(() => {});
+  await goToProvider("link");
 }
 
 /** Whether this browser holds the signed-in account's identity key (linking needs it). */
@@ -247,6 +248,7 @@ async function takeSsoFromHash(): Promise<"" | "register" | "stepUp"> {
 }
 
 export async function start() {
+  await claimSsoApp(); // inside the phone app: /#ssoapp=<code> becomes /#sso
   const sso = await takeSsoFromHash();
   if (sso === "register") {
     ui.registration = await account.registrationInfo(api).catch(() => ui.registration);

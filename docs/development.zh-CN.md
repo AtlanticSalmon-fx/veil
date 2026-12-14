@@ -29,7 +29,7 @@ src/server/devices.ts      设备：登记、列表、吊销；扫码 / 已有�
 src/server/notify.ts       用户的设备有变化时通知他所在的每个房间
 src/server/push.ts         推送通知：VAPID、RFC 8291 加密（只带群编号）、订阅和免打扰接口
 src/server/invites.ts      注册邀请：生成 / 列出 / 撤销一次性邀请码（REGISTRATION=invite 时用，registration.ts 判断谁能注册、Turnstile 校验）
-src/server/sso.ts          单点登录（OIDC）：/api/sso/start、callback、finish、register、link、logout（身份提供方发来的登出通知）；ssoConfig.ts 读设置，oidc.ts 和身份提供方通信。auth.ts 的 requireDevice：没登记设备的会话不能用的接口
+src/server/sso.ts          单点登录（OIDC）：/api/sso/start、callback、finish、register、link、claim（手机 App 领回在手机浏览器里完成的登录）、logout（身份提供方发来的登出通知）；ssoConfig.ts 读设置，oidc.ts 和身份提供方通信。auth.ts 的 requireDevice：没登记设备的会话不能用的接口
 src/server/ssoRecheck.ts   单点登录：定时任务里用每个账号的刷新令牌向身份提供方核对；被拒绝就锁定（会话结束），锁定满 30 天停用。ssoToken.ts 负责加密保存令牌
 src/server/accounts.ts     管理员、本站 AI 权限、谁能把我拉进群
 src/server/admin.ts        管理员接口：搜索账号、开关本站 AI

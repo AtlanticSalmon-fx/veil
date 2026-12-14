@@ -1099,6 +1099,8 @@ const en: Dict = {
     "You signed in with {name}, and this is your first time here. Next, a 24-word recovery phrase is made on this device: it is what reads your messages, and neither {name} nor the server ever gets it.",
   "适合手边没有恢复密钥的情况。需要一台输入过恢复密钥的设备在线。": "For when you do not have your recovery phrase at hand. A device where the recovery phrase was entered must be online.",
   "关联需要这个账号的恢复密钥：请输入 24 个词": "Linking needs this account's recovery phrase: enter the 24 words",
+  "已在浏览器里打开{name}的登录页，完成后回到 Veil": "The {name} sign-in page is open in your browser. Come back to Veil when you are done",
+  "这个登录已经用过或者过期了，请重新登录": "This sign-in was already used or has timed out. Sign in again",
   "已关联{name}：以后用它登录": "Linked to {name}: use it to sign in from now on",
   "已解除 {user} 和{name}的关联：它的登录已失效，本人要用恢复密钥找回账号": "{user} is no longer linked to {name}: it is signed out everywhere, and its owner gets back in with the recovery phrase",
   "已关联{name}": "Linked to {name}",

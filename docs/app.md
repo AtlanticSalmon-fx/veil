@@ -161,6 +161,25 @@ record how far you've read; with read receipts on, the group sees a receipt as u
   which also blocks screenshots. Always hidden when the app lock is on.
 - Block screenshots and screen recording: `FLAG_SECURE`.
 
+## Single sign-on in the app (needs testing on a real device)
+
+On a server that uses single sign-on ([sso.md](sso.md)), signing in means a trip to the organisation's identity provider (IdP). In the app that trip does not happen in the embedded window: Google and others refuse to show their sign-in page there, and the window has none of the sign-ins and passkeys saved in the phone's browser. So:
+
+1. The page in the app starts the sign-in and keeps a random secret; the server only gets its SHA-256. The page gets no cookie for this sign-in.
+2. The IdP's address is another site, so the shell hands it to the phone's browser (as it does with every link to another site). The page in the app stays where it is and says so.
+3. After the sign-in the IdP sends the browser to the server's callback. The server finds the sign-in by its `state`, and answers with a small page: one button, **Back to the Veil app**, a `veilapp://open?url=https://<server>/#ssoapp=<code>` link. It is the same link kind as "Open in the Veil app": the shell only ever opens the saved server's own start page with the part after `#`.
+4. The page in the app sends the code and its secret to `POST /api/sso/claim`. Only now does it hold the sign-in, and it goes on exactly as a browser coming back from the IdP would.
+
+What this is built to stop:
+
+- **Someone else finishing your sign-in, or you finishing theirs.** The code only reaches the phone the browser is on, and it is worthless without the secret of the page that started the sign-in. An attacker who starts a sign-in in their own app and talks you into completing it at the IdP gets nothing: the code lands on your phone, and your app has no secret for it. The page in the browser says to continue only if you started the sign-in yourself.
+- **Reuse.** The code works once, for ten minutes, and the callback gives one out only once.
+- **The browser keeping anything.** The browser never gets a Veil session or cookie, only the IdP's own.
+
+What is left: another app on the same phone that registered the `veilapp://` scheme could receive the link. It would get a code that is useless without the secret, so the sign-in fails; it cannot sign in as you.
+
+No native change was needed, so app versions from 0.3.0 work. Tested with a simulated app (the web page with the app's user agent) and a second browser; on a real phone these still need trying: the IdP's page opening in the browser, the button bringing the app back to the front, and the page in the app noticing the link while it is open.
+
 ## Other differences in the embedded window (need testing on a real device)
 
 - The iOS embedded window has no Service Worker: no offline interface cache, which doesn't affect chatting (messages aren't cached there anyway).

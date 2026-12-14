@@ -14,6 +14,7 @@
 //                             stepup: { stepUp: true }
 //   POST /api/sso/register  { name, identityKey, sig }: new account for the provider account just shown
 //   POST /api/sso/link      { sig }: link the signed-in account (signed by its identity key)
+//   POST /api/sso/claim     { code, verifier }: inside the phone app, take over a sign-in made in the phone's browser
 //   POST /api/sso/logout    from the provider itself (Back-Channel Logout): logout_token=<signed token>
 //
 // Why three steps and a cookie of its own: the session cookie is
@@ -26,6 +27,19 @@
 // The cookie also ties the provider's answer to the browser that asked: a
 // callback URL made in another browser (an attacker's own sign-in, to log the
 // victim into the attacker's account) finds no matching cookie here.
+//
+// Inside the phone app (app/) the page lives in a web view, where many
+// providers refuse to show their sign-in page and where none of the phone's
+// saved sign-ins exist. So the app's page starts the sign-in with
+// { app: <SHA-256 of a secret it keeps> } and gets no cookie; the provider's
+// page opens in the phone's browser; the callback, finding no cookie, looks
+// the sign-in up by its state and shows a page with one button, "back to the
+// app", whose link carries a one-time code. The app's page redeems the code
+// together with its secret (/claim) and from there on holds the sign-in like
+// any browser would. The code alone is worth nothing: it only reaches the
+// phone the browser is on, and only the page that started the sign-in has
+// the secret. So a sign-in someone else was talked into completing cannot be
+// collected by whoever started it.
 import { Hono } from "hono";
 import { linkSsoMessage, registerMessage, verify } from "../shared/identity.js";
 import { RANDOM_ID_RE, checkUsername } from "../shared/ids.js";
@@ -52,7 +66,7 @@ const startLimit = limitByIp("sso", 120);
 const callbackLimit = limitByIp("ssocb", 120);
 const PURPOSES = ["login", "link", "stepup"] as const;
 type Purpose = (typeof PURPOSES)[number];
-type Flow = { id: string; purpose: Purpose; user: string | null; state: string; verifier: string; nonce: string; iss: string | null; sub: string | null; error: string | null; refresh: string | null };
+type Flow = { id: string; purpose: Purpose; user: string | null; state: string; verifier: string; nonce: string; iss: string | null; sub: string | null; error: string | null; refresh: string | null; app_challenge: string | null };
 
 const flowCookie = (c: C) => (rp(c).secure ? "__Host-veil_sso" : "veil_sso");
 function setFlowCookie(c: C, value: string, maxAge: number) {
@@ -67,7 +81,7 @@ const nameOf = (c: C, cfg: SsoConfig) => ssoNameFor(c, cfg);
 async function currentFlow(c: C): Promise<Flow | null> {
   const v = readCookie(c, flowCookie(c));
   if (!v) return null;
-  return c.env.DB.prepare("SELECT id, purpose, user, state, verifier, nonce, iss, sub, error, refresh FROM sso_flows WHERE id=? AND expires_at>?")
+  return c.env.DB.prepare("SELECT id, purpose, user, state, verifier, nonce, iss, sub, error, refresh, app_challenge FROM sso_flows WHERE id=? AND expires_at>?")
     .bind(await sha256b64(v), Date.now())
     .first<Flow>();
 }
@@ -106,9 +120,12 @@ sso.post("/start", sameOrigin, startLimit, async (c) => {
     console.log(`sso: ${cfg.problem}`);
     return c.json({ error: tr(c, "本站的单点登录设置有误，请联系本站管理员") }, 503);
   }
-  const body = await c.req.json<{ purpose?: unknown }>().catch(() => ({}) as { purpose?: unknown });
+  const body = await c.req.json<{ purpose?: unknown; app?: unknown }>().catch(() => ({}) as { purpose?: unknown; app?: unknown });
   const purpose = PURPOSES.find((p) => p === body.purpose);
   if (!purpose) return c.json({ error: "bad purpose" }, 400);
+  // From inside the phone app: base64url of the SHA-256 of the page's secret.
+  const app = body.app === undefined ? null : typeof body.app === "string" && /^[A-Za-z0-9_-]{43}$/.test(body.app) ? body.app : "";
+  if (app === "") return c.json({ error: "bad app challenge" }, 400);
   let user: string | null = null;
   if (purpose !== "login") {
     const s = await session(c);
@@ -130,11 +147,12 @@ sso.post("/start", sameOrigin, startLimit, async (c) => {
   const now = Date.now();
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM sso_flows WHERE expires_at<?").bind(now),
-    c.env.DB.prepare("INSERT INTO sso_flows (id, purpose, user, state, verifier, nonce, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(
-      await sha256b64(secret), purpose, user, flow.state, flow.verifier, flow.nonce, now + FLOW_TTL,
+    c.env.DB.prepare("INSERT INTO sso_flows (id, purpose, user, state, verifier, nonce, expires_at, app_challenge) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(
+      await sha256b64(secret), purpose, user, flow.state, flow.verifier, flow.nonce, now + FLOW_TTL, app,
     ),
   ]);
-  setFlowCookie(c, secret, FLOW_TTL / 1000);
+  // The app's sign-in is held by the page's secret instead (see the top of this file): nobody gets this one.
+  if (!app) setFlowCookie(c, secret, FLOW_TTL / 1000);
   // Step-up: the provider must ask the person to sign in again, now.
   const url = await authorizeUrl(provider, { clientId: cfg.clientId, redirectUri: redirectUri(c), ...flow, fresh: purpose === "stepup", offline: cfg.recheckHours > 0 });
   return c.json({ url });
@@ -145,13 +163,32 @@ sso.post("/start", sameOrigin, startLimit, async (c) => {
 // is then sent to /#sso, from where it asks /finish. Always the same fixed
 // page of this site: nothing in the request decides where the browser goes.
 sso.get("/callback", callbackLimit, async (c) => {
-  const back = () => c.redirect(`${rp(c).origin}/#sso`, 302);
   const cfg = ssoConfig(c);
-  const flow = await currentFlow(c);
-  if (!cfg || cfg.problem || !flow || flow.sub || flow.error) return back();
   const q = new URL(c.req.url).searchParams;
+  // One started inside the phone app is found by its state (it has no cookie);
+  // looked for first, as this browser may still hold a sign-in of its own.
+  const state = q.get("state") ?? "";
+  let flow = state
+    ? await c.env.DB.prepare(
+        "SELECT id, purpose, user, state, verifier, nonce, iss, sub, error, refresh, app_challenge FROM sso_flows WHERE state=? AND app_challenge IS NOT NULL AND expires_at>?",
+      )
+        .bind(state, Date.now())
+        .first<Flow>()
+    : null;
+  flow ??= await currentFlow(c);
+  const inApp = !!flow?.app_challenge;
+  const back = async () => {
+    if (!inApp) return c.redirect(`${rp(c).origin}/#sso`, 302);
+    // Whatever came of it, the app's page is told there: hand the browser the one-time code to pass on.
+    const code = randomB64url(32);
+    const r = await c.env.DB.prepare("UPDATE sso_flows SET app_code=? WHERE id=? AND app_code IS NULL AND app_challenge IS NOT NULL").bind(await sha256b64(code), flow!.id).run();
+    return backToAppPage(c, r.meta.changes ? code : null);
+  };
+  if (!cfg || cfg.problem || !flow) return back();
+  // Answered already (the callback opened a second time): an app's code is given out once.
+  if (flow.sub || flow.error) return inApp ? backToAppPage(c, null) : back();
   // Not the answer to this browser's request: drop the sign-in altogether.
-  if (q.get("state") !== flow.state) {
+  if (state !== flow.state) {
     await endFlow(c, flow.id);
     return back();
   }
@@ -183,6 +220,57 @@ sso.get("/callback", callbackLimit, async (c) => {
   } catch (e) {
     return fail(e instanceof OidcError ? e.code : "idtoken", (e as Error)?.message ?? String(e));
   }
+});
+
+/**
+ * The page the phone's browser ends on after a sign-in that the app started:
+ * one button that opens the app with the one-time code. veilapp://open?url=
+ * is the app's "open this link of your server" (app/, MainActivity.takeLink);
+ * it only ever loads the saved server's own start page with the part after #.
+ * No script: the button is a link, and the browser asks before leaving for the app.
+ */
+function backToAppPage(c: C, code: string | null): Response {
+  const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+  const link = code ? `veilapp://open?url=${encodeURIComponent(`${rp(c).origin}/#ssoapp=${code}`)}` : "";
+  const title = tr(c, "回到 Veil App");
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title>
+<style>body{font:17px/1.5 system-ui,sans-serif;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#eef0f7;color:#1c1c1e}main{max-width:22rem;padding:2rem;text-align:center}a{display:block;margin-top:1.5rem;padding:.9rem 1rem;border-radius:12px;background:#0a84ff;color:#fff;text-decoration:none;font-weight:600}p{margin:.5rem 0}.s{color:#6b6b70;font-size:14px}@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f2f2f7}.s{color:#a1a1a6}}</style></head>
+<body><main>${
+    code
+      ? `<p>${esc(tr(c, "这一步完成了，回到 Veil App 继续。"))}</p><a id="back" href="${esc(link)}">${esc(title)}</a><p class="s">${esc(tr(c, "只有刚才是你自己在 Veil App 里点的登录，才继续。"))}</p>`
+      : `<p>${esc(tr(c, "这个登录已经用过或者过期了。请回到 Veil App 重新开始。"))}</p>`
+  }</main></body></html>`;
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-frame-options": "DENY",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    },
+  });
+}
+
+// Inside the phone app: take over the sign-in that was made in the phone's
+// browser. Needs the one-time code the browser was handed and the secret
+// whose hash started the sign-in; from here on this page holds the sign-in
+// with a cookie, like a browser, and goes on with /finish.
+const claimLimit = limitByIp("ssoclaim", 60);
+sso.post("/claim", sameOrigin, claimLimit, async (c) => {
+  const body = await c.req.json<{ code?: unknown; verifier?: unknown }>().catch(() => ({}) as { code?: unknown; verifier?: unknown });
+  const expired = () => c.json({ error: tr(c, "登录流程已过期，请重试"), expired: true }, 400);
+  if (typeof body.code !== "string" || typeof body.verifier !== "string" || body.code.length > 100 || body.verifier.length > 200) return expired();
+  const challenge = await sha256b64(body.verifier);
+  const secret = randomB64url(32);
+  // One statement: the code is used up, and only together with the right secret.
+  const row = await c.env.DB.prepare("UPDATE sso_flows SET id=?, app_code=NULL, app_challenge=NULL WHERE app_code=? AND app_challenge=? AND expires_at>? RETURNING id")
+    .bind(await sha256b64(secret), await sha256b64(body.code), challenge, Date.now())
+    .first("id");
+  if (!row) return expired();
+  setFlowCookie(c, secret, FLOW_TTL / 1000);
+  return c.json({ ok: true });
 });
 
 sso.post("/finish", sameOrigin, async (c) => {
