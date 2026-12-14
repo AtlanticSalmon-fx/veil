@@ -46,6 +46,8 @@ export interface AdminUser {
   suspendedAt: number | null;
   /** Open reports that name this account. */
   reports: number;
+  /** Where single sign-on is on: linked to an account at the identity provider (src/server/sso.ts). */
+  sso?: boolean;
 }
 
 /** A report to the admins (src/server/moderation.ts). `messages` is what the reporter chose to attach. */
@@ -68,6 +70,8 @@ const adminApi = <T>(method: string, path: string, body?: unknown) => callApi<T>
 export const adminUsers = (q = "") => adminApi<{ total: number; users: AdminUser[] }>("GET", `/users?q=${encodeURIComponent(q)}`);
 export const setUserAi = (name: string, ai: boolean) => adminApi("PUT", `/users/${encodeURIComponent(name)}`, { ai });
 export const setUserSuspended = (name: string, suspended: boolean) => adminApi("PUT", `/users/${encodeURIComponent(name)}`, { suspended });
+/** Unlink an account from the identity provider: its sessions end, and it is an ordinary account again. */
+export const unlinkUserSso = (name: string) => adminApi("PUT", `/users/${encodeURIComponent(name)}`, { sso: false });
 export const adminReports = (handled = false) => adminApi<{ open: number; reports: AdminReport[] }>("GET", `/reports${handled ? "?handled=1" : ""}`);
 export const dismissReport = (id: string) => adminApi("PUT", `/reports/${encodeURIComponent(id)}`, { outcome: "dismissed" });
 

@@ -101,6 +101,8 @@ Items marked **changed** have been done (including what used to be open items A 
 | `rate_limits` | Counters per account or per IP | Abuse limits | Used to be swept on 2% of requests only, so on a quiet server they stayed | **Changed**: IPs stored only as a hash; per-IP counters deleted within the hour, others within a day (every 15 minutes) |
 | `blocks` | Who blocked whom (no time) | The blocked person cannot open a direct chat, invite, or add the blocker; no push from their direct chat | On unblocking | Needed (added with blocking, see below) |
 | `reports` | Reporter, reported account, reason, optional note, and only the message text the reporter chose to attach; time | Admins handle reports | Handled ones 30 days after, open ones after 90 days | Needed. No group is recorded; the attached text is a copy from the reporter's device and cannot be checked |
+| `sso_links` | For an account that signs in with SSO: the identity provider's issuer URL and its opaque ID for the person (`sub`). No name, no email | Matching an SSO sign-in to the account | When an admin unlinks it, or with the account | Needed (added with SSO, off by default; see [sso.md](sso.md)) |
+| `sso_flows` | An SSO sign-in in progress: hash of a short-lived cookie, state, PKCE verifier, nonce, and the result | Completing the sign-in | 10 minutes; swept daily; not in backups | Needed |
 | `ops_counters` | Error and AI-call counts per 15 minutes (numbers only) | Alerts | 8 days | Needed, nothing personal |
 | `ops_state`, `server_keys` | The server's own state and keys | Backups, push | — | Nothing personal |
 

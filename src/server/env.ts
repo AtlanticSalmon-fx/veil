@@ -42,6 +42,13 @@ export interface Env extends Pick<AiEnv, "AI" | "WORKERS_AI" | "AI_MODEL" | "AI_
   OWNER_DAY_MB?: string;
   /** "off": new groups keep the original suite and old groups are not upgraded to post-quantum (docs/pq.md). Default on. */
   PQ?: string;
+  /** Single sign-on with an OpenID Connect identity provider (ssoConfig.ts, docs/sso.md). SSO_ISSUER turns it on. */
+  SSO_ISSUER?: string;
+  SSO_CLIENT_ID?: string;
+  SSO_CLIENT_SECRET?: string;
+  SSO_MODE?: string;
+  SSO_NAME?: string;
+  SSO_REQUIRE?: string;
   /** Push relay for the Android app (push.ts): a URL, or "off". Default: the official app's relay. */
   PUSH_RELAY?: string;
 }

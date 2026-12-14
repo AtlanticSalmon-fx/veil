@@ -121,3 +121,9 @@ jobs:
           VEIL_ANDROID_APPS: ${{ vars.VEIL_ANDROID_APPS }}
           VEIL_PUSH_RELAY: ${{ vars.VEIL_PUSH_RELAY }}
           VEIL_PQ: ${{ vars.VEIL_PQ }}
+          VEIL_SSO_ISSUER: ${{ vars.VEIL_SSO_ISSUER }}
+          VEIL_SSO_CLIENT_ID: ${{ vars.VEIL_SSO_CLIENT_ID }}
+          VEIL_SSO_CLIENT_SECRET: ${{ secrets.VEIL_SSO_CLIENT_SECRET }}
+          VEIL_SSO_MODE: ${{ vars.VEIL_SSO_MODE }}
+          VEIL_SSO_NAME: ${{ vars.VEIL_SSO_NAME }}
+          VEIL_SSO_REQUIRE: ${{ vars.VEIL_SSO_REQUIRE }}

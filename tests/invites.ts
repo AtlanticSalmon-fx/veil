@@ -9,6 +9,8 @@
 // Run: npm run dev  (in another shell), then npm run test:invites (Chrome tests need npm run build first)
 import { chromium, type Page } from "playwright-core";
 import * as account from "../src/client/account.ts";
+import { VeilDevice } from "../src/client/veil.ts";
+import { MemoryStore } from "../src/client/store.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 import { confirmPhrase } from "./phrase.ts";
 
@@ -29,12 +31,17 @@ function visitor(invite: boolean) {
   return { http, api: { baseUrl: BASE, fetch: f, authenticator: new SoftAuthenticator(BASE) } };
 }
 
+/** Invitations need a registered device, not just a session. */
+const withDevice = (v: ReturnType<typeof visitor>, a: { name: string; keyPair: CryptoKeyPair }) =>
+  new VeilDevice({ name: a.name, baseUrl: BASE, identityKey: a.keyPair, fetch: v.http.fetch, wsHeaders: v.http.wsHeaders, store: new MemoryStore() }).init();
+
 const err = (p: Promise<unknown>) => p.then(() => "ok", (e) => `${e.status ?? ""} ${e.message}`);
 
 async function main() {
   // Someone with an account (registered while the dev server is open).
   const host = visitor(false);
   const alice = await account.register(host.api, "");
+  await withDevice(host, alice);
   const make = async () => {
     const r = await host.http.fetch(`${BASE}/api/invites`, { method: "POST" });
     return { status: r.status, body: (await r.json()) as { id: string; code: string; expiresAt: number } };
@@ -88,7 +95,7 @@ async function main() {
     revoked,
   );
   const someoneElse = visitor(false);
-  await account.register(someoneElse.api, "");
+  await withDevice(someoneElse, await account.register(someoneElse.api, ""));
   const theirs = await someoneElse.http.fetch(`${BASE}/api/invites/${inv2.body.id}`, { method: "DELETE" });
   const notMine = (await (await someoneElse.http.fetch(`${BASE}/api/invites`)).json()) as { invites: unknown[] };
   check("别人看不到、也撤销不了我的邀请", theirs.ok && notMine.invites.length === 0);

@@ -37,7 +37,7 @@
 // VEIL_PUSH_RELAY (default: the official app's relay; "off": none). This
 // server gets its relay key on first use and keeps it in D1.
 import { Hono } from "hono";
-import { requireUser, rp, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { requireDevice, rp, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { langOf, tr } from "./lang.js";
 
 export interface PushEnv extends AuthEnv {
@@ -312,13 +312,13 @@ export const dropSubscription = (db: D1Database, device: string) => db.prepare("
 export const push = new Hono<{ Bindings: PushEnv; Variables: Vars }>();
 push.use("*", sameOrigin);
 
-push.get("/push/key", requireUser, async (c) => {
+push.get("/push/key", requireDevice, async (c) => {
   const v = await vapid(c.env.DB, new URL(c.req.url).origin);
   // relay: whether the Android app can get pushes from this server.
   return c.json({ publicKey: v.pub, relay: !!(await relayUrl(c.env)) });
 });
 
-push.put("/push/subscription", requireUser, async (c) => {
+push.put("/push/subscription", requireDevice, async (c) => {
   if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 409);
   const b = await c.req.json<{ endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } }>().catch(() => null);
   const endpoint = b?.endpoint, p256dh = b?.keys?.p256dh, auth = b?.keys?.auth;
@@ -350,26 +350,26 @@ push.put("/push/subscription", requireUser, async (c) => {
 // The page asks at start: a subscription the server dropped (the push service
 // answered 404/410) is dead even if the browser still has it, so it makes a
 // new one (web/notify.ts). Only this device's own endpoint is returned.
-push.get("/push/subscription", requireUser, async (c) => {
+push.get("/push/subscription", requireDevice, async (c) => {
   if (!c.var.device) return c.json({ endpoint: null });
   const row = await c.env.DB.prepare("SELECT endpoint FROM push_subs WHERE device=?").bind(c.var.device).first<{ endpoint: string }>();
   return c.json({ endpoint: row?.endpoint ?? null });
 });
 
-push.delete("/push/subscription", requireUser, async (c) => {
+push.delete("/push/subscription", requireDevice, async (c) => {
   // Turned off on purpose (or signing out): the muted rooms go too.
   const db = c.env.DB, d = c.var.device;
   if (d) await db.batch([db.prepare("DELETE FROM push_subs WHERE device=?").bind(d), db.prepare("DELETE FROM push_mutes WHERE device=?").bind(d)]);
   return c.json({ ok: true });
 });
 
-push.get("/push/mutes", requireUser, async (c) => {
+push.get("/push/mutes", requireDevice, async (c) => {
   if (!c.var.device) return c.json({ rooms: [] });
   const rows = await c.env.DB.prepare("SELECT room FROM push_mutes WHERE device=?").bind(c.var.device).all<{ room: string }>();
   return c.json({ rooms: rows.results.map((r) => r.room) });
 });
 
-push.put("/push/mutes/:room", requireUser, async (c) => {
+push.put("/push/mutes/:room", requireDevice, async (c) => {
   if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 409);
   const room = c.req.param("room");
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);

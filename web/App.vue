@@ -6,6 +6,8 @@ import PhraseScreen from "./components/PhraseScreen.vue";
 import UnlockScreen from "./components/UnlockScreen.vue";
 import ChatSkeleton from "./components/ChatSkeleton.vue";
 import LinkScreen from "./components/LinkScreen.vue";
+import SsoRegisterScreen from "./components/SsoRegisterScreen.vue";
+import SsoLinkScreen from "./components/SsoLinkScreen.vue";
 import VeilLogo from "./components/VeilLogo.vue";
 import LangSwitch from "./components/LangSwitch.vue";
 import OpenInApp from "./components/OpenInApp.vue";
@@ -39,6 +41,8 @@ watchEffect(() => document.documentElement.classList.toggle("demo", !!ui.registr
     <PhraseScreen v-else-if="ui.view === 'phrase'" />
     <UnlockScreen v-else-if="ui.view === 'unlock'" />
     <LinkScreen v-else-if="ui.view === 'link'" />
+    <SsoRegisterScreen v-else-if="ui.view === 'ssoRegister'" />
+    <SsoLinkScreen v-else-if="ui.view === 'ssoLink'" />
     <section v-else-if="ui.view === 'revoked'" id="revokedView" class="card">
       <h3>{{ $t('这台设备已被移除') }}</h3>
       <p class="muted small">{{ $t('你在另一台设备上移除了它。它已退出登录，并离开了所有的群；这台设备上的密钥和聊天记录已清除。') }}</p>

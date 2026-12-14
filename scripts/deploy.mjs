@@ -37,6 +37,11 @@
 //                           "none", or package=SHA256 entries, comma separated; src/server/android.ts)
 //   VEIL_PUSH_RELAY         optional, push relay for the Android app (default: the official app's relay;
 //                           "off", or the URL of your own relay; docs/push-relay.md)
+//   VEIL_SSO_ISSUER         optional, the issuer URL of an OpenID Connect identity provider: turns on single
+//                           sign-on (docs/sso.md). With it: VEIL_SSO_CLIENT_ID, VEIL_SSO_CLIENT_SECRET (a secret),
+//                           and optionally VEIL_SSO_MODE ("required", the default, or "optional"), VEIL_SSO_NAME
+//                           (what the sign-in button calls the accounts) and VEIL_SSO_REQUIRE (claims the ID
+//                           token must carry, e.g. "hd=example.com"; needed for issuers shared by everyone)
 //   VEIL_PQ                 optional, "off": new groups keep the original MLS suite and old ones are not
 //                           upgraded to post-quantum (default on; docs/pq.md)
 import { spawnSync } from "node:child_process";
@@ -129,6 +134,7 @@ const demoRun = demo && process.env.VEIL_DEMO_RUN === "true";
 const DEMO_DEFAULTS = { VEIL_REGISTER_PER_HOUR: "5", VEIL_AI_NEW_USERS: "on", VEIL_AI_PER_DAY: "10", VEIL_ALERT_AI_PER_DAY: "200" };
 /** A deploy setting: the environment variable, or on a demo its demo default. */
 const setting = (name) => (demoRun ? "" : process.env[name]?.trim()) || (demo ? DEMO_DEFAULTS[name] : "") || "";
+const sso = await checkSso();
 const version = currentVersion();
 console.log(`Veil ${version}, account ${accountId.slice(0, 6)}…, Worker "${workerName}", D1 "${d1Name}", R2 "${bucket}"`);
 
@@ -194,6 +200,9 @@ const deployCfg = {
     ...(setting("VEIL_ANDROID_APPS") ? { ANDROID_APPS: setting("VEIL_ANDROID_APPS") } : {}),
     ...(setting("VEIL_PUSH_RELAY") ? { PUSH_RELAY: setting("VEIL_PUSH_RELAY") } : {}),
     ...(setting("VEIL_PQ") ? { PQ: setting("VEIL_PQ") } : {}),
+    ...(sso ? { SSO_ISSUER: sso.issuer, SSO_CLIENT_ID: sso.clientId, SSO_MODE: sso.mode } : {}),
+    ...(sso && setting("VEIL_SSO_NAME") ? { SSO_NAME: setting("VEIL_SSO_NAME") } : {}),
+    ...(sso && setting("VEIL_SSO_REQUIRE") ? { SSO_REQUIRE: setting("VEIL_SSO_REQUIRE") } : {}),
     SITE_NAME: workerName,
   },
 };
@@ -219,9 +228,15 @@ step("Alerts");
 const alertState = setUpAlerts();
 console.log(alertState.note);
 
+step("Single sign-on");
+const ssoState = setUpSso(url);
+console.log(ssoState.note);
+
 const inviteOnly = deployCfg.vars?.REGISTRATION?.toLowerCase() === "invite";
 const firstStep = (u) =>
-  `Open **${u}** and register the first account right away (a passkey plus a 24-word recovery key).` +
+  (ssoState.on && sso.mode === "required"
+    ? `Open **${u}** and sign in with your identity provider right away: the first account becomes the admin (you get a 24-word recovery key).`
+    : `Open **${u}** and register the first account right away (a passkey plus a 24-word recovery key).`) +
   (inviteOnly ? " The first account needs no invite; everyone after it signs up with an invite link made by an existing account." : "");
 console.log(`\nDeployed${url ? `: ${url}` : ""}`);
 if (process.env.GITHUB_STEP_SUMMARY) {
@@ -251,16 +266,86 @@ if (process.env.GITHUB_STEP_SUMMARY) {
       `| Built-in Workers AI for @AI | ${deployCfg.vars?.WORKERS_AI === "off" ? "off" : "on"} |`,
       `| Sign-up | ${inviteOnly ? "by invite only" : "open to anyone"} |`,
       `| Sign-up bot check (Turnstile) | ${turnstileState.on ? "on" : "off"} |`,
+      ...(sso ? [`| Single sign-on | ${ssoState.on ? `${sso.mode}, issuer \`${sso.issuer}\`` : "not working, see below"} |`] : []),
       ...(demo ? [`| Demo mode | on: wiped daily, attachments up to 5 MB each and 20 MB per person, ${deployCfg.vars?.AI_PER_DAY ?? 100} uses of the site AI per person per day |`] : []),
       `| Daily database backup to R2 | ${demo ? "off (a demo is not backed up)" : deployCfg.vars?.BACKUP?.toLowerCase() === "off" ? "off" : `on, kept for ${deployCfg.vars?.BACKUP_KEEP_DAYS ?? 30} days`} |`,
       `| Alerts | ${alertState.on ? "on (webhook)" : "shown in the admin panel only"} |`,
       ...(turnstileState.on ? [] : ["", `> ${turnstileState.note}`]),
       ...(alertState.on ? [] : ["", `> ${alertState.note}`]),
+      ...(sso ? ["", `> ${ssoState.note}`] : []),
       "",
     ].join("\n"),
   );
 }
 if (process.env.GITHUB_OUTPUT && url) appendFileSync(process.env.GITHUB_OUTPUT, `url=${url}\n`);
+
+/**
+ * Single sign-on settings (docs/sso.md), checked before anything is deployed:
+ * a site where nobody can sign in, or where anybody with an account at a
+ * shared provider can, is worse than a failed deploy. Returns null when SSO
+ * is not used. The same rules are in src/server/ssoConfig.ts.
+ */
+async function checkSso() {
+  const issuer = setting("VEIL_SSO_ISSUER");
+  if (!issuer) return null;
+  const clientId = setting("VEIL_SSO_CLIENT_ID");
+  const secret = setting("VEIL_SSO_CLIENT_SECRET");
+  const mode = setting("VEIL_SSO_MODE").toLowerCase() || "required";
+  const require = setting("VEIL_SSO_REQUIRE").split(",").map((p) => p.trim()).filter(Boolean).map((p) => p.split(/=(.*)/s).slice(0, 2).map((x) => (x ?? "").trim()));
+  let u;
+  try {
+    u = new URL(issuer);
+  } catch {
+    fail(`VEIL_SSO_ISSUER is not a URL: ${issuer}`);
+  }
+  if (u.protocol !== "https:") fail("VEIL_SSO_ISSUER must start with https://");
+  if (!clientId || !secret) fail("single sign-on needs both VEIL_SSO_CLIENT_ID (a variable) and VEIL_SSO_CLIENT_SECRET (a secret). To turn single sign-on off, remove VEIL_SSO_ISSUER.");
+  if (mode !== "required" && mode !== "optional") fail(`VEIL_SSO_MODE must be "required" or "optional", not "${mode}"`);
+  if (require.some(([k, v]) => !k || !v)) fail('VEIL_SSO_REQUIRE must look like "claim=value" (several separated by commas), for example hd=example.com');
+  // Providers that give everyone the same issuer: without a rule, any account there could sign in.
+  const host = u.hostname.toLowerCase();
+  if (host === "login.microsoftonline.com" && /^\/(common|organizations|consumers)(\/|$)/i.test(u.pathname)) {
+    fail("VEIL_SSO_ISSUER is Microsoft's shared endpoint, which signs in any Microsoft account. Use your own tenant's issuer: https://login.microsoftonline.com/<tenant id>/v2.0");
+  }
+  if (host === "accounts.google.com" && !require.some(([k, v]) => k === "hd" && v)) {
+    fail("VEIL_SSO_ISSUER is Google, which signs in any Google account. Set VEIL_SSO_REQUIRE to hd=<your Google Workspace domain> so that only your organisation gets in.");
+  }
+  if (["appleid.apple.com", "gitlab.com", "login.live.com"].includes(host) && !require.length) {
+    fail(`VEIL_SSO_ISSUER (${host}) is shared by all its users. Set VEIL_SSO_REQUIRE to a claim only your people have.`);
+  }
+  // The provider's own description of itself: it must be reachable from the
+  // internet (the Worker will ask the same) and be the issuer it was set as.
+  step("Single sign-on: checking the identity provider");
+  let doc;
+  try {
+    const res = await fetch(`${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`, { headers: { accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(15000) });
+    if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+    doc = await res.json();
+  } catch (e) {
+    fail(`could not read ${issuer.replace(/\/$/, "")}/.well-known/openid-configuration (${e.message}). Check VEIL_SSO_ISSUER; the identity provider must be reachable from the internet (one that is only on your own network needs the Docker deployment, docs/self-host.md).`);
+  }
+  if (doc.issuer !== issuer) fail(`the identity provider says its issuer is "${doc.issuer}", but VEIL_SSO_ISSUER is "${issuer}". They must be the same, character for character (mind a trailing slash): set VEIL_SSO_ISSUER to "${doc.issuer}".`);
+  for (const k of ["authorization_endpoint", "token_endpoint", "jwks_uri"]) if (!/^https:\/\//.test(doc[k] ?? "")) fail(`the identity provider's discovery document has no https ${k}`);
+  console.log(`OK: ${issuer} (${mode})`);
+  return { issuer, clientId, secret, mode };
+}
+
+/** The client secret is a Worker secret. Without VEIL_SSO_ISSUER a secret left from before is removed. */
+function setUpSso(url) {
+  if (!sso) {
+    run("npx", ["--no-install", "wrangler", "secret", "delete", "SSO_CLIENT_SECRET", "-c", OUT], { quiet: true, allowFail: true, input: "y\n" });
+    return { on: false, note: "Off (VEIL_SSO_ISSUER is not set): people sign in with passkeys." };
+  }
+  const r = putSecret("SSO_CLIENT_SECRET", sso.secret);
+  if (!r.ok) return { on: false, note: `Could not save the single sign-on client secret, so nobody can sign in with it yet (passkey sign-up stays ${sso.mode === "required" ? "closed" : "open"}).\n${hint(r.out)}` };
+  const base = url ?? "https://<this site's address>";
+  return {
+    on: true,
+    note:
+      `Single sign-on is on (${sso.mode}). In your identity provider, the application's redirect URI must be ${base}/api/sso/callback` +
+      " (if people open Veil at a custom domain, add the same path on that domain too). See docs/sso.md.",
+  };
+}
 
 /** The alert webhook is a Worker secret (the URL is the credential). */
 function setUpAlerts() {

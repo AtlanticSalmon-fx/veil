@@ -52,6 +52,13 @@ export const recoverMessage = (u: string, challenge: string) => te.encode(`veil-
  */
 export const addPasskeyMessage = (u: string, challenge: string) => te.encode(`veil-add-passkey-v1\0${u}\0${challenge}`);
 
+/**
+ * Signed with the identity key to link the account to an account at the
+ * deployment's identity provider (server/sso.ts): only someone who has the
+ * recovery key can decide which provider account may sign in as this one.
+ */
+export const linkSsoMessage = (u: string, iss: string, sub: string, challenge: string) => te.encode(`veil-sso-link-v1\0${u}\0${iss}\0${sub}\0${challenge}`);
+
 const ED = { name: "Ed25519" } as const;
 
 export async function generateIdentityKey(): Promise<CryptoKeyPair> {

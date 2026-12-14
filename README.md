@@ -190,6 +190,7 @@ Add these under **Settings → Secrets and variables → Actions → Variables**
 | `VEIL_ADMINS` | (none) | Extra admin IDs (existing accounts), comma-separated. The first account is always admin |
 | `VEIL_REGISTRATION` | `open` | `invite` makes sign-up invite-only |
 | `VEIL_REGISTER_PER_HOUR` | `10` | Sign-ups per IP per hour (`0` = no limit) |
+| `VEIL_SSO_ISSUER` and friends | (off) | Single sign-on (OIDC) with your organisation's identity provider: [docs/sso.md](docs/sso.md) |
 | `VEIL_TURNSTILE` | on | `off` disables the sign-up bot check |
 | `VEIL_WORKERS_AI` | on | `off` disables the built-in Workers AI (members can still use their own key) |
 | `VEIL_AI_MODEL` | `@cf/qwen/qwen3.8-27b` | Workers AI model |

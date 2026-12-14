@@ -11,7 +11,7 @@
 // Members can still pick a key of their own, or use the owner's shared key;
 // those requests go from the browser straight to the AI provider instead.
 import { Hono } from "hono";
-import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { requireDevice, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { aiAllowed, type AdminEnv } from "./admin.js";
 import { debugHeader } from "./registration.js";
@@ -47,13 +47,13 @@ export const ai = new Hono<{ Bindings: AiEnv; Variables: Vars }>();
  * Whether I may use the deployment's Workers AI, and which model. `offered`:
  * the deployment has it (so the page can say "ask an admin" when I may not).
  */
-ai.get("/ai", requireUser, async (c) => {
+ai.get("/ai", requireDevice, async (c) => {
   const offered = enabled(c.env);
   const mine = offered && (await aiAllowed(c.env, c.var.user));
   return c.json({ available: mine, offered, model: offered ? modelOf(c.env) : null });
 });
 
-ai.post("/rooms/:room/ai", sameOrigin, requireUser, async (c) => {
+ai.post("/rooms/:room/ai", sameOrigin, requireDevice, async (c) => {
   if (!enabled(c.env)) return c.json({ error: tr(c, "这个部署没有开启 Workers AI") }, 404);
   const room = c.req.param("room");
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);

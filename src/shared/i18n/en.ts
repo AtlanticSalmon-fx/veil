@@ -325,6 +325,26 @@ const en: Dict = {
   "Veil：端到端加密的团队聊天": "Veil: end-to-end encrypted team chat",
   "开源、可以自己部署、能在群里 @AI 的端到端加密团队聊天。大约 15 分钟部署到你的 Cloudflare 账号，也可以用 Docker 跑在自己的服务器上。不用手机号。":
     "Open-source, end-to-end encrypted team chat you host yourself, with an AI you can @ in the group. Runs on your Cloudflare account in about 15 minutes, or on your own server with Docker. No phone number needed.",
+  // ---- single sign-on (src/server/sso.ts, auth.ts). {name}: what the deployment calls the provider's accounts ("SSO" by default) ----
+  "单位账号": "SSO",
+  "管理功能要在已登记的设备上使用": "Admin features can only be used on a registered device",
+  "这个账号已关联{name}，请用{name}登录": "This account is linked to {name}: sign in with {name}",
+  "这个站点只能用{name}注册": "New accounts on this site are created by signing in with {name}",
+  "这个站点要求用{name}登录：请先关联你的{name}": "This site requires {name}: link your account to {name} first",
+  "{name}登录没有完成": "The {name} sign-in was not completed",
+  "连不上{name}的登录服务，请稍后再试": "The {name} sign-in service could not be reached. Try again later",
+  "这个{name}不能在本站使用": "This {name} login may not be used on this site",
+  "需要在{name}那边重新登录一次来确认，请重试": "Confirming needs a fresh sign-in with {name}. Try again",
+  "需要在{name}那边重新登录一次来确认": "Confirming needs a fresh sign-in with {name}",
+  "登录的不是这个账号关联的{name}": "That is not the {name} login this account is linked to",
+  "{name}登录没有通过验证，请重试；一直不行请联系本站管理员": "The {name} sign-in could not be verified. Try again; if it keeps failing, contact this site's admin",
+  "这个站点没有开启单点登录": "This site does not use single sign-on",
+  "本站的单点登录设置有误，请联系本站管理员": "Single sign-on is misconfigured on this site. Contact its admin",
+  "这个账号已经关联了{name}": "This account is already linked to {name}",
+  "这个账号没有关联{name}": "This account is not linked to {name}",
+  "用户名已被占用，或者这个{name}刚刚已经注册过了": "That username is taken, or this {name} login has just been registered",
+  "需要这个账号的恢复密钥签名才能关联": "Linking needs a signature made with this account's recovery phrase",
+  "这个{name}已经关联了另一个 Veil 账号": "This {name} login is already linked to another Veil account",
 };
 
 export default en;

@@ -16,7 +16,7 @@
 // not revoked. It cannot read the history; the receiving device checks the
 // sender's signature against the sender's device certificate.
 import { Hono } from "hono";
-import { requireUser, sameOrigin, randomB64url, type AuthEnv, type Vars } from "./auth.js";
+import { requireDevice, sameOrigin, randomB64url, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { DEVICE_ID_RE } from "../shared/identity.js";
 import { tr } from "./lang.js";
@@ -44,7 +44,7 @@ history.use("*", sameOrigin);
 const active = (db: D1Database, user: string, device: string) =>
   db.prepare("SELECT 1 AS x FROM devices WHERE id=? AND user=? AND revoked_at IS NULL").bind(device, user).first("x");
 
-history.post("/devices/history-request", requireUser, async (c) => {
+history.post("/devices/history-request", requireDevice, async (c) => {
   if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   type Body = { pub: string; sig: string; pub2?: string; sig2?: string };
   const { pub, sig, pub2, sig2 } = await c.req.json<Body>().catch(() => ({ pub: "", sig: "" }) as Body);
@@ -64,7 +64,7 @@ history.post("/devices/history-request", requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
-history.get("/devices/history-requests", requireUser, async (c) => {
+history.get("/devices/history-requests", requireDevice, async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT r.device, r.pub, r.sig, r.pub2, r.sig2, r.created_at AS createdAt, d.label
      FROM history_requests r JOIN devices d ON d.id = r.device
@@ -76,7 +76,7 @@ history.get("/devices/history-requests", requireUser, async (c) => {
   return c.json({ requests: rows.results });
 });
 
-history.post("/devices/history-requests/:device/decline", requireUser, async (c) => {
+history.post("/devices/history-requests/:device/decline", requireDevice, async (c) => {
   await c.env.DB.prepare("UPDATE history_requests SET status='declined' WHERE device=? AND user=? AND status='pending'")
     .bind(c.req.param("device"), c.var.user)
     .run();
@@ -84,7 +84,7 @@ history.post("/devices/history-requests/:device/decline", requireUser, async (c)
   return c.json({ ok: true });
 });
 
-history.post("/devices/history/:to", requireUser, async (c) => {
+history.post("/devices/history/:to", requireDevice, async (c) => {
   const to = c.req.param("to");
   const from = c.var.device;
   if (!from) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
@@ -127,7 +127,7 @@ async function dropOlder(env: HistoryEnv, user: string, from: string, to: string
   if (old.results.length) await env.FILES.delete(old.results.map((r) => `history/${to}/${r.id}`));
 }
 
-history.get("/devices/history", requireUser, async (c) => {
+history.get("/devices/history", requireDevice, async (c) => {
   if (!c.var.device) return c.json({ items: [] });
   const rows = await c.env.DB.prepare(
     "SELECT id, from_device AS fromDevice, size, created_at AS createdAt FROM history_blobs WHERE to_device=? AND user=? AND created_at>? ORDER BY created_at",
@@ -137,7 +137,7 @@ history.get("/devices/history", requireUser, async (c) => {
   return c.json({ items: rows.results });
 });
 
-history.get("/devices/history/:id", requireUser, async (c) => {
+history.get("/devices/history/:id", requireDevice, async (c) => {
   const row = await c.env.DB.prepare("SELECT 1 AS x FROM history_blobs WHERE id=? AND to_device=? AND user=?")
     .bind(c.req.param("id"), c.var.device ?? "", c.var.user)
     .first("x");
@@ -147,7 +147,7 @@ history.get("/devices/history/:id", requireUser, async (c) => {
   return new Response(obj.body, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
 });
 
-history.delete("/devices/history/:id", requireUser, async (c) => {
+history.delete("/devices/history/:id", requireDevice, async (c) => {
   const row = await c.env.DB.prepare("DELETE FROM history_blobs WHERE id=? AND to_device=? AND user=? RETURNING id")
     .bind(c.req.param("id"), c.var.device ?? "", c.var.user)
     .first("id");

@@ -17,7 +17,7 @@
 // account suspended). An outside check of /api/health covers that
 // (.github/workflows/uptime.yml).
 import { Hono, type MiddlewareHandler } from "hono";
-import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { requireDevice, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { isAdmin, type AccountsEnv } from "./accounts.js";
 import { backupD1, backupsOn, keepDays, listBackups, type BackupEnv, type BackupResult } from "./backup.js";
 import { deployLang, langOf, tr } from "./lang.js";
@@ -255,7 +255,7 @@ health.get("/health", async (c) => {
 });
 
 export const ops = new Hono<{ Bindings: OpsEnv; Variables: Vars }>();
-ops.use("*", sameOrigin, requireUser, async (c, next) => {
+ops.use("*", sameOrigin, requireDevice, async (c, next) => {
   if (!(await isAdmin(c.env, c.var.user, c))) return c.json({ error: tr(c, "只有管理员能做这件事") }, 403);
   await next();
 });

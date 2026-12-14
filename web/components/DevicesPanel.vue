@@ -2,11 +2,11 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { renderSVG } from "uqr";
 import {
-  approveDevice, createDeviceLink, declineHistoryTo, denyDevice, guard, listPasskeys, loadDevices, refreshLinks, removePasskey, requestHistoryAgain, revokeDevice, sendHistoryTo, syncLive, toast, ui,
+  approveDevice, createDeviceLink, declineHistoryTo, denyDevice, guard, listPasskeys, loadDevices, refreshLinks, removePasskey, requestHistoryAgain, revokeDevice, sendHistoryTo, ssoLinkAccount, ssoName, syncLive, toast, ui,
 } from "../session.js";
 import type { PasskeyInfo } from "../../src/client/account.js";
 import type { DeviceLink } from "../../src/client/device.js";
-import { FingerprintPattern as Fingerprint, History, MonitorSmartphone, Plus, X } from "@lucide/vue";
+import { Building2, FingerprintPattern as Fingerprint, History, MonitorSmartphone, Plus, X } from "@lucide/vue";
 import { $t, locale } from "../i18n/index.js";
 
 defineEmits<{ close: [] }>();
@@ -19,6 +19,16 @@ const link = ref<{ id: string; url: string; expiresAt: number } | null>(null);
 const now = ref(Date.now());
 let timer: ReturnType<typeof setInterval> | undefined;
 
+// Single sign-on (where the deployment uses it): a linked account signs in
+// through the identity provider and has no passkeys; one that is not linked
+// yet can be, from a device that holds the identity key.
+const linked = computed(() => !!ui.me?.sso?.linked);
+const canLink = computed(() => !!ui.registration.sso && !linked.value);
+const confirmLink = ref(false);
+const linkSso = () => {
+  if (!confirmLink.value) return void (confirmLink.value = true);
+  run(() => ssoLinkAccount());
+};
 const active = computed(() => ui.devices.list.filter((d) => !d.revokedAt));
 const revoked = computed(() => ui.devices.list.filter((d) => d.revokedAt));
 /** Devices that have shown up and wait for a yes / no. */
@@ -167,7 +177,10 @@ const deny = (l: DeviceLink) =>
           </button>
         </li>
       </ul>
-      <p v-if="confirmRevoke" class="small warn">
+      <p v-if="confirmRevoke && linked" class="small warn">
+        {{ $t('需要回{name}重新登录一次来确认：页面会离开一下再回来。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。', { name: ssoName() }) }}
+      </p>
+      <p v-else-if="confirmRevoke" class="small warn">
         {{ $t('需要用 passkey（指纹、面容或 PIN）确认。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。') }}
       </p>
 
@@ -182,12 +195,24 @@ const deny = (l: DeviceLink) =>
           <p v-else class="small muted">{{ $t('新设备已打开链接，请在上面核对安全码。') }}</p>
           <button class="link small" @click="link = null">{{ $t('取消') }}</button>
         </div>
-        <p class="muted small hint">
+        <p v-if="linked" class="muted small hint">
+          {{ $t('新设备也可以直接用{name}登录，然后选「用已有设备确认」；或者在新设备上输入 24 个词的恢复密钥。', { name: ssoName() }) }}
+        </p>
+        <p v-else class="muted small hint">
           {{ $t('新设备也可以直接用 passkey 登录（如果你的 passkey 在设备间同步），然后选「用已有设备确认」；或者在新设备上输入 24 个词的恢复密钥。') }}
         </p>
       </div>
 
-      <details id="passkeys" class="small" :open="keys.length > 1">
+      <div v-if="linked" id="ssoAccount" class="small section sso">
+        <p class="muted note"><Building2 :size="16" /><span>{{ $t('这个账号用{name}登录，没有 passkey。恢复密钥仍然要留着：新设备读消息靠它。', { name: ssoName() }) }}</span></p>
+      </div>
+      <div v-else-if="canLink" id="ssoAccount" class="small section sso">
+        <p class="muted note"><Building2 :size="16" /><span>{{ $t('这个站点支持用{name}登录。关联之后，这个账号只用{name}登录：passkey 会被删除，也不能再只凭恢复密钥找回账号。', { name: ssoName() }) }}</span></p>
+        <button v-if="ui.devices.canApprove" id="ssoLinkBtn" class="small" :disabled="busy" @click="linkSso">{{ confirmLink ? $t('确认关联（会离开页面去登录）') : $t('关联{name}', { name: ssoName() }) }}</button>
+        <p v-else class="muted">{{ $t('要关联，请在注册时用的、或输入过恢复密钥的设备上操作。') }}</p>
+      </div>
+
+      <details v-if="!linked" id="passkeys" class="small" :open="keys.length > 1">
         <summary class="muted">{{ $t('登录用的 passkey（{n}）', { n: keys.length }) }}</summary>
         <p class="muted">{{ $t('有其中任何一个 passkey 的人都能登录你的账号。不认识的请删除；至少要留一个。') }}</p>
         <ul class="list">
@@ -229,6 +254,9 @@ const deny = (l: DeviceLink) =>
 .code { font-size: 26px; line-height: 1.3; }
 .code.pending { color: var(--muted); }
 .section { border-top: 1px solid var(--line); padding-top: .7rem; margin-top: .3rem; }
+.sso { margin: .7rem 0; }
+.sso .note { display: flex; gap: .5rem; align-items: flex-start; margin: 0 0 .5rem; }
+.sso .note svg { flex: none; margin-top: 2px; }
 .qr { width: 216px; margin: .6rem auto; }
 .qr :deep(svg) { width: 100%; height: auto; display: block; }
 .hint { margin: .5rem 0 0; }

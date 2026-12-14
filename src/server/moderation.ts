@@ -23,7 +23,7 @@
 //
 // Suspending (admins, admin.ts): suspend() below.
 import { Hono } from "hono";
-import { randomB64url, requireUser, sameOrigin, type Vars } from "./auth.js";
+import { randomB64url, requireDevice, sameOrigin, type Vars } from "./auth.js";
 import { revoke, type DevicesEnv } from "./devices.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { tr } from "./lang.js";
@@ -44,12 +44,12 @@ export const blocks = async (db: D1Database, user: string, by: string) =>
 export const moderation = new Hono<{ Bindings: DevicesEnv; Variables: Vars }>();
 moderation.use("*", sameOrigin);
 
-moderation.get("/blocks", requireUser, async (c) => {
+moderation.get("/blocks", requireDevice, async (c) => {
   const rows = await c.env.DB.prepare("SELECT blocked FROM blocks WHERE user=? ORDER BY blocked LIMIT ?").bind(c.var.user, MAX_BLOCKS).all<{ blocked: string }>();
   return c.json({ blocked: rows.results.map((r) => r.blocked) });
 });
 
-moderation.put("/blocks/:user", requireUser, async (c) => {
+moderation.put("/blocks/:user", requireDevice, async (c) => {
   const user = c.req.param("user");
   if (!NAME_RE.test(user) || user === c.var.user) return c.json({ error: "bad user" }, 400);
   if (!(await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE name=?").bind(user).first("x"))) return c.json({ error: tr(c, "没有 {user} 这个账号", { user }) }, 404);
@@ -60,7 +60,7 @@ moderation.put("/blocks/:user", requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
-moderation.delete("/blocks/:user", requireUser, async (c) => {
+moderation.delete("/blocks/:user", requireDevice, async (c) => {
   await c.env.DB.prepare("DELETE FROM blocks WHERE user=? AND blocked=?").bind(c.var.user, c.req.param("user")).run();
   await poke(c.env, [c.var.user], "blocks", c.var.device);
   return c.json({ ok: true });
@@ -68,7 +68,7 @@ moderation.delete("/blocks/:user", requireUser, async (c) => {
 
 type ReportBody = { user?: unknown; reason?: unknown; note?: unknown; messages?: unknown };
 
-moderation.post("/reports", requireUser, async (c) => {
+moderation.post("/reports", requireDevice, async (c) => {
   const b = await c.req.json<ReportBody>().catch(() => ({}) as ReportBody);
   const user = typeof b.user === "string" ? b.user : "";
   if (!NAME_RE.test(user) || user === c.var.user) return c.json({ error: "bad user" }, 400);

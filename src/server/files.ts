@@ -10,7 +10,7 @@
 // check uses the D1 mirror of the room's member list (the room DO updates it
 // in the same step that accepts a commit).
 import { Hono } from "hono";
-import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { requireDevice, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { fileBucket } from "../shared/pad.js";
 import { demoOn } from "./registration.js";
@@ -49,7 +49,7 @@ function randomId() {
 export const files = new Hono<{ Bindings: FilesEnv; Variables: Vars }>();
 
 // Upload: the body is the ciphertext. Returns the id to put in the message.
-files.post("/:room/files", sameOrigin, requireUser, async (c) => {
+files.post("/:room/files", sameOrigin, requireDevice, async (c) => {
   const room = c.req.param("room");
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);
   if (!(await isMember(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "你不是这个群的成员") }, 403);
@@ -83,7 +83,7 @@ files.post("/:room/files", sameOrigin, requireUser, async (c) => {
 
 // Download the ciphertext. Members only; the bytes are useless without the key
 // from the MLS message, but there is no reason to hand them to anyone else.
-files.get("/:room/files/:id", requireUser, async (c) => {
+files.get("/:room/files/:id", requireDevice, async (c) => {
   const { room, id } = c.req.param();
   if (!ROOM_RE.test(room) || !ID_RE.test(id)) return c.json({ error: "not found" }, 404);
   if (!(await isMember(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "你不是这个群的成员") }, 403);

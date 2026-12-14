@@ -15,8 +15,11 @@ import { AI_DEFAULTS, type AiProvider } from "../../src/client/ai.js";
 import type { RoomInvite } from "./invites.js";
 import type { ChatFlags } from "../../src/shared/chatlist.js";
 import { appAuthenticator } from "../appPasskey.js";
+import type { Me, SsoInfo } from "../../src/client/account.js";
+import { $t } from "../i18n/index.js";
 
-export type View = "loading" | "auth" | "phrase" | "unlock" | "link" | "revoked" | "chat";
+// ssoRegister: back from the identity provider, no account yet. ssoLink: signed in, but the account must be linked first.
+export type View = "loading" | "auth" | "phrase" | "unlock" | "link" | "revoked" | "chat" | "ssoRegister" | "ssoLink";
 
 export interface RoomEntry {
   id: string;
@@ -30,7 +33,8 @@ export const api = { baseUrl: location.origin, authenticator: appAuthenticator }
 export const ui = reactive({
   view: "loading" as View,
   /** me.name is the account's ID (random by default, or a chosen username). */
-  me: null as { name: string; identityKey: string; admin?: boolean; addPolicy?: "ask" | "anyone"; reports?: number } | null,
+  /** device: the device this session is bound to, as the server said when asked (null straight after signing in). */
+  me: null as { name: string; identityKey: string; device?: string | null; admin?: boolean; addPolicy?: "ask" | "anyone"; reports?: number; sso?: Me["sso"] } | null,
   /** People I blocked (session/blocks.ts): their messages are not shown. */
   blocked: [] as string[],
   /** Invitations to groups, waiting for my answer. */
@@ -52,7 +56,7 @@ export const ui = reactive({
   /** A registration invite (#join=<code>) was opened: the code, until used. */
   joinCode: "",
   /** What registering here needs (registration.ts on the server). */
-  registration: { mode: "open", needInvite: false, turnstile: null, demo: false } as { mode: "open" | "invite"; needInvite: boolean; turnstile: string | null; demo?: boolean },
+  registration: { mode: "open", needInvite: false, turnstile: null, demo: false } as { mode: "open" | "invite"; needInvite: boolean; turnstile: string | null; demo?: boolean; sso?: SsoInfo | null },
   /** The ID of an account just registered (shown with the recovery key). */
   newId: "",
   error: "",
@@ -115,6 +119,9 @@ export const ui = reactive({
     user: "",
   },
 });
+
+/** What this deployment calls its identity provider's accounts (the deployer's wording, or "work account"). */
+export const ssoName = () => ui.registration.sso?.name || $t("单位账号");
 
 /** This browser's device, once signed in (set by ../session.ts). */
 export let device: VeilDevice | undefined;

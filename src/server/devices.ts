@@ -2,7 +2,8 @@
 //
 //   POST   /api/devices                  register this browser's device (needs a device certificate)
 //   GET    /api/devices                  my devices
-//   DELETE /api/devices/:id              revoke one of my other devices (needs a fresh passkey confirmation)
+//   DELETE /api/devices/:id              revoke one of my other devices (needs a fresh passkey confirmation,
+//                                        or a fresh sign-in at the identity provider for an account linked to it)
 //   GET    /api/users/:name/devices      a user's devices, for members adding them to groups
 //
 // A device certificate is a signature by the user's identity key, which only
@@ -33,7 +34,7 @@ import { Hono } from "hono";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { certMessage, deviceId, DEVICE_ID_RE, isLinkNonce, verify } from "../shared/identity.js";
 import { fromB64 } from "../shared/b64.js";
-import { checkStepUp, randomB64url, requireUser, sameOrigin, session, sha256b64, startSession, type AuthEnv, type C, type Vars } from "./auth.js";
+import { checkStepUp, randomB64url, requireDevice, requireUser, sameOrigin, session, sha256b64, startSession, type AuthEnv, type C, type Vars } from "./auth.js";
 import { hit, limitByIp, tooMany } from "./ratelimit.js";
 import { lookupUser } from "./keypackages.js";
 import type { Room } from "./room.js";
@@ -41,6 +42,8 @@ import { notifyRooms } from "./notify.js";
 import { dropHistoryFor } from "./history.js";
 import { tr, type Who } from "./lang.js";
 import { poke, syncStub, type SyncEnv } from "./sync.js";
+import { checkSsoStepUp } from "./sso.js";
+import { ssoLinked } from "./ssoConfig.js";
 
 export interface DevicesEnv extends AuthEnv, SyncEnv {
   ROOM: DurableObjectNamespace<Room>;
@@ -160,7 +163,7 @@ devices.post("/devices", requireUser, async (c) => {
   return c.json({ id, created: !row });
 });
 
-devices.get("/devices", requireUser, async (c) => {
+devices.get("/devices", requireDevice, async (c) => {
   const rows = await c.env.DB.prepare(
     "SELECT id, label, created_at AS createdAt, last_seen AS lastSeen, revoked_at AS revokedAt FROM devices WHERE user=? ORDER BY created_at",
   )
@@ -169,14 +172,17 @@ devices.get("/devices", requireUser, async (c) => {
   return c.json({ devices: rows.results, current: c.var.device });
 });
 
-devices.delete("/devices/:id", requireUser, async (c) => {
+devices.delete("/devices/:id", requireDevice, async (c) => {
   const id = c.req.param("id");
   if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   if (id === c.var.device) return c.json({ error: tr(c, "不能在这台设备上吊销它自己；要停用这台设备，请在别的设备上操作") }, 400);
-  // Removing a device needs a fresh passkey confirmation, not just the cookie.
+  // Removing a device needs a fresh confirmation, not just the cookie: a
+  // passkey, or for an account linked to the identity provider (it has no
+  // passkey) signing in there again (sso.ts).
   const proof = await c.req.json<{ flowId?: string; response?: AuthenticationResponseJSON }>().catch(() => undefined);
-  const denied = await checkStepUp(asC(c), proof);
-  if (denied) return c.json({ error: denied, stepUp: true }, 401);
+  const viaSso = await ssoLinked(c, c.var.user);
+  const denied = viaSso ? await checkSsoStepUp(asC(c)) : await checkStepUp(asC(c), proof);
+  if (denied) return c.json({ error: denied, stepUp: true, ...(viaSso ? { sso: true } : {}) }, 401);
   const row = await c.env.DB.prepare("SELECT revoked_at FROM devices WHERE id=? AND user=?").bind(id, c.var.user).first<{ revoked_at: number | null }>();
   if (!row) return c.json({ error: tr(c, "没有这台设备") }, 404);
   if (!row.revoked_at) await revoke(c.env, c.var.user, id);
@@ -198,7 +204,7 @@ devices.get("/users/:name/devices", requireUser, async (c) => {
 
 // ---- linking a new device ---------------------------------------------------------
 
-devices.post("/devices/links", requireUser, async (c) => {
+devices.post("/devices/links", requireDevice, async (c) => {
   if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   const wait = await hit(c.env.DB, `links:${c.var.user}`, LINKS_PER_HOUR);
   if (wait !== null) return tooMany(wait, c);
@@ -258,7 +264,7 @@ devices.post("/devices/requests", requireUser, async (c) => {
   return c.json({ id, expiresAt: now + LINK_TTL, identityKey: await lookupUser(c.env.DB)(c.var.user) });
 });
 
-devices.get("/devices/links", requireUser, async (c) => {
+devices.get("/devices/links", requireDevice, async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT id, kind, status, sig_key AS sigKey, label, commit_hash AS "commit", nonce_a AS nonceA, nonce_b AS nonceB,
             created_at AS createdAt, expires_at AS expiresAt
@@ -271,7 +277,7 @@ devices.get("/devices/links", requireUser, async (c) => {
 
 // The approving device's random value. The first one wins; a second device
 // of mine that opens its panel at the same time sees someone else's and waits.
-devices.post("/devices/links/:id/nonce", requireUser, async (c) => {
+devices.post("/devices/links/:id/nonce", requireDevice, async (c) => {
   const { nonce } = await c.req.json<{ nonce?: string }>().catch(() => ({}) as { nonce?: string });
   if (!isLinkNonce(nonce)) return c.json({ error: "bad nonce" }, 400);
   await c.env.DB.prepare(
@@ -286,7 +292,7 @@ devices.post("/devices/links/:id/nonce", requireUser, async (c) => {
   return c.json({ nonceA: row.nonce_a });
 });
 
-devices.post("/devices/links/:id/approve", requireUser, async (c) => {
+devices.post("/devices/links/:id/approve", requireDevice, async (c) => {
   if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   const { cert } = await c.req.json<{ cert: string }>().catch(() => ({ cert: "" }));
   const user = c.var.user;
@@ -328,7 +334,7 @@ devices.post("/devices/links/:id/approve", requireUser, async (c) => {
   return c.json({ device: id });
 });
 
-devices.post("/devices/links/:id/deny", requireUser, async (c) => {
+devices.post("/devices/links/:id/deny", requireDevice, async (c) => {
   await c.env.DB.prepare("UPDATE device_links SET status='denied' WHERE id=? AND user=? AND status IN ('open', 'claimed')")
     .bind(c.req.param("id"), c.var.user)
     .run();

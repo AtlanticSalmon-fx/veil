@@ -15,7 +15,7 @@
 // Codes are 128-bit random, single use, valid for 7 days. The server keeps
 // only their SHA-256, so a copy of the database does not hold usable codes.
 import { Hono } from "hono";
-import { randomB64url, requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { randomB64url, requireDevice, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { INVITE_TTL, hashInvite, registrationInfo, type InviteEnv } from "./registration.js";
 import { tr } from "./lang.js";
@@ -27,7 +27,7 @@ const OPEN_MAX = 20;
 export const invites = new Hono<{ Bindings: AuthEnv & InviteEnv; Variables: Vars }>();
 invites.use("*", sameOrigin);
 
-invites.post("/invites", requireUser, async (c) => {
+invites.post("/invites", requireDevice, async (c) => {
   const now = Date.now();
   const open = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM invites WHERE created_by=? AND used_by IS NULL AND expires_at>?")
     .bind(c.var.user, now)
@@ -43,7 +43,7 @@ invites.post("/invites", requireUser, async (c) => {
   return c.json({ id, code, expiresAt: now + INVITE_TTL });
 });
 
-invites.get("/invites", requireUser, async (c) => {
+invites.get("/invites", requireDevice, async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT id, created_at AS createdAt, expires_at AS expiresAt, used_by AS usedBy, used_at AS usedAt
      FROM invites WHERE created_by=? AND (used_by IS NOT NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT 50`,
@@ -53,7 +53,7 @@ invites.get("/invites", requireUser, async (c) => {
   return c.json({ invites: rows.results, ...(await registrationInfo(c)) });
 });
 
-invites.delete("/invites/:id", requireUser, async (c) => {
+invites.delete("/invites/:id", requireDevice, async (c) => {
   await c.env.DB.prepare("DELETE FROM invites WHERE id=? AND created_by=? AND used_by IS NULL").bind(c.req.param("id"), c.var.user).run();
   return c.json({ ok: true });
 });

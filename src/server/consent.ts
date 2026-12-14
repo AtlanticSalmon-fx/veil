@@ -18,7 +18,7 @@
 //   POST /api/room-invites/:room/decline
 //   PUT  /api/me/add-policy            { policy: "ask" | "anyone" }
 import { Hono } from "hono";
-import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { requireDevice, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import type { Room } from "./room.js";
 import { tr } from "./lang.js";
@@ -62,7 +62,7 @@ const roomStub = (env: ConsentEnv, room: string) => env.ROOM.get(env.ROOM.idFrom
 export const consent = new Hono<{ Bindings: ConsentEnv; Variables: Vars }>();
 consent.use("*", sameOrigin);
 
-consent.post("/rooms/:room/invite", requireUser, async (c) => {
+consent.post("/rooms/:room/invite", requireDevice, async (c) => {
   const room = c.req.param("room");
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);
   const { user } = await c.req.json<{ user?: unknown }>().catch(() => ({ user: undefined }));
@@ -91,7 +91,7 @@ consent.post("/rooms/:room/invite", requireUser, async (c) => {
   return c.json({ pending: true });
 });
 
-consent.get("/rooms/:room/invites", requireUser, async (c) => {
+consent.get("/rooms/:room/invites", requireDevice, async (c) => {
   const room = c.req.param("room");
   if (!(await role(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "你不是这个群的成员") }, 403);
   const rows = await c.env.DB.prepare("SELECT user, by, status, created_at AS createdAt FROM room_invites WHERE room=? ORDER BY created_at")
@@ -100,7 +100,7 @@ consent.get("/rooms/:room/invites", requireUser, async (c) => {
   return c.json({ invites: rows.results });
 });
 
-consent.get("/room-invites", requireUser, async (c) => {
+consent.get("/room-invites", requireDevice, async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT i.room, i.by, i.status, i.created_at AS createdAt,
             (SELECT COUNT(*) FROM room_members m WHERE m.room = i.room) AS memberCount
@@ -116,7 +116,7 @@ consent.get("/room-invites", requireUser, async (c) => {
   });
 });
 
-consent.post("/room-invites/:room/accept", requireUser, async (c) => {
+consent.post("/room-invites/:room/accept", requireDevice, async (c) => {
   const room = c.req.param("room");
   const ok = await c.env.DB.prepare("UPDATE room_invites SET status='accepted' WHERE room=? AND user=? AND status='pending' RETURNING by")
     .bind(room, c.var.user)
@@ -128,13 +128,13 @@ consent.post("/room-invites/:room/accept", requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
-consent.post("/room-invites/:room/decline", requireUser, async (c) => {
+consent.post("/room-invites/:room/decline", requireDevice, async (c) => {
   await c.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND user=?").bind(c.req.param("room"), c.var.user).run();
   await poke(c.env, [c.var.user], "rooms", c.var.device);
   return c.json({ ok: true });
 });
 
-consent.put("/me/add-policy", requireUser, async (c) => {
+consent.put("/me/add-policy", requireDevice, async (c) => {
   const { policy } = await c.req.json<{ policy?: unknown }>().catch(() => ({ policy: undefined }));
   if (policy !== "ask" && policy !== "anyone") return c.json({ error: "bad policy" }, 400);
   await c.env.DB.prepare("UPDATE users SET add_policy=? WHERE name=?").bind(policy, c.var.user).run();

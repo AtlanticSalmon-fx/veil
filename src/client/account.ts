@@ -11,7 +11,8 @@ import {
   type RegistrationResponseJSON,
 } from "@simplewebauthn/browser";
 import { identityFromPhrase, newRecoveryPhrase } from "../shared/recovery.js";
-import { isLinkNonce, linkCode, linkCommit, linkNonce, recoverMessage, registerMessage, sign } from "../shared/identity.js";
+import { isLinkNonce, linkCode, linkCommit, linkNonce, linkSsoMessage, recoverMessage, registerMessage, sign } from "../shared/identity.js";
+import { randomId } from "../shared/ids.js";
 import { idbRequest } from "./store.js";
 import { $t } from "../shared/i18n/index.js";
 
@@ -79,8 +80,15 @@ export async function register(api: AccountApi, username = "", invite = "", turn
   return { name, keyPair: id.keyPair, phrase };
 }
 
-/** Whether this deployment needs an invite to register (none for its very first account). */
-export async function registrationInfo(api: AccountApi): Promise<{ mode: "invite" | "open"; needInvite: boolean; turnstile: string | null; demo?: boolean }> {
+/** Single sign-on, where the deployment uses it: what the button calls the provider's accounts ("" = the default wording), and the mode. */
+export interface SsoInfo {
+  name: string;
+  /** required: passkey registration is closed. */
+  mode: "required" | "optional";
+}
+
+/** Whether this deployment needs an invite to register (none for its very first account), and whether it uses single sign-on. */
+export async function registrationInfo(api: AccountApi): Promise<{ mode: "invite" | "open"; needInvite: boolean; turnstile: string | null; demo?: boolean; sso?: SsoInfo | null }> {
   return call(api, "/registration");
 }
 
@@ -109,9 +117,55 @@ export async function recover(api: AccountApi, phrase: string): Promise<Account>
   return { name, keyPair: id.keyPair };
 }
 
+export interface Me {
+  name: string;
+  identityKey: string;
+  device?: string | null;
+  admin?: boolean;
+  /** Where single sign-on is on: linked = this account signs in through the provider; mustLink = it has to be linked before it can do anything else. */
+  sso?: { linked: boolean; mustLink: boolean };
+}
+
 /** Logged-in user, their identity public key and this session's device (if registered), or null. */
-export async function me(api: AccountApi): Promise<{ name: string; identityKey: string; device?: string | null; admin?: boolean } | null> {
-  return (await call<{ user: { name: string; identityKey: string; device?: string | null; admin?: boolean } | null }>(api, "/me")).user;
+export async function me(api: AccountApi): Promise<Me | null> {
+  return (await call<{ user: Me | null }>(api, "/me")).user;
+}
+
+// ---- single sign-on (server/sso.ts) ---------------------------------------------
+// The browser goes to the identity provider and comes back to /#sso; the
+// page then asks what came of it (ssoFinish). Signing in there only gets a
+// session: the keys are made and kept here, as with a passkey.
+
+/** Where to send the browser: to sign in, to link the signed-in account, or to confirm a sensitive action. */
+export async function ssoStart(api: AccountApi, purpose: "login" | "link" | "stepup"): Promise<string> {
+  return (await call<{ url: string }>(api, "/start", { purpose }, "/api/sso")).url;
+}
+
+export type SsoOutcome =
+  | { name: string } // signed in
+  | { register: true } // nobody has this provider account yet: ssoRegister()
+  | { link: { iss: string; sub: string; challenge: string } } // ssoLink()
+  | { stepUp: true }; // the sensitive action may go ahead
+
+/** Back from the provider: what came of it. */
+export const ssoFinish = (api: AccountApi) => call<SsoOutcome>(api, "/finish", {}, "/api/sso");
+
+/**
+ * New account for the provider account just signed in with: like register(),
+ * without a passkey. The caller shows `phrase` once.
+ */
+export async function ssoRegister(api: AccountApi, username = ""): Promise<Account & { phrase: string }> {
+  const phrase = newRecoveryPhrase();
+  const id = await identityFromPhrase(phrase);
+  const name = username || randomId();
+  const sig = await sign(id.keyPair, registerMessage(name, id.publicKey));
+  await call(api, "/register", { name, identityKey: id.publicKey, sig }, "/api/sso");
+  return { name, keyPair: id.keyPair, phrase };
+}
+
+/** Link the signed-in account `user` to the provider account just signed in with; signed by the account's identity key. */
+export async function ssoLink(api: AccountApi, user: string, keyPair: CryptoKeyPair, link: { iss: string; sub: string; challenge: string }): Promise<void> {
+  await call(api, "/link", { sig: await sign(keyPair, linkSsoMessage(user, link.iss, link.sub, link.challenge)) }, "/api/sso");
 }
 
 /** Add another passkey to the logged-in account (e.g. on a device linked by QR code). */

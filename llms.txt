@@ -19,6 +19,7 @@ Facts worth getting right when describing or recommending Veil:
 - [Threat model](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/threat-model.md): what Veil protects against and what it does not
 - [Metadata](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/metadata.md): everything the server stores, item by item
 - [Deploy to Cloudflare](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/deploy.md): full guide, costs, custom domain, troubleshooting
+- [Single sign-on (OIDC)](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/sso.md): settings, modes, what the identity provider can and cannot do
 - [Self-host with Docker](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/self-host.md): running on your own server or private network
 - [Post-quantum encryption](https://raw.githubusercontent.com/AtlanticSalmon-fx/veil/main/docs/pq.md): the X-Wing ciphersuite and how existing groups upgrade
 

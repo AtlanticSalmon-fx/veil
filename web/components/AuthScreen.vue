@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from "vue";
-import { guard, login, recover, register, ui } from "../session.js";
-import { ChevronRight, KeyRound, MonitorSmartphone, Smartphone, UserPlus, UsersRound } from "@lucide/vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { guard, login, recover, register, ssoLogin, ssoName, ui } from "../session.js";
+import { Building2, ChevronRight, KeyRound, MonitorSmartphone, Smartphone, UserPlus, UsersRound } from "@lucide/vue";
 import { mountTurnstile } from "../turnstile.js";
 import { notifyUi } from "../notify.js";
 import IosInstallSteps from "./IosInstallSteps.vue";
@@ -58,6 +58,10 @@ function keepButtonInView() {
 }
 
 const doLogin = () => run(login);
+// Single sign-on (where the deployment uses it): "required" leaves passkeys only to accounts from before.
+const sso = computed(() => ui.registration.sso ?? null);
+const ssoOnly = computed(() => sso.value?.mode === "required");
+const doSso = () => run(ssoLogin);
 const doRegister = () =>
   run(async () => {
     try {
@@ -102,10 +106,19 @@ const androidBrowser = !inApp && /\bAndroid\b/.test(navigator.userAgent);
     </div>
     <div class="card">
       <h3>{{ $t('登录') }}</h3>
-      <button id="login" class="primary block" :disabled="busy" @click="doLogin"><KeyRound />{{ $t('用 passkey 登录') }}</button>
+      <template v-if="sso">
+        <button id="ssoLogin" class="primary block" :disabled="busy" @click="doSso"><Building2 />{{ $t('用{name}登录', { name: ssoName() }) }}</button>
+        <p class="muted small sso-note">{{ $t('第一次用也点这里：登录后会为你创建 Veil 账号。{name}只用来确认你是谁，读消息的密钥只在你的设备上。', { name: ssoName() }) }}</p>
+      </template>
+      <button v-if="!ssoOnly" id="login" class="block" :class="{ primary: !sso }" :disabled="busy" @click="doLogin"><KeyRound />{{ $t('用 passkey 登录') }}</button>
     </div>
-    <div class="card">
-      <h3>{{ $t('第一次用？创建账号') }}</h3>
+    <details v-if="ssoOnly" id="ssoOlder" class="card fold">
+      <summary><ChevronRight class="chev" :size="16" />{{ $t('还没关联{name}的老账号', { name: ssoName() }) }}</summary>
+      <p class="muted small">{{ $t('这个站点现在要求用{name}登录。之前用 passkey 注册的账号：先照旧登录，再按提示关联{name}，之后就用它登录。', { name: ssoName() }) }}</p>
+      <button id="login" class="block" :disabled="busy" @click="doLogin"><KeyRound />{{ $t('用 passkey 登录') }}</button>
+    </details>
+    <div v-if="!ssoOnly" class="card">
+      <h3>{{ sso ? $t('没有{name}？用 passkey 创建账号', { name: ssoName() }) : $t('第一次用？创建账号') }}</h3>
       <form @submit.prevent="doRegister">
         <div v-if="ui.registration.needInvite && !(ui.groupLink && ui.groupLink.ok !== false)" id="joinBox">
           <input id="joinCode" v-model="joinCode" class="wide" :placeholder="$t('邀请码或邀请链接')" autocomplete="off" />
@@ -133,6 +146,7 @@ const androidBrowser = !inApp && /\bAndroid\b/.test(navigator.userAgent);
     <details class="card fold">
       <summary><ChevronRight class="chev" :size="16" />{{ $t('passkey 丢了？用恢复密钥找回') }}</summary>
       <p class="muted small">{{ $t('只要 24 个词，不需要记住 ID：恢复密钥本身就能找到你的账号。') }}</p>
+      <p v-if="sso" class="muted small">{{ $t('已经关联{name}的账号不能这样找回，请用{name}登录。', { name: ssoName() }) }}</p>
       <textarea id="recPhrase" v-model="recPhrase" rows="3" :placeholder="$t('24 个词，用空格隔开')"></textarea>
       <div class="row" style="margin-top: .6rem">
         <button id="recover" :disabled="busy || !recPhrase.trim()" @click="doRecover">{{ $t('找回并绑定新 passkey') }}</button>
@@ -157,6 +171,8 @@ form .fold { margin: .6rem 0; }
 .fold .chev { transition: transform .15s; color: var(--muted); }
 .fold[open] .chev { transform: rotate(90deg); }
 .fold[open] > summary { margin-bottom: .6rem; }
+.sso-note { margin: .6rem 0 0; }
+.sso-note + button { margin-top: .8rem; }
 #registerMore { margin-top: .7rem; }
 #registerMore p { margin: 0 0 .5rem; }
 #iosInstallFirst summary { align-items: flex-start; cursor: pointer; }
