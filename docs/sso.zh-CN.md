@@ -12,7 +12,7 @@ SSO 只换一件事：证明你是谁，好进门。读消息的密钥它不碰�
 
 - **IdP 删掉某个人之后，Veil 会让他退出登录**（几小时内），一直没恢复就停用账号。见[有人离职](#有人离职)。
 
-> **这一版还没有的。** IdP 一删人就立刻通知 Veil（登出通知）：目前 Veil 是定时去问。安卓 App 里的 SSO 登录也还没做完：登录在 App 内嵌的网页里进行，部分 IdP 会拒绝，暂时请用浏览器。不支持 SAML，也不打算支持。
+> **这一版还没有的。** 安卓 App 里的 SSO 登录也还没做完：登录在 App 内嵌的网页里进行，部分 IdP 会拒绝，暂时请用浏览器。不支持 SAML，也不打算支持。
 
 ## 怎么配置
 
@@ -98,14 +98,29 @@ Cloudflare 上的 Veil 要从公网访问 IdP。只在内网的 IdP 要用 [Dock
 
 需要知道的：
 
-- **不是立刻生效。** 按默认设置，被删除的人最多还能用六小时左右。要马上生效，请同时在管理面板里停用账号。（IdP 一删人就通知 Veil 的「登出通知」是下一步，这一版还没有。）
-- **IdP 必须给刷新令牌。** 请允许这个应用使用 `offline_access` 权限范围。只有 IdP 的发现文档里列了它，Veil 才会要；没列的（比如 Google）拿不到刷新令牌，这些账号**无法核对**：管理面板会标出来，部署时也会提示。这些人被删除后同样不能再登录，但已经登录的设备会一直登录着，直到你停用账号。
+- **不是立刻生效**，除非你的 IdP 会发[登出通知](#登出通知)。没有的话，按默认设置被删除的人最多还能用六小时左右。要马上生效，请同时在管理面板里停用账号。
+- **IdP 必须给刷新令牌。** 请允许这个应用使用 `offline_access` 权限范围。只有 IdP 的发现文档里列了它，Veil 才会要（Google 按它自己的方式要）；拿不到刷新令牌的账号**无法核对**：管理面板会标出来，部署时也会提示。这些人被删除后同样不能再登录，但已经登录的设备会一直登录着，直到你停用账号。
 - **只有明确的拒绝才算数**（令牌端点回答 `invalid_grant`）。IdP 宕机、设置有误或者回了别的东西，都不会锁定任何人，15 分钟后再试。这种情况持续六小时，管理面板会出现警告，也会发到你的报警渠道（[monitoring.zh-CN.md](monitoring.zh-CN.md)）。
 - **IdP 的刷新令牌过期时也会被拒绝**（很多 IdP 有闲置期限或总期限）。这个人会退出登录，重新登录即可，没有别的影响。请把刷新令牌的有效期设得远长于核对间隔。
 - **这一版之前关联的账号**，以及**从备份恢复之后**的所有账号（刷新令牌不进备份），从下次在 IdP 登录起才开始核对。
 - **在 Cloudflare 上**每 15 分钟核对 40 个账号，按默认间隔大约够 960 个账号。更多的话核对会比设定的晚，请把 `VEIL_SSO_RECHECK_HOURS` 调大。
 - 已经在设备上的消息在那台设备上仍然能看（它们存在设备里）。锁定断开的是和服务器的联系：收不到新消息，也发不出去。
 - `VEIL_SSO_RECHECK_HOURS=0` 关闭核对；`VEIL_SSO_REMOVE_DAYS=0` 只锁定、永不自动停用。
+
+### 登出通知
+
+如果你的 IdP 支持 **OpenID Connect Back-Channel Logout**，把应用的 back-channel logout URL 填成：
+
+```
+https://<你的 Veil 地址>/api/sso/logout
+```
+
+这样某个人在 IdP 那边退出登录、或者（多数 IdP）被停用时，IdP 会直接通知 Veil 的服务器，Veil 马上让这个人在所有设备上退出，不用等下一次核对。部署摘要里会说明你的 IdP 是否声明支持。
+
+- 登出通知**只是让人退出，不算锁定**。它说的是这个人在 IdP 的登录结束了，不是这个人不在了。IdP 允许的话他可以马上重新登录。账号还有没有效仍然由定时核对决定，30 天也只从那时算起。
+- **这个人在 Veil 的所有会话都结束**，不只是和 IdP 共用那次登录的浏览器：Veil 不记录 IdP 那边的会话。只写了会话（`sid`）、没写人（`sub`）的通知会被拒绝。
+- 如果你的 IdP **在它自己的会话过期时**也发通知，那么每次过期大家都会被 Veil 退出登录。把 IdP 的会话时间调长，或者不填这个地址、只靠定时核对。
+- 通知必须有 IdP 的签名，而且是十分钟之内发出的；否则回 400，什么都不变。
 
 ## 关掉 SSO，或者换 IdP
 
@@ -125,6 +140,51 @@ Cloudflare 上的 Veil 要从公网访问 IdP。只在内网的 IdP 要用 [Dock
 - **它能看到**每个账号每六小时一次的核对请求，时间固定，和这个人用不用 Veil 无关。
 - **服务器多知道的**：哪个 IdP 账号（它的固定编号 `sub`）对应哪个 Veil 账号；多保管一个客户端密钥，以及每个账号的刷新令牌（用客户端密钥派生的密钥加密，不进备份）。它不向 IdP 要别的：没有邮箱、姓名、组。所以同时能看两边的管理员可以把 Veil ID 和真人对上。见 [metadata.zh-CN.md](metadata.zh-CN.md)。
 
+## 各家 IdP 的说明
+
+**先看这一段。** 下面的内容来自各家 2026 年 12 月的官方文档。Veil 的 SSO 只用测试里自带的 IdP（`tests/fake-idp.ts`）跑过，**这些产品一家都没有实际接过**。界面和名字会变；发现哪里不对，请提 issue。
+
+### Keycloak
+
+- 新建客户端：类型 **OpenID Connect**，打开 **Client authentication**，打开 **Standard flow**。Valid redirect URI 填上面的回调地址。
+- 签发方：`https://<主机>/realms/<realm>`。
+- 刷新令牌：新客户端默认把 `offline_access` 列为可选范围，Keycloak 的发现文档里也有，所以 Veil 会要，拿到的是离线令牌，这个人在 Keycloak 退出登录后仍然有效。它的闲置期限（「Offline Session Idle」，默认 30 天）每次核对都会续上。
+- 登出通知：把上面的地址填到客户端的 **Backchannel logout URL**。
+
+### authentik
+
+- 新建一个 **OAuth2/OpenID Provider**，客户端类型 **Confidential**，回调地址按严格匹配填写；再给它建一个应用。
+- 签发方：Provider 页面上的「OpenID Configuration Issuer」，形如 `https://<主机>/application/o/<slug>/`。注意末尾的斜杠。
+- 刷新令牌：在 Provider 的范围里加上 `offline_access` 这个 scope mapping。
+- 登出通知（authentik 2025.8 及以后，那边标为预览）：Provider 的 **Logout URI** 填上面的地址，**Logout Method** 选 **Back-channel**。authentik 在用户退出、会话被删除、过期或撤销、账号被停用时都会发；会话过期的影响见上面的说明。
+
+### Microsoft Entra ID
+
+- **应用注册 → 新注册**，平台选 **Web**，重定向 URI 填回调地址。在**证书和密码**里建一个客户端密码（它会过期，过期后就登录不了，请记到日历里按时更换）。
+- 签发方：`https://login.microsoftonline.com/<租户 ID>/v2.0`。共用端点（`common`、`organizations`、`consumers`）会被拒绝。
+- 谁能进：在**企业应用程序**里打开**需要分配**，再分配人或组。
+- 刷新令牌：Entra 的发现文档列了 `offline_access`，Veil 会要。成员第一次可能要点一次同意，也可以由管理员替整个单位同意。
+- 登出通知：Entra 只发浏览器里的 front-channel 登出请求，Veil 不接收。被删除的人靠定时核对发现。
+
+### Okta
+
+- **Applications → Create App Integration → OIDC、Web Application**。Grant type 勾 **Authorization Code** 和 **Refresh Token**。Sign-in redirect URI 填回调地址。分配人或组。
+- 签发方：`https://<你的组织>.okta.com`，或者自定义授权服务器的签发方（比如 `https://<你的组织>.okta.com/oauth2/default`），从它的 metadata 里照抄。
+- 刷新令牌：需要上面勾的 Refresh Token。Okta 的刷新令牌七天不用会过期；Veil 核对的频率远高于此。
+- 登出通知：Okta 给 OIDC 应用发登出请求的选项还是 Early Access 功能，没有和 Veil 一起看过。被删除的人靠定时核对发现。
+
+### Google Workspace
+
+- 在 Google Cloud 控制台建一个 **OAuth 客户端 ID**，类型 **Web 应用**，把回调地址加到已获授权的重定向 URI。把同意屏幕设为**内部**本身就只限本单位。
+- 签发方：`https://accounts.google.com`，并且 `VEIL_SSO_REQUIRE` 里必须有 `hd=<你的 Workspace 域名>`，否则部署会被拒绝。Google 的文档说属于某个组织的用户会带 `hd`，没有说它取决于哪个范围。
+- 刷新令牌：Google 不用 `offline_access`。Veil 按它的方式要（`access_type=offline` 加 `prompt=consent`），所以每次登录都会出现 Google 的同意页面。Google 的文档说账号被删除或停用后刷新会失败并返回 `invalid_grant`，这里据此锁定账号。
+- 登出通知：Google 不提供。
+- **很可能有的缺口：移除设备。** Veil 用「在 IdP 当场重新登录一次」来确认（`prompt=login`，并且 ID 令牌里要写明登录时间）。Google 的文档里这两样都没有列出。如果在 Google 上移除设备时提示要重新登录而一直过不去，管理员仍然可以停用账号；请告诉我们。
+
+### 其他
+
+只要支持 OpenID Connect 发现、授权码流程和客户端密钥，应该都能用（Auth0、Zitadel、Authelia、Dex、GitLab、JumpCloud 等）。对所有人共用的签发方，要设 `VEIL_SSO_REQUIRE`。
+
 ## 排查
 
 | 现象 | 多半是 |
@@ -136,6 +196,6 @@ Cloudflare 上的 Veil 要从公网访问 IdP。只在内网的 IdP 要用 [Dock
 | 「这个……不能在本站使用」 | ID 令牌里没有 `VEIL_SSO_REQUIRE` 要求的声明 |
 | 管理面板里账号标着「无法核对」 | IdP 没有给刷新令牌：允许这个应用使用 `offline_access`；这个人下次登录后开始核对 |
 | 大家每隔几小时或几天就被退出登录 | IdP 的刷新令牌有效期太短，调长一些 |
+| IdP 那边显示登出通知收到 400 | Veil 的日志里有原因（`sso: logout notification refused: …`）：常见的是通知里没有 `sub`，或者两边时钟差了几分钟以上 |
 | 移除设备时确认失败，提示要重新登录 | IdP 没有让人当场重新登录，或者没有返回 `auth_time` |
 
-这一版是用测试里自带的 IdP（`tests/fake-idp.ts`）测的，还没有在每一家真实产品上逐个试过；各家的分步说明之后补上。

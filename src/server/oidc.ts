@@ -113,6 +113,9 @@ async function keys(p: Provider, refresh: boolean, now: number): Promise<Jwk[]> 
 export const pkceChallenge = async (verifier: string) =>
   isoBase64URL.fromBuffer(new Uint8Array(await crypto.subtle.digest("SHA-256", te.encode(verifier))));
 
+/** Google's accounts (the issuer is the same for everyone). */
+export const isGoogle = (p: Pick<Provider, "issuer">) => p.issuer === "https://accounts.google.com";
+
 /** Where to send the browser. `fresh`: the provider must ask the person to sign in again now. */
 export async function authorizeUrl(p: Provider, o: { clientId: string; redirectUri: string; state: string; nonce: string; verifier: string; fresh?: boolean; offline?: boolean }): Promise<string> {
   const u = new URL(p.authorization_endpoint);
@@ -124,6 +127,12 @@ export async function authorizeUrl(p: Provider, o: { clientId: string; redirectU
   // still good (ssoRecheck.ts). Only where the provider says it knows the
   // scope: some refuse a sign-in that names one they do not.
   q.set("scope", o.offline && p.scopes_supported?.includes("offline_access") ? "openid offline_access" : "openid");
+  // Google has its own way to ask for a refresh token, and gives one only when the consent page was shown.
+  const google = isGoogle(p);
+  if (o.offline && google) {
+    q.set("access_type", "offline");
+    q.set("prompt", "consent");
+  }
   q.set("state", o.state);
   q.set("nonce", o.nonce);
   q.set("code_challenge", await pkceChallenge(o.verifier));
@@ -241,6 +250,46 @@ export interface IdClaims {
  */
 export async function verifyIdToken(p: Provider, token: string, o: { clientId: string; nonce: string | null }, now = Date.now()): Promise<IdClaims> {
   const bad = (why: string) => new OidcError("idtoken", why);
+  const claims = await signedClaims(p, token, o.clientId, now);
+  const secs = Math.floor(now / 1000);
+  if (typeof claims.exp !== "number" || claims.exp + SKEW < secs) throw bad("expired");
+  if (typeof claims.iat === "number" && claims.iat - 5 * 60 > secs) throw bad("issued in the future");
+  if (typeof claims.nbf === "number" && claims.nbf - SKEW > secs) throw bad("not valid yet");
+  // null: a token from a refresh, which answers no sign-in request (OpenID Connect Core §12.2).
+  if (o.nonce !== null && (typeof claims.nonce !== "string" || claims.nonce !== o.nonce)) throw bad("not for this sign-in (nonce)");
+  // A logout token is not an ID token (Back-Channel Logout §2.4).
+  if (claims.events !== undefined) throw bad("not an ID token");
+  if (typeof claims.sub !== "string" || !claims.sub || claims.sub.length > 255) throw bad("no subject");
+  return { sub: claims.sub, authTime: typeof claims.auth_time === "number" ? claims.auth_time : null, all: claims };
+}
+
+const SKEW = 60;
+const LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
+
+/**
+ * Check a logout token (OpenID Connect Back-Channel Logout 1.0 §2.6): signed
+ * by the provider, for this client, made just now, saying "logout" and
+ * naming whom. Returns the subject.
+ */
+export async function verifyLogoutToken(p: Provider, token: string, o: { clientId: string }, now = Date.now()): Promise<{ sub: string }> {
+  const bad = (why: string) => new OidcError("idtoken", why);
+  const claims = await signedClaims(p, token, o.clientId, now);
+  const secs = Math.floor(now / 1000);
+  // Made just now: an old one, replayed, would sign the person out again later.
+  if (typeof claims.iat !== "number" || claims.iat - 5 * 60 > secs || claims.iat + 10 * 60 < secs) throw bad("not made just now");
+  if (typeof claims.exp === "number" && claims.exp + SKEW < secs) throw bad("expired");
+  const events = claims.events;
+  if (!events || typeof events !== "object" || Array.isArray(events) || !Object.hasOwn(events, LOGOUT_EVENT)) throw bad("not a logout token");
+  // An ID token must not pass for one.
+  if (claims.nonce !== undefined) throw bad("not a logout token");
+  // Accounts are matched on the subject; a token that names only a session of the provider's cannot be used here.
+  if (typeof claims.sub !== "string" || !claims.sub || claims.sub.length > 255) throw bad("no subject");
+  return { sub: claims.sub };
+}
+
+/** The claims of a token that one of the provider's keys signed, that it issued, and that is made out to this client. */
+async function signedClaims(p: Provider, token: string, clientId: string, now: number): Promise<Record<string, unknown>> {
+  const bad = (why: string) => new OidcError("idtoken", why);
   const parts = token.split(".");
   if (parts.length !== 3 || token.length > 20_000) throw bad("not a signed token");
   const header = b64uJson(parts[0]);
@@ -268,19 +317,11 @@ export async function verifyIdToken(p: Provider, token: string, o: { clientId: s
 
   if (claims.iss !== p.issuer) throw bad("issued by someone else");
   const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!aud.includes(o.clientId)) throw bad("made for another client");
+  if (!aud.includes(clientId)) throw bad("made for another client");
   // Several audiences: the token must say it was made out to us (OpenID Connect Core §3.1.3.7).
-  if (aud.length > 1 && claims.azp !== o.clientId) throw bad("made for another client");
-  if (claims.azp !== undefined && claims.azp !== o.clientId) throw bad("made for another client");
-  const secs = Math.floor(now / 1000);
-  const SKEW = 60;
-  if (typeof claims.exp !== "number" || claims.exp + SKEW < secs) throw bad("expired");
-  if (typeof claims.iat === "number" && claims.iat - 5 * 60 > secs) throw bad("issued in the future");
-  if (typeof claims.nbf === "number" && claims.nbf - SKEW > secs) throw bad("not valid yet");
-  // null: a token from a refresh, which answers no sign-in request (OpenID Connect Core §12.2).
-  if (o.nonce !== null && (typeof claims.nonce !== "string" || claims.nonce !== o.nonce)) throw bad("not for this sign-in (nonce)");
-  if (typeof claims.sub !== "string" || !claims.sub || claims.sub.length > 255) throw bad("no subject");
-  return { sub: claims.sub, authTime: typeof claims.auth_time === "number" ? claims.auth_time : null, all: claims };
+  if (aud.length > 1 && claims.azp !== clientId) throw bad("made for another client");
+  if (claims.azp !== undefined && claims.azp !== clientId) throw bad("made for another client");
+  return claims;
 }
 
 /** For tests: forget cached documents and keys. */

@@ -84,6 +84,28 @@ export async function startIdp(opts: { authMethods?: string[]; clientId?: string
     return `${head}.${b64u(Buffer.from(sig))}`;
   }
 
+  /**
+   * A logout token (Back-Channel Logout), as the provider would POST it to
+   * /api/sso/logout. `wrong` makes one that must be refused.
+   */
+  async function logoutToken(sub: string, wrong: "" | "key" | "aud" | "iss" | "noevent" | "nonce" | "old" | "nosub" | "none" = "") {
+    const now = Math.floor(Date.now() / 1000);
+    const claims: Record<string, unknown> = {
+      iss: wrong === "iss" ? "https://evil.example" : url,
+      aud: wrong === "aud" ? "someone-else" : clientId,
+      iat: wrong === "old" ? now - 3600 : now,
+      jti: b64u(crypto.getRandomValues(Buffer.alloc(12))),
+      events: wrong === "noevent" ? {} : { "http://schemas.openid.net/event/backchannel-logout": {} },
+      sid: "session-1",
+      ...(wrong === "nosub" ? {} : { sub }),
+      ...(wrong === "nonce" ? { nonce: "n" } : {}),
+    };
+    const head = `${b64u(JSON.stringify({ alg: wrong === "none" ? "none" : "RS256", kid: "k1", typ: "logout+jwt" }))}.${b64u(JSON.stringify(claims))}`;
+    if (wrong === "none") return `${head}.`;
+    const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", (wrong === "key" ? otherKey : key).privateKey, Buffer.from(head));
+    return `${head}.${b64u(Buffer.from(sig))}`;
+  }
+
   const server = createServer(async (req, res) => {
     const u = new URL(req.url ?? "/", url);
     const json = (status: number, v: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(v));
@@ -159,6 +181,9 @@ export async function startIdp(opts: { authMethods?: string[]; clientId?: string
     /** The x-veil-sso header that points a local test server at this provider. */
     header: (mode: "required" | "optional" = "required", require = "", name = "", recheckHours = "", removeDays = "") =>
       [url, clientId, clientSecret, mode, require, name, recheckHours, removeDays].map(encodeURIComponent).join("|"),
+    logoutToken,
+    /** An ID token for `sub` (to show it is not accepted as a logout token). */
+    idTokenFor: (sub: string) => idToken({ sub, claims: {}, authTime: Math.floor(Date.now() / 1000), nonce: "n" }),
     /** Refresh tokens the provider has handed out and still honours (to check nothing stores them in clear). */
     refreshTokens: () => [...refreshTokens.keys()],
     close: () => new Promise<void>((r) => server.close(() => r())),

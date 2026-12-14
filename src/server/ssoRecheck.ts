@@ -41,25 +41,36 @@ const REMOVE_BATCH = 10;
 
 /**
  * After a sign-in at the provider: the account is good as of now. Keeps the
- * new refresh token (sealed already), or forgets the old one if the provider
- * gave none this time. `checked_at` is set only the first time, so that later
+ * new refresh token (sealed already), if the provider gave one. `checked_at` is set only the first time, so that later
  * sign-ins do not move the schedule.
  */
 export function signedInStatements(db: D1Database, user: string, sealed: string | null, now: number): D1PreparedStatement[] {
   return [
     db.prepare("UPDATE sso_links SET locked_at=NULL, removed_at=NULL, checked_at=COALESCE(checked_at, ?) WHERE user=?").bind(now, user),
-    sealed
-      ? db.prepare("INSERT INTO sso_tokens (user, token) VALUES (?, ?) ON CONFLICT(user) DO UPDATE SET token=excluded.token").bind(user, sealed)
-      : db.prepare("DELETE FROM sso_tokens WHERE user=?").bind(user),
+    // No token this time (some providers give one only at the first sign-in): the one from before stays.
+    ...(sealed ? [db.prepare("INSERT INTO sso_tokens (user, token) VALUES (?, ?) ON CONFLICT(user) DO UPDATE SET token=excluded.token").bind(user, sealed)] : []),
   ];
 }
 
-/** The provider no longer vouches for this account: end its sessions and close what it has open. */
+/** The provider no longer vouches for this account: locked from now, signed out everywhere. */
 export async function lock(env: DevicesEnv, user: string, now: number): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare("UPDATE sso_links SET locked_at=COALESCE(locked_at, ?) WHERE user=?").bind(now, user),
+    env.DB.prepare("DELETE FROM sso_tokens WHERE user=?").bind(user),
+  ]);
+  await signOutEverywhere(env, user);
+}
+
+/**
+ * End every session of the account and close what it has open. Devices and
+ * groups stay. Also what a logout notification from the provider does
+ * (sso.ts /logout): that says the person signed out there, not that they
+ * are gone, so the account is not locked and no clock starts; whether the
+ * account is still good is for the next scheduled check to find out.
+ */
+export async function signOutEverywhere(env: DevicesEnv, user: string): Promise<void> {
   const db = env.DB;
   await db.batch([
-    db.prepare("UPDATE sso_links SET locked_at=COALESCE(locked_at, ?) WHERE user=?").bind(now, user),
-    db.prepare("DELETE FROM sso_tokens WHERE user=?").bind(user),
     db.prepare("DELETE FROM sessions WHERE user=?").bind(user),
     // A new device waiting to be approved would get a session from the approval.
     db.prepare("DELETE FROM device_links WHERE user=?").bind(user),
