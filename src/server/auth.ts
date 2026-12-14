@@ -27,8 +27,9 @@ import { isAdmin, listedAdmin, newAccountFlags, newAccountPolicy } from "./accou
 import { checkInvite, checkTurnstile, registerPerHour, registrationInfo, releaseInvite, takeInvite } from "./registration.js";
 import { tr } from "./lang.js";
 import { androidOrigins } from "./android.js";
+import { ssoConfig, ssoLinked, ssoNameFor, ssoPublic, type SsoConfig, type SsoEnv } from "./ssoConfig.js";
 
-export interface AuthEnv {
+export interface AuthEnv extends SsoEnv {
   DB: D1Database;
   /** Optional overrides; by default both come from the request URL. */
   RP_ID?: string;
@@ -82,7 +83,7 @@ export async function sha256b64(s: string) {
   return isoBase64URL.fromBuffer(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
 }
 
-function readCookie(c: C, name: string): string | undefined {
+export function readCookie(c: C, name: string): string | undefined {
   for (const part of (c.req.header("cookie") ?? "").split(/;\s*/)) {
     const i = part.indexOf("=");
     if (i > 0 && part.slice(0, i) === name) return part.slice(i + 1);
@@ -104,7 +105,13 @@ export async function startSession(c: C, user: string, device: string | null = n
   setSessionCookie(c, token);
 }
 
-export type Session = { user: string; device: string | null; hash: string };
+export type Session = {
+  user: string;
+  device: string | null;
+  hash: string;
+  /** The issuer of the identity provider account this account is linked to, if any (sso.ts). */
+  ssoIss: string | null;
+};
 
 /**
  * The logged-in user (and their device, if registered) for this request, or null.
@@ -121,17 +128,18 @@ export async function session(c: C): Promise<Session | null> {
   const now = Date.now();
   // A suspended account (moderation.ts) has no sessions left; the join also covers a request that raced the suspension.
   const row = await c.env.DB.prepare(
-    "SELECT s.user, s.device, s.expires_at FROM sessions s JOIN users u ON u.name = s.user WHERE s.token_hash=? AND s.expires_at>? AND u.suspended_at IS NULL",
+    `SELECT s.user, s.device, s.expires_at, (SELECT l.iss FROM sso_links l WHERE l.user = s.user) AS sso_iss
+     FROM sessions s JOIN users u ON u.name = s.user WHERE s.token_hash=? AND s.expires_at>? AND u.suspended_at IS NULL`,
   )
     .bind(hash, now)
-    .first<{ user: string; device: string | null; expires_at: number }>();
+    .first<{ user: string; device: string | null; expires_at: number; sso_iss: string | null }>();
   if (!row) return null;
   // WebSocket upgrades cannot carry a Set-Cookie reliably; the page's other requests renew.
   if (row.expires_at - now < SESSION_TTL - SESSION_RENEW_AFTER && c.req.header("upgrade")?.toLowerCase() !== "websocket") {
     await c.env.DB.prepare("UPDATE sessions SET expires_at=? WHERE token_hash=?").bind(now + SESSION_TTL, hash).run();
     setSessionCookie(c, token);
   }
-  return { user: row.user, device: row.device, hash };
+  return { user: row.user, device: row.device, hash, ssoIss: row.sso_iss };
 }
 
 /**
@@ -151,14 +159,52 @@ export const sameOrigin: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars 
 const suspended = async (c: C, user: string) =>
   !!(await c.env.DB.prepare("SELECT suspended_at FROM users WHERE name=?").bind(user).first<number | null>("suspended_at"));
 
+/** SSO is required here and this account is not linked to the provider yet. */
+const mustLink = (cfg: SsoConfig | null, s: Session) => !!cfg && cfg.mode === "required" && s.ssoIss !== cfg.issuer;
+
+/** Said to whoever tries a passkey or the recovery key on an account that signs in through the provider. */
+const ssoOnly = (c: C) => c.json({ error: tr(c, "这个账号已关联{name}，请用{name}登录", { name: ssoNameFor(c) }), sso: true }, 403);
+/** SSO required: new accounts come through the provider only. */
+const ssoRegistrationOnly = (c: C) => (ssoConfig(c)?.mode === "required" ? c.json({ error: tr(c, "这个站点只能用{name}注册", { name: ssoNameFor(c) }), sso: true }, 403) : null);
+
 /** Requires a valid session; sets c.var.user. */
 export const requireUser: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars }> = async (c, next) => {
   const s = await session(c);
   if (!s) return c.json({ error: "not logged in" }, 401);
+  // SSO required: an account from before SSO signs in with its passkey, and
+  // can then do one thing, link itself to its account at the provider (sso.ts).
+  const cfg = ssoConfig(c);
+  if (mustLink(cfg, s) && !new URL(c.req.url).pathname.startsWith("/api/sso/")) {
+    return c.json({ error: tr(c, "这个站点要求用{name}登录：请先关联你的{name}", { name: ssoNameFor(c, cfg) }), ssoLink: true }, 403);
+  }
   c.set("user", s.user);
   c.set("device", s.device);
   c.set("sessionHash", s.hash);
   await next();
+};
+
+/**
+ * Requires a session that belongs to a registered device; sets c.var.user and
+ * c.var.device.
+ *
+ * Signing in (a passkey, or the identity provider where SSO is on) only gets
+ * a session. Whoever has just that, without the recovery key or one of the
+ * account's devices (a stolen passkey; the identity provider or one of its
+ * administrators signing in as someone), must not be able to act as the
+ * account: not read its group list, and above all not invite people or make
+ * invite links for its groups, which the owner's own devices would then
+ * honour by adding them. Such a session can register a device (which takes a
+ * certificate from the identity key), ask an existing device to approve it,
+ * link the account to the identity provider, and nothing else: every route
+ * uses this, except those few (which use requireUser).
+ */
+export const requireDevice: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars }> = async (c, next) => {
+  let refused: Response | undefined;
+  const r = await requireUser(c, async () => {
+    if (!c.var.device) refused = c.json({ error: tr(c, "这个浏览器还没有登记成设备"), noDevice: true }, 403);
+    else await next();
+  });
+  return r ?? refused;
 };
 
 async function newFlow(c: C, purpose: string, challenge: string, user: string | null, userHandle: string | null) {
@@ -241,9 +287,12 @@ const RECOVER_PER_NAME = { max: 5, windowMs: 15 * 60_000 };
 // username, if it is free. Either way the reply says which ID it is, and
 // the client signs its identity key over it.
 // What a visitor needs to register here (an invite, or nothing).
-auth.get("/registration", async (c) => c.json(await registrationInfo(c)));
+// sso: this deployment signs people in through an identity provider (ssoConfig.ts); "required" closes passkey registration.
+auth.get("/registration", async (c) => c.json({ ...(await registrationInfo(c)), sso: ssoPublic(c) }));
 
 auth.post("/register/options", async (c) => {
+  const closed = ssoRegistrationOnly(c);
+  if (closed) return closed;
   const body = await c.req.json<{ name?: string; invite?: string; turnstile?: string }>().catch(() => ({}) as { name?: string; invite?: string; turnstile?: string });
   // Checked here so nobody makes a passkey for nothing; used up in /verify.
   const noInvite = await checkInvite(c, body.invite);
@@ -272,6 +321,8 @@ auth.post("/register/options", async (c) => {
 
 auth.post("/register/verify", async (c) => {
   const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON; identityKey: string; sig: string; invite?: string }>();
+  const closed = ssoRegistrationOnly(c);
+  if (closed) return closed;
   const flow = await takeFlow(c, body.flowId, "register");
   if (!flow?.user || !flow.user_handle) return c.json({ error: tr(c, "登录流程已过期，请重试") }, 400);
   const name = flow.user;
@@ -355,6 +406,9 @@ auth.post("/login/verify", async (c) => {
   if (!flow) return c.json({ error: tr(c, "登录流程已过期，请重试") }, 400);
   const r = await verifyAssertion(c, flow.challenge, response);
   if ("error" in r) return c.json({ error: r.error }, 400);
+  // A linked account signs in through the provider only (its passkeys were
+  // deleted when it was linked; this covers one that slipped through).
+  if (await ssoLinked(c, r.user)) return ssoOnly(c);
   if (await suspended(c, r.user)) return c.json({ error: tr(c, "这个账号已被本站管理员停用"), suspended: true }, 403);
   await startSession(c, r.user);
   return c.json({ name: r.user });
@@ -413,6 +467,9 @@ auth.post("/recover/options", async (c) => {
   }
   const u = await c.env.DB.prepare("SELECT user_handle, suspended_at FROM users WHERE name=?").bind(name).first<{ user_handle: string | null; suspended_at: number | null }>();
   if (u?.suspended_at) return c.json({ error: tr(c, "这个账号已被本站管理员停用"), suspended: true }, 403);
+  // A linked account cannot get in around the provider with its recovery key:
+  // someone who left the organisation still has the 24 words.
+  if (u && (await ssoLinked(c, name))) return ssoOnly(c);
   // Same answer for unknown names and PoC accounts without a handle, so this
   // endpoint does not reveal which names exist beyond what /api/users does.
   if (!u?.user_handle) return c.json({ error: tr(c, "无法找回这个账号") }, 404);
@@ -433,6 +490,7 @@ auth.post("/recover/verify", async (c) => {
     return c.json({ error: tr(c, "恢复密钥不对") }, 403);
   }
   if (await suspended(c, name)) return c.json({ error: tr(c, "这个账号已被本站管理员停用"), suspended: true }, 403);
+  if (await ssoLinked(c, name)) return ssoOnly(c);
   const cred = await verifyNewPasskey(c, flow.challenge, body.response);
   if (!cred) return c.json({ error: tr(c, "passkey 验证失败") }, 400);
   await insertPasskey(c, name, cred).run();
@@ -449,6 +507,7 @@ auth.post("/recover/verify", async (c) => {
 
 auth.post("/passkey/options", requireUser, async (c) => {
   if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
+  if (await ssoLinked(c, c.var.user)) return ssoOnly(c);
   const u = await c.env.DB.prepare("SELECT user_handle FROM users WHERE name=?").bind(c.var.user).first<{ user_handle: string | null }>();
   if (!u?.user_handle) return c.json({ error: tr(c, "这个账号不能添加 passkey") }, 400);
   const existing = await c.env.DB.prepare("SELECT id FROM passkeys WHERE user=?").bind(c.var.user).all<{ id: string }>();
@@ -461,6 +520,7 @@ auth.post("/passkey/verify", requireUser, async (c) => {
   const body = await c.req.json<{ flowId: string; response: RegistrationResponseJSON; deviceSig?: string }>();
   const flow = await takeFlow(c, body.flowId, "addpasskey");
   if (!flow?.user || flow.user !== c.var.user) return c.json({ error: tr(c, "流程已过期，请重试") }, 400);
+  if (await ssoLinked(c, c.var.user)) return ssoOnly(c);
   const dev = c.var.device
     ? await c.env.DB.prepare("SELECT sig_key FROM devices WHERE id=? AND user=? AND revoked_at IS NULL").bind(c.var.device, c.var.user).first<string>("sig_key")
     : null;
@@ -475,7 +535,7 @@ auth.post("/passkey/verify", requireUser, async (c) => {
 
 // ---- my passkeys: see and remove them -----------------------------------------
 
-auth.get("/passkeys", requireUser, async (c) => {
+auth.get("/passkeys", requireDevice, async (c) => {
   const rows = await c.env.DB.prepare("SELECT id, transports, created_at AS createdAt FROM passkeys WHERE user=? ORDER BY created_at")
     .bind(c.var.user)
     .all<{ id: string; transports: string | null; createdAt: number }>();
@@ -487,7 +547,7 @@ auth.get("/passkeys", requireUser, async (c) => {
 // Needs a fresh passkey confirmation (like removing a device). Removing one
 // also ends sessions that are not bound to a device yet (a login whose
 // browser never registered), which no device removal would reach.
-auth.delete("/passkeys/:id", requireUser, async (c) => {
+auth.delete("/passkeys/:id", requireDevice, async (c) => {
   const body = await c.req.json<{ stepUp?: { flowId?: string; response?: AuthenticationResponseJSON } }>().catch(() => ({}) as { stepUp?: undefined });
   const err = await checkStepUp(c, body.stepUp);
   if (err) return c.json({ error: err, stepUp: true }, 403);
@@ -509,7 +569,10 @@ auth.get("/me", async (c) => {
   const admin = await isAdmin(c.env, s.user, c);
   // Admins: how many reports wait (moderation.ts), for the badge on the admin button.
   const reports = admin ? ((await c.env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE handled_at IS NULL").first<number>("n")) ?? 0) : undefined;
-  return c.json({ user: { name: s.user, identityKey: u?.identity_key ?? null, device: s.device, admin, addPolicy: u?.add_policy ?? "ask", reports } });
+  // Where SSO is on: whether this account signs in through the provider, and whether it has to be linked first.
+  const cfg = ssoConfig(c);
+  const sso = cfg ? { linked: s.ssoIss === cfg.issuer, mustLink: mustLink(cfg, s) } : undefined;
+  return c.json({ user: { name: s.user, identityKey: u?.identity_key ?? null, device: s.device, admin, addPolicy: u?.add_policy ?? "ask", reports, sso } });
 });
 
 auth.post("/logout", async (c) => {

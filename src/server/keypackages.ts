@@ -13,7 +13,7 @@ import { Hono } from "hono";
 import { decode, keyPackageDecoder, type KeyPackage } from "ts-mls";
 import { checkLeaf, deviceId } from "../shared/identity.js";
 import { fromB64, toB64 } from "../shared/b64.js";
-import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { requireDevice, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { notifyRooms, type NotifyEnv } from "./notify.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { mayAdd } from "./consent.js";
@@ -99,7 +99,8 @@ export const lookupUser = (db: D1Database) => async (u: string) =>
   (await db.prepare("SELECT identity_key FROM users WHERE name=?").bind(u).first<string>("identity_key")) ?? null;
 
 export const keypackages = new Hono<{ Bindings: AuthEnv & NotifyEnv & { PQ?: string }; Variables: Vars }>();
-keypackages.use("*", sameOrigin, requireUser);
+// A registered device only (auth.ts requireDevice): a bare session must not use up other people's key packages.
+keypackages.use("*", sameOrigin, requireDevice);
 
 const countFor = (db: D1Database, user: string, suite: number) =>
   db.prepare("SELECT COUNT(*) AS n FROM key_packages WHERE user=? AND suite=? AND expires_at>?").bind(user, suite, Date.now()).first<number>("n");

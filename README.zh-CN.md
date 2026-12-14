@@ -188,6 +188,7 @@
 | `VEIL_ADMINS` | 无 | 额外的管理员 ID（已注册的账号），逗号分隔。第一个账号始终是管理员 |
 | `VEIL_REGISTRATION` | `open` | `invite`：只限邀请注册 |
 | `VEIL_REGISTER_PER_HOUR` | `10` | 每 IP 每小时最多注册几个（`0` 不限） |
+| `VEIL_SSO_ISSUER` 等 | （关闭） | 用单位的身份提供方做单点登录（OIDC）：[docs/sso.zh-CN.md](docs/sso.zh-CN.md) |
 | `VEIL_TURNSTILE` | 开 | `off`：关掉注册人机验证 |
 | `VEIL_WORKERS_AI` | 开 | `off`：关掉内置 Workers AI（成员仍可用自己的 Key） |
 | `VEIL_AI_MODEL` | `@cf/qwen/qwen3.8-27b` | Workers AI 模型 |

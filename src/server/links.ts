@@ -25,7 +25,7 @@
 //   POST   /api/dm                       { user } -> { id, created }   (user = me: my own room, for favourites;
 //                                        with fresh: true, give up the old one and start a new one)
 import { Hono } from "hono";
-import { randomB64url, requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { randomB64url, requireDevice, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { goodLink, hashInvite } from "./registration.js";
 import type { Room } from "./room.js";
@@ -58,7 +58,7 @@ export async function dmPair(db: D1Database, room: string): Promise<[string, str
 export const links = new Hono<{ Bindings: LinkEnv; Variables: Vars }>();
 links.use("*", sameOrigin);
 
-links.post("/rooms/:room/links", requireUser, async (c) => {
+links.post("/rooms/:room/links", requireDevice, async (c) => {
   const room = c.req.param("room");
   if (!ROOM_RE.test(room)) return c.json({ error: "bad room" }, 400);
   if (!manages(await role(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "只有群主和管理员能生成邀请链接") }, 403);
@@ -77,7 +77,7 @@ links.post("/rooms/:room/links", requireUser, async (c) => {
   return c.json({ id, code, expiresAt: now + days * DAY, maxUses: LINK_MAX_USES });
 });
 
-links.get("/rooms/:room/links", requireUser, async (c) => {
+links.get("/rooms/:room/links", requireDevice, async (c) => {
   const room = c.req.param("room");
   if (!manages(await role(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "只有群主和管理员能看邀请链接") }, 403);
   const rows = await c.env.DB.prepare(
@@ -89,7 +89,7 @@ links.get("/rooms/:room/links", requireUser, async (c) => {
   return c.json({ links: rows.results });
 });
 
-links.delete("/rooms/:room/links/:id", requireUser, async (c) => {
+links.delete("/rooms/:room/links/:id", requireDevice, async (c) => {
   const room = c.req.param("room");
   if (!manages(await role(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "只有群主和管理员能撤销邀请链接") }, 403);
   await c.env.DB.prepare("DELETE FROM room_links WHERE room=? AND id=?").bind(room, c.req.param("id")).run();
@@ -105,7 +105,7 @@ links.get("/room-links/:code", async (c) => {
   return c.json({ ok: true, memberCount: n ?? 0 });
 });
 
-links.post("/room-links/join", requireUser, async (c) => {
+links.post("/room-links/join", requireDevice, async (c) => {
   const { code } = await c.req.json<{ code?: unknown }>().catch(() => ({ code: undefined }));
   const wait = await hit(c.env.DB, `link-join:${c.var.user}`, JOINS_PER_HOUR);
   if (wait !== null) return tooMany(wait, c);
@@ -131,7 +131,7 @@ links.post("/room-links/join", requireUser, async (c) => {
 
 // ---- one-to-one chats ---------------------------------------------------------
 
-links.post("/dm", requireUser, async (c) => {
+links.post("/dm", requireDevice, async (c) => {
   const { user, fresh } = await c.req.json<{ user?: unknown; fresh?: unknown }>().catch(() => ({ user: undefined, fresh: undefined }));
   const me = c.var.user;
   if (typeof user !== "string" || !user || user.length > 64) return c.json({ error: "bad user" }, 400);

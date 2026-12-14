@@ -91,7 +91,7 @@ A member can see every message in the group; that is what a chat is for. They ca
 
 **Protected**
 - Data in IndexedDB is encrypted with a non-exportable key. A disk image, a backup, or another program reading the browser's profile directory gets ciphertext.
-- A lost device can be revoked from another device. This requires verifying the passkey again (fingerprint, face or PIN); holding the cookie is not enough.
+- A lost device can be revoked from another device. This requires verifying the passkey again (fingerprint, face or PIN); holding the cookie is not enough. (An account linked to SSO signs in at the identity provider again instead.)
   Once revoked, its session ends and it is removed from every group.
 
 **Not protected**
@@ -124,6 +124,25 @@ A member can see every message in the group; that is what a chat is for. They ca
   server's own page, like the browser, but the shell around it is whatever that key signs). Deployers who don't want that set
   `VEIL_ANDROID_APPS` to `none`, or list only an app they signed themselves. See [app.md](app.md).
 - **Cloudflare itself**: it hosts everything, sees IPs and request times, and could in principle change the code (as in §2.2).
+
+### 2.7 The identity provider (when SSO is on)
+
+With single sign-on ([sso.md](sso.md)) the organisation's identity provider (IdP) decides who gets a **session**. It gets nothing else.
+
+**What the IdP, or someone who took it over, cannot do**
+- Read messages or get any key. The identity key (the 24 words) and device keys never go near it, and Veil asks it only for `openid`: no name, no email.
+- Act as a member in a group. A session without a registered device can only register a device (which needs a certificate signed by the account's identity key), ask an existing device to approve it (the owner sees the request and compares the safety number), link the account to SSO, and look up public keys. Everything else, the admin panel included, requires a device that the account's own identity key certified. Before SSO this was looser: a bare session could, for example, create group invite links.
+- Take over an existing account by claiming its email or name. Accounts are matched on the pair (issuer, subject) only, and linking an old account takes a signature from its identity key.
+
+**What it can do**
+- Lock people out by refusing to sign them in, and see when each person signs in (not what they do afterwards).
+- In `required` mode, create new accounts, since it decides who may register.
+- Sign in as a linked account and, without a device, do what a session without a device can: look up public keys and device lists, as any signed-in account can, and send an approval request to the account's devices (which the owner would have to accept after comparing the safety number).
+
+**Also worth knowing**
+- A linked account can no longer sign in with a passkey or the recovery phrase alone, so someone who left and kept their 24 words cannot get a session. Devices that are already signed in keep working until their session ends or an admin suspends the account; automatic deactivation when the IdP removes someone is not in this version.
+- A device added by scanning the QR code on an existing device gets its session from that device, without a trip to the IdP.
+- With a shared issuer (Google, multi-tenant Microsoft) anyone on earth has an account there. The deploy refuses such an issuer unless `VEIL_SSO_REQUIRE` restricts a claim (for example `hd=example.com`).
 
 ## 3. Cryptography at a glance
 

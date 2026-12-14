@@ -7,6 +7,8 @@
 import { createServer } from "node:http";
 import { spawnSync } from "node:child_process";
 import * as account from "../src/client/account.ts";
+import { VeilDevice } from "../src/client/veil.ts";
+import { MemoryStore } from "../src/client/store.ts";
 import { literal } from "../src/server/backup.ts";
 import { webhookRequest } from "../src/server/ops.ts";
 import { chromium } from "playwright-core";
@@ -31,6 +33,8 @@ async function waitFor(cond: () => boolean | Promise<boolean>, ms = 10000) {
 async function person() {
   const http = browserLikeFetch(BASE);
   const acct = await account.register({ baseUrl: BASE, fetch: http.fetch, authenticator: new SoftAuthenticator(BASE) }, "");
+  // The admin API needs a registered device, not just a session.
+  await new VeilDevice({ name: acct.name, baseUrl: BASE, identityKey: acct.keyPair, fetch: http.fetch, wsHeaders: http.wsHeaders, store: new MemoryStore() }).init();
   const call = async (path: string, method = "GET", headers: Record<string, string> = {}) => {
     const r = await http.fetch(`${BASE}${path}`, { method, headers });
     return { status: r.status, body: (await r.json().catch(() => ({}))) as any };

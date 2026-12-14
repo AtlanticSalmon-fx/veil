@@ -3,8 +3,8 @@
 // reports and suspended accounts (src/server/moderation.ts), and whether the
 // deployment is healthy: backups, errors, AI use (src/server/ops.ts).
 import { computed, onMounted, ref } from "vue";
-import { guard, toast, ui } from "../session.js";
-import { adminReports, adminUsers, dismissReport, opsAlertTest, opsBackupNow, opsStatus, setUserAi, setUserSuspended, type AdminReport, type AdminUser, type OpsStatus } from "../api.js";
+import { guard, ssoName, toast, ui } from "../session.js";
+import { adminReports, adminUsers, dismissReport, opsAlertTest, opsBackupNow, opsStatus, setUserAi, setUserSuspended, unlinkUserSso, type AdminReport, type AdminUser, type OpsStatus } from "../api.js";
 import { BellRing, DatabaseBackup, Flag, Search, ShieldCheck, TriangleAlert, X } from "@lucide/vue";
 import { $t, locale } from "../i18n/index.js";
 import T from "../i18n/T.vue";
@@ -63,6 +63,20 @@ const suspend = guard(async (name: string, on: boolean, key?: string) => {
     await setUserSuspended(name, on);
     toast(on ? $t("已停用 {name}：它的登录和设备都已失效", { name }) : $t("已恢复 {name}：它可以重新登录，再用恢复密钥登记设备", { name }));
     await Promise.all([load(), loadReports()]);
+  } finally {
+    busy.value = "";
+  }
+});
+/** Unlink an account from the identity provider (two clicks, like suspending). */
+const unlink = guard(async (name: string) => {
+  const k = `sso:${name}`;
+  if (confirming.value !== k) return void (confirming.value = k);
+  confirming.value = "";
+  busy.value = name;
+  try {
+    await unlinkUserSso(name);
+    toast($t("已解除 {user} 和{name}的关联：它的登录已失效，本人要用恢复密钥找回账号", { user: name, name: ssoName() }));
+    await load();
   } finally {
     busy.value = "";
   }
@@ -175,8 +189,10 @@ const size = (n = 0) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFix
             <span v-if="u.name === ui.me?.name" class="muted small">{{ $t('（我）') }}</span>{{ " " }}
             <span v-if="u.admin" class="muted small">{{ $t('管理员') }}</span>
             <span v-if="u.suspendedAt" class="badge suspended">{{ $t('已停用') }}</span>
+            <span v-if="u.sso" class="badge sso">{{ $t('已关联{name}', { name: ssoName() }) }}</span>
             <br /><span class="muted small">{{ $t('{day} 注册', { day: day(u.createdAt) }) }}</span><span v-if="u.reports" class="muted small">{{ $t('，{n} 条待处理举报', { n: u.reports }) }}</span>
           </span>
+          <button v-if="u.sso" class="small unlink" :disabled="busy === u.name" @click="unlink(u.name)">{{ confirming === `sso:${u.name}` ? $t('确认解除') : $t('解除关联') }}</button>
           <button v-if="u.suspendedAt" class="small unsuspend" :disabled="busy === u.name" @click="suspend(u.name, false)">{{ $t('恢复') }}</button>
           <button v-else-if="!u.admin" class="small danger suspend" :disabled="busy === u.name" @click="suspend(u.name, true)">{{ confirming === u.name ? $t('确认停用') : $t('停用') }}</button>
           <label class="row small">

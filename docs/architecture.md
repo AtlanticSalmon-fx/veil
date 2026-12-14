@@ -67,6 +67,7 @@ and why it is built that way; read that comment first.
 | `env.ts` | Every binding and setting the Worker receives |
 | `retention.ts` | How long ciphertext is kept; the cron's attachment cleanup |
 | `auth.ts`, `registration.ts`, `invites.ts`, `accounts.ts`, `admin.ts` | Passkey accounts and sessions; who may register; server admins |
+| `sso.ts`, `ssoConfig.ts`, `oidc.ts` | Single sign-on: the sign-in, register and link routes; settings; the OIDC client (discovery, code exchange, ID-token checks) |
 | `devices.ts`, `keypackages.ts`, `notify.ts`, `history.ts` | Devices, their key packages, telling rooms when devices change, history for a new device |
 | `consent.ts`, `links.ts` | Consent before being added to a group; invite links and one-to-one chats |
 | `files.ts`, `avatars.ts` | Encrypted attachments and avatars in R2 |

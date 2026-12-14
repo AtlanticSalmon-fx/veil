@@ -17,7 +17,7 @@ export async function sweepRateLimits(db: D1Database, now = Date.now()): Promise
 }
 
 /**
- * Once a day: expired sessions, login challenges, device links, group links,
+ * Once a day: expired sessions, login challenges, unfinished single sign-ons, device links, group links,
  * history requests, invite codes (unused and expired, or used 30 days ago),
  * unanswered group invites after 30 days; reports (handled: 30 days after,
  * open: 90 days); rounds device "last opened" to the
@@ -27,6 +27,8 @@ export async function tidyMetadata(db: D1Database, now = Date.now()): Promise<Re
   const steps: [string, D1PreparedStatement][] = [
     ["sessions", db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now)],
     ["authFlows", db.prepare("DELETE FROM auth_flows WHERE expires_at < ?").bind(now)],
+    // Sign-ins at the identity provider that were never finished (sso.ts): ten minutes.
+    ["ssoFlows", db.prepare("DELETE FROM sso_flows WHERE expires_at < ?").bind(now)],
     ["deviceLinks", db.prepare("DELETE FROM device_links WHERE expires_at < ?").bind(now - HOUR)],
     ["roomLinks", db.prepare("DELETE FROM room_links WHERE expires_at < ?").bind(now)],
     // Requests older than this are no longer offered to other devices (history.ts).

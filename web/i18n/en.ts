@@ -1067,6 +1067,43 @@ const en: Dict = {
   "返回聊天列表": "Back to chats",
   "已置顶": "Pinned",
   "置顶、归档": "Pin, archive",
+  // ---- single sign-on (AuthScreen, SsoRegisterScreen, SsoLinkScreen, DevicesPanel, AdminPanel). {name}: "SSO" unless the deployment names it ----
+  "用{name}登录": "Sign in with {name}",
+  "第一次用也点这里：登录后会为你创建 Veil 账号。{name}只用来确认你是谁，读消息的密钥只在你的设备上。":
+    "First time here? Use this too: your Veil account is created after you sign in. {name} only confirms who you are; the keys that read messages stay on your devices.",
+  "还没关联{name}的老账号": "Older accounts not yet linked to {name}",
+  "这个站点现在要求用{name}登录。之前用 passkey 注册的账号：先照旧登录，再按提示关联{name}，之后就用它登录。":
+    "This site now requires {name}. If you registered with a passkey before: sign in as usual, link {name} when asked, and use it from then on.",
+  "没有{name}？用 passkey 创建账号": "No {name}? Create an account with a passkey",
+  "已经关联{name}的账号不能这样找回，请用{name}登录。": "Accounts linked to {name} cannot be recovered this way: sign in with {name}.",
+  "需要回{name}重新登录一次来确认：页面会离开一下再回来。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。":
+    "You will be asked to sign in with {name} again to confirm: the page leaves for a moment and comes back. Once removed, that device is signed out right away and taken out of all your groups; if it is still online, its keys and chat history are erased too. This cannot be undone.",
+  "新设备也可以直接用{name}登录，然后选「用已有设备确认」；或者在新设备上输入 24 个词的恢复密钥。":
+    "A new device can also just sign in with {name} and choose “Confirm with an existing device”, or you can enter the 24-word recovery phrase on it.",
+  "这个账号用{name}登录，没有 passkey。恢复密钥仍然要留着：新设备读消息靠它。":
+    "This account signs in with {name} and has no passkeys. Keep your recovery phrase: new devices need it to read messages.",
+  "这个站点支持用{name}登录。关联之后，这个账号只用{name}登录：passkey 会被删除，也不能再只凭恢复密钥找回账号。":
+    "This site supports {name}. Once linked, this account signs in with {name} only: its passkeys are deleted, and the recovery phrase alone no longer recovers the account.",
+  "确认关联（会离开页面去登录）": "Confirm linking (leaves this page to sign in)",
+  "关联{name}": "Link {name}",
+  "要关联，请在注册时用的、或输入过恢复密钥的设备上操作。": "To link, use the device you registered on, or one where you entered the recovery phrase.",
+  "你已登录为 {s1}。这个站点现在要求用{name}登录：关联一次，之后就用它登录。你的群和聊天记录都不变。":
+    "You are signed in as {s1}. This site now requires {name}: link it once and use it from then on. Your groups and chat history stay as they are.",
+  "关联之后，这个账号的 passkey 会被删除，也不能再只凭恢复密钥找回账号；恢复密钥仍然要留着，新设备读消息靠它。":
+    "Once linked, this account's passkeys are deleted and the recovery phrase alone no longer recovers the account. Keep the phrase all the same: new devices need it to read messages.",
+  "关联要用恢复密钥签名，证明账号是你的。输入 24 个词的恢复密钥；它只在本地使用，不会发给服务器。":
+    "Linking is signed with your recovery phrase, to prove the account is yours. Enter the 24 words; they are used here only and never sent to the server.",
+  "去关联": "Link now",
+  "创建你的 Veil 账号": "Create your Veil account",
+  "{name}登录成功，这是你第一次来。接下来会在这台设备上生成 24 个词的恢复密钥：读消息靠它，{name}和服务器都拿不到。":
+    "You signed in with {name}, and this is your first time here. Next, a 24-word recovery phrase is made on this device: it is what reads your messages, and neither {name} nor the server ever gets it.",
+  "适合手边没有恢复密钥的情况。需要一台输入过恢复密钥的设备在线。": "For when you do not have your recovery phrase at hand. A device where the recovery phrase was entered must be online.",
+  "关联需要这个账号的恢复密钥：请输入 24 个词": "Linking needs this account's recovery phrase: enter the 24 words",
+  "已关联{name}：以后用它登录": "Linked to {name}: use it to sign in from now on",
+  "已解除 {user} 和{name}的关联：它的登录已失效，本人要用恢复密钥找回账号": "{user} is no longer linked to {name}: it is signed out everywhere, and its owner gets back in with the recovery phrase",
+  "已关联{name}": "Linked to {name}",
+  "确认解除": "Confirm unlink",
+  "解除关联": "Unlink",
 };
 
 /** "You"/"Me" in the middle of a sentence. */

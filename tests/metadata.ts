@@ -192,6 +192,7 @@ async function main() {
     JSON.stringify(devs.devices.map((x) => x.lastSeen)),
   );
   const e = await person();
+  await deviceFor(e).init(); // seeing invitations needs a registered device
   await e.http.fetch(`${BASE}/api/me/add-policy`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ policy: "ask" }) });
   const inv = await a.http.fetch(`${BASE}/api/rooms/${ROOM}/invite`, {
     method: "POST",

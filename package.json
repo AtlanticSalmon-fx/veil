@@ -38,6 +38,7 @@
     "test:security": "tsx tests/security.ts",
     "test:audit": "tsx tests/audit.ts",
     "test:invites": "tsx tests/invites.ts",
+    "test:sso": "tsx tests/sso.ts",
     "test:abuse": "tsx tests/abuse.ts",
     "test:safety": "tsx tests/safety.ts",
     "test:onboarding": "tsx tests/onboarding.ts",

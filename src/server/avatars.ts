@@ -10,7 +10,7 @@
 // useless without the key, and this way the server is not told who looks at
 // whose avatar (the page fetches it without the cookie).
 import { Hono } from "hono";
-import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
+import { requireDevice, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { AVATAR_BLOB_BYTES } from "../shared/avatar.js";
 import { tr, type Who } from "./lang.js";
@@ -50,7 +50,7 @@ export const avatars = new Hono<{ Bindings: AvatarsEnv; Variables: Vars }>();
 
 // Upload: the body is the ciphertext. ?room=<id> for a group's avatar. The
 // new one replaces the one before it.
-avatars.post("/avatars", sameOrigin, requireUser, async (c) => {
+avatars.post("/avatars", sameOrigin, requireDevice, async (c) => {
   const scope = await scopeOf(c.env.DB, c.var.user, c.req.query("room"), c);
   if (typeof scope !== "string") return scope;
   if (Number(c.req.header("content-length")) !== AVATAR_BLOB_BYTES) return c.json({ error: tr(c, "头像大小不对") }, 400);
@@ -67,7 +67,7 @@ avatars.post("/avatars", sameOrigin, requireUser, async (c) => {
 });
 
 // Remove my avatar (or, with ?room=<id>, the group's).
-avatars.delete("/avatars", sameOrigin, requireUser, async (c) => {
+avatars.delete("/avatars", sameOrigin, requireDevice, async (c) => {
   const scope = await scopeOf(c.env.DB, c.var.user, c.req.query("room"), c);
   if (typeof scope !== "string") return scope;
   await dropOthers(c.env, scope);

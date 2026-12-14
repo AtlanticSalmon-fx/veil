@@ -46,7 +46,7 @@ async function main() {
   const token = () => [...a.http.jar.values()][0];
   const first = token();
   // Raw fetch, so the Set-Cookie header can be looked at.
-  const get = () => fetch(`${BASE}/api/rooms`, { headers: a.http.wsHeaders() });
+  const get = () => fetch(`${BASE}/api/users/${a.name}`, { headers: a.http.wsHeaders() });
   const age = (days: number) => a.http.fetch(`${BASE}/api/debug/session-age?days=${days}`, { method: "POST" });
   let res = await get();
   check("刚登录的会话：请求不会重发 Cookie", res.status === 200 && res.headers.getSetCookie().length === 0, res.headers.getSetCookie().join(" | "));

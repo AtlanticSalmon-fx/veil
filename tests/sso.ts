@@ -1,0 +1,431 @@
+// Single sign-on (src/server/sso.ts, oidc.ts, ssoConfig.ts; docs/sso.md),
+// against a fake identity provider in this process (tests/fake-idp.ts).
+//   - a new person signs in at the provider and registers without a passkey;
+//     the keys are made here, the session has no device until one is added
+//   - the same provider account on another browser: signed in, same account
+//   - linked accounts: no passkey sign-in, no recovery around the provider
+//   - required mode: passkey registration closed; an older account can only
+//     link itself, and linking needs the identity key's signature
+//   - removing a device: confirmed by a fresh sign-in at the provider
+//   - what must not work: a callback in another browser, a wrong state, a
+//     used code, ID tokens with a wrong nonce / audience / issuer / key /
+//     algorithm, expired ones, a missing required claim
+//   - settings that are refused (a shared issuer without a rule)
+//   - admin pages need a registered device; an admin can unlink an account
+//   - Chrome: the sign-in page, registering, a second browser, linking
+// With VEIL_DEBUG=1 a request picks the SSO settings with x-veil-sso.
+// Run: npm run dev  (in another shell), then npm run test:sso (Chrome tests need npm run build first)
+import { chromium, type BrowserContext, type Page } from "playwright-core";
+import * as account from "../src/client/account.ts";
+import { VeilDevice } from "../src/client/veil.ts";
+import { MemoryStore } from "../src/client/store.ts";
+import { identityFromPhrase, newRecoveryPhrase } from "../src/shared/recovery.ts";
+import { claimsOk, parseRequire, sharedIssuerProblem } from "../src/server/ssoConfig.ts";
+import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
+import { startIdp } from "./fake-idp.ts";
+import { confirmPhrase } from "./phrase.ts";
+
+const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
+let failures = 0;
+
+function check(name: string, ok: boolean, detail = "") {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
+  if (!ok) failures++;
+}
+const rand = () => Math.random().toString(36).slice(2, 10);
+const err = (p: Promise<unknown>) => p.then(() => "ok", (e) => `${e.status ?? ""} ${e.message}`);
+
+
+/** A browser: its own cookies; every request carries the SSO settings (`sso` = the x-veil-sso header, "" = SSO off). */
+function browser(sso: string) {
+  const http = browserLikeFetch(BASE);
+  const f: typeof fetch = (url, init) => http.fetch(url, { ...init, headers: { ...((init?.headers as Record<string, string>) ?? {}), ...(sso ? { "x-veil-sso": sso } : {}) } });
+  const api = { baseUrl: BASE, fetch: f, authenticator: new SoftAuthenticator(BASE) };
+  const call = async (path: string, method = "GET", body?: unknown, headers: Record<string, string> = {}) => {
+    const r = await f(`${BASE}/api${path}`, { method, headers: { ...headers, ...(body === undefined ? {} : { "content-type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: r.status, body: (await r.json().catch(() => ({}))) as any };
+  };
+  return { http, fetch: f, api, call };
+}
+type Browser = ReturnType<typeof browser>;
+
+/** To the provider and back, as the browser would go: returns the callback URL the provider sent it to. */
+async function toProvider(b: Browser, purpose: "login" | "link" | "stepup") {
+  const url = await account.ssoStart(b.api, purpose);
+  const r = await fetch(url, { redirect: "manual" });
+  return r.headers.get("location") ?? "";
+}
+/** The whole round trip: provider, callback, and what the page is then told. */
+async function signIn(b: Browser, purpose: "login" | "link" | "stepup" = "login") {
+  const callback = await toProvider(b, purpose);
+  const r = await b.fetch(callback, { redirect: "manual" });
+  if (r.status !== 302 || r.headers.get("location") !== `${BASE}/#sso`) throw new Error(`callback answered ${r.status} ${r.headers.get("location")}`);
+  return account.ssoFinish(b.api);
+}
+const device = (b: Browser, name: string, keyPair: CryptoKeyPair | undefined, store = new MemoryStore()) =>
+  new VeilDevice({ name, baseUrl: BASE, identityKey: keyPair, fetch: b.fetch, wsHeaders: b.http.wsHeaders, store });
+
+async function main() {
+  const idp = await startIdp();
+  const REQ = idp.header("required");
+  const OPT = idp.header("optional", "", "Acme 账号");
+  const sub = (s: string) => `${s}-${rand()}`;
+
+  // ---- settings (no server needed) ---------------------------------------------
+  check("共用签发方：Google 没有 hd 规则、Entra 的 common 端点被拒；自己的租户和 Keycloak 可以",
+    !!sharedIssuerProblem("https://accounts.google.com", []) &&
+      !!sharedIssuerProblem("https://accounts.google.com", parseRequire("groups=staff")) &&
+      !sharedIssuerProblem("https://accounts.google.com", parseRequire("hd=example.com")) &&
+      !!sharedIssuerProblem("https://login.microsoftonline.com/common/v2.0", parseRequire("tid=x")) &&
+      !!sharedIssuerProblem("https://login.microsoftonline.com/organizations/v2.0", []) &&
+      !sharedIssuerProblem("https://login.microsoftonline.com/7f3c1a2e-0000-4000-8000-123456789abc/v2.0", []) &&
+      !sharedIssuerProblem("https://sso.example.com/realms/team", []));
+  check("必须带的声明：字符串相等或列表里有；缺了、值不同、原型上的名字都不算",
+    claimsOk(parseRequire("hd=example.com"), { hd: "example.com" }) &&
+      claimsOk(parseRequire("groups=staff, hd=example.com"), { hd: "example.com", groups: ["x", "staff"] }) &&
+      !claimsOk(parseRequire("hd=example.com"), { hd: "evil.com" }) &&
+      !claimsOk(parseRequire("hd=example.com"), {}) &&
+      !claimsOk(parseRequire("constructor=x"), {}) &&
+      claimsOk([], {}));
+
+  // ---- what a visitor is told ----------------------------------------------------
+  const off = await account.registrationInfo(browser("").api);
+  const req = await account.registrationInfo(browser(REQ).api);
+  const opt = await account.registrationInfo(browser(OPT).api);
+  check("登录页被告知：没开 SSO / required / optional 和按钮上的名字", off.sso === null && req.sso?.mode === "required" && req.sso.name === "" && opt.sso?.mode === "optional" && opt.sso.name === "Acme 账号", JSON.stringify([off.sso, req.sso, opt.sso]));
+  check("没开 SSO 的站点：发起 SSO 是 404", (await browser("").call("/sso/start", "POST", { purpose: "login" })).status === 404);
+
+  // ---- a new person ------------------------------------------------------------------
+  const aliceSub = sub("alice");
+  idp.state.next = { sub: aliceSub, claims: { email: "alice@example.com", name: "Alice" }, authTime: undefined };
+  const a1 = browser(REQ);
+  const first = await signIn(a1);
+  const q = idp.state.authorize.at(-1)!;
+  check("授权请求：授权码 + PKCE(S256) + state + nonce，只要 openid，回调地址固定",
+    q.response_type === "code" && q.scope === "openid" && q.code_challenge_method === "S256" && !!q.code_challenge && q.state.length >= 20 && q.nonce.length >= 16 &&
+      q.client_id === idp.clientId && q.redirect_uri === `${BASE}/api/sso/callback` && q.prompt === undefined, JSON.stringify(q));
+  check("换令牌：客户端密钥走 Basic（含特殊字符也对）", idp.state.token.at(-1) === "basic", idp.state.token.join());
+  check("没见过的单位账号：进入注册，还没有会话", "register" in first && (await account.me(a1.api)) === null, JSON.stringify(first));
+  const alice = await account.ssoRegister(a1.api);
+  const aMe = await account.me(a1.api);
+  check("注册成功：随机 ID，会话没有设备，标记为已关联，没有 passkey",
+    /^(?:[0-9a-z]{4}-){4}[0-9a-z]{4}$/.test(alice.name) && aMe?.name === alice.name && aMe.device === null && aMe.sso?.linked === true && aMe.sso.mustLink === false, JSON.stringify(aMe));
+  const aDev1 = device(a1, alice.name, alice.keyPair);
+  await aDev1.init();
+  const room = await aDev1.createRoom();
+  check("用浏览器里生成的密钥登记设备、建群：和 passkey 账号一样", !!room && (await account.me(a1.api))?.device === aDev1.id &&
+    (await a1.call("/auth/passkeys")).body.passkeys.length === 0);
+  check("流程用过即失效：再问一次结果是过期", (await err(account.ssoFinish(a1.api))).startsWith("400"));
+
+  // ---- the same person, another browser --------------------------------------------
+  const a2 = browser(REQ);
+  const again = await signIn(a2);
+  const a2Me = await account.me(a2.api);
+  check("同一个单位账号在新浏览器：直接登录到原账号，会话没有设备", "name" in again && again.name === alice.name && a2Me?.device === null && a2Me.identityKey === aMe!.identityKey, JSON.stringify(again));
+  const bare2 = await Promise.all([a2.call("/rooms"), a2.call("/invites", "POST"), a2.call("/devices"), a2.call("/admin/users"), a2.call(`/users/${alice.name}/devices`)]);
+  check("只有会话、还没登记设备：群、邀请、自己的设备管理、管理接口都进不去；只能查公钥", bare2.slice(0, 4).every((r) => r.status === 403 || r.status === 409) && bare2[4].status === 200, bare2.map((r) => r.status).join());
+  const aDev2 = device(a2, alice.name, await account.unlockWithPhrase(alice.phrase, a2Me!.identityKey));
+  await aDev2.init();
+  check("输入恢复密钥后登记成第二台设备", (await aDev1.myDevices()).devices.filter((d) => !d.revokedAt).length === 2);
+
+  // ---- someone else ------------------------------------------------------------------
+  const bobSub = sub("bob");
+  idp.state.next = { sub: bobSub, claims: {}, authTime: undefined };
+  const b1 = browser(REQ);
+  await signIn(b1);
+  const bob = await account.ssoRegister(b1.api, `sso-bob-${rand()}`);
+  check("另一个单位账号：另一个 Veil 账号，可以自己起用户名", bob.name.startsWith("sso-bob-") && bob.name !== alice.name);
+  idp.state.next = { sub: sub("carol"), claims: {}, authTime: undefined };
+  const c1 = browser(REQ);
+  await signIn(c1);
+  const taken = await err(account.ssoRegister(c1.api, bob.name));
+  const badName = await err(account.ssoRegister(c1.api, "A b"));
+  const forged = await c1.call("/sso/register", "POST", { name: `x-${rand()}`, identityKey: aMe!.identityKey, sig: "AAAA" });
+  check("注册：用户名被占 409、格式不对 400、没有身份密钥的签名 400；之后仍可用同一次登录注册", taken.startsWith("409") && badName.startsWith("400") && forged.status === 400 && !!(await account.ssoRegister(c1.api)).name, `${taken} / ${badName} / ${forged.status}`);
+
+  // ---- a linked account signs in through the provider only -----------------------------
+  const rec = await err(account.recover(browser(REQ).api, alice.phrase));
+  const addPk = await a1.call("/auth/passkey/options", "POST", {});
+  check("已关联账号：恢复密钥找回被拒（403），也不能添加 passkey", rec.startsWith("403") && addPk.status === 403 && addPk.body.sso === true, `${rec} / ${addPk.status}`);
+  const pkReg = await err(account.register(browser(REQ).api, ""));
+  const pkRegOpt = await account.register(browser(OPT).api, "").then((x) => x.name, () => "");
+  check("required：passkey 注册关闭（403）；optional：照常", pkReg.startsWith("403") && !!pkRegOpt, pkReg);
+
+  // ---- an account from before SSO --------------------------------------------------------
+  const oldB = browser("");
+  const old = await account.register(oldB.api, "");
+  const oldDev = device(oldB, old.name, old.keyPair);
+  await oldDev.init();
+  // The deployment turns SSO on (required): the same browser, the same session.
+  const o1 = browser(REQ);
+  for (const [k, v] of oldB.http.jar) o1.http.jar.set(k, v);
+  const gated = await o1.call("/rooms");
+  const oMe = await account.me(o1.api);
+  check("required：没关联的老账号能登录，但别的接口都是 403（要先关联）", gated.status === 403 && gated.body.ssoLink === true && oMe?.sso?.mustLink === true && oMe.sso.linked === false, JSON.stringify([gated, oMe?.sso]));
+  const oldSub = sub("old");
+  idp.state.next = { sub: oldSub, claims: {}, authTime: undefined };
+  const l = await signIn(o1, "link");
+  if (!("link" in l)) throw new Error("no link outcome");
+  check("关联：回来后拿到要签名的内容（签发方 + 编号 + 一次性挑战）", l.link.iss === idp.url && l.link.sub === oldSub && l.link.challenge.length >= 20);
+  const stranger = await identityFromPhrase(newRecoveryPhrase());
+  const wrongKey = await err(account.ssoLink(o1.api, old.name, stranger.keyPair, l.link));
+  const noSig = await o1.call("/sso/link", "POST", {});
+  check("关联：别的密钥签的、没有签名的都被拒（403），只有会话不够", wrongKey.startsWith("403") && noSig.status === 403, `${wrongKey} / ${noSig.status}`);
+  await account.ssoLink(o1.api, old.name, old.keyPair, l.link);
+  const oMe2 = await account.me(o1.api);
+  check("关联成功：不再受限，passkey 已删除", oMe2?.sso?.linked === true && !oMe2.sso.mustLink && (await o1.call("/rooms")).status === 200 && (await o1.call("/auth/passkeys")).body.passkeys.length === 0);
+  const pkLogin = await err(account.login({ ...browser(REQ).api, authenticator: oldB.api.authenticator }));
+  const oldRec = await err(account.recover(browser(REQ).api, old.phrase));
+  check("关联后：原来的 passkey 登不进来，恢复密钥找回被拒", pkLogin.startsWith("400") && oldRec.startsWith("403"), `${pkLogin} / ${oldRec}`);
+  const o2 = browser(REQ);
+  const oAgain = await signIn(o2);
+  check("关联后：用单位账号在新浏览器登录到这个老账号", "name" in oAgain && oAgain.name === old.name);
+  check("已关联的账号不能再关联一次（409）", (await o1.call("/sso/start", "POST", { purpose: "link" })).status === 409);
+
+  // One provider account, one Veil account.
+  const dupB = browser("");
+  const dup = await account.register(dupB.api, "");
+  const d1 = browser(OPT);
+  for (const [k, v] of dupB.http.jar) d1.http.jar.set(k, v);
+  idp.state.next = { sub: oldSub, claims: {}, authTime: undefined };
+  const dl = await signIn(d1, "link");
+  const dupLink = "link" in dl ? await err(account.ssoLink(d1.api, dup.name, dup.keyPair, dl.link)) : "no link";
+  check("一个单位账号只能关联一个 Veil 账号（409）；optional 模式下没关联的账号不受限", dupLink.startsWith("409") && (await d1.call(`/users/${dup.name}`)).status === 200 && (await account.me(d1.api))?.sso?.mustLink === false, dupLink);
+  check("没登录不能发起关联或再次确认（401）", (await browser(REQ).call("/sso/start", "POST", { purpose: "link" })).status === 401 && (await browser(REQ).call("/sso/start", "POST", { purpose: "stepup" })).status === 401);
+
+  // ---- removing a device: confirmed at the provider ------------------------------------------
+  const bare = await a1.call(`/devices/${aDev2.id}`, "DELETE", {});
+  check("已关联账号移除设备：只有会话不行（401，要回单位账号确认）", bare.status === 401 && bare.body.stepUp === true && bare.body.sso === true, JSON.stringify(bare));
+  idp.state.next = { sub: aliceSub, claims: {}, authTime: Math.floor(Date.now() / 1000) - 3600 };
+  const stale = await err(signIn(a1, "stepup"));
+  check("再次确认：单位账号那边不是刚登录的（auth_time 一小时前）不算", stale.startsWith("403"), stale);
+  const fresh = idp.state.authorize.at(-1)!;
+  check("再次确认的授权请求要求当场重新登录（prompt=login, max_age=0）", fresh.prompt === "login" && fresh.max_age === "0");
+  idp.state.next = { sub: bobSub, claims: {}, authTime: undefined };
+  const other = await err(signIn(a1, "stepup"));
+  check("再次确认：用别人的单位账号不算", other.startsWith("403"), other);
+  idp.state.next = { sub: aliceSub, claims: {}, authTime: undefined };
+  const su = await signIn(a1, "stepup");
+  await aDev1.revokeDevice(aDev2.id);
+  const reuse = await a1.call(`/devices/${aDev1.id}`, "DELETE", {});
+  check("再次确认通过后移除设备成功；这次确认只能用一次", "stepUp" in su && (await aDev1.myDevices()).devices.find((d) => d.id === aDev2.id)?.revokedAt != null && reuse.status !== 200);
+  check("没关联的账号不能发起再次确认（409）", (await d1.call("/sso/start", "POST", { purpose: "stepup" })).status === 409);
+
+  // ---- what must not work --------------------------------------------------------------------
+  const victim = browser(REQ);
+  const attacker = browser(REQ);
+  idp.state.next = { sub: bobSub, claims: {}, authTime: undefined };
+  const attackerCallback = await toProvider(attacker, "login");
+  // The attacker's callback URL opened in the victim's browser (to sign the victim in as the attacker).
+  await victim.fetch(attackerCallback, { redirect: "manual" });
+  const v1 = await err(account.ssoFinish(victim.api));
+  await toProvider(victim, "login"); // the victim has a sign-in of their own under way
+  await victim.fetch(attackerCallback, { redirect: "manual" });
+  const v2 = await err(account.ssoFinish(victim.api));
+  check("别人的回调地址在我的浏览器里打开：没有会话（没有流程、或 state 对不上）", v1.startsWith("400") && v2.startsWith("400") && (await account.me(victim.api)) === null, `${v1} / ${v2}`);
+  const cb = await toProvider(attacker, "login");
+  const noCookie = await fetch(cb, { redirect: "manual", headers: { "x-veil-sso": REQ } });
+  check("回调总是跳回本站固定页面，不带任何信息", noCookie.status === 302 && noCookie.headers.get("location") === `${BASE}/#sso`);
+  await attacker.fetch(cb, { redirect: "manual" });
+  const tokens = idp.state.token.length;
+  await attacker.fetch(cb, { redirect: "manual" });
+  check("同一个回调再来一次：不会再去换令牌", idp.state.token.length === tokens);
+  check("正常完成的那次仍然有效", "name" in (await account.ssoFinish(attacker.api)));
+
+  for (const [tamper, what] of [["nonce", "nonce 不对"], ["aud", "发给别的客户端"], ["iss", "别的签发方"], ["expired", "过期"], ["none", "alg=none"], ["wrongkey", "别的密钥签的"], ["hs256", "HS256（拿客户端密钥当密钥）"], ["nosub", "没有 sub"]] as const) {
+    idp.state.tamper = tamper;
+    idp.state.next = { sub: aliceSub, claims: {}, authTime: undefined };
+    const t = browser(REQ);
+    const r = await err(signIn(t));
+    check(`ID 令牌${what}：登录被拒，没有会话`, r.startsWith("403") && (await account.me(t.api)) === null, r);
+  }
+  idp.state.tamper = "";
+  idp.state.deny = true;
+  const denied = await err(signIn(browser(REQ)));
+  idp.state.deny = false;
+  check("在单位账号那边取消：回来提示没有完成", denied.startsWith("403"), denied);
+
+  // A claim the deployer requires.
+  const HD = idp.header("required", "hd=example.com");
+  idp.state.next = { sub: sub("outsider"), claims: { hd: "evil.example" }, authTime: undefined };
+  const out = await err(signIn(browser(HD)));
+  idp.state.next = { sub: sub("no-hd"), claims: {}, authTime: undefined };
+  const noHd = await err(signIn(browser(HD)));
+  idp.state.next = { sub: sub("insider"), claims: { hd: "example.com" }, authTime: undefined };
+  const inside = await signIn(browser(HD));
+  check("必须带的声明（hd=example.com）：别的域、没有这个声明被拒；对的可以", out.startsWith("403") && noHd.startsWith("403") && "register" in inside, `${out} / ${noHd}`);
+
+  // Settings the server refuses.
+  const google = ["https://accounts.google.com", "id", "secret", "required", "", ""].map(encodeURIComponent).join("|");
+  const g = await browser(google).call("/sso/start", "POST", { purpose: "login" });
+  const noSecret = await browser([idp.url, idp.clientId, "", "required", "", ""].map(encodeURIComponent).join("|")).call("/sso/start", "POST", { purpose: "login" });
+  const gReg = await err(account.register(browser(google).api, ""));
+  check("设置有误（Google 没配 hd、缺客户端密钥）：SSO 登录不可用（503），passkey 注册在 required 下仍然关闭", g.status === 503 && noSecret.status === 503 && gReg.startsWith("403"), `${g.status} ${noSecret.status} ${gReg}`);
+  const dead = await browser(["http://127.0.0.1:9", "id", "secret", "required", "", ""].map(encodeURIComponent).join("|")).call("/sso/start", "POST", { purpose: "login" });
+  check("连不上 IdP：502，提示稍后再试", dead.status === 502, JSON.stringify(dead));
+
+  // A provider that only takes the secret in the form body.
+  const idp2 = await startIdp({ authMethods: ["client_secret_post"], clientSecret: "plain" });
+  idp2.state.next = { sub: sub("post"), claims: {}, authTime: undefined };
+  const viaPost = await signIn(browser(idp2.header("required")));
+  check("IdP 只支持 client_secret_post：密钥放在表单里", "register" in viaPost && idp2.state.token.at(-1) === "post", idp2.state.token.join());
+  // Another issuer: alice's link does not count there.
+  idp2.state.next = { sub: aliceSub, claims: {}, authTime: undefined };
+  const elsewhere = await signIn(browser(idp2.header("required")));
+  check("换了签发方：同样的编号不是同一个人（不会登录到原账号）", "register" in elsewhere);
+  await idp2.close();
+
+  // ---- admin ------------------------------------------------------------------------------
+  const ADMIN = { "x-veil-admins": alice.name };
+  const noDevice = await a2.call("/admin/users", "GET", undefined, ADMIN); // a2's device was revoked; its session is gone
+  const a3 = browser(REQ);
+  idp.state.next = { sub: aliceSub, claims: {}, authTime: undefined };
+  await signIn(a3);
+  const deviceless = await a3.call("/admin/users", "GET", undefined, ADMIN);
+  check("管理接口：只有会话、没有登记设备的管理员进不去（403）", noDevice.status === 401 && deviceless.status === 403, `${noDevice.status} ${deviceless.status}`);
+  const list = await a1.call(`/admin/users?q=${old.name}`, "GET", undefined, ADMIN);
+  check("管理员（在已登记设备上）看到账号是否已关联", list.status === 200 && list.body.users[0]?.sso === true, JSON.stringify(list.body.users?.[0]));
+  const badUnlink = await a1.call(`/admin/users/${old.name}`, "PUT", { sso: true }, ADMIN);
+  const unlink = await a1.call(`/admin/users/${old.name}`, "PUT", { sso: false }, ADMIN);
+  check("管理员解除关联：账号的会话结束；不能替人关联（400）", badUnlink.status === 400 && unlink.status === 200 && (await account.me(o1.api)) === null && (await account.me(o2.api)) === null);
+  idp.state.next = { sub: oldSub, claims: {}, authTime: undefined };
+  const freed = await signIn(browser(REQ));
+  const back = await account.recover(browser(REQ).api, old.phrase).then((x) => x.name, (e) => String(e.message));
+  check("解除后：那个单位账号不再对应这个 Veil 账号；本人可以用恢复密钥找回", "register" in freed && back === old.name, back);
+
+  // Suspended by an admin: the provider cannot let them back in.
+  await a1.call(`/admin/users/${bob.name}`, "PUT", { suspended: true }, ADMIN);
+  idp.state.next = { sub: bobSub, claims: {}, authTime: undefined };
+  const sus = await err(signIn(browser(REQ)));
+  check("管理员停用的账号：单位账号登录也进不来（403）", sus.startsWith("403") && (await account.me(b1.api)) === null, sus);
+
+  // SSO turned off: links no longer count, the recovery key works again.
+  const offRec = await account.recover(browser("").api, alice.phrase).then((x) => x.name, (e) => String(e.message));
+  check("部署者关掉 SSO：已关联的账号用恢复密钥找回（并得到 passkey）", offRec === alice.name, offRec);
+
+  // ---- Chrome ---------------------------------------------------------------------------
+  // The site is on localhost and the provider on 127.0.0.1: another site, as
+  // in real life, so the cookies' SameSite rules are really in play.
+  const chrome = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"], headless: true });
+  const errors: string[] = [];
+  const shot = async (p: Page, name: string) => process.env.VEIL_SHOTS && (await p.screenshot({ path: `${process.env.VEIL_SHOTS}/${name}.png` }));
+  const open = async (ctx: BrowserContext) => {
+    const p = await ctx.newPage();
+    p.on("pageerror", (e) => errors.push(e.message));
+    // 401/403: the page asks things before it is signed in or linked; that is how it finds out.
+    p.on("console", (m) => m.type() === "error" && !/40[013]/.test(m.text()) && errors.push(m.text()));
+    const cdp = await ctx.newCDPSession(p);
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    return p;
+  };
+  const ready = (p: Page, v: string) => p.waitForFunction((v) => (window as any).veilReady === v, v, { timeout: 30000 });
+  const meOf = (p: Page) => p.evaluate(() => fetch("/api/auth/me").then((r) => r.json())) as Promise<{ user: account.Me | null }>;
+
+  // A new person, on a site that requires SSO.
+  const carolSub = sub("carol-web");
+  idp.state.next = { sub: carolSub, claims: {}, authTime: undefined };
+  const ctx1 = await chrome.newContext({ locale: "zh-CN", extraHTTPHeaders: { "x-veil-sso": REQ } });
+  const p1 = await open(ctx1);
+  await p1.goto(`${BASE}/`);
+  await ready(p1, "auth");
+  const btn = (await p1.textContent("#ssoLogin")) ?? "";
+  check("网页（required）：登录页是「用单位账号登录」，没有 passkey 注册，老账号入口折叠着", btn.includes("用单位账号登录") && (await p1.locator("#register").count()) === 0 && (await p1.locator("#ssoOlder").count()) === 1 && !(await p1.isVisible("#login")), btn);
+  await shot(p1, "sso-auth-required");
+  await p1.click("#ssoLogin");
+  await ready(p1, "ssoRegister");
+  check("网页：去 IdP 再回来，进入创建账号页，地址栏里不留 #sso", new URL(p1.url()).hash === "" && (await p1.isVisible("#ssoRegister")));
+  await shot(p1, "sso-register");
+  await p1.fill("#ssoDisplayName", "Carol");
+  await p1.click("#ssoRegister");
+  await ready(p1, "phrase");
+  const words = await confirmPhrase(p1);
+  await ready(p1, "chat");
+  const carol = (await meOf(p1)).user;
+  check("网页：注册后保存恢复密钥、进入聊天；账号已关联、这个浏览器已登记成设备", words.length === 24 && carol?.sso?.linked === true && !!carol.device, JSON.stringify(carol));
+  await p1.click("#devicesBtn");
+  await p1.waitForSelector("#ssoAccount");
+  check("网页：设备面板写明用单位账号登录，没有 passkey 列表", ((await p1.textContent("#ssoAccount")) ?? "").includes("单位账号") && (await p1.locator("#passkeys").count()) === 0);
+  await shot(p1, "sso-devices");
+
+  // The same person on another browser: signed in at once, then the recovery key.
+  const ctx2 = await chrome.newContext({ locale: "zh-CN", extraHTTPHeaders: { "x-veil-sso": REQ } });
+  const p2 = await open(ctx2);
+  await p2.goto(`${BASE}/`);
+  await ready(p2, "auth");
+  await p2.click("#ssoLogin");
+  await ready(p2, "unlock");
+  check("网页：同一个单位账号在第二个浏览器登录后，要输入恢复密钥（或用已有设备确认）", (await meOf(p2)).user?.name === carol?.name);
+  await p2.fill("#unlockPhrase", words.join(" "));
+  await p2.click("#unlock");
+  await ready(p2, "chat");
+
+  // Removing that device: confirmed at the provider, the page leaves and comes back.
+  await p1.reload();
+  await ready(p1, "chat");
+  await p1.click("#devicesBtn");
+  await p1.waitForSelector("#devicesPanel .revoke");
+  await p1.click("#devicesPanel .revoke");
+  const warn = (await p1.textContent("#devicesPanel .warn")) ?? "";
+  await p1.click("#devicesPanel .revoke");
+  await p1.waitForFunction(() => document.querySelector(".toast")?.textContent?.includes("已移除这台设备"), null, { timeout: 30000 });
+  const left = (await p1.evaluate(() => fetch("/api/devices").then((r) => r.json()))) as { devices: { revokedAt: number | null }[] };
+  check("网页：移除设备时回单位账号确认一次，回来后设备已移除", warn.includes("单位账号") && idp.state.authorize.at(-1)?.prompt === "login" && left.devices.filter((d) => !d.revokedAt).length === 1, warn.slice(0, 40));
+
+  // An account from before SSO: signs in with its passkey, must link, links.
+  const ctx3 = await chrome.newContext({ locale: "zh-CN" });
+  const p3 = await open(ctx3);
+  await p3.goto(`${BASE}/`);
+  await ready(p3, "auth");
+  check("网页（没开 SSO）：登录页没有 SSO 按钮", (await p3.locator("#ssoLogin").count()) === 0);
+  await p3.click("#register");
+  await ready(p3, "phrase");
+  await confirmPhrase(p3);
+  await ready(p3, "chat");
+  const older = (await meOf(p3)).user;
+  await ctx3.setExtraHTTPHeaders({ "x-veil-sso": REQ });
+  await p3.reload();
+  await ready(p3, "ssoLink");
+  check("网页（required）：老账号登录后只看到「关联单位账号」", (await p3.isVisible("#ssoLink")) && (await p3.locator("#ssoLinkPhrase").count()) === 0);
+  await shot(p3, "sso-link");
+  idp.state.next = { sub: sub("older-web"), claims: {}, authTime: undefined };
+  await p3.click("#ssoLink");
+  await ready(p3, "chat");
+  const linkedNow = (await meOf(p3)).user;
+  check("网页：关联后回到聊天，账号已关联", linkedNow?.name === older?.name && linkedNow?.sso?.linked === true, JSON.stringify(linkedNow?.sso));
+
+  // Optional mode: both ways to sign in.
+  const ctx4 = await chrome.newContext({ locale: "zh-CN", extraHTTPHeaders: { "x-veil-sso": OPT } });
+  const p4 = await open(ctx4);
+  await p4.goto(`${BASE}/`);
+  await ready(p4, "auth");
+  check("网页（optional）：按钮用部署者起的名字，passkey 登录和注册都还在", ((await p4.textContent("#ssoLogin")) ?? "").includes("用Acme 账号登录") && (await p4.isVisible("#login")) && (await p4.isVisible("#register")));
+  await shot(p4, "sso-auth-optional");
+  // A sign-in that fails shows why, on the sign-in page.
+  idp.state.tamper = "nonce";
+  await p4.click("#ssoLogin");
+  await ready(p4, "auth");
+  const shown = (await p4.textContent("#authError").catch(() => "")) ?? "";
+  idp.state.tamper = "";
+  check("网页：登录没通过验证时回到登录页并说明", shown.includes("没有通过验证") && (await meOf(p4)).user === null, shown);
+
+  // English.
+  const ctx5 = await chrome.newContext({ locale: "en-US", extraHTTPHeaders: { "x-veil-sso": REQ } });
+  const p5 = await open(ctx5);
+  await p5.goto(`${BASE}/`);
+  await ready(p5, "auth");
+  check("网页（英文）：Sign in with SSO", ((await p5.textContent("#ssoLogin")) ?? "").includes("Sign in with SSO"), (await p5.textContent("#ssoLogin")) ?? "");
+
+  check("页面无报错", errors.length === 0, errors.join(" | ").slice(0, 400));
+  await chrome.close();
+  await idp.close();
+  console.log(failures ? `\n${failures} FAILED` : "\nall passed");
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

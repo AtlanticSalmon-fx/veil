@@ -131,7 +131,18 @@ export async function removePasskey(id: string) {
   }
 }
 
+/** The device to remove once the person is back from confirming at the identity provider. */
+const SSO_REVOKE = "veil:ssoRevoke";
+
 export async function revokeDevice(id: string) {
+  // An account linked to the identity provider has no passkey: it confirms
+  // by signing in there again. The page leaves and comes back (/#sso), and
+  // resumeSsoRevoke() then removes the device.
+  if (ui.me?.sso?.linked) {
+    sessionStorage.setItem(SSO_REVOKE, id);
+    location.href = await account.ssoStart(api, "stepup");
+    return new Promise<void>(() => {}); // the page is on its way out
+  }
   // The server wants a fresh passkey confirmation, not just the session.
   let proof;
   try {
@@ -142,6 +153,16 @@ export async function revokeDevice(id: string) {
   }
   await device!.revokeDevice(id, proof);
   await loadDevices();
+}
+
+/** Back from the identity provider (`confirmed`: it vouched for a fresh sign-in): remove the device that was waiting. */
+export async function resumeSsoRevoke(confirmed: boolean) {
+  const id = sessionStorage.getItem(SSO_REVOKE);
+  sessionStorage.removeItem(SSO_REVOKE);
+  if (!id || !confirmed || !device) return;
+  await device.revokeDevice(id);
+  await loadDevices();
+  toast($t("已移除这台设备"));
 }
 
 /** Start adding a new device by QR code: returns the link it should open. */
@@ -252,7 +273,10 @@ export async function linkThisBrowser(linkId: string) {
   await VeilDevice.acceptCert(store, user, l.identityKey, r.cert);
   ui.me = { name: user, identityKey: l.identityKey };
   // Logged in now (the approval came with a session); offer a passkey so
-  // this device can log in again after the session ends.
+  // this device can log in again after the session ends. Not for an account
+  // that signs in through the identity provider: it has no passkeys.
+  const me = await account.me(api).catch(() => null);
+  if (me?.sso?.linked) return finishLink(false);
   ui.linking.status = "passkey";
 }
 

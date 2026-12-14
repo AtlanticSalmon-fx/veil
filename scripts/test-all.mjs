@@ -69,6 +69,7 @@ const SUITES = [
   { name: "pwa", server: true, chrome: true },
   { name: "search", server: true, chrome: true },
   { name: "invites", server: true, chrome: true },
+  { name: "sso", server: true, chrome: true },
   { name: "abuse", server: true, chrome: true },
   { name: "safety", server: true, chrome: true },
   { name: "onboarding", server: true, chrome: true },

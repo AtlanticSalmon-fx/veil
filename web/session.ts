@@ -25,8 +25,8 @@ import { forgetPush, startNotifications } from "./notify.js";
 import { startAppFeatures } from "./appFeatures.js";
 import { loadOnboarding, markBackedUp } from "./onboarding.js";
 import { $t } from "./i18n/index.js";
-import { LAST_USER, api, bump, device, mls, preloadChat, rooms, setDevice, setReady, showError, sleep, toast, ui, w } from "./session/core.js";
-import { collectHistory, deviceLabel, linkThisBrowser, refreshLinks } from "./session/devices.js";
+import { LAST_USER, api, bump, device, mls, preloadChat, rooms, setDevice, setReady, showError, sleep, ssoName, toast, ui, w } from "./session/core.js";
+import { collectHistory, deviceLabel, linkThisBrowser, refreshLinks, resumeSsoRevoke } from "./session/devices.js";
 import { ensureRoom, queueReceipt, refreshRooms, select } from "./session/rooms.js";
 import { describeRoom, unread } from "./session/views.js";
 import { setDisplayName } from "./session/people.js";
@@ -194,7 +194,73 @@ export function parseJoinCode(input: string): string {
 }
 
 
+// ---- single sign-on (src/server/sso.ts) ---------------------------------------
+// Signing in at the identity provider takes the page away and brings it back
+// to /#sso. start() then asks the server what came of it.
+
+/** Go to the identity provider to sign in. */
+export async function ssoLogin() {
+  location.href = await account.ssoStart(api, "login");
+  await new Promise(() => {}); // the page is on its way out
+}
+
+/**
+ * Link the signed-in account to an account at the identity provider. The
+ * link is signed by the account's identity key: `phrase` is needed where
+ * this browser does not have it yet.
+ */
+export async function ssoLinkAccount(phrase = "") {
+  const me = ui.me!;
+  if (!(await account.loadIdentity(me.name))) {
+    if (!phrase.trim()) throw new Error($t("关联需要这个账号的恢复密钥：请输入 24 个词"));
+    await account.saveIdentity(me.name, await account.unlockWithPhrase(phrase, me.identityKey));
+    markBackedUp(me.name);
+  }
+  location.href = await account.ssoStart(api, "link");
+  await new Promise(() => {});
+}
+
+/** Whether this browser holds the signed-in account's identity key (linking needs it). */
+export const hasIdentityHere = async () => !!ui.me && !!(await account.loadIdentity(ui.me.name));
+
+/** Back from the provider (/#sso): finish what was started there. Returns what start() still has to do. */
+async function takeSsoFromHash(): Promise<"" | "register" | "stepUp"> {
+  if (!new URLSearchParams(location.hash.slice(1)).has("sso")) return "";
+  history.replaceState(history.state, "", location.pathname + location.search);
+  try {
+    const o = await account.ssoFinish(api);
+    if ("register" in o) return "register";
+    if ("stepUp" in o) return "stepUp";
+    if ("link" in o) {
+      const me = await account.me(api);
+      const kp = me && (await account.loadIdentity(me.name));
+      if (!me || !kp) throw new Error($t("关联需要这个账号的恢复密钥：请输入 24 个词"));
+      await account.ssoLink(api, me.name, kp, o.link);
+      toast($t("已关联{name}：以后用它登录", { name: ssoName() }));
+    }
+  } catch (e) {
+    // A reload of /#sso after it was used: nothing to say.
+    if (!(e instanceof account.ApiError && e.status === 400)) showError(e);
+    sessionStorage.removeItem("veil:ssoRevoke");
+  }
+  return "";
+}
+
 export async function start() {
+  const sso = await takeSsoFromHash();
+  if (sso === "register") {
+    ui.registration = await account.registrationInfo(api).catch(() => ui.registration);
+    takeInviteFromHash();
+    takeGroupFromHash();
+    ui.view = "ssoRegister";
+    setReady("ssoRegister");
+    return;
+  }
+  await startApp();
+  if (ui.view === "chat") await resumeSsoRevoke(sso === "stepUp").catch(showError);
+}
+
+async function startApp() {
   const meNow = account.me(api);
   // Asked at the same time: the sign-in page needs it, the chat only for the demo notice.
   const regNow = account.registrationInfo(api);
@@ -217,6 +283,14 @@ export async function start() {
     return;
   }
   ui.me = who;
+  // SSO is required here and this account is from before: it can do nothing
+  // until it is linked (the server refuses everything else).
+  if (who?.sso?.mustLink) {
+    ui.registration = await regNow.catch(() => ui.registration);
+    ui.view = "ssoLink";
+    setReady("ssoLink");
+    return;
+  }
   const linkId = new URLSearchParams(location.hash.slice(1)).get("link");
   takeInviteFromHash();
   takeJoinFromHash();
@@ -275,6 +349,16 @@ export async function register(username: string, displayName = "", invite = "", 
   const acct = await account.register(api, username, ui.registration.needInvite ? code : "", turnstile);
   sessionStorage.removeItem("veil:join");
   ui.joinCode = "";
+  await showPhrase(acct, displayName);
+}
+
+/** New account for the identity provider account just signed in with: the same, without a passkey. */
+export async function ssoRegister(username: string, displayName = "") {
+  await showPhrase(await account.ssoRegister(api, username), displayName);
+}
+
+/** A new account's keys are in: show its recovery key once. */
+async function showPhrase(acct: account.Account & { phrase: string }, displayName: string) {
   await account.saveIdentity(acct.name, acct.keyPair);
   pendingAccount = { name: acct.name, keyPair: acct.keyPair };
   pendingDisplayName = displayName.trim();
@@ -385,10 +469,16 @@ async function openLocal(name: string): Promise<boolean> {
 /** The group list, asked for while this device registers (see warmUp). */
 let roomsSoon: Promise<RoomInfo[]> | undefined;
 
-/** Register this device and fetch the group list at the same time, not one after the other. */
-function warmUp() {
-  device!.init().catch(() => {});
-  roomsSoon ??= device!.listRooms();
+/**
+ * Register this device and fetch the group list at the same time, not one
+ * after the other. `registered` false: the session is new and not bound to
+ * this device yet; the server gives a session without a device nothing, so
+ * the group list waits for the registration.
+ */
+function warmUp(registered = true) {
+  const init = device!.init();
+  init.catch(() => {});
+  roomsSoon ??= registered ? device!.listRooms() : init.then(() => device!.listRooms());
   roomsSoon.catch(() => {});
 }
 
@@ -403,7 +493,7 @@ export async function openChat(name: string, identityKey: CryptoKeyPair | undefi
     localIdentity = identityKey;
     await openLocal(name);
   }
-  warmUp();
+  warmUp(!!ui.me.device);
   try {
     await device!.init();
   } catch (e) {

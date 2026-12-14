@@ -36,7 +36,7 @@
 // env.ts lists bindings and settings; debug.ts is test-only routes.
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { auth, requireUser, sameOrigin, type Vars } from "./auth.js";
+import { auth, requireDevice, requireUser, sameOrigin, type Vars } from "./auth.js";
 import { keypackages, lookupUser } from "./keypackages.js";
 import { hit, tooMany } from "./ratelimit.js";
 import { files } from "./files.js";
@@ -50,6 +50,7 @@ import { admin } from "./admin.js";
 import { consent } from "./consent.js";
 import { links } from "./links.js";
 import { moderation } from "./moderation.js";
+import { sso } from "./sso.js";
 import { sync } from "./sync.js";
 import { demoEnv, wipeDue, wipeIfDue } from "./demo.js";
 import { ops, health, countErrors, scheduled as opsScheduled } from "./ops.js";
@@ -122,6 +123,7 @@ app.route("/api", health);
 app.route("/api", consent);
 app.route("/api", links);
 app.route("/api", moderation);
+app.route("/api/sso", sso); // single sign-on with an identity provider (sso.ts)
 app.route("/api", sync);
 app.route("/api", debug);
 app.route("/", android); // /.well-known/assetlinks.json: passkeys in the Android app
@@ -139,7 +141,7 @@ app.get("/api/users/:name", requireUser, async (c) => {
 // ---- rooms ------------------------------------------------------------------
 // A room has a random id and nothing else the server can read: its name is
 // sent inside the encrypted group. The creator becomes the owner.
-app.post("/api/rooms", sameOrigin, requireUser, async (c) => {
+app.post("/api/rooms", sameOrigin, requireDevice, async (c) => {
   const wait = await hit(c.env.DB, `rooms:${c.var.user}`, ROOMS_PER_HOUR);
   if (wait !== null) return tooMany(wait, c);
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -149,7 +151,7 @@ app.post("/api/rooms", sameOrigin, requireUser, async (c) => {
 });
 
 // Rooms I am in (mirror of each room's member list, kept by the room itself).
-app.get("/api/rooms", requireUser, async (c) => {
+app.get("/api/rooms", requireDevice, async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT m.room AS id, m.role, m.added_at AS addedAt, r.owner,
             (SELECT COUNT(*) FROM room_members x WHERE x.room = m.room) AS memberCount,
@@ -166,7 +168,7 @@ app.get("/api/rooms", requireUser, async (c) => {
 // make): a device that keeps no connection to most rooms (src/client/lazy.ts)
 // asks when it starts and when it reconnects, and connects to those that
 // moved. One request here, one call to each room.
-app.get("/api/rooms/heads", requireUser, async (c) => {
+app.get("/api/rooms/heads", requireDevice, async (c) => {
   const rows = await c.env.DB.prepare("SELECT room FROM room_members WHERE user=? LIMIT 900").bind(c.var.user).all<{ room: string }>();
   const heads: Record<string, { seq: number; work: number }> = {};
   await Promise.all(

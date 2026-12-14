@@ -39,7 +39,8 @@ const out = guard(logout);
         <p v-if="ui.linking.status === 'denied'" class="err small">{{ $t('请求被拒绝了。') }}</p>
         <p v-else-if="ui.linking.status === 'expired'" class="err small">{{ $t('请求已过期，请重试。') }}</p>
         <p v-else-if="ui.linking.status === 'mismatch'" class="err small">{{ $t('已取消：两边的安全码不一样，可能有人在中间做了手脚。可以重新请求；再不一样，请改用恢复密钥。') }}</p>
-        <p class="muted small">{{ $t('适合你的 passkey 已经同步到这台设备，但手边没有恢复密钥的情况。需要一台输入过恢复密钥的设备在线。') }}</p>
+        <p v-if="ui.me?.sso?.linked" class="muted small">{{ $t('适合手边没有恢复密钥的情况。需要一台输入过恢复密钥的设备在线。') }}</p>
+        <p v-else class="muted small">{{ $t('适合你的 passkey 已经同步到这台设备，但手边没有恢复密钥的情况。需要一台输入过恢复密钥的设备在线。') }}</p>
         <button id="requestApproval" @click="ask">{{ $t('请求确认') }}</button>
       </template>
     </div>
