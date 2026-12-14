@@ -12,7 +12,7 @@ SSO replaces one thing: proving who you are in order to get in. It does not touc
 
 - **When the IdP removes someone, Veil signs them out** within a few hours, and suspends the account if they stay removed. See [When someone leaves](#when-someone-leaves).
 
-> **Not in this version yet.** Being told by the IdP the moment someone is removed (logout notifications): for now Veil asks on a schedule. Signing in with SSO inside the Android app is not finished either: the sign-in runs in the app's built-in web view, which some providers refuse; use the browser for now. SAML is not supported and not planned.
+> **Not in this version yet.** Signing in with SSO inside the Android app is not finished either: the sign-in runs in the app's built-in web view, which some providers refuse; use the browser for now. SAML is not supported and not planned.
 
 ## Set it up
 
@@ -98,14 +98,29 @@ Remove or disable the person at the IdP, as you do for every other application. 
 
 Things to know:
 
-- **It is not instant.** With the defaults a removed person keeps access for up to about six hours. If it has to be now, also suspend the account in the Admin panel. (Being told by the IdP at once, with a logout notification, is the next step and not in this version.)
-- **The IdP must give refresh tokens.** Allow the application the `offline_access` scope. Veil asks for it only if the IdP's discovery document lists it; when it does not (Google, for one), there is no refresh token and the account **cannot be checked**: the Admin panel marks such accounts, and the deploy says so. They still cannot sign in again once removed, but devices that are signed in stay so until you suspend the account.
+- **It is not instant** unless your IdP sends [logout notifications](#logout-notifications). Without them, a removed person keeps access for up to about six hours with the defaults. If it has to be now, also suspend the account in the Admin panel.
+- **The IdP must give refresh tokens.** Allow the application the `offline_access` scope. Veil asks for it only if the IdP's discovery document lists it (Google is asked its own way); when there is no refresh token the account **cannot be checked**: the Admin panel marks such accounts, and the deploy says so. They still cannot sign in again once removed, but devices that are signed in stay so until you suspend the account.
 - **Only a clear refusal counts** (the token endpoint answering `invalid_grant`). An IdP that is down, misconfigured or answering something else locks nobody; the check is simply tried again 15 minutes later. After six hours of that the Admin panel shows a warning, and it goes to your alert channel ([monitoring.md](monitoring.md)).
 - **A refusal also comes when the IdP's refresh token expires** (many have an idle or absolute lifetime). The person is signed out and signs in again; nothing else happens. Give refresh tokens a lifetime well above the check interval.
 - **Accounts linked before this version**, and all accounts after **restoring a backup** (refresh tokens are left out of backups), are checked from their next sign-in at the IdP on.
 - **On Cloudflare** 40 accounts are asked about per 15 minutes, which covers about 960 accounts at the default interval. With more, checks come later than set; raise `VEIL_SSO_RECHECK_HOURS`.
 - Messages already on a device stay readable there (they are stored on the device). Locking ends access to the server: nothing new arrives and nothing can be sent.
 - `VEIL_SSO_RECHECK_HOURS=0` turns the checks off; `VEIL_SSO_REMOVE_DAYS=0` keeps locked accounts locked without ever suspending them.
+
+### Logout notifications
+
+If your IdP supports **OpenID Connect Back-Channel Logout**, give the application this back-channel logout URL:
+
+```
+https://<your Veil address>/api/sso/logout
+```
+
+The IdP then tells Veil, server to server, when someone signs out there or (with most IdPs) is deactivated, and Veil signs the person out on every device at once instead of at the next check. The deploy summary says whether your IdP announces support.
+
+- A notification **signs out; it does not lock.** It says the person's sign-in at the IdP ended, not that they are gone. They can sign in again straight away if the IdP lets them. Whether the account is still good is still decided by the scheduled check, and only that starts the 30 days.
+- **All of the person's Veil sessions end**, not only the browser that shared the IdP session: Veil does not keep track of the IdP's sessions. A notification that names only a session (`sid`) and no person (`sub`) is refused.
+- If your IdP also sends one **when its own session expires**, people are signed out of Veil whenever that happens. Lengthen the IdP's session, or leave the URL empty and rely on the scheduled check.
+- The notification must be signed by the IdP and no more than ten minutes old; anything else gets a 400 and changes nothing.
 
 ## Turning SSO off, or changing provider
 
@@ -125,6 +140,51 @@ Turning SSO on makes the IdP trusted for *who gets in*, not for *who can read*. 
 - **It sees** one request per account every six hours, at fixed times, whether or not the person uses Veil.
 - **The server learns** which IdP account (its fixed ID, `sub`) belongs to which Veil account, and keeps the client secret and, encrypted with a key derived from that secret, each account's refresh token (not in backups). It asks the IdP for nothing else: no email, no name, no groups. An admin with access to both can therefore tell who a Veil ID is. See [metadata.md](metadata.md).
 
+## Notes per provider
+
+**Read this first.** These notes come from each vendor's documentation as of December 2026. Veil's SSO has been run against the identity provider built into its test suite (`tests/fake-idp.ts`) and against **none of these products**. Screens and names change; if something here is wrong, please open an issue.
+
+### Keycloak
+
+- Create a client: type **OpenID Connect**, **Client authentication** on, **Standard flow** on. Valid redirect URI: the callback above.
+- Issuer: `https://<host>/realms/<realm>`.
+- Refresh tokens: `offline_access` is an optional client scope of new clients and Keycloak lists it, so Veil asks for it and gets an offline token, which survives the person signing out of Keycloak. Its idle time ("Offline Session Idle", 30 days by default) is renewed by every check.
+- Logout notifications: put the URL above in the client's **Backchannel logout URL**.
+
+### authentik
+
+- Create an **OAuth2/OpenID Provider** with client type **Confidential** and the callback as a strict redirect URI, and an application for it.
+- Issuer: the provider's "OpenID Configuration Issuer", `https://<host>/application/o/<slug>/`. Mind the trailing slash.
+- Refresh tokens: add the `offline_access` scope mapping to the provider's scopes.
+- Logout notifications (authentik 2025.8 and later, marked preview there): set the provider's **Logout URI** to the URL above and **Logout Method** to **Back-channel**. authentik sends one when a person signs out, when a session is deleted, expires or is revoked, and when the account is deactivated; see the note on session expiry above.
+
+### Microsoft Entra ID
+
+- **App registrations → New registration**, platform **Web**, redirect URI: the callback. Create a client secret under **Certificates & secrets** (it expires; put the renewal in your calendar, sign-in stops when it lapses).
+- Issuer: `https://login.microsoftonline.com/<tenant id>/v2.0`. The shared endpoints (`common`, `organizations`, `consumers`) are refused.
+- Who may get in: in **Enterprise applications**, set **Assignment required** and assign people or groups.
+- Refresh tokens: Entra lists `offline_access`, so Veil asks for it. People may be asked to consent to it once, or an administrator can consent for the organisation.
+- Logout notifications: Entra only sends front-channel (in the browser) sign-out requests, which Veil does not take. Removed people are found by the scheduled check.
+
+### Okta
+
+- **Applications → Create App Integration → OIDC, Web Application**. Grant types: **Authorization Code** and **Refresh Token**. Sign-in redirect URI: the callback. Assign the people or groups.
+- Issuer: `https://<your org>.okta.com`, or a custom authorization server's issuer (for example `https://<your org>.okta.com/oauth2/default`); copy it from that server's metadata.
+- Refresh tokens: needs the Refresh Token grant above. Okta expires a refresh token that was not used for seven days; Veil's checks use it far more often than that.
+- Logout notifications: Okta's option to send logout requests to OIDC apps is an Early Access feature and has not been looked at with Veil. Removed people are found by the scheduled check.
+
+### Google Workspace
+
+- In the Google Cloud console create an **OAuth client ID** of type **Web application** with the callback as an authorised redirect URI. Making the consent screen **Internal** already limits it to your organisation.
+- Issuer: `https://accounts.google.com`, and `VEIL_SSO_REQUIRE` must contain `hd=<your Workspace domain>`; the deploy refuses Google without it. Google documents `hd` as present for members of an organisation, without tying it to a scope.
+- Refresh tokens: Google does not use `offline_access`. Veil asks its way (`access_type=offline` with `prompt=consent`), which means Google's consent page appears at every sign-in. Google documents that a refresh fails with `invalid_grant` once the account is deleted or disabled, which is what locks the account here.
+- Logout notifications: not offered by Google.
+- **Likely gap: removing a device.** Veil confirms that with a fresh sign-in at the IdP (`prompt=login`, and the ID token must say when the person signed in). Google's documentation lists neither. If removing a device fails with "needs a fresh sign-in" on Google, an admin can still suspend the account; please tell us.
+
+### Others
+
+Any provider with OpenID Connect discovery, the authorization code flow and a client secret should work (Auth0, Zitadel, Authelia, Dex, GitLab, JumpCloud, ...). For issuers shared by everyone, set `VEIL_SSO_REQUIRE`.
+
 ## Troubleshooting
 
 | What you see | Likely cause |
@@ -136,6 +196,6 @@ Turning SSO on makes the IdP trusted for *who gets in*, not for *who can read*. 
 | "This … login may not be used on this site" | The ID token lacks a claim named in `VEIL_SSO_REQUIRE` |
 | The Admin panel marks accounts "Cannot be checked" | The IdP gave no refresh token: allow the application `offline_access`; the person is checked from their next sign-in on |
 | People are signed out every few hours or days | The IdP's refresh tokens expire quickly; lengthen their lifetime |
+| The IdP reports that its logout notification got a 400 | Veil's log has the reason (`sso: logout notification refused: …`): commonly a token without `sub`, or clocks more than a few minutes apart |
 | Confirming a device removal fails with "needs a fresh sign-in" | The IdP did not ask the person to sign in again, or does not send `auth_time` |
 
-This version was tested against an identity provider built into the test suite (`tests/fake-idp.ts`), not yet against each real product; step-by-step notes per provider will follow.

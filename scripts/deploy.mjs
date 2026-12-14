@@ -335,9 +335,10 @@ async function checkSso() {
   for (const k of ["authorization_endpoint", "token_endpoint", "jwks_uri"]) if (!/^https:\/\//.test(doc[k] ?? "")) fail(`the identity provider's discovery document has no https ${k}`);
   // Asking later whether an account is still good takes a refresh token (ssoRecheck.ts).
   const recheck = setting("VEIL_SSO_RECHECK_HOURS") === "" ? 6 : Number(setting("VEIL_SSO_RECHECK_HOURS"));
-  const offline = Array.isArray(doc.scopes_supported) && doc.scopes_supported.includes("offline_access");
+  // Google gives refresh tokens too, asked for its own way (src/server/oidc.ts).
+  const offline = issuer === "https://accounts.google.com" || (Array.isArray(doc.scopes_supported) && doc.scopes_supported.includes("offline_access"));
   console.log(`OK: ${issuer} (${mode})`);
-  return { issuer, clientId, secret, mode, recheck, offline };
+  return { issuer, clientId, secret, mode, recheck, offline, backchannel: doc.backchannel_logout_supported === true };
 }
 
 /** The client secret is a Worker secret. Without VEIL_SSO_ISSUER a secret left from before is removed. */
@@ -358,7 +359,10 @@ function setUpSso(url) {
         ? sso.offline
           ? `\nEvery ${sso.recheck} hours Veil asks the identity provider whether each account is still good; one it refuses is signed out. Allow the application the offline_access scope (refresh tokens) there.`
           : "\nThis identity provider does not list the offline_access scope, so Veil cannot ask it later whether an account is still good: people removed there keep the devices that are already signed in until an admin suspends the account."
-        : "\nChecking accounts at the identity provider is off (VEIL_SSO_RECHECK_HOURS=0)."),
+        : "\nChecking accounts at the identity provider is off (VEIL_SSO_RECHECK_HOURS=0).") +
+      (sso.backchannel
+        ? `\nThis identity provider can send logout notifications: set the application's back-channel logout URL to ${base}/api/sso/logout, and people are signed out of Veil the moment they are signed out or removed there.`
+        : ""),
   };
 }
 

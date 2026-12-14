@@ -14,6 +14,7 @@
 //                             stepup: { stepUp: true }
 //   POST /api/sso/register  { name, identityKey, sig }: new account for the provider account just shown
 //   POST /api/sso/link      { sig }: link the signed-in account (signed by its identity key)
+//   POST /api/sso/logout    from the provider itself (Back-Channel Logout): logout_token=<signed token>
 //
 // Why three steps and a cookie of its own: the session cookie is
 // SameSite=Strict, so the request the provider redirects to us does not
@@ -31,11 +32,12 @@ import { RANDOM_ID_RE, checkUsername } from "../shared/ids.js";
 import { fromB64 } from "../shared/b64.js";
 import { randomB64url, readCookie, requireUser, rp, sameOrigin, session, sha256b64, startSession, type AuthEnv, type C, type Vars } from "./auth.js";
 import { listedAdmin, newAccountFlags, newAccountPolicy } from "./accounts.js";
-import { OidcError, authorizeUrl, discover, exchangeCode, verifyIdToken } from "./oidc.js";
+import { OidcError, authorizeUrl, discover, exchangeCode, verifyIdToken, verifyLogoutToken } from "./oidc.js";
 import { limitByIp } from "./ratelimit.js";
 import { claimsOk, ssoConfig, ssoNameFor, type SsoConfig, type SsoEnv } from "./ssoConfig.js";
 import { tr } from "./lang.js";
-import { signedInStatements } from "./ssoRecheck.js";
+import type { DevicesEnv } from "./devices.js";
+import { signOutEverywhere, signedInStatements } from "./ssoRecheck.js";
 import { sealToken } from "./ssoToken.js";
 import { unsuspend } from "./moderation.js";
 
@@ -301,6 +303,32 @@ sso.post("/link", sameOrigin, requireUser, async (c) => {
     return c.json({ error: tr(c, "这个{name}已经关联了另一个 Veil 账号", { name }) }, 409);
   }
   await endFlow(c, flow.id);
+  return c.json({ ok: true });
+});
+
+// Back-Channel Logout (OpenID Connect Back-Channel Logout 1.0): the provider
+// tells us, server to server, that someone signed out there or was removed.
+// Their Veil sessions end at once, on every device, without waiting for the
+// scheduled check. Anyone can post here, so the token's signature is all
+// that counts; an unknown subject is answered like a known one.
+const logoutLimit = limitByIp("ssolo", 120);
+sso.post("/logout", logoutLimit, async (c) => {
+  c.header("cache-control", "no-store");
+  const cfg = ssoConfig(c);
+  if (!cfg || cfg.problem) return c.json({ error: "single sign-on is not in use" }, 404);
+  const body = await c.req.text().catch(() => "");
+  const token = body.length <= 30_000 ? new URLSearchParams(body).get("logout_token") : null;
+  if (!token) return c.json({ error: "invalid_request" }, 400);
+  let sub: string;
+  try {
+    ({ sub } = await verifyLogoutToken(await discover(cfg.issuer, cfg.allowHttp), token, { clientId: cfg.clientId }));
+  } catch (e) {
+    console.log(`sso: logout notification refused: ${(e as Error)?.message ?? e}`);
+    // The provider could not be reached for its keys: it may try again. Anything else is a bad token.
+    return e instanceof OidcError && e.code === "provider" ? c.json({ error: "temporarily_unavailable" }, 503) : c.json({ error: "invalid_request" }, 400);
+  }
+  const user = await linkedUser(c.env.DB, cfg.issuer, sub);
+  if (user) await signOutEverywhere(c.env as unknown as DevicesEnv, user) // the Worker's env has the rooms and sync objects too;
   return c.json({ ok: true });
 });
 

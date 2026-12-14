@@ -13,6 +13,8 @@
 //   - a refreshed ID token for someone else, or without a required claim
 //   - no refresh token (the provider has no offline_access), checks turned
 //     off, a changed client secret
+//   - logout notifications from the provider (Back-Channel Logout): what is
+//     accepted, what is refused, and that they sign out without locking
 //   - Chrome: the open page goes back to sign-in, and signing in again brings
 //     the same device back without the recovery key
 // Run: npm run dev  (in another shell), then npm run test:sso-recheck (Chrome tests need npm run build first)
@@ -21,6 +23,7 @@ import * as account from "../src/client/account.ts";
 import { VeilClient, VeilDevice, SyncSocket } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import { openToken, sealToken } from "../src/server/ssoToken.ts";
+import { authorizeUrl } from "../src/server/oidc.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 import { startIdp } from "./fake-idp.ts";
 import { confirmPhrase } from "./phrase.ts";
@@ -229,26 +232,6 @@ async function main() {
   check("自动停用后管理员又手动停用：IdP 登录不能解除（403）", adminSus.status === 200 && kept.startsWith("403"), kept);
   t += 31 * DAY;
 
-  // ---- what a refreshed ID token says -----------------------------------------------------------
-  const REQ_DEPT = idp.header("required", "dept=eng", "", "6", "30");
-  const dana = sub("dana");
-  idp.state.next = { sub: dana, claims: { dept: "eng" }, authTime: undefined };
-  const dB = browser(REQ_DEPT);
-  await signIn(dB);
-  const danaAcct = await account.ssoRegister(dB.api);
-  t += 6 * HOUR + 60_000;
-  const still = await run(t, REQ_DEPT);
-  idp.state.refreshClaims.set(dana, { dept: "sales" });
-  t += 6 * HOUR + 60_000;
-  const moved = await run(t, REQ_DEPT);
-  check("刷新时带回的 ID 令牌里必须的声明没了（调离了部门）：锁定", !still.locked.includes(danaAcct.name) && moved.locked.includes(danaAcct.name) && (await account.me(dB.api)) === null, JSON.stringify(moved.locked));
-  const eve = await person("eve");
-  idp.state.refreshSub = "somebody-else";
-  t += 6 * HOUR + 60_000;
-  const swapped = await run(t);
-  idp.state.refreshSub = "";
-  check("刷新时带回的 ID 令牌是别人的：锁定", swapped.locked.includes(eve.name), JSON.stringify(swapped.locked));
-
   // ---- when there is nothing to ask with ----------------------------------------------------
   const plain = await startIdp(); // no offline_access, no refresh tokens
   const PLAIN = plain.header("required", "", "", "6", "30");
@@ -269,7 +252,7 @@ async function main() {
   t += 6 * HOUR + 60_000;
   const halLocked = await run(t, NEVER);
   const halLater = await run(t + 400 * DAY, NEVER);
-  check("VEIL_SSO_REMOVE_DAYS=0：只锁定，多久都不自动停用", halLocked.locked.includes(hal.name) && !halLater.removed.includes(hal.name) && !(await list(hal.name)).suspendedAt);
+  check("VEIL_SSO_REMOVE_DAYS=0：只锁定，多久都不自动停用", halLocked.locked.includes(hal.name) && !halLater.removed.includes(hal.name) && (await list(hal.name)).suspendedAt === null && (await list(hal.name)).ssoLockedAt === t);
   // The deployer changed the client secret: old tokens cannot be read. Nobody is locked for that.
   const ivy = await person("ivy");
   const OTHER = [idp.url, idp.clientId, "a new secret", "required", "", "", "6", "30"].map(encodeURIComponent).join("|");
@@ -277,7 +260,68 @@ async function main() {
   const changed = await run(t, OTHER);
   check("部署者换了客户端密钥：旧令牌解不开就丢掉，不锁定人（下次登录重新拿）", !changed.locked.includes(ivy.name) && !changed.tokens.some((x) => x.user === ivy.name) && (await account.me(ivy.b.api))?.name === ivy.name);
 
-  for (const c of [A, B, B2]) c.disconnect();
+  // ---- logout notifications (Back-Channel Logout) --------------------------------------------
+  const post = async (token: string, sso = SSO) => {
+    // As the provider's server would: no cookies, no Origin.
+    const r = await fetch(`${BASE}/api/sso/logout`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-veil-sso": sso }, body: new URLSearchParams({ logout_token: token }).toString() });
+    return r.status;
+  };
+  const jan = await person("jan");
+  const janRoom = await jan.dev.createRoom();
+  const J = new VeilClient({ device: jan.dev, room: janRoom, autoReconnect: true });
+  await J.init();
+  await J.connect();
+  await J.createGroup("登出通知");
+  let janOut = 0;
+  jan.dev.onSignedOut = () => janOut++;
+  const refused: string[] = [];
+  for (const wrong of ["key", "aud", "iss", "noevent", "nonce", "old", "nosub", "none"] as const) refused.push(`${wrong}:${await post(await idp.logoutToken(jan.sub, wrong))}`);
+  refused.push(`idtoken:${await post(await idp.idTokenFor(jan.sub))}`, `empty:${await post("")}`, `junk:${await post("a.b.c")}`);
+  check("登出通知：签名不对、给别人的、别的签发方、不是登出事件、带 nonce、过时的、没有 sub、alg=none、拿 ID 令牌冒充，全部拒绝（400），人还登录着",
+    refused.every((x) => x.endsWith(":400")) && (await account.me(jan.b.api))?.name === jan.name && J.connected, refused.join(" "));
+  const okStatus = await post(await idp.logoutToken(jan.sub));
+  const janClosed = await waitFor(() => !J.connected && janOut > 0);
+  const janRow = await list(jan.name);
+  check("登出通知：通过验证后这个人在所有设备上马上退出，连接断开", okStatus === 200 && (await account.me(jan.b.api)) === null && janClosed, `${okStatus} ${janOut}`);
+  check("登出通知不算被身份提供方删除：账号不锁定（不开始 30 天计时），刷新令牌还在，设备还在",
+    janRow.ssoLockedAt === null && !janRow.suspendedAt && (await run(t)).tokens.some((x) => x.user === jan.name) && (await alice.dev.devicesOf(jan.name, true)).active.has(jan.dev.id), JSON.stringify(janRow));
+  idp.state.next = { sub: jan.sub, claims: {}, authTime: undefined };
+  const janBack = await signIn(jan.b);
+  check("之后重新登录照常", "name" in janBack && janBack.name === jan.name);
+  check("登出通知里是没见过的人：照样回 200，不透露有没有这个账号；没开单点登录的站点 404",
+    (await post(await idp.logoutToken("nobody-here"))) === 200 &&
+      (await fetch(`${BASE}/api/sso/logout`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "logout_token=x" })).status === 404);
+  // Google asks for refresh tokens its own way.
+  const gUrl = new URL(await authorizeUrl({ issuer: "https://accounts.google.com", authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth", token_endpoint: "https://x/t", jwks_uri: "https://x/k", scopes_supported: ["openid", "email", "profile"] },
+    { clientId: "c", redirectUri: "https://v/api/sso/callback", state: "s", nonce: "n", verifier: "v", offline: true }));
+  const kUrl = new URL(await authorizeUrl({ issuer: "https://kc.example/realms/a", authorization_endpoint: "https://kc.example/auth", token_endpoint: "https://x/t", jwks_uri: "https://x/k", scopes_supported: ["openid", "offline_access"] },
+    { clientId: "c", redirectUri: "https://v/api/sso/callback", state: "s", nonce: "n", verifier: "v", offline: true }));
+  check("Google：用 access_type=offline 和 prompt=consent 要刷新令牌，范围仍只有 openid；别家用 offline_access，不加这两个参数",
+    gUrl.searchParams.get("scope") === "openid" && gUrl.searchParams.get("access_type") === "offline" && gUrl.searchParams.get("prompt") === "consent" &&
+      kUrl.searchParams.get("scope") === "openid offline_access" && !kUrl.searchParams.has("access_type") && !kUrl.searchParams.has("prompt"), gUrl.search);
+
+  // ---- what a refreshed ID token says -----------------------------------------------------------
+  // Last of the server tests: these runs lock every account that is due, not only the one looked at.
+  const REQ_DEPT = idp.header("required", "dept=eng", "", "6", "30");
+  const dana = sub("dana");
+  idp.state.next = { sub: dana, claims: { dept: "eng" }, authTime: undefined };
+  const dB = browser(REQ_DEPT);
+  await signIn(dB);
+  const danaAcct = await account.ssoRegister(dB.api);
+  t += 6 * HOUR + 60_000;
+  const still = await run(t, REQ_DEPT);
+  idp.state.refreshClaims.set(dana, { dept: "sales" });
+  t += 6 * HOUR + 60_000;
+  const moved = await run(t, REQ_DEPT);
+  check("刷新时带回的 ID 令牌里必须的声明没了（调离了部门）：锁定", !still.locked.includes(danaAcct.name) && moved.locked.includes(danaAcct.name) && (await account.me(dB.api)) === null, JSON.stringify(moved.locked));
+  const eve = await person("eve");
+  idp.state.refreshSub = "somebody-else";
+  t += 6 * HOUR + 60_000;
+  const swapped = await run(t);
+  idp.state.refreshSub = "";
+  check("刷新时带回的 ID 令牌是别人的：锁定", swapped.locked.includes(eve.name), JSON.stringify(swapped.locked));
+
+  for (const c of [A, B, B2, J]) c.disconnect();
   sock.stop();
 
   // ---- Chrome -------------------------------------------------------------------------------
