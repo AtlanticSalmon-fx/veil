@@ -37,6 +37,15 @@ export function connect(c: VeilClient): Promise<void> {
       c.heardAt = Date.now();
       if (ev.data === "pong") return; // answer to a heartbeat, see probe()
       const msg = JSON.parse(typeof ev.data === "string" ? ev.data : td.decode(ev.data as ArrayBuffer));
+      // This device was revoked, or the account signed out by the server: the
+      // close (4010 / 4012) follows, but may come late (room.ts closeWithNote).
+      if (msg.t === "revoked" || msg.t === "signedOut") {
+        dropped(c, ws, msg.t === "revoked" ? 4010 : 4012);
+        try {
+          ws.close();
+        } catch {}
+        return;
+      }
       c.enqueue(() => handle(c, msg)).catch((e) => c.fail(e));
       if (msg.t === "msg") c.onActivity?.();
       if (msg.t === "backlog" && !backlogSeen) {
