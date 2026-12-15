@@ -51,7 +51,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 | `sync.ts` | `Sync` Durable Object（同步），每个用户一个：每台设备连它一条，群列表、新设备请求、聊天记录请求有变化时收到 `rooms`、`links`、`history`，不用轮询。群有新记录、或者等人去提交（成员的设备变了、有人同意进群）时，群把 `room`、`work` 发到成员的同步对象，设备因此只需连正在用的群（客户端 `src/client/lazy.ts`：当前群常连，最近用过的最多 4 个保持 10 分钟，其他群有动静时连上补齐、空闲 60 秒断开）。它不存东西；设备启动和重连时问一次每个群的进度（`GET /api/rooms/heads`），连接断开时网页每 2 分钟查一次。设备是否在前台（要不要推送）也由这条连接判断 |
 | `env.ts` | Worker 拿到的全部绑定和设置 |
 | `retention.ts` | 密文保留多久；定时任务里的附件清理 |
-| `auth.ts`、`registration.ts`、`invites.ts`、`accounts.ts`、`admin.ts` | Passkey 账号和会话；谁能注册；管理员 |
+| `auth.ts`、`passkeys.ts`、`sessions.ts`、`registration.ts`、`invites.ts`、`accounts.ts`、`admin.ts` | Passkey 账号和会话；谁能注册；管理员 |
 | `sso.ts`、`ssoConfig.ts`、`oidc.ts`、`ssoRecheck.ts`、`ssoToken.ts` | 单点登录：登录、注册、关联的接口；设置；OIDC 客户端（发现、换令牌、核对 ID token）；定时向身份提供方核对（锁定，再停用）；刷新令牌怎么保存 |
 | `devices.ts`、`keypackages.ts`、`notify.ts`、`history.ts` | 设备、设备的 KeyPackage、设备变化时通知各群、给新设备的历史记录 |
 | `consent.ts`、`links.ts` | 进群要本人同意；邀请链接和私聊 |

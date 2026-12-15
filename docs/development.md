@@ -23,13 +23,14 @@ src/server/room.ts         One Durable Object per room (members and roles, ciphe
 src/server/env.ts          Every binding and setting the Worker receives
 src/server/retention.ts    How long ciphertext is kept, attachment cleanup in the scheduled job
 src/server/debug.ts        Debug endpoints for tests only (404 without VEIL_DEBUG=1)
-src/server/auth.ts         Passkey sign-up / sign-in / recovery, cookie sessions, origin checks
+src/server/auth.ts         Passkey sign-up / sign-in / recovery (WebAuthn checks in passkeys.ts)
+src/server/sessions.ts     Cookie sessions, requireUser / requireDevice, origin checks
 src/server/ratelimit.ts    Rate limits for sign-in endpoints (counters in D1)
 src/server/devices.ts      Devices: registration, list, revocation; adding a device by scanning a code or confirming on an existing device (safety code)
 src/server/notify.ts       Tells every room a user is in when their devices change
 src/server/push.ts         Push notifications: VAPID, RFC 8291 encryption (group id only), subscription and mute endpoints
 src/server/invites.ts      Sign-up invites: create / list / revoke one-time codes (with REGISTRATION=invite; registration.ts decides who may sign up and checks Turnstile)
-src/server/sso.ts          Single sign-on (OIDC): /api/sso/start, callback, finish, register, link, claim (the phone app taking over a sign-in made in the phone's browser), logout (notifications from the provider); ssoConfig.ts reads the settings, oidc.ts talks to the identity provider. requireDevice in auth.ts: routes a session without a registered device may not use
+src/server/sso.ts          Single sign-on (OIDC): /api/sso/start, callback, finish, register, link, claim (the phone app taking over a sign-in made in the phone's browser), logout (notifications from the provider); ssoConfig.ts reads the settings, oidc.ts talks to the identity provider. requireDevice in sessions.ts: routes a session without a registered device may not use
 src/server/ssoRecheck.ts   SSO: from the cron, asks the provider with each account's refresh token whether it is still good; a refusal locks the account (sessions end), 30 days locked suspends it. ssoToken.ts encrypts the stored tokens
 src/server/accounts.ts     Admins, built-in AI access, who can add me to groups
 src/server/admin.ts        Admin endpoints: search accounts, turn built-in AI on or off

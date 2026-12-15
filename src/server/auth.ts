@@ -8,263 +8,31 @@
 //             (finds the account, so no ID to remember) + a signature by it
 //             + new passkey -> extra passkey, session cookie
 //
-// Sessions are random 256-bit tokens in an HttpOnly, SameSite=Strict cookie;
-// D1 stores only their SHA-256.
-import { Hono, type Context, type MiddlewareHandler } from "hono";
-import {
-  generateAuthenticationOptions,
-  generateRegistrationOptions,
-  verifyAuthenticationResponse,
-  verifyRegistrationResponse,
-  type AuthenticationResponseJSON,
-  type RegistrationResponseJSON,
-} from "@simplewebauthn/server";
-import { isoBase64URL } from "@simplewebauthn/server/helpers";
+// The session cookie and the middleware other routes use are in
+// sessions.ts; WebAuthn checks and step-up in passkeys.ts. Both are
+// exported from here too, as before.
+import { Hono } from "hono";
+import { generateAuthenticationOptions, type AuthenticationResponseJSON, type RegistrationResponseJSON } from "@simplewebauthn/server";
 import { addPasskeyMessage, recoverMessage, registerMessage, verify } from "../shared/identity.js";
 import { clientIp, hit, ipKey, limitByIp, tooMany } from "./ratelimit.js";
 import { checkUsername, randomId } from "../shared/ids.js";
 import { isAdmin, listedAdmin, newAccountFlags, newAccountPolicy } from "./accounts.js";
 import { checkInvite, checkTurnstile, registerPerHour, registrationInfo, releaseInvite, takeInvite } from "./registration.js";
 import { tr } from "./lang.js";
-import { androidOrigins } from "./android.js";
-import { ssoConfig, ssoLinked, ssoNameFor, ssoPublic, type SsoConfig, type SsoEnv } from "./ssoConfig.js";
+import { ssoConfig, ssoLinked, ssoNameFor, ssoPublic } from "./ssoConfig.js";
+import { cookieName, mustLink, randomB64url, readCookie, requireDevice, requireUser, rp, sameOrigin, session, sha256b64, startSession, suspended, type AuthEnv, type C, type Vars } from "./sessions.js";
+import { checkStepUp, insertPasskey, newFlow, registrationOptions, takeFlow, verifyAssertion, verifyNewPasskey } from "./passkeys.js";
 
-export interface AuthEnv extends SsoEnv {
-  DB: D1Database;
-  /** Optional overrides; by default both come from the request URL. */
-  RP_ID?: string;
-  ORIGIN?: string;
-  /** Android apps whose passkeys this site accepts (android.ts). */
-  ANDROID_APPS?: string;
-  /** Passkey ceremonies one IP may start per minute (default 30). */
-  AUTH_RATE_LIMIT?: string;
-  /** "invite": only with an invite; default open (registration.ts). */
-  REGISTRATION?: string;
-  TURNSTILE_SITE_KEY?: string;
-  TURNSTILE_SECRET?: string;
-  REGISTER_PER_HOUR?: string;
-  VEIL_DEBUG?: string;
-  ADMINS?: string;
-  AI_NEW_USERS?: string;
-  ADD_POLICY?: string;
-}
-export type Vars = {
-  user: string;
-  /** The device this session belongs to, once the browser has registered one (devices.ts). */
-  device: string | null;
-  /** SHA-256 of this request's session token (to bind a device to the session). */
-  sessionHash: string;
-};
-export type C = Context<{ Bindings: AuthEnv; Variables: Vars }>;
-
-const SESSION_TTL = 30 * 24 * 3600 * 1000;
-/** A session in use gets its full lifetime back once it is this old (see session()). */
-const SESSION_RENEW_AFTER = 24 * 3600 * 1000;
-const FLOW_TTL = 5 * 60 * 1000;
-// Ed25519, ES256, RS256: covers platform authenticators and security keys.
-const ALGS = [-8, -7, -257];
-
-export const rp = (c: C) => {
-  const url = new URL(c.req.url);
-  return { id: c.env.RP_ID ?? url.hostname, origin: c.env.ORIGIN ?? url.origin, secure: url.protocol === "https:" };
-};
-/** Origins a passkey's clientDataJSON may carry: this site, and the Android apps it trusts (android.ts). */
-const passkeyOrigins = (c: C) => [rp(c).origin, ...androidOrigins(c.env)];
-
-// __Host- prefix pins the cookie to this exact host over HTTPS. Plain-HTTP
-// local dev (http://localhost) cannot use it, so falls back to a bare name.
-const cookieName = (c: C) => (rp(c).secure ? "__Host-veil_session" : "veil_session");
-
-export function randomB64url(n: number) {
-  return isoBase64URL.fromBuffer(crypto.getRandomValues(new Uint8Array(n)));
-}
-
-export async function sha256b64(s: string) {
-  return isoBase64URL.fromBuffer(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
-}
-
-export function readCookie(c: C, name: string): string | undefined {
-  for (const part of (c.req.header("cookie") ?? "").split(/;\s*/)) {
-    const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i) === name) return part.slice(i + 1);
-  }
-}
-
-function setSessionCookie(c: C, token: string) {
-  const attrs = ["Path=/", "HttpOnly", "SameSite=Strict", `Max-Age=${SESSION_TTL / 1000}`];
-  if (rp(c).secure) attrs.push("Secure");
-  c.header("set-cookie", `${cookieName(c)}=${token}; ${attrs.join("; ")}`, { append: true });
-}
-
-export async function startSession(c: C, user: string, device: string | null = null) {
-  const token = randomB64url(32);
-  const now = Date.now();
-  await c.env.DB.prepare("INSERT INTO sessions (token_hash, user, created_at, expires_at, device) VALUES (?, ?, ?, ?, ?)")
-    .bind(await sha256b64(token), user, now, now + SESSION_TTL, device)
-    .run();
-  setSessionCookie(c, token);
-}
-
-export type Session = {
-  user: string;
-  device: string | null;
-  hash: string;
-  /** The issuer of the identity provider account this account is linked to, if any (sso.ts). */
-  ssoIss: string | null;
-};
-
-/**
- * The logged-in user (and their device, if registered) for this request, or null.
- *
- * A session that is being used does not run out: once a day its 30 days start
- * again (the same token; the row and the cookie get a new expiry). One that is
- * left unused for 30 days still ends, and logging out or revoking the device
- * ends it at once, as before.
- */
-export async function session(c: C): Promise<Session | null> {
-  const token = readCookie(c, cookieName(c));
-  if (!token) return null;
-  const hash = await sha256b64(token);
-  const now = Date.now();
-  // A suspended account (moderation.ts) has no sessions left; the join also covers a request that raced the suspension.
-  const row = await c.env.DB.prepare(
-    `SELECT s.user, s.device, s.expires_at, (SELECT l.iss FROM sso_links l WHERE l.user = s.user) AS sso_iss
-     FROM sessions s JOIN users u ON u.name = s.user WHERE s.token_hash=? AND s.expires_at>? AND u.suspended_at IS NULL`,
-  )
-    .bind(hash, now)
-    .first<{ user: string; device: string | null; expires_at: number; sso_iss: string | null }>();
-  if (!row) return null;
-  // WebSocket upgrades cannot carry a Set-Cookie reliably; the page's other requests renew.
-  if (row.expires_at - now < SESSION_TTL - SESSION_RENEW_AFTER && c.req.header("upgrade")?.toLowerCase() !== "websocket") {
-    await c.env.DB.prepare("UPDATE sessions SET expires_at=? WHERE token_hash=?").bind(now + SESSION_TTL, hash).run();
-    setSessionCookie(c, token);
-  }
-  return { user: row.user, device: row.device, hash, ssoIss: row.sso_iss };
-}
-
-/**
- * CSRF guard. Browsers always send Origin on POST/PUT/DELETE and on
- * WebSocket upgrades; if it is present it must be ours. (The session cookie
- * is also SameSite=Strict, so this is belt and braces.)
- */
-export const sameOrigin: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars }> = async (c, next) => {
-  const origin = c.req.header("origin");
-  const unsafe = c.req.method !== "GET" && c.req.method !== "HEAD";
-  const ws = c.req.header("upgrade")?.toLowerCase() === "websocket";
-  if ((unsafe || ws) && origin && origin !== rp(c).origin) return c.json({ error: "cross-origin request refused" }, 403);
-  await next();
-};
-
-/** An admin suspended this account (moderation.ts): it may not sign in. */
-const suspended = async (c: C, user: string) =>
-  !!(await c.env.DB.prepare("SELECT suspended_at FROM users WHERE name=?").bind(user).first<number | null>("suspended_at"));
-
-/** SSO is required here and this account is not linked to the provider yet. */
-const mustLink = (cfg: SsoConfig | null, s: Session) => !!cfg && cfg.mode === "required" && s.ssoIss !== cfg.issuer;
+export * from "./sessions.js";
+export { checkStepUp } from "./passkeys.js";
 
 /** Said to whoever tries a passkey or the recovery key on an account that signs in through the provider. */
 const ssoOnly = (c: C) => c.json({ error: tr(c, "这个账号已关联{name}，请用{name}登录", { name: ssoNameFor(c) }), sso: true }, 403);
 /** SSO required: new accounts come through the provider only. */
 const ssoRegistrationOnly = (c: C) => (ssoConfig(c)?.mode === "required" ? c.json({ error: tr(c, "这个站点只能用{name}注册", { name: ssoNameFor(c) }), sso: true }, 403) : null);
 
-/** Requires a valid session; sets c.var.user. */
-export const requireUser: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars }> = async (c, next) => {
-  const s = await session(c);
-  if (!s) return c.json({ error: "not logged in" }, 401);
-  // SSO required: an account from before SSO signs in with its passkey, and
-  // can then do one thing, link itself to its account at the provider (sso.ts).
-  const cfg = ssoConfig(c);
-  if (mustLink(cfg, s) && !new URL(c.req.url).pathname.startsWith("/api/sso/")) {
-    return c.json({ error: tr(c, "这个站点要求用{name}登录：请先关联你的{name}", { name: ssoNameFor(c, cfg) }), ssoLink: true }, 403);
-  }
-  c.set("user", s.user);
-  c.set("device", s.device);
-  c.set("sessionHash", s.hash);
-  await next();
-};
-
-/**
- * Requires a session that belongs to a registered device; sets c.var.user and
- * c.var.device.
- *
- * Signing in (a passkey, or the identity provider where SSO is on) only gets
- * a session. Whoever has just that, without the recovery key or one of the
- * account's devices (a stolen passkey; the identity provider or one of its
- * administrators signing in as someone), must not be able to act as the
- * account: not read its group list, and above all not invite people or make
- * invite links for its groups, which the owner's own devices would then
- * honour by adding them. Such a session can register a device (which takes a
- * certificate from the identity key), ask an existing device to approve it,
- * link the account to the identity provider, and nothing else: every route
- * uses this, except those few (which use requireUser).
- */
-export const requireDevice: MiddlewareHandler<{ Bindings: AuthEnv; Variables: Vars }> = async (c, next) => {
-  let refused: Response | undefined;
-  const r = await requireUser(c, async () => {
-    if (!c.var.device) refused = c.json({ error: tr(c, "这个浏览器还没有登记成设备"), noDevice: true }, 403);
-    else await next();
-  });
-  return r ?? refused;
-};
-
-async function newFlow(c: C, purpose: string, challenge: string, user: string | null, userHandle: string | null) {
-  const id = randomB64url(16);
-  await c.env.DB.batch([
-    c.env.DB.prepare("DELETE FROM auth_flows WHERE expires_at<?").bind(Date.now()),
-    c.env.DB.prepare("INSERT INTO auth_flows (id, purpose, user, user_handle, challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
-      id, purpose, user, userHandle, challenge, Date.now() + FLOW_TTL,
-    ),
-  ]);
-  return id;
-}
-
-/** Fetch and consume a flow: each challenge can be answered once. */
-async function takeFlow(c: C, id: string, purpose: string) {
-  return c.env.DB.prepare("DELETE FROM auth_flows WHERE id=? AND purpose=? AND expires_at>? RETURNING user, user_handle, challenge")
-    .bind(id ?? "", purpose, Date.now())
-    .first<{ user: string | null; user_handle: string | null; challenge: string }>();
-}
-
 const userExists = async (c: C, name: string) =>
   !!(await c.env.DB.prepare("SELECT 1 AS x FROM users WHERE name=?").bind(name).first("x"));
-
-async function verifyNewPasskey(c: C, challenge: string, response: RegistrationResponseJSON) {
-  const { id } = rp(c);
-  try {
-    const v = await verifyRegistrationResponse({
-      response,
-      expectedChallenge: challenge,
-      expectedOrigin: passkeyOrigins(c),
-      expectedRPID: id,
-      requireUserVerification: true,
-      supportedAlgorithmIDs: ALGS,
-    });
-    return v.verified ? v.registrationInfo.credential : null;
-  } catch {
-    return null;
-  }
-}
-
-const insertPasskey = (c: C, user: string, cred: { id: string; publicKey: Uint8Array; counter: number; transports?: string[] }) =>
-  c.env.DB.prepare("INSERT INTO passkeys (id, user, public_key, counter, transports, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
-    cred.id, user, cred.publicKey, cred.counter, JSON.stringify(cred.transports ?? []), Date.now(),
-  );
-
-async function registrationOptions(c: C, name: string, userHandle: string, exclude: string[] = []) {
-  return generateRegistrationOptions({
-    rpName: "Veil",
-    rpID: rp(c).id,
-    // Shown by the browser's passkey manager. A random ID says nothing about
-    // the person; the display name they choose never reaches the server.
-    userName: name,
-    userDisplayName: `Veil ${name}`,
-    userID: isoBase64URL.toBuffer(userHandle),
-    attestationType: "none",
-    authenticatorSelection: { residentKey: "required", userVerification: "required" },
-    excludeCredentials: exclude.map((id) => ({ id })),
-    supportedAlgorithmIDs: ALGS,
-  });
-}
 
 export const auth = new Hono<{ Bindings: AuthEnv; Variables: Vars }>();
 auth.use("*", sameOrigin);
@@ -370,36 +138,6 @@ auth.post("/login/options", async (c) => {
   return c.json({ flowId, options });
 });
 
-/**
- * Check a passkey assertion against a challenge. Returns the passkey's user,
- * or an error message.
- */
-async function verifyAssertion(c: C, challenge: string, response: AuthenticationResponseJSON): Promise<{ user: string } | { error: string }> {
-  const row = await c.env.DB.prepare("SELECT user, public_key, counter, transports FROM passkeys WHERE id=?")
-    .bind(response?.id ?? "")
-    .first<{ user: string; public_key: ArrayBuffer | number[]; counter: number; transports: string }>();
-  if (!row) return { error: tr(c, "这个 passkey 没有注册过") };
-  const { id } = rp(c);
-  let verified = false;
-  let newCounter = row.counter;
-  try {
-    const v = await verifyAuthenticationResponse({
-      response,
-      expectedChallenge: challenge,
-      expectedOrigin: passkeyOrigins(c),
-      expectedRPID: id,
-      requireUserVerification: true,
-      credential: { id: response.id, publicKey: new Uint8Array(row.public_key as ArrayBuffer), counter: row.counter, transports: JSON.parse(row.transports) },
-    });
-    verified = v.verified;
-    newCounter = v.authenticationInfo.newCounter;
-  } catch {}
-  if (!verified) return { error: tr(c, "passkey 验证失败") };
-  // last_used_at is no longer written: nothing reads it (docs/metadata.md §4).
-  await c.env.DB.prepare("UPDATE passkeys SET counter=? WHERE id=?").bind(newCounter, response.id).run();
-  return { user: row.user };
-}
-
 auth.post("/login/verify", async (c) => {
   const { flowId, response } = await c.req.json<{ flowId: string; response: AuthenticationResponseJSON }>();
   const flow = await takeFlow(c, flowId, "login");
@@ -431,17 +169,6 @@ auth.post("/stepup/options", requireUser, async (c) => {
   const flowId = await newFlow(c, "stepup", options.challenge, c.var.user, null);
   return c.json({ flowId, options });
 });
-
-/** A fresh passkey confirmation by the logged-in user (from /stepup/options). Single use. */
-export async function checkStepUp(c: C, proof: { flowId?: string; response?: AuthenticationResponseJSON } | undefined): Promise<string | null> {
-  if (!proof?.flowId || !proof.response) return tr(c, "需要用 passkey 确认");
-  const flow = await takeFlow(c, proof.flowId, "stepup");
-  if (!flow || flow.user !== c.var.user) return tr(c, "确认已过期，请重试");
-  const r = await verifyAssertion(c, flow.challenge, proof.response);
-  if ("error" in r) return r.error;
-  if (r.user !== c.var.user) return tr(c, "这不是这个账号的 passkey");
-  return null;
-}
 
 // ---- recover: lost passkey, still have the 24 words ------------------------
 

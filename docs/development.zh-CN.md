@@ -23,13 +23,14 @@ src/server/room.ts         每房间一个 Durable Object（成员和角色、SQ
 src/server/env.ts          Worker 拿到的全部绑定和设置
 src/server/retention.ts    密文保留多久、定时任务里的附件清理
 src/server/debug.ts        只给测试用的调试接口（没有 VEIL_DEBUG=1 时 404）
-src/server/auth.ts         Passkey 注册 / 登录 / 找回，Cookie 会话，同源检查
+src/server/auth.ts         Passkey 注册 / 登录 / 找回（WebAuthn 检查在 passkeys.ts）
+src/server/sessions.ts     Cookie 会话、requireUser / requireDevice、同源检查
 src/server/ratelimit.ts    登录相关接口限流（D1 计数）
 src/server/devices.ts      设备：登记、列表、吊销；扫码 / 已有设备确认添加新设备（安全码）
 src/server/notify.ts       用户的设备有变化时通知他所在的每个房间
 src/server/push.ts         推送通知：VAPID、RFC 8291 加密（只带群编号）、订阅和免打扰接口
 src/server/invites.ts      注册邀请：生成 / 列出 / 撤销一次性邀请码（REGISTRATION=invite 时用，registration.ts 判断谁能注册、Turnstile 校验）
-src/server/sso.ts          单点登录（OIDC）：/api/sso/start、callback、finish、register、link、claim（手机 App 领回在手机浏览器里完成的登录）、logout（身份提供方发来的登出通知）；ssoConfig.ts 读设置，oidc.ts 和身份提供方通信。auth.ts 的 requireDevice：没登记设备的会话不能用的接口
+src/server/sso.ts          单点登录（OIDC）：/api/sso/start、callback、finish、register、link、claim（手机 App 领回在手机浏览器里完成的登录）、logout（身份提供方发来的登出通知）；ssoConfig.ts 读设置，oidc.ts 和身份提供方通信。sessions.ts 的 requireDevice：没登记设备的会话不能用的接口
 src/server/ssoRecheck.ts   单点登录：定时任务里用每个账号的刷新令牌向身份提供方核对；被拒绝就锁定（会话结束），锁定满 30 天停用。ssoToken.ts 负责加密保存令牌
 src/server/accounts.ts     管理员、本站 AI 权限、谁能把我拉进群
 src/server/admin.ts        管理员接口：搜索账号、开关本站 AI
