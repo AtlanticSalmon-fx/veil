@@ -249,8 +249,21 @@ export class Room extends RoomBase {
   async signedOut(user: string) {
     for (const s of this.ctx.getWebSockets()) {
       const a = s.deserializeAttachment() as Attachment | null;
-      if (a?.user === user) s.close(4012, "signed out");
+      if (a?.user === user) this.closeWithNote(s, "signedOut", 4012, "signed out");
     }
+  }
+
+  /**
+   * Close a socket from a call by the Worker (not from one of its own
+   * messages), saying why in a message first. When this object was asleep,
+   * the close alone can sit unsent until something next wakes it (seen with
+   * the Sync object, sync.ts revoked()); the client acts on the message.
+   */
+  private closeWithNote(ws: WebSocket, t: "revoked" | "signedOut", code: number, reason: string) {
+    try {
+      ws.send(JSON.stringify({ t }));
+      ws.close(code, reason);
+    } catch {}
   }
 
   /**
@@ -264,7 +277,7 @@ export class Room extends RoomBase {
       this.dropUnusedWelcomes();
       for (const s of this.ctx.getWebSockets()) {
         const a = s.deserializeAttachment() as Attachment | null;
-        if (a?.device === revoked) s.close(4010, "device revoked");
+        if (a?.device === revoked) this.closeWithNote(s, "revoked", 4010, "device revoked");
       }
     }
     this.broadcast({ t: "devices", user });

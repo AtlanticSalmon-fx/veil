@@ -415,6 +415,13 @@ sso.post("/logout", logoutLimit, async (c) => {
     // The provider could not be reached for its keys: it may try again. Anything else is a bad token.
     return e instanceof OidcError && e.code === "provider" ? c.json({ error: "temporarily_unavailable" }, 503) : c.json({ error: "invalid_request" }, 400);
   }
+  // Each token counts once: the same one sent again (it stays valid for some
+  // minutes) is refused. Remembered for a day (tidy.ts sweeps rate_limits),
+  // longer than any token we accept lives.
+  const seen = await c.env.DB.prepare("INSERT OR IGNORE INTO rate_limits (key, win, count) VALUES (?, ?, 1)")
+    .bind(`ssolo-seen:${await sha256b64(token)}`, Date.now())
+    .run();
+  if (!seen.meta.changes) return c.json({ error: "invalid_request" }, 400);
   const user = await linkedUser(c.env.DB, cfg.issuer, sub);
   if (user) await signOutEverywhere(c.env as unknown as DevicesEnv, user) // the Worker's env has the rooms and sync objects too;
   return c.json({ ok: true });

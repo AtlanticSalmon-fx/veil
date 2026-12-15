@@ -279,7 +279,8 @@ async function main() {
   refused.push(`idtoken:${await post(await idp.idTokenFor(jan.sub))}`, `empty:${await post("")}`, `junk:${await post("a.b.c")}`);
   check("登出通知：签名不对、给别人的、别的签发方、不是登出事件、带 nonce、过时的、没有 sub、alg=none、拿 ID 令牌冒充，全部拒绝（400），人还登录着",
     refused.every((x) => x.endsWith(":400")) && (await account.me(jan.b.api))?.name === jan.name && J.connected, refused.join(" "));
-  const okStatus = await post(await idp.logoutToken(jan.sub));
+  const okToken = await idp.logoutToken(jan.sub);
+  const okStatus = await post(okToken);
   const janClosed = await waitFor(() => !J.connected && janOut > 0);
   const janRow = await list(jan.name);
   check("登出通知：通过验证后这个人在所有设备上马上退出，连接断开", okStatus === 200 && (await account.me(jan.b.api)) === null && janClosed, `${okStatus} ${janOut}`);
@@ -288,6 +289,8 @@ async function main() {
   idp.state.next = { sub: jan.sub, claims: {}, authTime: undefined };
   const janBack = await signIn(jan.b);
   check("之后重新登录照常", "name" in janBack && janBack.name === jan.name);
+  const replay = await post(okToken);
+  check("同一条登出通知再发一次：拒绝（400），人还登录着", replay === 400 && (await account.me(jan.b.api))?.name === jan.name, `${replay}`);
   check("登出通知里是没见过的人：照样回 200，不透露有没有这个账号；没开单点登录的站点 404",
     (await post(await idp.logoutToken("nobody-here"))) === 200 &&
       (await fetch(`${BASE}/api/sso/logout`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "logout_token=x" })).status === 404);

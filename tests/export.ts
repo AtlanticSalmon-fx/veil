@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ZipWriter, crc32, safeFileName } from "../src/client/zip.ts";
+import { ZipWriter, attachmentFileName, crc32, safeFileName } from "../src/client/zip.ts";
 import { readZip } from "./zipread.ts";
 import { buildExport, renderHtml, renderIndex, EXPORT_CSP } from "../src/client/export.ts";
 import type { ChatMessage } from "../src/client/messages.ts";
@@ -71,6 +71,18 @@ function zipTests() {
     ["x".repeat(200), "x".repeat(80)],
   ];
   for (const [inp, want] of names) check(`安全文件名：${JSON.stringify(inp).slice(0, 30)}`, safeFileName(inp) === want, safeFileName(inp));
+  // Attachments a browser would run as a page when opened from the export folder: shown as text instead.
+  const sent: [string, string][] = [
+    ["page.html", "page.html.txt"],
+    ["x.HTM", "x.HTM.txt"],
+    ["pic.svg", "pic.svg.txt"],
+    ["a.xhtml", "a.xhtml.txt"],
+    ["run.js", "run.js.txt"],
+    ["photo.png", "photo.png"],
+    ["report.pdf", "report.pdf"],
+    ["notes.html.png", "notes.html.png"],
+  ];
+  for (const [inp, want] of sent) check(`附件文件名：${inp}`, attachmentFileName(inp) === want, attachmentFileName(inp));
 }
 
 const msg = (m: Partial<ChatMessage> & { seq: number }): ChatMessage => ({ id: String(m.seq), kind: "text", sender: "alice", text: "", epoch: 1, ts: 1765500000000 + m.seq * 60000, ...m }) as ChatMessage;

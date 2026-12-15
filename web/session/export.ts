@@ -6,7 +6,7 @@
 // sent to the server, and it learns nothing it does not learn when someone
 // opens those attachments in the chat.
 import { buildExport, exportable, renderHtml, renderIndex } from "../../src/client/export.js";
-import { ZipWriter, safeFileName, ZIP_MAX_BYTES } from "../../src/client/zip.js";
+import { ZipWriter, attachmentFileName, safeFileName, ZIP_MAX_BYTES } from "../../src/client/zip.js";
 import type { ChatMessage } from "../../src/client/veil.js";
 import { $t, locale } from "../i18n/index.js";
 import { currentLang } from "../../src/shared/i18n/index.js";
@@ -108,7 +108,7 @@ export async function exportChats(ids: string[], opts: { files: boolean; signal?
       try {
         const bytes = await c.fetchFile(m.file!);
         stop();
-        const name = zip.add(`${dir}files/${safeFileName(m.file!.name, "file")}`, bytes, new Date(m.ts));
+        const name = zip.add(`${dir}files/${attachmentFileName(m.file!.name)}`, bytes, new Date(m.ts));
         files.set(m.id, { path: name.slice(dir.length) });
       } catch (e) {
         if ((e as Error)?.name === "AbortError") throw e;

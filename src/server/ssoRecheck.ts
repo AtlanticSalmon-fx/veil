@@ -76,8 +76,11 @@ export async function signOutEverywhere(env: DevicesEnv, user: string): Promise<
     db.prepare("DELETE FROM device_links WHERE user=?").bind(user),
   ]);
   await syncStub(env, user).signedOut().catch(() => {});
-  const rooms = await db.prepare("SELECT room FROM room_members WHERE user=? LIMIT 300").bind(user).all<{ room: string }>();
-  for (const r of rooms.results) await env.ROOM.get(env.ROOM.idFromName(r.room)).signedOut(user).catch(() => {});
+  // Every group: a socket left open in one would keep receiving its messages.
+  const rooms = await db.prepare("SELECT room FROM room_members WHERE user=?").bind(user).all<{ room: string }>();
+  for (let i = 0; i < rooms.results.length; i += 50) {
+    await Promise.all(rooms.results.slice(i, i + 50).map((r) => env.ROOM.get(env.ROOM.idFromName(r.room)).signedOut(user).catch(() => {})));
+  }
 }
 
 export interface RecheckResult {

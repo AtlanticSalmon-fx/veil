@@ -206,15 +206,24 @@ async function main() {
   A1.sock.start();
   check("重新开始：连上，并调用 onOpen（让网页刷新一次）", await waitFor(() => A1.sock.connected && A1.opens === opens + 1), `${A1.opens}`);
 
-  // 8. A revoked device loses its sync socket and cannot come back.
+  // 8. A revoked device loses its sync socket and cannot come back. Its
+  // group sockets close too (4010), also when the group's object was asleep
+  // and the revocation is what wakes it (the close alone could stay unsent).
+  const roomA3 = await a3.createRoom();
+  const Ca3 = new VeilClient({ device: a3, room: roomA3, autoReconnect: true });
+  await Ca3.init();
+  await Ca3.connect();
+  await Ca3.createGroup("吊销测试");
   const proof = await account.stepUp({ baseUrl: BASE, fetch: alice.http.fetch, authenticator: alice.authn });
   await a1.revokeDevice(a3.id, proof);
   check("吊销设备：它的同步连接被关闭（4010）并告诉网页", await waitFor(() => A3.revoked && !A3.sock.connected), `revoked ${A3.revoked}, connected ${A3.sock.connected}, opened ${A3.opens} times`);
+  check("吊销设备：它的群连接也被关闭，并且不再重连", await waitFor(() => !Ca3.connected && !Ca3.open, 5000), `connected ${Ca3.connected}, open ${Ca3.open}`);
   const back = await wsStatus(url, { ...httpA3.wsHeaders() });
   check("被吊销的设备连不回来", back === 401, `${back}`);
 
   for (const s of [A1, A2, A3, B1]) s.sock.stop();
   Bc.disconnect();
+  Ca3.disconnect();
   console.log(failures ? `\n${failures} 项失败` : "\n全部通过");
   process.exit(failures ? 1 : 0);
 }
