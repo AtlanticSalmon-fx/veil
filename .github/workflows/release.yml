@@ -22,7 +22,7 @@ jobs:
   release:
     if: ${{ !github.event.repository.fork && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90 # two full test runs (Cloudflare + workerd) took ~45 min at 0.6.0
     env:
       GH_TOKEN: ${{ github.token }}
       WRANGLER_SEND_METRICS: "false"
