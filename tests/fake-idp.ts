@@ -32,6 +32,8 @@ export async function startIdp(opts: { authMethods?: string[]; clientId?: string
   const state = {
     /** Who signs in at the next /authorize. authTime: seconds; default now. */
     next: { sub: "user-1", claims: {} as Record<string, unknown>, authTime: undefined as number | undefined },
+    /** ID tokens do not say when the person signed in (no auth_time), as Google's do not. */
+    noAuthTime: false,
     /** The person cancelled at the provider. */
     deny: false,
     tamper: "" as Tamper,
@@ -75,6 +77,7 @@ export async function startIdp(opts: { authMethods?: string[]; clientId?: string
     };
     if (t === "nosub") delete claims.sub;
     if (c.nonce === null) delete claims.nonce;
+    if (state.noAuthTime) delete claims.auth_time;
     const alg = t === "none" ? "none" : t === "hs256" ? "HS256" : "RS256";
     const head = `${b64u(JSON.stringify({ alg, kid: "k1", typ: "JWT" }))}.${b64u(JSON.stringify(claims))}`;
     if (t === "none") return `${head}.`;

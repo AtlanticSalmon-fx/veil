@@ -2,8 +2,9 @@
 //
 //   POST   /api/devices                  register this browser's device (needs a device certificate)
 //   GET    /api/devices                  my devices
-//   DELETE /api/devices/:id              revoke one of my other devices (needs a fresh passkey confirmation,
-//                                        or a fresh sign-in at the identity provider for an account linked to it)
+//   DELETE /api/devices/:id              revoke one of my other devices (needs a fresh passkey confirmation;
+//                                        an account linked to the identity provider confirms on another of
+//                                        its devices instead, removals.ts, or failing that at the provider)
 //   GET    /api/users/:name/devices      a user's devices, for members adding them to groups
 //
 // A device certificate is a signature by the user's identity key, which only
@@ -44,6 +45,7 @@ import { tr, type Who } from "./lang.js";
 import { poke, syncStub, type SyncEnv } from "./sync.js";
 import { checkSsoStepUp } from "./sso.js";
 import { ssoLinked } from "./ssoConfig.js";
+import { confirmers } from "./removals.js";
 
 export interface DevicesEnv extends AuthEnv, SyncEnv {
   ROOM: DurableObjectNamespace<Room>;
@@ -177,10 +179,16 @@ devices.delete("/devices/:id", requireDevice, async (c) => {
   if (!c.var.device) return c.json({ error: tr(c, "这个浏览器还没有登记成设备") }, 403);
   if (id === c.var.device) return c.json({ error: tr(c, "不能在这台设备上吊销它自己；要停用这台设备，请在别的设备上操作") }, 400);
   // Removing a device needs a fresh confirmation, not just the cookie: a
-  // passkey, or for an account linked to the identity provider (it has no
-  // passkey) signing in there again (sso.ts).
+  // passkey. An account linked to the identity provider has none: another
+  // of its devices confirms (removals.ts, which then removes the device
+  // itself). Only when there is no such device does signing in at the
+  // provider again count (sso.ts).
   const proof = await c.req.json<{ flowId?: string; response?: AuthenticationResponseJSON }>().catch(() => undefined);
   const viaSso = await ssoLinked(c, c.var.user);
+  if (viaSso && (await confirmers(c.env.DB, c.var.user, c.var.device, id)).length) {
+    await checkSsoStepUp(asC(c)); // a sign-in at the provider made for this is used up, not kept for later
+    return c.json({ error: tr(c, "请在你的另一台设备上确认移除"), stepUp: true, sso: true, otherDevice: true }, 401);
+  }
   const denied = viaSso ? await checkSsoStepUp(asC(c)) : await checkStepUp(asC(c), proof);
   if (denied) return c.json({ error: denied, stepUp: true, ...(viaSso ? { sso: true } : {}) }, 401);
   const row = await c.env.DB.prepare("SELECT revoked_at FROM devices WHERE id=? AND user=?").bind(id, c.var.user).first<{ revoked_at: number | null }>();

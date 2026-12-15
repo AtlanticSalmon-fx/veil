@@ -8,7 +8,7 @@
 // other session files: the classes come with `await mls()`, so the MLS code
 // stays out of the first script (tests/startup.ts checks this).
 import { reactive } from "vue";
-import type { DeviceLink, LinkCodeView, MyDevice, RoomInfo } from "../../src/client/device.js";
+import type { DeviceLink, DeviceRemoval, LinkCodeView, MyDevice, RoomInfo } from "../../src/client/device.js";
 import type { VeilClient, VeilDevice } from "../../src/client/veil.js";
 import type { AvatarRef } from "../../src/shared/avatar.js";
 import { AI_DEFAULTS, type AiProvider } from "../../src/client/ai.js";
@@ -104,6 +104,8 @@ export const ui = reactive({
   /** My devices (for the devices panel), and new devices waiting for approval. */
   devices: { list: [] as MyDevice[], current: "" as string | null, canApprove: false },
   pendingLinks: [] as (DeviceLink & { code: string; view: LinkCodeView["state"] })[],
+  /** One of my devices asked to remove another (an account without passkeys): `mine` asked here, `canConfirm` can say yes here. */
+  removals: [] as (DeviceRemoval & { mine: boolean; canConfirm: boolean })[],
   /** My new devices asking this one for chat history. */
   historyRequests: [] as { device: string; label: string; pub: string; pub2?: string; createdAt: number }[],
   /** This device asked my other devices for history and is waiting for it. */

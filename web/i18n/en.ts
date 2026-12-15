@@ -1076,8 +1076,19 @@ const en: Dict = {
     "This site now requires {name}. If you registered with a passkey before: sign in as usual, link {name} when asked, and use it from then on.",
   "没有{name}？用 passkey 创建账号": "No {name}? Create an account with a passkey",
   "已经关联{name}的账号不能这样找回，请用{name}登录。": "Accounts linked to {name} cannot be recovered this way: sign in with {name}.",
-  "需要回{name}重新登录一次来确认：页面会离开一下再回来。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。":
-    "You will be asked to sign in with {name} again to confirm: the page leaves for a moment and comes back. Once removed, that device is signed out right away and taken out of all your groups; if it is still online, its keys and chat history are erased too. This cannot be undone.",
+  "需要回{name}确认一次（可能要重新登录）：页面会离开一下再回来。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。":
+    "You confirm with {name} (it may ask you to sign in again): the page leaves for a moment and comes back. Once removed, that device is signed out right away and taken out of all your groups; if it is still online, its keys and chat history are erased too. This cannot be undone.",
+  "需要在你的另一台设备上确认：那台设备上会弹出请求，点「同意移除」后才生效。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。":
+    "You confirm on another of your devices: a request pops up there, and nothing happens until you choose “Remove it”. Once removed, that device is signed out right away and taken out of all your groups; if it is still online, its keys and chat history are erased too. This cannot be undone.",
+  "你的设备「{by}」请求移除设备「{target}」": "Your device “{by}” asks to remove the device “{target}”",
+  "如果是你本人刚在那台设备上点的移除，就同意。同意后，「{target}」会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。不是你本人操作的请拒绝。":
+    "If you just chose Remove on that device yourself, agree. “{target}” is then signed out right away and taken out of all your groups; if it is still online, its keys and chat history are erased too. This cannot be undone. If it wasn't you, decline.",
+  "同意移除": "Remove it",
+  "正在等你的另一台设备确认移除「{target}」": "Waiting for another of your devices to confirm removing “{target}”",
+  "请在你的另一台设备上打开 Veil，在弹出的请求里点「同意移除」。{n} 分钟内有效。": plural("n", "Open Veil on another of your devices and choose “Remove it” in the request that pops up. Valid for 1 minute.", "Open Veil on another of your devices and choose “Remove it” in the request that pops up. Valid for {n} minutes."),
+  "已移除「{label}」": "Removed “{label}”",
+  "你的另一台设备拒绝了移除「{label}」": "Another of your devices declined removing “{label}”",
+  "没有设备确认，「{label}」没有移除。可以再试一次。": "No device confirmed, so “{label}” was not removed. You can try again.",
   "新设备也可以直接用{name}登录，然后选「用已有设备确认」；或者在新设备上输入 24 个词的恢复密钥。":
     "A new device can also just sign in with {name} and choose “Confirm with an existing device”, or you can enter the 24-word recovery phrase on it.",
   "这个账号用{name}登录，没有 passkey。恢复密钥仍然要留着：新设备读消息靠它。":

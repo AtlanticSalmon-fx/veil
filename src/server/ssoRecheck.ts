@@ -74,6 +74,7 @@ export async function signOutEverywhere(env: DevicesEnv, user: string): Promise<
     db.prepare("DELETE FROM sessions WHERE user=?").bind(user),
     // A new device waiting to be approved would get a session from the approval.
     db.prepare("DELETE FROM device_links WHERE user=?").bind(user),
+    db.prepare("DELETE FROM device_removals WHERE user=?").bind(user),
   ]);
   await syncStub(env, user).signedOut().catch(() => {});
   // Every group: a socket left open in one would keep receiving its messages.

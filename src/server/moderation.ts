@@ -111,6 +111,7 @@ export async function suspend(env: DevicesEnv, user: string, now = Date.now()) {
     db.prepare("DELETE FROM sessions WHERE user=?").bind(user),
     db.prepare("DELETE FROM key_packages WHERE user=?").bind(user),
     db.prepare("DELETE FROM device_links WHERE user=?").bind(user),
+    db.prepare("DELETE FROM device_removals WHERE user=?").bind(user),
     db.prepare("DELETE FROM room_invites WHERE by=? AND status='pending'").bind(user),
     db.prepare("DELETE FROM room_links WHERE created_by=?").bind(user),
     db.prepare("UPDATE reports SET handled_at=?, outcome='suspended' WHERE reported=? AND handled_at IS NULL").bind(now, user),
