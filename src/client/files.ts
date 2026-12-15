@@ -7,6 +7,7 @@
 import { toB64, fromB64 } from "../shared/b64.js";
 import { pad, fileBucket } from "../shared/pad.js";
 import { $t } from "../shared/i18n/index.js";
+import { asObj } from "../shared/wire.js";
 
 /** Everything a member needs to fetch and open an attachment. Travels inside MLS only. */
 export interface FileRef {
@@ -64,14 +65,16 @@ export async function decryptFile(ref: Pick<FileRef, "key" | "iv">, data: Uint8A
 }
 
 /** Validate a FileRef that arrived in someone's message. */
-export function parseFileRef(v: any): FileRef | null {
-  if (!v || typeof v !== "object") return null;
-  const ok =
-    typeof v.id === "string" && /^[A-Za-z0-9_-]{22}$/.test(v.id) &&
-    typeof v.key === "string" && safeLen(v.key, 32) &&
-    typeof v.iv === "string" && safeLen(v.iv, 12) &&
-    Number.isSafeInteger(v.size) && v.size >= 0;
-  if (!ok) return null;
+export function parseFileRef(x: unknown): FileRef | null {
+  const v = asObj(x);
+  if (!v) return null;
+  if (
+    !(typeof v.id === "string" && /^[A-Za-z0-9_-]{22}$/.test(v.id) &&
+      typeof v.key === "string" && safeLen(v.key, 32) &&
+      typeof v.iv === "string" && safeLen(v.iv, 12) &&
+      typeof v.size === "number" && Number.isSafeInteger(v.size) && v.size >= 0)
+  )
+    return null;
   const voice = cleanVoice(v.voice);
   return {
     ...(voice ? { voice } : {}),
@@ -84,8 +87,9 @@ export function parseFileRef(v: any): FileRef | null {
   };
 }
 
-function cleanVoice(v: any): VoiceInfo | undefined {
-  if (!v || typeof v !== "object" || !Number.isFinite(v.dur) || v.dur < 0) return undefined;
+function cleanVoice(x: unknown): VoiceInfo | undefined {
+  const v = asObj(x);
+  if (!v || typeof v.dur !== "number" || !Number.isFinite(v.dur) || v.dur < 0) return undefined;
   const out: VoiceInfo = { dur: Math.min(Math.round(v.dur), VOICE_MAX_MS * 2) };
   if (typeof v.wave === "string" && /^[0-9a-v]{1,64}$/.test(v.wave)) out.wave = v.wave;
   return out;

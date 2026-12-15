@@ -7,6 +7,7 @@
 // the group's name (payload "meta"). So the server holds a blob it cannot
 // open; every avatar blob is padded to the same size, so the size says nothing.
 import { fromB64 } from "./b64.js";
+import { asObj } from "./wire.js";
 
 /** Where an avatar is and how to open it. Travels inside MLS only. */
 export interface AvatarRef {
@@ -38,11 +39,12 @@ const len = (b64: unknown, n: number) => {
 };
 
 /** An AvatarRef as it comes off the wire (or from another device): only the shape we expect. */
-export function cleanAvatar(v: any): AvatarRef | undefined {
-  if (!v || typeof v !== "object") return undefined;
+export function cleanAvatar(x: unknown): AvatarRef | undefined {
+  const v = asObj(x);
+  if (!v) return undefined;
   if (typeof v.id !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(v.id)) return undefined;
-  if (!len(v.key, 32) || !len(v.iv, 12)) return undefined;
-  if (!Number.isSafeInteger(v.size) || v.size <= 0 || v.size > AVATAR_MAX_BYTES) return undefined;
+  if (typeof v.key !== "string" || typeof v.iv !== "string" || !len(v.key, 32) || !len(v.iv, 12)) return undefined;
+  if (typeof v.size !== "number" || !Number.isSafeInteger(v.size) || v.size <= 0 || v.size > AVATAR_MAX_BYTES) return undefined;
   return { id: v.id, key: v.key, iv: v.iv, size: v.size };
 }
 

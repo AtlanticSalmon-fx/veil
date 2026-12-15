@@ -51,7 +51,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 | `sync.ts` | `Sync` Durable Object（同步），每个用户一个：每台设备连它一条，群列表、新设备请求、聊天记录请求有变化时收到 `rooms`、`links`、`history`，不用轮询。群有新记录、或者等人去提交（成员的设备变了、有人同意进群）时，群把 `room`、`work` 发到成员的同步对象，设备因此只需连正在用的群（客户端 `src/client/lazy.ts`：当前群常连，最近用过的最多 4 个保持 10 分钟，其他群有动静时连上补齐、空闲 60 秒断开）。它不存东西；设备启动和重连时问一次每个群的进度（`GET /api/rooms/heads`），连接断开时网页每 2 分钟查一次。设备是否在前台（要不要推送）也由这条连接判断 |
 | `env.ts` | Worker 拿到的全部绑定和设置 |
 | `retention.ts` | 密文保留多久；定时任务里的附件清理 |
-| `auth.ts`、`registration.ts`、`invites.ts`、`accounts.ts`、`admin.ts` | Passkey 账号和会话；谁能注册；管理员 |
+| `auth.ts`、`passkeys.ts`、`sessions.ts`、`registration.ts`、`invites.ts`、`accounts.ts`、`admin.ts` | Passkey 账号和会话；谁能注册；管理员 |
 | `sso.ts`、`ssoConfig.ts`、`oidc.ts`、`ssoRecheck.ts`、`ssoToken.ts` | 单点登录：登录、注册、关联的接口；设置；OIDC 客户端（发现、换令牌、核对 ID token）；定时向身份提供方核对（锁定，再停用）；刷新令牌怎么保存 |
 | `devices.ts`、`keypackages.ts`、`notify.ts`、`history.ts` | 设备、设备的 KeyPackage、设备变化时通知各群、给新设备的历史记录 |
 | `consent.ts`、`links.ts` | 进群要本人同意；邀请链接和私聊 |
@@ -82,7 +82,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 | `device.ts` | `VeilDevice`，一台设备上所有群共用；背后是 `deviceInit.ts`（启动）、`keyPackages.ts`、`trust.ts`（钉住的公钥、已验证标记、密钥异常）、`deviceLinks.ts`（别人的设备、添加我的新设备）和 `historySync.ts` |
 | `account.ts`、`history.ts`、`files.ts`、`store.ts`、`ai.ts` 等 | 一件事一个文件，开头有注释 |
 
-网页的状态在 `web/session.ts`，界面组件都从它导入。它本身只管登录、退出和打开聊天，其余在 `web/session/` 下：`core.ts` 是共用的 `ui` 状态、设备和群列表，另有 `rooms.ts`、`devices.ts`、`invites.ts`、`people.ts`、`views.ts`、`favorites.ts`、`ai.ts`。聊天界面 `RoomView.vue` 的标题栏在 `RoomHeader.vue`，各块逻辑在 `web/room/`（输入框在 `composer.ts`，手机上的操作表在 `sheet.ts` 等）。
+网页的状态在 `web/session.ts`，界面组件都从它导入。它本身只管登录、退出和打开聊天，其余在 `web/session/` 下：`core.ts` 是共用的 `ui` 状态、设备和群列表，另有 `rooms.ts`、`devices.ts`、`invites.ts`、`people.ts`、`views.ts`、`favorites.ts`、`ai.ts`，地址栏打开的链接在 `links.ts`，单点登录在 `sso.ts`。聊天界面 `RoomView.vue` 的标题栏在 `RoomHeader.vue`，各块逻辑在 `web/room/`（输入框在 `composer.ts`，手机上的操作表在 `sheet.ts` 等）。
 
 ## 一条消息怎么走
 

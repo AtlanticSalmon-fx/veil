@@ -132,7 +132,9 @@ export let device: VeilDevice | undefined;
 export const setDevice = (d: VeilDevice) => (device = d);
 export const rooms = new Map<string, RoomEntry>();
 
-export const w = window as any;
+/** What the page leaves on window for the browser tests (tests/*.ts) to read. */
+export type TestHooks = { veilReady?: string; veilLastError?: string; veilError?: string; veilApp?: object };
+export const w = window as Window & TestHooks;
 export const setReady = (v: string) => (w.veilReady = v);
 
 export const bump = () => ui.tick++;

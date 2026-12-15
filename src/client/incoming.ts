@@ -13,7 +13,23 @@ import { applyHookItem, applyPayload, dropDeadHooks, noteMembership } from "./ap
 import { readFor } from "./older.js";
 import { finishUpgrade, joinNewGroup, scheduleTakeover, suspended } from "./upgrade.js";
 
-export async function handle(c: VeilClient, msg: any) {
+/** A log entry as the room sends it (in the backlog, or live as a "msg" frame). */
+export type LogItem = Parameters<typeof handleLogItem>[1];
+
+/** What the room sends over the socket (room.ts). Fields are read as the server wrote them. */
+export type RoomFrame =
+  | { t: "members"; members: { user: string; role: Role }[]; hooks?: unknown[] }
+  | { t: "welcome"; seq: number; data: string }
+  | { t: "accepted"; user: string; by?: string }
+  | { t: "devices"; user: string }
+  | { t: "retention"; days?: number; room?: number | null; server?: number; vanish?: number }
+  | { t: "backlog"; items: LogItem[]; expired?: boolean }
+  | ({ t: "msg" } & LogItem)
+  | { t: "ok"; id: string }
+  | { t: "reject"; id: string; reason?: string; error?: string }
+  | { t: "error"; id?: string; error?: string };
+
+export async function handle(c: VeilClient, msg: RoomFrame) {
   switch (msg.t) {
     case "members":
       c.roles = new Map((msg.members as { user: string; role: Role }[]).map((m) => [m.user, m.role]));
@@ -99,7 +115,7 @@ export async function handle(c: VeilClient, msg: any) {
     }
     case "error": {
       const op = msg.id && c.pendingOps.get(msg.id);
-      if (op) {
+      if (msg.id && op) {
         c.pendingOps.delete(msg.id);
         return op.reject(new Error(msg.error));
       }

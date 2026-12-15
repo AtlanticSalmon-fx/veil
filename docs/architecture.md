@@ -66,7 +66,7 @@ and why it is built that way; read that comment first.
 | `sync.ts` | The `Sync` Durable Object, one per user: each device keeps one socket to it and hears when its group list, device requests or history requests changed (`rooms`, `links`, `history`), instead of polling. When a group has new entries, or waits for someone to commit (a member's devices changed, someone agreed to join), the group sends `room` or `work` to its members' Sync objects, so a device only connects to the groups in use (client: `src/client/lazy.ts`; the open group stays connected, up to 4 recently used ones for 10 minutes, any other connects to catch up when it has news and disconnects after 60 idle seconds). It stores nothing; a device asks once where every group's log is when it starts or reconnects (`GET /api/rooms/heads`), and the page polls every 2 minutes while the socket is down. Whether a device is in front of someone (and so needs no push) is also read from this socket |
 | `env.ts` | Every binding and setting the Worker receives |
 | `retention.ts` | How long ciphertext is kept; the cron's attachment cleanup |
-| `auth.ts`, `registration.ts`, `invites.ts`, `accounts.ts`, `admin.ts` | Passkey accounts and sessions; who may register; server admins |
+| `auth.ts`, `passkeys.ts`, `sessions.ts`, `registration.ts`, `invites.ts`, `accounts.ts`, `admin.ts` | Passkey accounts and sessions; who may register; server admins |
 | `sso.ts`, `ssoConfig.ts`, `oidc.ts`, `ssoRecheck.ts`, `ssoToken.ts` | Single sign-on: the sign-in, register and link routes; settings; the OIDC client (discovery, code exchange, ID-token checks); the scheduled check at the provider (lock, then suspend); how refresh tokens are stored |
 | `devices.ts`, `keypackages.ts`, `notify.ts`, `history.ts` | Devices, their key packages, telling rooms when devices change, history for a new device |
 | `consent.ts`, `links.ts` | Consent before being added to a group; invite links and one-to-one chats |
@@ -105,7 +105,7 @@ The web app's state is `web/session.ts`: the views import everything from it.
 It keeps signing in and out and opening the chat; the rest is in
 `web/session/` (`core.ts` the shared `ui` state, the device and the rooms;
 then `rooms.ts`, `devices.ts`, `invites.ts`, `people.ts`, `views.ts`,
-`favorites.ts`, `ai.ts`). The chat screen's `RoomView.vue` has its title bar
+`favorites.ts`, `ai.ts`, `links.ts` for links opened in the address bar, `sso.ts` for single sign-on). The chat screen's `RoomView.vue` has its title bar
 in `RoomHeader.vue` and its pieces of logic in `web/room/` (the message box in `composer.ts`, the phone action sheet in `sheet.ts`, and so on).
 
 ## How a message travels

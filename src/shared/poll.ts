@@ -33,6 +33,8 @@ export const POLL_OPT_MAX = 100;
 export const POLL_OPTS_MAX = 10;
 const ID_RE = /^[a-z0-9_-]{1,32}$/;
 /** Control and bidi-override characters. */
+import { asObj } from "./wire.js";
+
 const CONTROL_BIDI = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
 
 const cutText = (x: unknown, max: number, lines = true) => {
@@ -43,8 +45,9 @@ const cutText = (x: unknown, max: number, lines = true) => {
 };
 
 /** A poll as it comes off the wire (or from another device), or undefined if it is not one. */
-export function cleanPoll(v: any): Poll | undefined {
-  if (!v || typeof v !== "object") return undefined;
+export function cleanPoll(x: unknown): Poll | undefined {
+  const v = asObj(x);
+  if (!v) return undefined;
   const q = cutText(v.q, POLL_Q_MAX);
   const opts = (Array.isArray(v.opts) ? v.opts.slice(0, POLL_OPTS_MAX) : []).map((o: unknown) => cutText(o, POLL_OPT_MAX, false));
   if (!q || opts.length < 2 || opts.some((o: string) => !o)) return undefined;
@@ -52,9 +55,10 @@ export function cleanPoll(v: any): Poll | undefined {
 }
 
 /** A poll with its votes, as kept on a device or sent with the history to a new one. */
-export function cleanPollState(v: any): PollState | undefined {
-  const p: PollState | undefined = cleanPoll(v);
-  if (!p) return undefined;
+export function cleanPollState(x: unknown): PollState | undefined {
+  const p: PollState | undefined = cleanPoll(x);
+  const v = asObj(x);
+  if (!p || !v) return undefined;
   if (v.votes && typeof v.votes === "object" && !Array.isArray(v.votes)) {
     const votes: Record<string, number[]> = {};
     for (const [u, c] of Object.entries(v.votes).slice(0, 5000)) {
@@ -63,8 +67,9 @@ export function cleanPollState(v: any): PollState | undefined {
     }
     if (Object.keys(votes).length) p.votes = votes;
   }
-  const by = v.closed?.by;
-  if (typeof by === "string" && ID_RE.test(by)) p.closed = { by, ts: Number.isFinite(Number(v.closed.ts)) ? Number(v.closed.ts) : 0 };
+  const closed = asObj(v.closed);
+  const by = closed?.by;
+  if (closed && typeof by === "string" && ID_RE.test(by)) p.closed = { by, ts: Number.isFinite(Number(closed.ts)) ? Number(closed.ts) : 0 };
   return p;
 }
 
@@ -101,8 +106,9 @@ export interface Forwarded {
 }
 export const FWD_NAME_MAX = 64;
 
-export function cleanForwarded(v: any): Forwarded | undefined {
-  if (!v || typeof v !== "object") return undefined;
+export function cleanForwarded(x: unknown): Forwarded | undefined {
+  const v = asObj(x);
+  if (!v) return undefined;
   const from = cutText(v.from, FWD_NAME_MAX, false);
   if (!from) return undefined;
   const ts = Number(v.ts);

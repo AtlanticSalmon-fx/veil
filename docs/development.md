@@ -23,13 +23,14 @@ src/server/room.ts         One Durable Object per room (members and roles, ciphe
 src/server/env.ts          Every binding and setting the Worker receives
 src/server/retention.ts    How long ciphertext is kept, attachment cleanup in the scheduled job
 src/server/debug.ts        Debug endpoints for tests only (404 without VEIL_DEBUG=1)
-src/server/auth.ts         Passkey sign-up / sign-in / recovery, cookie sessions, origin checks
+src/server/auth.ts         Passkey sign-up / sign-in / recovery (WebAuthn checks in passkeys.ts)
+src/server/sessions.ts     Cookie sessions, requireUser / requireDevice, origin checks
 src/server/ratelimit.ts    Rate limits for sign-in endpoints (counters in D1)
 src/server/devices.ts      Devices: registration, list, revocation; adding a device by scanning a code or confirming on an existing device (safety code)
 src/server/notify.ts       Tells every room a user is in when their devices change
 src/server/push.ts         Push notifications: VAPID, RFC 8291 encryption (group id only), subscription and mute endpoints
 src/server/invites.ts      Sign-up invites: create / list / revoke one-time codes (with REGISTRATION=invite; registration.ts decides who may sign up and checks Turnstile)
-src/server/sso.ts          Single sign-on (OIDC): /api/sso/start, callback, finish, register, link, claim (the phone app taking over a sign-in made in the phone's browser), logout (notifications from the provider); ssoConfig.ts reads the settings, oidc.ts talks to the identity provider. requireDevice in auth.ts: routes a session without a registered device may not use
+src/server/sso.ts          Single sign-on (OIDC): /api/sso/start, callback, finish, register, link, claim (the phone app taking over a sign-in made in the phone's browser), logout (notifications from the provider); ssoConfig.ts reads the settings, oidc.ts talks to the identity provider. requireDevice in sessions.ts: routes a session without a registered device may not use
 src/server/ssoRecheck.ts   SSO: from the cron, asks the provider with each account's refresh token whether it is still good; a refusal locks the account (sessions end), 30 days locked suspends it. ssoToken.ts encrypts the stored tokens
 src/server/accounts.ts     Admins, built-in AI access, who can add me to groups
 src/server/admin.ts        Admin endpoints: search accounts, turn built-in AI on or off
@@ -54,7 +55,7 @@ src/client/messages.ts     What goes inside MLS messages: payload types and limi
 src/client/commit.ts       Members check that a decrypted commit doesn't add or remove more than the group allows (checkCommit)
 web/api.ts                 API calls that don't touch interface state (sign-up invites, admin panel)
 web/session.ts             Web state: sign-in, sign-out, opening chats; interface components import from here
-web/session/               Parts of the web state: core (shared state), rooms, devices, invites, people, views, favorites, ai
+web/session/               Parts of the web state: core (shared state), rooms, devices, invites, people, views, favorites, ai, links (#u= #join= #g= #verify=), sso
 web/room/                  Logic split out of the chat view (RoomView): @mentions, reactions, read receipts, stick-to-bottom scrolling, date formats, attachments and voice
 web/components/RoomHeader.vue  A group's header bar and "More" menu
 src/client/files.ts        Attachment encryption (a random AES-256-GCM key per file)
@@ -144,7 +145,7 @@ New tests must be registered in `SUITES` in `scripts/test-all.mjs` for CI to run
 
 ### Lint and coverage
 
-`npm run lint` runs ESLint (`eslint.config.js`): the recommended rules of ESLint, typescript-eslint and eslint-plugin-vue, minus a few that fight the house style (`a && b()` as a statement, empty `catch {}`, control characters in sanitizing regexes). Errors fail CI; warnings (`any` in src/ and web/, a prop named like an import) only show up. `npm run lint -- --fix` fixes what it can. It goes through `scripts/lint.cjs` because typescript-eslint needs the TypeScript compiler API, which TypeScript 7 does not have: the script points it at the TypeScript 6 from `@typescript/typescript6` (the same trick as `npm run typecheck:web`), and `overrides` in `package.json` lets typescript-eslint install next to TypeScript 7.
+`npm run lint` runs ESLint (`eslint.config.js`): the recommended rules of ESLint, typescript-eslint and eslint-plugin-vue, minus a few that fight the house style (`a && b()` as a statement, empty `catch {}`, control characters in sanitizing regexes). Errors fail CI. `any` is an error outside tests/ and scripts/: read decoded input as `unknown` and look at it field by field (`asObj` in `src/shared/wire.ts`). `npm run lint -- --fix` fixes what it can. It goes through `scripts/lint.cjs` because typescript-eslint needs the TypeScript compiler API, which TypeScript 7 does not have: the script points it at the TypeScript 6 from `@typescript/typescript6` (the same trick as `npm run typecheck:web`), and `overrides` in `package.json` lets typescript-eslint install next to TypeScript 7.
 
 `npm run coverage` runs the Node-side suites with V8 coverage on and writes `coverage/index.html` (`npm run coverage -- e2e persist` for some suites only). It measures `src/client/` and `src/shared/` as those suites run them; the server (in workerd) and the page (in Chrome) are not measured yet.
 

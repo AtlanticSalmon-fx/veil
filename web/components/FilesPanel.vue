@@ -5,7 +5,7 @@
 // here only when looked at or saved.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { backCloses } from "../nav.js";
-import { jumpTo, nameOf, room, ui } from "../session.js";
+import { jumpTo, nameOf, room as roomEntry, ui } from "../session.js";
 import { collectShared, type SharedFile } from "../../src/client/gallery.js";
 import * as searchIndex from "../../src/client/searchIndex.js";
 import { formatSize, safeMime } from "../../src/client/files.js";
@@ -17,7 +17,7 @@ import { $t, locale } from "../i18n/index.js";
 const props = defineProps<{ room: string }>();
 const emit = defineEmits<{ close: [] }>();
 
-const c = computed(() => (void ui.tick, room(props.room)?.client));
+const c = computed(() => (void ui.tick, roomEntry(props.room)?.client));
 /** Bumped when the room's search index (the older part of the history) has been read. */
 const indexed = ref(0);
 const shared = computed(() => (void ui.tick, void indexed.value, collectShared(c.value?.messages ?? [], c.value ? searchIndex.entries(c.value) : [])));

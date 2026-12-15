@@ -8,6 +8,7 @@
 // group, so nobody else can read them.
 import { shorten } from "../shared/chat.js";
 import { parseFileRef, type FileRef } from "./files.js";
+import { asObj } from "../shared/wire.js";
 
 export interface Saved {
   /** Id of the copied message in its room (its log seq). */
@@ -49,8 +50,9 @@ const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const savedKey = (s: Pick<Saved, "id" | "room">) => `${s.room ?? ""}:${s.id}`;
 
 /** A copy as it comes off the wire: only the shape we expect. */
-export function cleanSaved(v: any): SavedDraft | null {
-  if (!v || typeof v !== "object" || typeof v.id !== "string" || !MSG_ID_RE.test(v.id)) return null;
+export function cleanSaved(x: unknown): SavedDraft | null {
+  const v = asObj(x);
+  if (!v || typeof v.id !== "string" || !MSG_ID_RE.test(v.id)) return null;
   if (typeof v.sender !== "string" || !ID_RE.test(v.sender)) return null;
   const kind = v.kind === "file" || v.kind === "ai" ? v.kind : "text";
   const out: SavedDraft = { id: v.id, sender: v.sender, kind, text: cut(String(v.text ?? ""), FAV_TEXT_MAX), ts: Number(v.ts) || 0 };
@@ -72,10 +74,11 @@ export function cleanSaved(v: any): SavedDraft | null {
 }
 
 /** An entry of a list sent again for new members: the copy, plus who pinned it and where. */
-export function cleanSavedEntry(v: any): Saved | null {
-  const d = cleanSaved(v);
+export function cleanSavedEntry(x: unknown): Saved | null {
+  const d = cleanSaved(x);
+  const v = asObj(x);
   const seq = Math.floor(Number(v?.seq));
-  if (!d || typeof v.by !== "string" || !ID_RE.test(v.by) || !(seq > 0)) return null;
+  if (!d || !v || typeof v.by !== "string" || !ID_RE.test(v.by) || !(seq > 0)) return null;
   return { ...d, by: v.by, seq };
 }
 

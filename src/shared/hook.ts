@@ -16,6 +16,7 @@
 // in browsers, Workers and Node without dependencies.
 import { fromB64, toB64 } from "./b64.js";
 import { pad, unpad } from "./pad.js";
+import { asObj } from "./wire.js";
 
 /** A configuration string starts with this. */
 export const HOOK_PREFIX = "veilhook1:";
@@ -43,7 +44,6 @@ const te = new TextEncoder();
 const td = new TextDecoder();
 
 export type HookLevel = "info" | "ok" | "fail";
-const LEVELS = new Set<unknown>(["info", "ok", "fail"]);
 
 /** One notification, as the sender writes it and members read it. */
 export interface HookNote {
@@ -129,9 +129,10 @@ const aes = (key: Uint8Array, use: "encrypt" | "decrypt") => crypto.subtle.impor
  * A notification as it comes out of the ciphertext (or from a sender's
  * script): only the shape we expect, or null. Never throws.
  */
-export function cleanNote(v: any): HookNote | null {
+export function cleanNote(x: unknown): HookNote | null {
   try {
-    if (!v || typeof v !== "object" || typeof v.id !== "string" || !NOTE_ID_RE.test(v.id)) return null;
+    const v = asObj(x);
+    if (!v || typeof v.id !== "string" || !NOTE_ID_RE.test(v.id)) return null;
     const str = (x: unknown) => (typeof x === "string" ? x.replace(CONTROL, "") : "");
     const title = cut(str(v.title).replace(/\s+/g, " ").trim(), HOOK_TITLE_MAX);
     const body = cut(str(v.body).replace(/\r\n?/g, "\n").trim(), HOOK_MAX);
@@ -143,7 +144,8 @@ export function cleanNote(v: any): HookNote | null {
         out.url = new URL(v.url).href;
       } catch {}
     }
-    if (LEVELS.has(v.level) && v.level !== "info") out.level = v.level;
+    // "info" is the default: left out.
+    if (v.level === "ok" || v.level === "fail") out.level = v.level;
     return out;
   } catch {
     return null;
@@ -236,22 +238,28 @@ export type HookOp =
   | { op: "sync"; hooks: HookEntry[] };
 
 /** A webhook message as it comes off the wire: only the shapes we expect. */
-export function cleanHookOp(v: any): HookOp | undefined {
+export function cleanHookOp(x: unknown): HookOp | undefined {
+  const v = asObj(x);
   const id = (x: unknown) => (typeof x === "string" && HOOK_ID_RE.test(x) ? x : "");
   const key = (x: unknown) => (typeof x === "string" && KEY_RE.test(x) ? x : "");
   if (v?.op === "add") {
     const name = cleanHookName(v.name);
-    if (!id(v.id) || !key(v.key) || !name) return undefined;
-    return { op: "add", id: v.id, name, key: v.key, ...(v.srv === true ? { srv: true as const } : {}) };
+    const hookId = id(v.id);
+    const hookKey = key(v.key);
+    if (!hookId || !hookKey || !name) return undefined;
+    return { op: "add", id: hookId, name, key: hookKey, ...(v.srv === true ? { srv: true as const } : {}) };
   }
-  if (v?.op === "del") return id(v.id) ? { op: "del", id: v.id } : undefined;
+  if (v?.op === "del") return id(v.id) ? { op: "del", id: id(v.id) } : undefined;
   if (v?.op === "sync") {
     const hooks: HookEntry[] = [];
-    for (const h of Array.isArray(v.hooks) ? v.hooks.slice(0, HOOKS_MAX * 2) : []) {
+    for (const item of Array.isArray(v.hooks) ? v.hooks.slice(0, HOOKS_MAX * 2) : []) {
+      const h = asObj(item);
       const name = cleanHookName(h?.name);
       const ts = Number(h?.ts);
-      if (!id(h?.id) || !key(h?.key) || !name || typeof h.by !== "string" || !USER_RE.test(h.by)) continue;
-      hooks.push({ id: h.id, name, key: h.key, by: h.by, ts: Number.isFinite(ts) && Math.abs(ts) <= 8.64e15 ? ts : 0, ...(h.srv === true ? { srv: true as const } : {}) });
+      const hookId = id(h?.id);
+      const hookKey = key(h?.key);
+      if (!h || !hookId || !hookKey || !name || typeof h.by !== "string" || !USER_RE.test(h.by)) continue;
+      hooks.push({ id: hookId, name, key: hookKey, by: h.by, ts: Number.isFinite(ts) && Math.abs(ts) <= 8.64e15 ? ts : 0, ...(h.srv === true ? { srv: true as const } : {}) });
     }
     return hooks.length ? { op: "sync", hooks } : undefined;
   }

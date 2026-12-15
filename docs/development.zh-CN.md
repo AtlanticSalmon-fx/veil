@@ -23,13 +23,14 @@ src/server/room.ts         每房间一个 Durable Object（成员和角色、SQ
 src/server/env.ts          Worker 拿到的全部绑定和设置
 src/server/retention.ts    密文保留多久、定时任务里的附件清理
 src/server/debug.ts        只给测试用的调试接口（没有 VEIL_DEBUG=1 时 404）
-src/server/auth.ts         Passkey 注册 / 登录 / 找回，Cookie 会话，同源检查
+src/server/auth.ts         Passkey 注册 / 登录 / 找回（WebAuthn 检查在 passkeys.ts）
+src/server/sessions.ts     Cookie 会话、requireUser / requireDevice、同源检查
 src/server/ratelimit.ts    登录相关接口限流（D1 计数）
 src/server/devices.ts      设备：登记、列表、吊销；扫码 / 已有设备确认添加新设备（安全码）
 src/server/notify.ts       用户的设备有变化时通知他所在的每个房间
 src/server/push.ts         推送通知：VAPID、RFC 8291 加密（只带群编号）、订阅和免打扰接口
 src/server/invites.ts      注册邀请：生成 / 列出 / 撤销一次性邀请码（REGISTRATION=invite 时用，registration.ts 判断谁能注册、Turnstile 校验）
-src/server/sso.ts          单点登录（OIDC）：/api/sso/start、callback、finish、register、link、claim（手机 App 领回在手机浏览器里完成的登录）、logout（身份提供方发来的登出通知）；ssoConfig.ts 读设置，oidc.ts 和身份提供方通信。auth.ts 的 requireDevice：没登记设备的会话不能用的接口
+src/server/sso.ts          单点登录（OIDC）：/api/sso/start、callback、finish、register、link、claim（手机 App 领回在手机浏览器里完成的登录）、logout（身份提供方发来的登出通知）；ssoConfig.ts 读设置，oidc.ts 和身份提供方通信。sessions.ts 的 requireDevice：没登记设备的会话不能用的接口
 src/server/ssoRecheck.ts   单点登录：定时任务里用每个账号的刷新令牌向身份提供方核对；被拒绝就锁定（会话结束），锁定满 30 天停用。ssoToken.ts 负责加密保存令牌
 src/server/accounts.ts     管理员、本站 AI 权限、谁能把我拉进群
 src/server/admin.ts        管理员接口：搜索账号、开关本站 AI
@@ -54,7 +55,7 @@ src/client/messages.ts     MLS 消息里装的东西：各种负载的类型、�
 src/client/commit.ts       成员核对解密后的提交没有超出群允许的增删（checkCommit）
 web/api.ts                 不涉及界面状态的接口调用（注册邀请、管理面板）
 web/session.ts             网页状态：登录、退出、打开聊天；界面组件都从这里导入
-web/session/               网页状态的各块：core（共用状态）、rooms、devices、invites、people、views、favorites、ai
+web/session/               网页状态的各块：core（共用状态）、rooms、devices、invites、people、views、favorites、ai、links（#u= #join= #g= #verify= 链接）、sso
 web/room/                  聊天界面（RoomView）的分块逻辑：@成员、表情回应、已读回执、贴底滚动、日期格式、附件和语音
 web/components/RoomHeader.vue  群的标题栏和「更多」菜单
 src/client/files.ts        附件加解密（每个文件一把随机 AES-256-GCM 密钥）
@@ -144,7 +145,7 @@ npm run test:all -- --runtime workerd      # 用自托管的方式（workerd，s
 
 ### 代码检查和覆盖率
 
-`npm run lint` 跑 ESLint（`eslint.config.js`）：ESLint、typescript-eslint、eslint-plugin-vue 的推荐规则，去掉几条和现有写法冲突的（`a && b()` 当语句、空的 `catch {}`、清理用的正则里的控制字符）。error 会让 CI 不过；warning（src/ 和 web/ 里的 `any`、和 import 同名的 prop）只提示。`npm run lint -- --fix` 自动修能修的。要经过 `scripts/lint.cjs`，是因为 typescript-eslint 要用 TypeScript 的编译器 API，TypeScript 7 没有：脚本让它用 `@typescript/typescript6` 里的 TypeScript 6（和 `npm run typecheck:web` 同样的做法），`package.json` 的 `overrides` 让 typescript-eslint 能和 TypeScript 7 装在一起。
+`npm run lint` 跑 ESLint（`eslint.config.js`）：ESLint、typescript-eslint、eslint-plugin-vue 的推荐规则，去掉几条和现有写法冲突的（`a && b()` 当语句、空的 `catch {}`、清理用的正则里的控制字符）。error 会让 CI 不过。除 tests/ 和 scripts/ 外不许用 `any`：解码得到的输入先当 `unknown`，逐个字段检查（`src/shared/wire.ts` 的 `asObj`）。`npm run lint -- --fix` 自动修能修的。要经过 `scripts/lint.cjs`，是因为 typescript-eslint 要用 TypeScript 的编译器 API，TypeScript 7 没有：脚本让它用 `@typescript/typescript6` 里的 TypeScript 6（和 `npm run typecheck:web` 同样的做法），`package.json` 的 `overrides` 让 typescript-eslint 能和 TypeScript 7 装在一起。
 
 `npm run coverage` 开着 V8 覆盖率跑 Node 端测试，生成 `coverage/index.html`（`npm run coverage -- e2e persist` 只跑这几套）。统计的是这些测试跑到的 `src/client/` 和 `src/shared/`；服务端（在 workerd 里）和网页（在 Chrome 里）暂时没算。
 

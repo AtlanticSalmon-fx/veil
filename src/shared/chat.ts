@@ -1,6 +1,8 @@
 // Replies and @mentions: what travels inside a chat message (encrypted, like
 // its text), and how the text of a message with mentions is cut up for display.
 
+import { asObj } from "./wire.js";
+
 /** The message a reply answers, as the replier saw it. */
 export interface Quote {
   /** Id of the answered message (its log seq, the same on every device). */
@@ -24,8 +26,9 @@ const ID_RE = /^[a-z0-9_-]{1,32}$/;
 const MSG_ID_RE = /^\d{1,15}$/;
 
 /** A quote as it comes off the wire (or from another device): only the shape we expect. */
-export function cleanQuote(q: any): Quote | undefined {
-  if (!q || typeof q !== "object" || typeof q.id !== "string" || !MSG_ID_RE.test(q.id)) return undefined;
+export function cleanQuote(x: unknown): Quote | undefined {
+  const q = asObj(x);
+  if (!q || typeof q.id !== "string" || !MSG_ID_RE.test(q.id)) return undefined;
   const hook = q.hook === true && q.sender === "";
   if (typeof q.sender !== "string" || (!hook && !ID_RE.test(q.sender))) return undefined;
   const out: Quote = { id: q.id, sender: q.sender };
