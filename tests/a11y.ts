@@ -288,6 +288,9 @@ async function twoPeople(browser: Browser) {
 
   // B: Tab to the group in the list, Enter opens it.
   await b.waitForSelector("#rooms li[data-room]", { timeout: 15000 });
+  // Open it only once "第一条" is there: arriving while the group is open, it
+  // would rightly be read out, and the check below would fail for the wrong reason.
+  await b.waitForFunction(() => document.querySelector("#rooms li[data-room]")?.textContent?.includes("第一条"), null, { timeout: 15000 }).catch(() => {});
   await b.click("body", { position: { x: 1, y: 1 } }).catch(() => {});
   let onRoom = false;
   for (let i = 0; i < 30 && !onRoom; i++) {
