@@ -1,7 +1,7 @@
 // Going to the identity provider and, inside the phone app, coming back.
 //
 // In a browser the page itself goes to the provider and returns to /#sso
-// (../session.ts, takeSsoFromHash). Inside the phone app (app/) the page
+// (takeSsoFromHash, below). Inside the phone app (app/) the page
 // lives in a web view: many providers refuse to show their sign-in page
 // there, and none of the phone's saved sign-ins exist in it. So the provider's
 // page opens in the phone's browser instead (the shell hands every other
@@ -12,7 +12,8 @@
 import * as account from "../../src/client/account.js";
 import { inApp } from "../app.js";
 import { $t } from "../i18n/index.js";
-import { api, ssoName, toast, ui } from "./core.js";
+import { markBackedUp } from "../onboarding.js";
+import { api, showError, ssoName, toast, ui } from "./core.js";
 
 /** The secret of the sign-in this app started (kept across the app being closed while the browser is in front). */
 const APP_VERIFIER = "veil:ssoApp";
@@ -68,3 +69,54 @@ export async function claimSsoApp(): Promise<void> {
 // The app usually still has this page open when the link arrives: only the
 // part after # changes. Start over, as a browser coming back from the provider does.
 if (inApp) window.addEventListener("hashchange", () => codeInHash() !== null && location.reload());
+
+// ---- signing in and linking (src/server/sso.ts) ---------------------------------
+// Signing in at the identity provider takes the page away and brings it back
+// to /#sso. start() then asks the server what came of it. (Inside the phone
+// app the provider opens in the phone's browser instead: session/sso.ts.)
+
+/** Go to the identity provider to sign in. */
+export async function ssoLogin() {
+  await goToProvider("login");
+}
+
+/**
+ * Link the signed-in account to an account at the identity provider. The
+ * link is signed by the account's identity key: `phrase` is needed where
+ * this browser does not have it yet.
+ */
+export async function ssoLinkAccount(phrase = "") {
+  const me = ui.me!;
+  if (!(await account.loadIdentity(me.name))) {
+    if (!phrase.trim()) throw new Error($t("关联需要这个账号的恢复密钥：请输入 24 个词"));
+    await account.saveIdentity(me.name, await account.unlockWithPhrase(phrase, me.identityKey));
+    markBackedUp(me.name);
+  }
+  await goToProvider("link");
+}
+
+/** Whether this browser holds the signed-in account's identity key (linking needs it). */
+export const hasIdentityHere = async () => !!ui.me && !!(await account.loadIdentity(ui.me.name));
+
+/** Back from the provider (/#sso): finish what was started there. Returns what start() still has to do. */
+export async function takeSsoFromHash(): Promise<"" | "register" | "stepUp"> {
+  if (!new URLSearchParams(location.hash.slice(1)).has("sso")) return "";
+  history.replaceState(history.state, "", location.pathname + location.search);
+  try {
+    const o = await account.ssoFinish(api);
+    if ("register" in o) return "register";
+    if ("stepUp" in o) return "stepUp";
+    if ("link" in o) {
+      const me = await account.me(api);
+      const kp = me && (await account.loadIdentity(me.name));
+      if (!me || !kp) throw new Error($t("关联需要这个账号的恢复密钥：请输入 24 个词"));
+      await account.ssoLink(api, me.name, kp, o.link);
+      toast($t("已关联{name}：以后用它登录", { name: ssoName() }));
+    }
+  } catch (e) {
+    // A reload of /#sso after it was used: nothing to say.
+    if (!(e instanceof account.ApiError && e.status === 400)) showError(e);
+    sessionStorage.removeItem("veil:ssoRevoke");
+  }
+  return "";
+}

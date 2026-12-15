@@ -82,7 +82,7 @@ Veil 能防什么见[威胁模型](threat-model.zh-CN.md)，怎么运行和测�
 | `device.ts` | `VeilDevice`，一台设备上所有群共用；背后是 `deviceInit.ts`（启动）、`keyPackages.ts`、`trust.ts`（钉住的公钥、已验证标记、密钥异常）、`deviceLinks.ts`（别人的设备、添加我的新设备）和 `historySync.ts` |
 | `account.ts`、`history.ts`、`files.ts`、`store.ts`、`ai.ts` 等 | 一件事一个文件，开头有注释 |
 
-网页的状态在 `web/session.ts`，界面组件都从它导入。它本身只管登录、退出和打开聊天，其余在 `web/session/` 下：`core.ts` 是共用的 `ui` 状态、设备和群列表，另有 `rooms.ts`、`devices.ts`、`invites.ts`、`people.ts`、`views.ts`、`favorites.ts`、`ai.ts`。聊天界面 `RoomView.vue` 的标题栏在 `RoomHeader.vue`，各块逻辑在 `web/room/`（输入框在 `composer.ts`，手机上的操作表在 `sheet.ts` 等）。
+网页的状态在 `web/session.ts`，界面组件都从它导入。它本身只管登录、退出和打开聊天，其余在 `web/session/` 下：`core.ts` 是共用的 `ui` 状态、设备和群列表，另有 `rooms.ts`、`devices.ts`、`invites.ts`、`people.ts`、`views.ts`、`favorites.ts`、`ai.ts`，地址栏打开的链接在 `links.ts`，单点登录在 `sso.ts`。聊天界面 `RoomView.vue` 的标题栏在 `RoomHeader.vue`，各块逻辑在 `web/room/`（输入框在 `composer.ts`，手机上的操作表在 `sheet.ts` 等）。
 
 ## 一条消息怎么走
 

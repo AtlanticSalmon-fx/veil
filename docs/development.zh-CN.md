@@ -55,7 +55,7 @@ src/client/messages.ts     MLS 消息里装的东西：各种负载的类型、�
 src/client/commit.ts       成员核对解密后的提交没有超出群允许的增删（checkCommit）
 web/api.ts                 不涉及界面状态的接口调用（注册邀请、管理面板）
 web/session.ts             网页状态：登录、退出、打开聊天；界面组件都从这里导入
-web/session/               网页状态的各块：core（共用状态）、rooms、devices、invites、people、views、favorites、ai
+web/session/               网页状态的各块：core（共用状态）、rooms、devices、invites、people、views、favorites、ai、links（#u= #join= #g= #verify= 链接）、sso
 web/room/                  聊天界面（RoomView）的分块逻辑：@成员、表情回应、已读回执、贴底滚动、日期格式、附件和语音
 web/components/RoomHeader.vue  群的标题栏和「更多」菜单
 src/client/files.ts        附件加解密（每个文件一把随机 AES-256-GCM 密钥）

@@ -105,7 +105,7 @@ The web app's state is `web/session.ts`: the views import everything from it.
 It keeps signing in and out and opening the chat; the rest is in
 `web/session/` (`core.ts` the shared `ui` state, the device and the rooms;
 then `rooms.ts`, `devices.ts`, `invites.ts`, `people.ts`, `views.ts`,
-`favorites.ts`, `ai.ts`). The chat screen's `RoomView.vue` has its title bar
+`favorites.ts`, `ai.ts`, `links.ts` for links opened in the address bar, `sso.ts` for single sign-on). The chat screen's `RoomView.vue` has its title bar
 in `RoomHeader.vue` and its pieces of logic in `web/room/` (the message box in `composer.ts`, the phone action sheet in `sheet.ts`, and so on).
 
 ## How a message travels

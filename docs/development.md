@@ -55,7 +55,7 @@ src/client/messages.ts     What goes inside MLS messages: payload types and limi
 src/client/commit.ts       Members check that a decrypted commit doesn't add or remove more than the group allows (checkCommit)
 web/api.ts                 API calls that don't touch interface state (sign-up invites, admin panel)
 web/session.ts             Web state: sign-in, sign-out, opening chats; interface components import from here
-web/session/               Parts of the web state: core (shared state), rooms, devices, invites, people, views, favorites, ai
+web/session/               Parts of the web state: core (shared state), rooms, devices, invites, people, views, favorites, ai, links (#u= #join= #g= #verify=), sso
 web/room/                  Logic split out of the chat view (RoomView): @mentions, reactions, read receipts, stick-to-bottom scrolling, date formats, attachments and voice
 web/components/RoomHeader.vue  A group's header bar and "More" menu
 src/client/files.ts        Attachment encryption (a random AES-256-GCM key per file)
