@@ -137,6 +137,19 @@ export class ZipWriter {
  * no path separators, reserved characters or control characters, no
  * trailing dot or space, not a reserved Windows name, at most `max` chars.
  */
+/**
+ * Types a browser runs as a page (or scripts the system runs) when the file
+ * is opened from the export folder. An attachment's name comes from whoever
+ * sent it: these get ".txt" added, so opening one shows its text.
+ */
+const ACTIVE = /\.(html?|xhtml|xht|shtml|svgz?|xml|xsl|xslt|mht|mhtml|hta|js|mjs|jse|vbs|vbe|wsf|wsh|ps1|bat|cmd|com|scr|lnk|url|desktop|command|webloc)$/i;
+
+/** safeFileName() for a sent attachment: also made inert (see ACTIVE). */
+export function attachmentFileName(name: string): string {
+  const s = safeFileName(name, "file");
+  return ACTIVE.test(s) ? `${s}.txt` : s;
+}
+
 export function safeFileName(name: string, fallback = "file", max = 80): string {
   let s = name
     .replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, "")

@@ -17,7 +17,7 @@ One chat:
 ```
 messages.html   open it in any browser
 messages.json   for programs (format below)
-files/          attachments (if chosen), under their own names; a repeated name gets " (2)"
+files/          attachments (if chosen), under their own names; a repeated name gets " (2)", and a type that would open as a web page (.html, .svg …) gets ".txt" added
 ```
 
 All chats: an `index.html` listing every chat, and one folder per chat, `chats/<chat name>/`, laid out as above.
