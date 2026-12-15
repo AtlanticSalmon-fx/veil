@@ -4,6 +4,7 @@
 // bytes from another member into a Payload (anything odd is cut down or
 // ignored). The client that sends and receives them is veil.ts.
 import { unpad } from "../shared/pad.js";
+import { type Wire, asObj } from "../shared/wire.js";
 import { type FileRef, isVoice, formatDuration, parseFileRef } from "./files.js";
 import { cleanDisplayName } from "../shared/ids.js";
 import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
@@ -322,7 +323,7 @@ export function parsePayload(bytes: Uint8Array): Payload {
   }
 }
 
-function parseObject(v: any): Payload {
+function parseObject(v: Wire): Payload {
   if (v?.type === "meta" && typeof v.name === "string") {
     return {
       type: "meta",
@@ -334,7 +335,7 @@ function parseObject(v: any): Payload {
     };
   }
   if (v?.type === "ai" && typeof v.text === "string") {
-    const a = v.ai ?? {};
+    const a: Wire = asObj(v.ai) ?? {};
     const ai: AiMeta = {
       model: String(a.model ?? "?").slice(0, 100),
       question: String(a.question ?? "").slice(0, AI_QUESTION_MAX),
@@ -423,11 +424,12 @@ const tsOf = (x: unknown) => {
 /** The largest time a Date can hold (ms); beyond it toISOString() throws. */
 const DATE_MAX = 8.64e15;
 
-const expOf = (v: any): { exp?: number } => (cleanTimer(v?.exp) ? { exp: cleanTimer(v.exp) } : {});
+const expOf = (v: Wire): { exp?: number } => (cleanTimer(v?.exp) ? { exp: cleanTimer(v.exp) } : {});
 
 
-export function cleanTeamAi(t: any): TeamAi | null {
-  if (!t || typeof t !== "object") return null;
+export function cleanTeamAi(x: unknown): TeamAi | null {
+  const t = asObj(x);
+  if (!t) return null;
   const str = (x: unknown, max: number) => (typeof x === "string" ? x.trim().slice(0, max) : "");
   const team: TeamAi = {
     provider: t.provider === "openai" ? "openai" : "anthropic",

@@ -6,9 +6,15 @@ import { $t } from "./i18n/index.js";
 
 type Detector = (frame: HTMLVideoElement) => Promise<string | null>;
 
+/** The part of BarcodeDetector used here (not in TypeScript's DOM types yet). */
+interface BarcodeDetectorClass {
+  new (options: { formats: string[] }): { detect(frame: HTMLVideoElement): Promise<{ rawValue: string }[]> };
+  getSupportedFormats?(): Promise<string[]>;
+}
+
 async function makeDetector(): Promise<Detector> {
-  const BD = (globalThis as any).BarcodeDetector;
-  if (BD && (await BD.getSupportedFormats?.().catch(() => []))?.includes("qr_code")) {
+  const BD = (globalThis as { BarcodeDetector?: BarcodeDetectorClass }).BarcodeDetector;
+  if (BD && (await BD.getSupportedFormats?.().catch((): string[] => []))?.includes("qr_code")) {
     const d = new BD({ formats: ["qr_code"] });
     return async (v) => ((await d.detect(v).catch(() => [])) as { rawValue: string }[])[0]?.rawValue ?? null;
   }

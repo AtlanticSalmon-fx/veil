@@ -57,9 +57,8 @@ export default tseslint.config(
       "no-useless-assignment": "off",
       // Errors shown to people are rethrown in their words; the cause is logged where it matters.
       "preserve-caught-error": "off",
-      // Not an error, but left to warn so new ones are seen: TypeScript checks
-      // the rest, and some decoded input is any until it is checked.
-      "@typescript-eslint/no-explicit-any": "warn",
+      // Decoded input is unknown until it is checked (src/shared/wire.ts asObj).
+      "@typescript-eslint/no-explicit-any": "error",
     },
   },
   {
@@ -68,8 +67,8 @@ export default tseslint.config(
       // TypeScript (vue-tsc) already checks names, including the build-time globals.
       "no-undef": "off",
       "vue/multi-word-component-names": "off",
-      // A prop with the same name as an import: warn until those are renamed.
-      "vue/no-dupe-keys": "warn",
+      // A prop with the same name as an import: rename the import (`room as roomEntry`).
+      "vue/no-dupe-keys": "error",
     },
   },
   {

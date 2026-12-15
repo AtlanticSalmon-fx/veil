@@ -25,6 +25,7 @@ import { ID_RE, cleanDisplayName } from "../shared/ids.js";
 import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
 import { pad, unpad, fileBucket } from "../shared/pad.js";
 import { HOOK_ID_RE, cleanHookOp, type HookEntry } from "../shared/hook.js";
+import { type Wire, asObj } from "../shared/wire.js";
 
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -148,10 +149,10 @@ export async function openHistory(
 
 const str = (x: unknown, max: number) => (typeof x === "string" ? x.slice(0, max) : "");
 const finite = (x: unknown) => (Number.isFinite(Number(x)) && Math.abs(Number(x)) <= 8.64e15 ? Number(x) : 0);
-const KINDS = new Set(["text", "system", "file", "ai", "hook"]);
-const LEVELS = new Set(["ok", "fail"]);
+const KINDS = new Set<unknown>(["text", "system", "file", "ai", "hook"]);
+const isKind = (k: unknown): k is ChatMessage["kind"] => KINDS.has(k);
 
-export function cleanMessage(m: any): ChatMessage | null {
+export function cleanMessage(m: unknown): ChatMessage | null {
   // A value that cannot become a number or string ({"toString":1}) throws:
   // skip that message, not the whole history.
   try {
@@ -161,8 +162,9 @@ export function cleanMessage(m: any): ChatMessage | null {
   }
 }
 
-function cleanMessageOf(m: any): ChatMessage | null {
-  if (!m || typeof m !== "object" || !KINDS.has(m.kind)) return null;
+function cleanMessageOf(x: unknown): ChatMessage | null {
+  const m = asObj(x);
+  if (!m || !isKind(m.kind)) return null;
   const seq = Number(m.seq);
   if (!Number.isSafeInteger(seq) || seq < 0) return null;
   const out: ChatMessage = {
@@ -209,16 +211,17 @@ function cleanMessageOf(m: any): ChatMessage | null {
   }
   if (m.kind === "hook") {
     // A notification: nobody's message (and never taken for one).
-    const h = m.hook ?? {};
-    if (!HOOK_ID_RE.test(str(h.id, 40))) return null;
+    const h: Wire = asObj(m.hook) ?? {};
+    const id = str(h.id, 40);
+    if (!HOOK_ID_RE.test(id)) return null;
     out.sender = "";
     const title = str(h.title, 300);
-    out.hook = { id: h.id, title: out.text.startsWith(title) ? title : "", sent: finite(h.sent) };
-    if (LEVELS.has(h.level)) out.hook.level = h.level;
+    out.hook = { id, title: out.text.startsWith(title) ? title : "", sent: finite(h.sent) };
+    if (h.level === "ok" || h.level === "fail") out.hook.level = h.level;
     if (typeof h.url === "string" && h.url.length <= 2100 && /^https?:\/\//i.test(h.url)) out.hook.url = h.url;
   }
   if (m.kind === "ai") {
-    const a = m.ai ?? {};
+    const a: Wire = asObj(m.ai) ?? {};
     out.ai = {
       model: str(a.model, 100),
       question: str(a.question, 300),
@@ -228,31 +231,32 @@ function cleanMessageOf(m: any): ChatMessage | null {
   return out;
 }
 
-function cleanHooks(list: any): HistoryHook[] {
+function cleanHooks(list: unknown): HistoryHook[] {
   if (!Array.isArray(list)) return [];
-  const gone = new Set(list.filter((h: any) => h?.gone === true).map((h: any) => h.id));
+  const gone = new Set(list.map(asObj).filter((h) => h?.gone === true).map((h) => h!.id));
   const op = cleanHookOp({ op: "sync", hooks: list });
   return op?.op === "sync" ? op.hooks.map((h) => (gone.has(h.id) ? { ...h, gone: true as const } : h)) : [];
 }
 
-function cleanPayload(v: any): HistoryPayload {
-  const rooms = Array.isArray(v?.rooms) ? v.rooms : [];
+function cleanPayload(x: unknown): HistoryPayload {
+  const v = asObj(x);
+  const rooms: Wire[] = (Array.isArray(v?.rooms) ? v.rooms : []).map(asObj).filter((r): r is Wire => !!r);
   return {
     from: str(v?.from, 60),
     verified: (Array.isArray(v?.verified) ? v.verified : [])
-      .filter((x: any) => Array.isArray(x) && typeof x[0] === "string" && ID_RE.test(x[0]) && typeof x[1] === "string" && /^[A-Za-z0-9+/]{43}=$/.test(x[1]))
+      .filter((x: unknown): x is [string, string] => Array.isArray(x) && typeof x[0] === "string" && ID_RE.test(x[0]) && typeof x[1] === "string" && /^[A-Za-z0-9+/]{43}=$/.test(x[1]))
       .slice(0, 5000)
-      .map((x: any) => [x[0], x[1]] as [string, string]),
+      .map((x: [string, string]) => [x[0], x[1]] as [string, string]),
     rooms: rooms
-      .filter((r: any) => typeof r?.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(r.id))
-      .map((r: any) => ({
-        id: r.id,
+      .filter((r) => typeof r.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(r.id))
+      .map((r) => ({
+        id: r.id as string,
         name: str(r.name, 100),
         messages: (Array.isArray(r.messages) ? r.messages : []).map(cleanMessage).filter(Boolean) as ChatMessage[],
         profiles: (Array.isArray(r.profiles) ? r.profiles : [])
-          .filter((x: any) => Array.isArray(x) && typeof x[0] === "string" && ID_RE.test(x[0]) && typeof x[1] === "string")
+          .filter((x: unknown): x is [string, string, unknown?] => Array.isArray(x) && typeof x[0] === "string" && ID_RE.test(x[0]) && typeof x[1] === "string")
           .slice(0, 1000)
-          .map((x: any) => {
+          .map((x: [string, string, unknown?]) => {
             const avatar = cleanAvatar(x[2]);
             return (avatar ? [x[0], cleanDisplayName(x[1]), avatar] : [x[0], cleanDisplayName(x[1])]) as HistoryProfile;
           })

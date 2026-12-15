@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { jumpTo, room, roomTitle, search, ui } from "../session.js";
+import { jumpTo, room as roomEntry, roomTitle, search, ui } from "../session.js";
 import { highlightParts, terms } from "../../src/client/search.js";
 import * as searchIndex from "../../src/client/searchIndex.js";
 import { Bot, EyeOff, Paperclip, Search, X } from "@lucide/vue";
@@ -22,7 +22,7 @@ const indexed = ref(0);
 watch(
   scope,
   async (s) => {
-    const list = (s === "room" && props.room ? [props.room] : [...ui.roomIds]).map((id) => room(id)?.client).filter((x) => x?.hasOlder && !searchIndex.isLoaded(x));
+    const list = (s === "room" && props.room ? [props.room] : [...ui.roomIds]).map((id) => roomEntry(id)?.client).filter((x) => x?.hasOlder && !searchIndex.isLoaded(x));
     if (!list.length) return;
     reading.value = true;
     await Promise.all(list.map((x) => searchIndex.load(x!).catch((e) => console.warn("search index", e))));
@@ -33,7 +33,7 @@ watch(
 );
 
 const roomName = computed(() => {
-  const r = props.room ? room(props.room) : undefined;
+  const r = props.room ? roomEntry(props.room) : undefined;
   return r ? roomTitle(r) : "";
 });
 const words = computed(() => terms(q.value));

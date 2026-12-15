@@ -33,6 +33,9 @@ function pad(data, bucket = messageBucket) {
   return out;
 }
 
+// src/shared/wire.ts
+var asObj = (v) => v && typeof v === "object" ? v : void 0;
+
 // src/shared/hook.ts
 var HOOK_PREFIX = "veilhook1:";
 var HOOK_ID_RE = /^[A-Za-z0-9_-]{16,32}$/;
@@ -45,7 +48,6 @@ var ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
 var CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
 var te = new TextEncoder();
 var td = new TextDecoder();
-var LEVELS = /* @__PURE__ */ new Set(["info", "ok", "fail"]);
 var b64url = (u) => toB64(u).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 var unB64url = (s) => fromB64(s.replace(/-/g, "+").replace(/_/g, "/"));
 var cut = (s, max) => {
@@ -76,10 +78,11 @@ var aad = (room, hook) => te.encode(`veil-hook-v1
 ${room}
 ${hook}`);
 var aes = (key, use) => crypto.subtle.importKey("raw", key, "AES-GCM", false, [use]);
-function cleanNote(v) {
+function cleanNote(x) {
   try {
-    if (!v || typeof v !== "object" || typeof v.id !== "string" || !NOTE_ID_RE.test(v.id)) return null;
-    const str2 = (x) => typeof x === "string" ? x.replace(CONTROL, "") : "";
+    const v = asObj(x);
+    if (!v || typeof v.id !== "string" || !NOTE_ID_RE.test(v.id)) return null;
+    const str2 = (x2) => typeof x2 === "string" ? x2.replace(CONTROL, "") : "";
     const title = cut(str2(v.title).replace(/\s+/g, " ").trim(), HOOK_TITLE_MAX);
     const body = cut(str2(v.body).replace(/\r\n?/g, "\n").trim(), HOOK_MAX);
     if (!title && !body) return null;
@@ -91,7 +94,7 @@ function cleanNote(v) {
       } catch {
       }
     }
-    if (LEVELS.has(v.level) && v.level !== "info") out.level = v.level;
+    if (v.level === "ok" || v.level === "fail") out.level = v.level;
     return out;
   } catch {
     return null;
@@ -173,17 +176,17 @@ var http = (x) => /^https?:\/\//i.test(str(x)) ? str(x) : void 0;
 var obj = (x) => x && typeof x === "object" ? x : {};
 function fromGitHub(event, payload, lang = "en") {
   const p = obj(payload);
-  const repo = first(p.repository?.full_name, p.repository?.name, "GitHub");
-  const user = first(p.sender?.login, p.pusher?.name, "someone");
+  const repo = first(obj(p.repository).full_name, obj(p.repository).name, "GitHub");
+  const user = first(obj(p.sender).login, obj(p.pusher).name, "someone");
   const T = (msg, vars = {}) => t(lang, msg, { repo, user, ...vars });
-  if (event === "ping") return { title: T("{repo}: webhook connected"), body: str(p.zen), url: http(p.repository?.html_url) };
+  if (event === "ping") return { title: T("{repo}: webhook connected"), body: str(p.zen), url: http(obj(p.repository).html_url) };
   if (event === "push") {
     const ref = str(p.ref);
     const branch = ref.replace(/^refs\/(heads|tags)\//, "");
-    if (p.deleted) return { title: T("{repo}: {user} deleted {ref}", { ref: branch }), body: "", url: http(p.repository?.html_url) };
+    if (p.deleted) return { title: T("{repo}: {user} deleted {ref}", { ref: branch }), body: "", url: http(obj(p.repository).html_url) };
     const commits = Array.isArray(p.commits) ? p.commits : [];
-    if (!commits.length) return p.created ? { title: T("{repo}: {user} created {ref}", { ref: branch }), body: "", url: http(p.compare) ?? http(p.repository?.html_url) } : null;
-    const lines = commits.slice(0, 5).map((c) => `${str(c?.id).slice(0, 7)} ${clip(line1(c?.message), 100)}${c?.author?.name ? ` \u2014 ${str(c.author.name)}` : ""}`);
+    if (!commits.length) return p.created ? { title: T("{repo}: {user} created {ref}", { ref: branch }), body: "", url: http(p.compare) ?? http(obj(p.repository).html_url) } : null;
+    const lines = commits.slice(0, 5).map((c) => `${str(obj(c).id).slice(0, 7)} ${clip(line1(obj(c).message), 100)}${obj(obj(c).author).name ? ` \u2014 ${str(obj(obj(c).author).name)}` : ""}`);
     if (commits.length > 5) lines.push(t(lang, "\u2026and {n} more", { n: commits.length - 5 }));
     const title = p.forced ? T("{repo}: {user} force-pushed {branch}", { branch }) : T(commits.length === 1 ? "{repo}: {n} new commit to {branch}" : "{repo}: {n} new commits to {branch}", { n: commits.length, branch });
     return { title, body: lines.join("\n"), url: http(p.compare) };
@@ -202,21 +205,21 @@ function fromGitHub(event, payload, lang = "en") {
     return { title: T(msg, { n }), body: clip(str(pr.title), 300), url: http(pr.html_url), ...p.action === "closed" && pr.merged ? { level: "ok" } : {} };
   }
   if (event === "pull_request_review") {
-    const state = str(p.review?.state).toLowerCase();
+    const state = str(obj(p.review).state).toLowerCase();
     const msg = state === "approved" ? "{repo}: {user} approved pull request #{n}" : state === "changes_requested" ? "{repo}: {user} requested changes on pull request #{n}" : "";
     if (p.action !== "submitted" || !msg) return null;
-    return { title: T(msg, { n: str(p.pull_request?.number) }), body: clip(first(p.review?.body, p.pull_request?.title), 300), url: http(p.review?.html_url) ?? http(p.pull_request?.html_url), ...state === "approved" ? { level: "ok" } : {} };
+    return { title: T(msg, { n: str(obj(p.pull_request).number) }), body: clip(first(obj(p.review).body, obj(p.pull_request).title), 300), url: http(obj(p.review).html_url) ?? http(obj(p.pull_request).html_url), ...state === "approved" ? { level: "ok" } : {} };
   }
   if (event === "issues") {
     const what = { opened: "{repo}: {user} opened issue #{n}", closed: "{repo}: {user} closed issue #{n}", reopened: "{repo}: {user} reopened issue #{n}" };
     const msg = what[str(p.action)];
     if (!msg) return null;
-    return { title: T(msg, { n: str(p.issue?.number) }), body: clip(str(p.issue?.title), 300), url: http(p.issue?.html_url) };
+    return { title: T(msg, { n: str(obj(p.issue).number) }), body: clip(str(obj(p.issue).title), 300), url: http(obj(p.issue).html_url) };
   }
   if (event === "issue_comment" || event === "pull_request_review_comment") {
     if (p.action !== "created") return null;
-    const n = first(p.issue?.number, p.pull_request?.number);
-    return { title: T("{repo}: {user} commented on #{n}", { n }), body: clip(str(p.comment?.body).trim(), 400), url: http(p.comment?.html_url) };
+    const n = first(obj(p.issue).number, obj(p.pull_request).number);
+    return { title: T("{repo}: {user} commented on #{n}", { n }), body: clip(str(obj(p.comment).body).trim(), 400), url: http(obj(p.comment).html_url) };
   }
   if (event === "release") {
     if (p.action !== "published" && p.action !== "released") return null;
@@ -225,16 +228,16 @@ function fromGitHub(event, payload, lang = "en") {
   }
   if (event === "star" || event === "watch") {
     if (p.action !== "created" && p.action !== "started") return null;
-    return { title: T("{repo}: {user} starred the repository"), body: "", url: http(p.repository?.html_url) };
+    return { title: T("{repo}: {user} starred the repository"), body: "", url: http(obj(p.repository).html_url) };
   }
   if (event === "workflow_run" || event === "check_suite") {
     const r = obj(event === "workflow_run" ? p.workflow_run : p.check_suite);
     if (p.action !== "completed") return null;
-    const d = jobResult(first(r.name, p.workflow?.name, event), str(r.conclusion), repo, lang);
+    const d = jobResult(first(r.name, obj(p.workflow).name, event), str(r.conclusion), repo, lang);
     return { ...d, body: [str(r.head_branch), str(r.head_sha).slice(0, 7)].filter(Boolean).join(" @ "), url: http(r.html_url) };
   }
   if (event === "workflow_dispatch" || event === "schedule" || event === "repository_dispatch") {
-    return { title: T("{repo}: {event}", { event }), body: "", url: http(p.repository?.html_url) };
+    return { title: T("{repo}: {event}", { event }), body: "", url: http(obj(p.repository).html_url) };
   }
   return null;
 }
@@ -265,24 +268,26 @@ function fromJson(payload, lang = "en") {
     return /^(ok|success|resolved|up|recovered|good)$/.test(s) ? "ok" : /^(fail|failed|failure|error|critical|firing|alerting|down|danger|fatal)$/.test(s) ? "fail" : void 0;
   };
   if (p.heartbeat && typeof p.heartbeat === "object" && p.monitor && typeof p.monitor === "object") {
-    const up = Number(p.heartbeat.status) === 1;
-    const name = first(p.monitor.name, p.monitor.url, "monitor");
-    return { title: t(lang, up ? "{name} is up" : "{name} is down", { name }), body: clip(first(p.heartbeat.msg, p.msg), 1e3), url: http(p.monitor.url), level: up ? "ok" : "fail" };
+    const beat = obj(p.heartbeat);
+    const monitor = obj(p.monitor);
+    const up = Number(beat.status) === 1;
+    const name = first(monitor.name, monitor.url, "monitor");
+    return { title: t(lang, up ? "{name} is up" : "{name} is down", { name }), body: clip(first(beat.msg, p.msg), 1e3), url: http(monitor.url), level: up ? "ok" : "fail" };
   }
   if (Array.isArray(p.alerts) && typeof p.status === "string") {
     const resolved = p.status === "resolved";
-    const name = first(p.commonLabels?.alertname, p.groupLabels?.alertname, p.alerts[0]?.labels?.alertname, "alert");
-    const lines = p.alerts.slice(0, 8).map((a) => clip(first(a?.annotations?.summary, a?.annotations?.description, a?.labels?.alertname, a?.labels?.instance), 300)).filter(Boolean);
+    const name = first(obj(p.commonLabels).alertname, obj(p.groupLabels).alertname, obj(obj(p.alerts[0]).labels).alertname, "alert");
+    const lines = p.alerts.slice(0, 8).map((a) => clip(first(obj(obj(a).annotations).summary, obj(obj(a).annotations).description, obj(obj(a).labels).alertname, obj(obj(a).labels).instance), 300)).filter(Boolean);
     return {
       title: clip(first(p.title, t(lang, resolved ? "Alert resolved: {name}" : "Alert firing: {name}", { name })), 200),
       body: clip(first(p.message, lines.join("\n")), 3e3),
-      url: http(p.externalURL) ?? http(p.alerts[0]?.generatorURL),
+      url: http(p.externalURL) ?? http(obj(p.alerts[0]).generatorURL),
       level: resolved ? "ok" : "fail"
     };
   }
   const sentry = obj(obj(p.data).issue ?? obj(p.data).event ?? obj(p.data).error);
   if (p.data && sentry.title) {
-    return { title: clip(str(sentry.title), 200), body: clip(first(sentry.culprit, sentry.message, sentry.metadata?.value), 1e3), url: http(sentry.web_url) ?? http(sentry.url) ?? http(sentry.permalink), level: "fail" };
+    return { title: clip(str(sentry.title), 200), body: clip(first(sentry.culprit, sentry.message, obj(sentry.metadata).value), 1e3), url: http(sentry.web_url) ?? http(sentry.url) ?? http(sentry.permalink), level: "fail" };
   }
   const title = first(p.title, p.subject, p.summary, p.name);
   const body = first(p.body, p.text, p.message, p.msg, p.description, p.content);

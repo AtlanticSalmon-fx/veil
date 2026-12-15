@@ -144,7 +144,7 @@ npm run test:all -- --runtime workerd      # 用自托管的方式（workerd，s
 
 ### 代码检查和覆盖率
 
-`npm run lint` 跑 ESLint（`eslint.config.js`）：ESLint、typescript-eslint、eslint-plugin-vue 的推荐规则，去掉几条和现有写法冲突的（`a && b()` 当语句、空的 `catch {}`、清理用的正则里的控制字符）。error 会让 CI 不过；warning（src/ 和 web/ 里的 `any`、和 import 同名的 prop）只提示。`npm run lint -- --fix` 自动修能修的。要经过 `scripts/lint.cjs`，是因为 typescript-eslint 要用 TypeScript 的编译器 API，TypeScript 7 没有：脚本让它用 `@typescript/typescript6` 里的 TypeScript 6（和 `npm run typecheck:web` 同样的做法），`package.json` 的 `overrides` 让 typescript-eslint 能和 TypeScript 7 装在一起。
+`npm run lint` 跑 ESLint（`eslint.config.js`）：ESLint、typescript-eslint、eslint-plugin-vue 的推荐规则，去掉几条和现有写法冲突的（`a && b()` 当语句、空的 `catch {}`、清理用的正则里的控制字符）。error 会让 CI 不过。除 tests/ 和 scripts/ 外不许用 `any`：解码得到的输入先当 `unknown`，逐个字段检查（`src/shared/wire.ts` 的 `asObj`）。`npm run lint -- --fix` 自动修能修的。要经过 `scripts/lint.cjs`，是因为 typescript-eslint 要用 TypeScript 的编译器 API，TypeScript 7 没有：脚本让它用 `@typescript/typescript6` 里的 TypeScript 6（和 `npm run typecheck:web` 同样的做法），`package.json` 的 `overrides` 让 typescript-eslint 能和 TypeScript 7 装在一起。
 
 `npm run coverage` 开着 V8 覆盖率跑 Node 端测试，生成 `coverage/index.html`（`npm run coverage -- e2e persist` 只跑这几套）。统计的是这些测试跑到的 `src/client/` 和 `src/shared/`；服务端（在 workerd 里）和网页（在 Chrome 里）暂时没算。
 
