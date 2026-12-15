@@ -43,6 +43,7 @@ import { files } from "./files.js";
 import { avatars } from "./avatars.js";
 import { ai } from "./ai.js";
 import { devices } from "./devices.js";
+import { removals } from "./removals.js";
 import { history } from "./history.js";
 import { push } from "./push.js";
 import { invites } from "./invites.js";
@@ -115,6 +116,7 @@ app.route("/api/keypackages", keypackages);
 app.route("/api/rooms", files);
 app.route("/api", avatars);
 app.route("/api", ai);
+app.route("/api", removals); // before devices: /devices/removals is not a device id
 app.route("/api", devices);
 app.route("/api", history);
 app.route("/api", push);

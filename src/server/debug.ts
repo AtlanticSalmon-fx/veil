@@ -79,6 +79,13 @@ debug.post("/debug/session-age", requireUser, async (c) => {
   return c.json({ ok: true });
 });
 
+// Debug only: pretend one of the caller's devices was last opened `days` days ago.
+debug.post("/debug/device-age", requireUser, async (c) => {
+  const days = Number(c.req.query("days")) || 0;
+  await c.env.DB.prepare("UPDATE devices SET last_seen = ? WHERE id=? AND user=?").bind(Date.now() - days * DAY, c.req.query("device") ?? "", c.var.user).run();
+  return c.json({ ok: true });
+});
+
 // Debug only: dump what the server stores so tests can prove it is
 // ciphertext. Off unless VEIL_DEBUG=1 (local `npm run dev`); 404 in production.
 // Debug only: this room's storage caps (room.ts admit), MB; 0 = back to the settings.

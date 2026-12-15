@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { renderSVG } from "uqr";
 import {
-  approveDevice, createDeviceLink, declineHistoryTo, denyDevice, guard, listPasskeys, loadDevices, refreshLinks, removePasskey, requestHistoryAgain, revokeDevice, sendHistoryTo, ssoLinkAccount, ssoName, syncLive, toast, ui,
+  approveDevice, approveRemoval, createDeviceLink, denyRemoval, declineHistoryTo, denyDevice, guard, listPasskeys, loadDevices, refreshLinks, removePasskey, requestHistoryAgain, revokeDevice, sendHistoryTo, ssoLinkAccount, ssoName, syncLive, toast, ui,
 } from "../session.js";
 import type { PasskeyInfo } from "../../src/client/account.js";
 import type { DeviceLink } from "../../src/client/device.js";
+import { REMOVAL_CONFIRM_DAYS } from "../../src/shared/identity.js";
 import { Building2, FingerprintPattern as Fingerprint, History, MonitorSmartphone, Plus, X } from "@lucide/vue";
 import { $t, locale } from "../i18n/index.js";
 
@@ -97,6 +98,23 @@ const revoke = (id: string) => {
     if (await revokeDevice(id)) toast($t("已移除这台设备"));
   });
 };
+// An account without passkeys: another device confirms a removal, if there is
+// one that was opened lately (the server decides; this only picks the words).
+const otherConfirms = computed(() => {
+  const since = Date.now() - REMOVAL_CONFIRM_DAYS * 86400_000;
+  return active.value.some((d) => d.id !== ui.devices.current && d.id !== confirmRevoke.value && (d.lastSeen ?? 0) >= since);
+});
+const toConfirm = computed(() => ui.removals.filter((r) => r.canConfirm));
+const asked = computed(() => ui.removals.filter((r) => r.mine));
+// The device list is further down: bring "waiting for another device" into view when it appears.
+watch(() => asked.value.length, async (n, before) => {
+  if (n <= before) return;
+  await nextTick();
+  document.querySelector("#devicesPanel .removal-waiting")?.scrollIntoView({ block: "nearest" });
+});
+const minutes = (t: number) => Math.max(1, Math.ceil((t - now.value) / 60_000));
+const okRemoval = (r: (typeof ui.removals)[number]) => run(() => approveRemoval(r));
+const noRemoval = (r: (typeof ui.removals)[number]) => run(() => denyRemoval(r));
 const addDevice = () => run(async () => (link.value = await createDeviceLink()));
 const copy = () => link.value && navigator.clipboard?.writeText(link.value.url).then(() => toast($t("链接已复制")));
 const approve = (l: DeviceLink) =>
@@ -150,6 +168,24 @@ const deny = (l: DeviceLink) =>
         </div>
       </div>
 
+      <div v-for="r in toConfirm" :key="r.id" class="pending removal-request" :data-removal="r.id">
+        <b>{{ $t('你的设备「{by}」请求移除设备「{target}」', { by: r.byLabel, target: r.targetLabel }) }}</b>
+        <p class="small">
+          {{ $t('如果是你本人刚在那台设备上点的移除，就同意。同意后，「{target}」会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。不是你本人操作的请拒绝。', { target: r.targetLabel }) }}
+        </p>
+        <div class="row">
+          <button class="danger approve-removal" :disabled="busy" @click="okRemoval(r)">{{ $t('同意移除') }}</button>
+          <button class="deny-removal" :disabled="busy" @click="noRemoval(r)">{{ $t('拒绝') }}</button>
+        </div>
+      </div>
+      <div v-for="r in asked" :key="r.id" class="pending removal-waiting" :data-removal="r.id">
+        <b>{{ $t('正在等你的另一台设备确认移除「{target}」', { target: r.targetLabel }) }}</b>
+        <p class="small">
+          {{ $t('请在你的另一台设备上打开 Veil，在弹出的请求里点「同意移除」。{n} 分钟内有效。', { n: minutes(r.expiresAt) }) }}
+        </p>
+        <button class="link small cancel-removal" :disabled="busy" @click="noRemoval(r)">{{ $t('取消') }}</button>
+      </div>
+
       <div v-for="r in ui.historyRequests" :key="r.device" class="pending history-request" :data-device="r.device">
         <b class="row"><History :size="16" />{{ $t('你的新设备「{label}」想要聊天记录', { label: r.label }) }}</b>
         <p class="small">
@@ -176,8 +212,11 @@ const deny = (l: DeviceLink) =>
           </button>
         </li>
       </ul>
-      <p v-if="confirmRevoke && linked" class="small warn">
-        {{ $t('需要回{name}重新登录一次来确认：页面会离开一下再回来。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。', { name: ssoName() }) }}
+      <p v-if="confirmRevoke && linked && otherConfirms" class="small warn">
+        {{ $t('需要在你的另一台设备上确认：那台设备上会弹出请求，点「同意移除」后才生效。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。') }}
+      </p>
+      <p v-else-if="confirmRevoke && linked" class="small warn">
+        {{ $t('需要回{name}确认一次（可能要重新登录）：页面会离开一下再回来。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。', { name: ssoName() }) }}
       </p>
       <p v-else-if="confirmRevoke" class="small warn">
         {{ $t('需要用 passkey（指纹、面容或 PIN）确认。移除后，那台设备会立刻退出登录，并从你所有的群里移出；如果它还联网，本机的密钥和聊天记录也会被清除。不能撤销。') }}

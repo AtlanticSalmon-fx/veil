@@ -25,7 +25,7 @@ import {
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
 import { safetyNumber } from "../shared/safety.js";
-import { addPasskeyMessage, certMessage, checkLeaf, decodeIdentity, encodeIdentity, verify } from "../shared/identity.js";
+import { addPasskeyMessage, certMessage, checkLeaf, decodeIdentity, encodeIdentity, removeDeviceMessage, verify } from "../shared/identity.js";
 import { MemoryStore, type Store } from "./store.js";
 import { type HistoryPayload } from "./history.js";
 import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
@@ -84,6 +84,18 @@ export interface MyDevice {
 }
 
 /** A new device waiting for approval (see devices.ts on the server). */
+/** One of my devices asked to remove another one; a third one confirms (server/removals.ts). */
+export interface DeviceRemoval {
+  id: string;
+  /** The device to remove, and the device that asked. */
+  target: string;
+  by: string;
+  targetLabel: string;
+  byLabel: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export interface DeviceLink {
   id: string;
   kind: "qr" | "request";
@@ -614,6 +626,36 @@ export class VeilDevice {
    */
   async revokeDevice(id: string, proof?: { flowId: string; response: unknown }): Promise<void> {
     await this.json("DELETE", `/api/devices/${encodeURIComponent(id)}`, proof ?? {});
+  }
+
+  /**
+   * An account that signs in through the identity provider: ask my other
+   * devices to confirm removing one (server/removals.ts). `provider`: no
+   * other device can, confirm at the provider instead and then revokeDevice().
+   */
+  async requestRemoval(id: string): Promise<{ id: string; expiresAt: number } | { provider: true }> {
+    return this.json("POST", "/api/devices/removals", { device: id });
+  }
+
+  /** Removals waiting for one of my devices to say yes. */
+  async pendingRemovals(): Promise<DeviceRemoval[]> {
+    return (await this.json<{ removals: DeviceRemoval[] }>("GET", "/api/devices/removals")).removals;
+  }
+
+  /** How a removal I asked for ended. */
+  async removalStatus(id: string): Promise<"waiting" | "done" | "denied" | "expired"> {
+    return (await this.json<{ status: "waiting" | "done" | "denied" | "expired" }>("GET", `/api/devices/removals/${encodeURIComponent(id)}`)).status;
+  }
+
+  /** Say yes to a removal another of my devices asked for, signed with this device's key. */
+  async approveRemoval(r: Pick<DeviceRemoval, "id" | "target">): Promise<void> {
+    const sig = toB64(await this.impl.signature.sign(this.deviceKey.signKey, removeDeviceMessage(this.name, r.id, r.target)));
+    await this.json("POST", `/api/devices/removals/${encodeURIComponent(r.id)}/approve`, { sig });
+  }
+
+  /** Say no (or, on the device that asked, take it back). */
+  async denyRemoval(id: string): Promise<void> {
+    await this.json("POST", `/api/devices/removals/${encodeURIComponent(id)}/deny`);
   }
 
   /** Start linking a new device by QR code / link. */

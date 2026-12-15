@@ -6,7 +6,8 @@
 //   - linked accounts: no passkey sign-in, no recovery around the provider
 //   - required mode: passkey registration closed; an older account can only
 //     link itself, and linking needs the identity key's signature
-//   - removing a device: confirmed by a fresh sign-in at the provider
+//   - removing a device: confirmed on another device (signed with its key);
+//     with no other device, by going to the provider and back
 //   - what must not work: a callback in another browser, a wrong state, a
 //     used code, ID tokens with a wrong nonce / audience / issuer / key /
 //     algorithm, expired ones, a missing required claim
@@ -22,6 +23,7 @@ import * as account from "../src/client/account.ts";
 import { VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import { identityFromPhrase, newRecoveryPhrase } from "../src/shared/recovery.ts";
+import { generateIdentityKey, removeDeviceMessage, sign } from "../src/shared/identity.ts";
 import { claimsOk, parseRequire, sharedIssuerProblem } from "../src/server/ssoConfig.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 import { startIdp } from "./fake-idp.ts";
@@ -212,6 +214,80 @@ async function main() {
   const reuse = await a1.call(`/devices/${aDev1.id}`, "DELETE", {});
   check("再次确认通过后移除设备成功；这次确认只能用一次", "stepUp" in su && (await aDev1.myDevices()).devices.find((d) => d.id === aDev2.id)?.revokedAt != null && reuse.status !== 200);
   check("没关联的账号不能发起再次确认（409）", (await d1.call("/sso/start", "POST", { purpose: "stepup" })).status === 409);
+
+  // ---- removing a device: confirmed on another device -----------------------------------------
+  // Alice has one device left (aDev1). Three more: aDev3 asks, aDev4 confirms, aDev5 is removed.
+  const more = async () => {
+    const b = browser(REQ);
+    idp.state.next = { sub: aliceSub, claims: {}, authTime: undefined };
+    await signIn(b);
+    const d = device(b, alice.name, await account.unlockWithPhrase(alice.phrase, aMe!.identityKey));
+    await d.init();
+    return { b, d };
+  };
+  const [x3, x4, x5] = [await more(), await more(), await more()];
+  const waitingFor = async (d: VeilDevice) => (await d.pendingRemovals()).map((r) => r.id);
+  const gone = async (id: string) => (await aDev1.myDevices()).devices.find((d) => d.id === id)?.revokedAt != null;
+  const asked = await x3.d.requestRemoval(x5.d.id);
+  check("有别的设备能确认时：发起移除得到一个等待中的请求，别的设备看得到，设备还在", "id" in asked && (await waitingFor(x4.d)).includes((asked as { id: string }).id) && !(await gone(x5.d.id)), JSON.stringify(asked));
+  const reqId = (asked as { id: string }).id;
+  const listed = (await x4.d.pendingRemovals())[0];
+  check("请求里写明哪台设备要移除哪台", listed.target === x5.d.id && listed.by === x3.d.id && !!listed.targetLabel && !!listed.byLabel, JSON.stringify(listed));
+  // Going to the provider instead does not count while another device can confirm.
+  idp.state.next = { sub: aliceSub, claims: {}, authTime: undefined };
+  await signIn(x3.b, "stepup");
+  const around = await x3.b.call(`/devices/${x5.d.id}`, "DELETE", {});
+  check("有别的设备能确认时：回单位账号重新登录也不能直接移除（401，要在另一台设备上确认）", around.status === 401 && around.body.otherDevice === true && !(await gone(x5.d.id)), JSON.stringify(around));
+  const self = await err(x3.d.approveRemoval({ id: reqId, target: x5.d.id }));
+  const victim5 = await err(x5.d.approveRemoval({ id: reqId, target: x5.d.id }));
+  check("发起的那台和要被移除的那台都不能自己确认（403）", self.startsWith("403") && victim5.startsWith("403") && !(await gone(x5.d.id)), `${self} / ${victim5}`);
+  const unsigned = await x4.b.call(`/devices/removals/${reqId}/approve`, "POST", {});
+  const wrongSig = await x4.b.call(`/devices/removals/${reqId}/approve`, "POST", { sig: await sign(await generateIdentityKey(), removeDeviceMessage(alice.name, reqId, x5.d.id)) });
+  check("只有会话、没有这台设备密钥的签名不能确认（403）；别的设备的签名也不行", unsigned.status === 403 && wrongSig.status === 403 && !(await gone(x5.d.id)), `${unsigned.status} ${wrongSig.status}`);
+  await device(d1, dup.name, dup.keyPair).init(); // a passkey account on the same site, with a device
+  const outsider = await d1.call(`/devices/removals/${reqId}/approve`, "POST", { sig: "x" });
+  check("别的账号看不到也确认不了这个请求（404）", outsider.status === 404 && (await d1.call("/devices/removals")).body.removals?.length === 0, JSON.stringify(outsider));
+  await x4.d.approveRemoval({ id: reqId, target: x5.d.id });
+  const twice = await err(x4.d.approveRemoval({ id: reqId, target: x5.d.id }));
+  check("另一台设备用自己的密钥签名确认：设备被移除，请求不能再用，发起方查到结果", (await gone(x5.d.id)) && twice.startsWith("404") && (await x3.d.removalStatus(reqId)) === "done" && (await waitingFor(x4.d)).length === 0, twice);
+  check("被移除的设备的会话已失效", (await x5.b.call("/devices")).status === 401);
+  // Declined, and taken back.
+  const r2 = (await x3.d.requestRemoval(x4.d.id)) as { id: string };
+  await aDev1.denyRemoval(r2.id);
+  const afterNo = await err(aDev1.approveRemoval({ id: r2.id, target: x4.d.id }));
+  check("另一台设备拒绝：设备还在，请求作废，发起方查到「被拒绝」", !(await gone(x4.d.id)) && afterNo.startsWith("404") && (await x3.d.removalStatus(r2.id)) === "denied", afterNo);
+  const r3 = (await x3.d.requestRemoval(x4.d.id)) as { id: string };
+  const r4 = (await x3.d.requestRemoval(x4.d.id)) as { id: string };
+  check("同一台设备再发起一次：前一个请求作废，只剩新的", (await x3.d.removalStatus(r3.id)) === "denied" && (await waitingFor(aDev1)).join() === r4.id);
+  await x3.d.denyRemoval(r4.id);
+  check("发起方可以自己取消", (await waitingFor(aDev1)).length === 0 && !(await gone(x4.d.id)));
+  check("不能请求移除自己（400）、不存在或别人的设备（404）；passkey 账号不走这条路（409）",
+    (await x3.b.call("/devices/removals", "POST", { device: x3.d.id })).status === 400 &&
+      (await x3.b.call("/devices/removals", "POST", { device: x5.d.id })).status === 404 &&
+      (await x3.b.call("/devices/removals", "POST", { device: oldDev.id })).status === 404 &&
+      (await d1.call("/devices/removals", "POST", { device: "x" })).status === 409);
+
+  // ---- no other device to confirm: the provider, as before ---------------------------------------
+  // The other devices have not been opened for a long time: they are not waited for.
+  for (const d of [aDev1, x4.d]) await x3.b.call(`/debug/device-age?days=31&device=${d.id}`, "POST");
+  const alone = await x3.d.requestRemoval(x4.d.id);
+  check("别的设备都很久没打开过（31 天）：不等它们，改为回单位账号确认", "provider" in alone, JSON.stringify(alone));
+  const bare3 = await x3.b.call(`/devices/${x4.d.id}`, "DELETE", {});
+  check("这时只有会话仍然不行（401）", bare3.status === 401 && bare3.body.otherDevice === undefined && !(await gone(x4.d.id)));
+  // A provider that does not say when the person signed in (Google): coming back from it is enough.
+  idp.state.noAuthTime = true;
+  idp.state.next = { sub: bobSub, claims: {}, authTime: undefined };
+  const other2 = await err(signIn(x3.b, "stepup"));
+  idp.state.next = { sub: aliceSub, claims: {}, authTime: undefined };
+  const su2 = await signIn(x3.b, "stepup");
+  await x3.d.revokeDevice(x4.d.id);
+  idp.state.noAuthTime = false;
+  check("单位账号不说登录时间（像 Google）：跳回来就算确认，设备被移除；用别人的单位账号仍然不算", "stepUp" in su2 && other2.startsWith("403") && (await gone(x4.d.id)), other2);
+  await x3.b.call(`/debug/device-age?days=29&device=${aDev1.id}`, "POST");
+  const x6 = await more();
+  const near = await x3.d.requestRemoval(x6.d.id);
+  check("29 天前打开过的设备还算能确认", "id" in near, JSON.stringify(near));
+  if ("id" in near) await x3.d.denyRemoval(near.id);
 
   // ---- what must not work --------------------------------------------------------------------
   const victim = browser(REQ);
@@ -463,6 +539,50 @@ async function main() {
   await p1.waitForFunction(() => document.querySelector(".toast")?.textContent?.includes("已移除这台设备"), null, { timeout: 30000 });
   const left = (await p1.evaluate(() => fetch("/api/devices").then((r) => r.json()))) as { devices: { revokedAt: number | null }[] };
   check("网页：移除设备时回单位账号确认一次，回来后设备已移除", warn.includes("单位账号") && idp.state.authorize.at(-1)?.prompt === "login" && left.devices.filter((d) => !d.revokedAt).length === 1, warn.slice(0, 40));
+
+  // With more devices, another one confirms: no trip to the provider.
+  const join = async () => {
+    idp.state.next = { sub: carolSub, claims: {}, authTime: undefined };
+    const ctx = await chrome.newContext({ locale: "zh-CN", deviceScaleFactor: process.env.VEIL_SHOTS ? 2 : 1, extraHTTPHeaders: { "x-veil-sso": REQ } });
+    const p = await open(ctx);
+    await p.goto(`${BASE}/`);
+    await ready(p, "auth");
+    await p.click("#ssoLogin");
+    await ready(p, "unlock");
+    await p.fill("#unlockPhrase", words.join(" "));
+    await p.click("#unlock");
+    await ready(p, "chat");
+    return p;
+  };
+  const p6 = await join(); // will be removed
+  const p7 = await join(); // confirms
+  const trips = idp.state.authorize.length;
+  await p1.reload();
+  await ready(p1, "chat");
+  await p1.click("#devicesBtn");
+  await p1.waitForSelector("#devicesPanel .revoke");
+  await p1.click("#devicesPanel .revoke");
+  const warn2 = (await p1.textContent("#devicesPanel .warn")) ?? "";
+  await p1.click("#devicesPanel .revoke");
+  await p1.waitForSelector("#devicesPanel .removal-waiting");
+  await p7.waitForSelector("#devicesPanel .removal-request", { timeout: 30000 });
+  const ask = (await p7.textContent("#devicesPanel .removal-request")) ?? "";
+  check("网页：有别的设备时，移除改为在另一台设备上确认：这边显示在等，那边自动弹出请求；没去单位账号",
+    warn2.includes("另一台设备") && ask.includes("请求移除设备") && idp.state.authorize.length === trips && (await p6.locator("#devicesPanel .removal-request").count()) === 0, ask.slice(0, 50));
+  await shot(p1, "removal-waiting");
+  await shot(p7, "removal-request");
+  await p7.click("#devicesPanel .deny-removal");
+  await p1.waitForFunction(() => document.querySelector(".toast")?.textContent?.includes("拒绝了移除"), null, { timeout: 30000 });
+  const kept = (await p1.evaluate(() => fetch("/api/devices").then((r) => r.json()))) as { devices: { revokedAt: number | null }[] };
+  check("网页：另一台设备点「拒绝」：设备还在，发起的那边被告知", kept.devices.filter((d) => !d.revokedAt).length === 3 && (await p1.locator("#devicesPanel .removal-waiting").count()) === 0);
+  await p1.click("#devicesPanel .revoke");
+  await p1.click("#devicesPanel .revoke");
+  await p7.waitForSelector("#devicesPanel .removal-request", { timeout: 30000 });
+  await p7.click("#devicesPanel .approve-removal");
+  await p1.waitForFunction(() => document.querySelector(".toast")?.textContent?.includes("已移除「"), null, { timeout: 30000 });
+  await ready(p6, "auth").catch(() => {});
+  const left2 = (await p1.evaluate(() => fetch("/api/devices").then((r) => r.json()))) as { devices: { revokedAt: number | null }[] };
+  check("网页：另一台设备点「同意移除」后设备被移除，发起的那边马上知道，被移除的设备退出", left2.devices.filter((d) => !d.revokedAt).length === 2 && (await p1.locator("#devicesPanel .removal-waiting").count()) === 0 && (await meOf(p6)).user === null);
 
   // An account from before SSO: signs in with its passkey, must link, links.
   const ctx3 = await chrome.newContext({ locale: "zh-CN" });

@@ -30,6 +30,7 @@ export async function tidyMetadata(db: D1Database, now = Date.now()): Promise<Re
     // Sign-ins at the identity provider that were never finished (sso.ts): ten minutes.
     ["ssoFlows", db.prepare("DELETE FROM sso_flows WHERE expires_at < ?").bind(now)],
     ["deviceLinks", db.prepare("DELETE FROM device_links WHERE expires_at < ?").bind(now - HOUR)],
+    ["deviceRemovals", db.prepare("DELETE FROM device_removals WHERE expires_at < ?").bind(now - HOUR)],
     ["roomLinks", db.prepare("DELETE FROM room_links WHERE expires_at < ?").bind(now)],
     // Requests older than this are no longer offered to other devices (history.ts).
     ["historyRequests", db.prepare("DELETE FROM history_requests WHERE created_at < ?").bind(now - HISTORY_KEEP_MS)],

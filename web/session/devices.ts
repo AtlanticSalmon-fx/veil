@@ -42,7 +42,44 @@ export async function refreshLinks() {
   const fresh = ui.pendingLinks.filter((l) => l.status === "claimed" && !before.has(l.id));
   // Where it can be approved, the devices panel opens by itself (ChatScreen).
   if (fresh.length && !device.canApprove) toast($t("有新设备请求加入：「{label}」。请在输入过恢复密钥的设备上确认。", { label: fresh[0].label ?? "" }));
+  await refreshRemovals();
   await refreshHistoryRequests();
+}
+
+// ---- removing a device, confirmed on another device ----------------------------
+//
+// An account that signs in through the identity provider has no passkey to
+// confirm with: one device asks, another one says yes (src/server/removals.ts).
+
+/** Removals waiting for a yes. On the device that asked, also says how one ended. */
+async function refreshRemovals() {
+  if (!device || !ui.me?.sso?.linked) return;
+  const me = device.id;
+  const list = await device.pendingRemovals();
+  const ended = ui.removals.filter((r) => r.mine && !list.some((x) => x.id === r.id));
+  ui.removals = list.map((r) => ({ ...r, mine: r.by === me, canConfirm: r.by !== me && r.target !== me }));
+  for (const r of ended) {
+    const status = await device.removalStatus(r.id).catch(() => "waiting" as const);
+    if (status === "done") {
+      ui.devices.list = (await device.myDevices()).devices;
+      toast($t("已移除「{label}」", { label: r.targetLabel }));
+    } else if (status === "denied") toast($t("你的另一台设备拒绝了移除「{label}」", { label: r.targetLabel }));
+    else if (status === "expired") toast($t("没有设备确认，「{label}」没有移除。可以再试一次。", { label: r.targetLabel }));
+  }
+}
+
+/** Another device asked to remove one: yes, signed with this device's key. */
+export async function approveRemoval(r: { id: string; target: string; targetLabel: string }) {
+  await device!.approveRemoval(r);
+  toast($t("已移除「{label}」", { label: r.targetLabel }));
+  await loadDevices();
+}
+
+/** No; on the device that asked: never mind. */
+export async function denyRemoval(r: { id: string }) {
+  ui.removals = ui.removals.filter((x) => x.id !== r.id);
+  await device!.denyRemoval(r.id);
+  await refreshLinks();
 }
 
 // ---- chat history for a new device ---------------------------------------------
@@ -135,12 +172,19 @@ export async function removePasskey(id: string) {
 /** The device to remove once the person is back from confirming at the identity provider. */
 const SSO_REVOKE = "veil:ssoRevoke";
 
-/** Resolves to false when the device is not removed yet: the person is confirming in the phone's browser first. */
+/** Resolves to false when the device is not removed yet: another device, or the person in the phone's browser, confirms first. */
 export async function revokeDevice(id: string): Promise<boolean> {
-  // An account linked to the identity provider has no passkey: it confirms
-  // by signing in there again. The page leaves and comes back (/#sso), and
-  // resumeSsoRevoke() then removes the device.
+  // An account linked to the identity provider has no passkey: another of
+  // its devices confirms, and the device is removed when that one says yes
+  // (refreshRemovals() hears of it). Only when no other device can does it
+  // confirm by signing in at the provider again: the page leaves and comes
+  // back (/#sso), and resumeSsoRevoke() then removes the device.
   if (ui.me?.sso?.linked) {
+    const r = await device!.requestRemoval(id);
+    if (!("provider" in r)) {
+      await refreshLinks();
+      return false;
+    }
     sessionStorage.setItem(SSO_REVOKE, id);
     await goToProvider("stepup"); // only comes back inside the phone app, where the browser took over
     return false;

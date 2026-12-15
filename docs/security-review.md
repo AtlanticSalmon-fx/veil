@@ -72,7 +72,7 @@ All `/api/*` responses now carry `X-Content-Type-Options: nosniff`, `Referrer-Po
 
 - **Sessions**: 256-bit random tokens, stored only as SHA-256, with `__Host-` + `HttpOnly` + `Secure` + `SameSite=Strict`; signing out and revocation delete the session.
 - **CSRF**: endpoints that change data, and the WebSocket, check `Origin`. The anonymous send endpoint takes no cookie, and its JSON requests need a CORS preflight that the server does not answer.
-- **Passkeys**: user verification is required; each challenge works once and expires after 5 minutes; removing a device requires verifying the passkey again.
+- **Passkeys**: user verification is required; each challenge works once and expires after 5 minutes; removing a device requires verifying the passkey again (an account linked to single sign-on confirms with a signature from another of its devices instead, see [sso.md](sso.md#what-people-see)).
 - **Recovery**: requires the identity key derived from the 24 words to sign a fresh challenge, so it cannot be replayed; at most 5 attempts per account per 15 minutes.
 - **Device linking**: one-time links that expire after 10 minutes; only the new device holding the secret can collect the result; both sides show a safety number for a person to compare.
 - **KeyPackage upload**: the server checks the signature, suite, identity, device certificate and lifetime; clients check again.

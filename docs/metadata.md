@@ -87,6 +87,7 @@ Items marked **changed** have been done (including what used to be open items A 
 | `auth_flows` | Passkey challenges valid for 5 minutes | Sign-in, sign-up | When the next ceremony starts | **Changed**: also swept daily |
 | `key_packages` | Each device's public KeyPackages | Being added to groups | When used or expired | Needed |
 | `devices` | Device ID, signature key, certificate, name (e.g. "Chrome · macOS", shown only to the owner), added, last opened, revoked | Certificate checks; members fetch the revocation list | Revoked devices are kept | Needed. **Changed**: "last opened" is kept by day only |
+| `device_removals` | Pending requests to remove a device (which device asked to remove which; only for accounts linked to single sign-on) | Confirming a removal on another device | Valid 10 minutes, swept daily an hour after expiry | Needed |
 | `device_links` | Pending new-device pairings (key, name) | Adding a device | Used to be deleted only at the next pairing | **Changed**: swept daily an hour after expiry |
 | `history_requests`, `history_blobs` | A new device's request for history, encrypted history bundles | History sync | 14 days | **Changed**: requests too are deleted after 14 days (handled ones used to stay) |
 | `rooms` | Group ID, owner, created, retention, disappearing timer | Permissions, expiry | When the group is deleted | Needed |

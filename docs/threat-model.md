@@ -91,7 +91,7 @@ A member can see every message in the group; that is what a chat is for. They ca
 
 **Protected**
 - Data in IndexedDB is encrypted with a non-exportable key. A disk image, a backup, or another program reading the browser's profile directory gets ciphertext.
-- A lost device can be revoked from another device. This requires verifying the passkey again (fingerprint, face or PIN); holding the cookie is not enough. (An account linked to SSO signs in at the identity provider again instead.)
+- A lost device can be revoked from another device. This requires verifying the passkey again (fingerprint, face or PIN); holding the cookie is not enough. (An account linked to SSO has no passkey: another of its devices confirms, with a signature by its device key. Without a third device it falls back to the identity provider; where the provider does not say when the person signed in, as with Google, coming back as the same account is accepted, and someone holding the cookie in a browser still signed in at the provider would pass. See [sso.md](sso.md#what-people-see).)
   Once revoked, its session ends and it is removed from every group.
 
 **Not protected**

@@ -58,7 +58,7 @@ import { unsuspend } from "./moderation.js";
 export interface SsoRoutesEnv extends AuthEnv, SsoEnv {}
 
 const FLOW_TTL = 10 * 60_000;
-/** A step-up counts only if the provider says the person signed in this recently (seconds). */
+/** A step-up from a provider that says when the person signed in counts only if that was this recently (seconds). */
 const FRESH = 5 * 60;
 // Per network address and minute. Higher than for passkeys: a whole office
 // behind one address signs in through here in the same few minutes.
@@ -209,8 +209,11 @@ sso.get("/callback", callbackLimit, async (c) => {
     if (flow.purpose === "stepup") {
       // The same provider account as the one linked, and signed in just now.
       if ((await linkedUser(c.env.DB, cfg.issuer, id.sub)) !== flow.user) return fail("other", "step-up by another provider account");
+      // Some providers (Google) neither ask again nor say when the person signed
+      // in: coming back from there as the linked account is then all there is,
+      // and devices.ts accepts it only when no other device can confirm.
       const age = Math.floor(Date.now() / 1000) - (id.authTime ?? 0);
-      if (id.authTime === null || age > FRESH || age < -60) return fail("stale", "step-up without a fresh sign-in at the provider");
+      if (id.authTime !== null && (age > FRESH || age < -60)) return fail("stale", "step-up without a fresh sign-in at the provider");
     }
     // Used once: a second callback finds the flow already answered.
     // The refresh token (if any) waits here, encrypted, until the page finishes; it is for ssoRecheck.ts.

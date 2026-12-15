@@ -77,7 +77,9 @@ In both modes the rules go by account: a linked account signs in through the IdP
 
 **An account from before SSO.** Sign in with the passkey as before. Where SSO is required, the only thing on offer is "Link …"; where it is optional, linking is under the devices panel. Linking goes to the IdP and back, and is signed with the account's identity key, so it works on a device where the account was registered or the recovery phrase was entered (elsewhere it asks for the phrase). After linking, the account's passkeys are deleted and it signs in through the IdP only. Groups and history are untouched.
 
-**Removing a device.** Passkey accounts confirm with a passkey. A linked account confirms by signing in at the IdP again: the page leaves and comes back. Veil asks the IdP to really ask again (`prompt=login`, `max_age=0`) and only accepts an answer that says the sign-in happened in the last five minutes.
+**Removing a device.** Passkey accounts confirm with a passkey. A linked account has none, and confirms **on another of its own devices** instead: choose "Remove" on one device, a request pops up on the others, and nothing happens until one of them chooses "Remove it" (within 10 minutes). The device that agrees can be neither the one that asked nor the one being removed, and it signs with its own device key, so someone who only stole a session cookie cannot remove devices.
+
+When there is no such third device (the account has two devices, or the others have not been opened for more than 30 days), Veil falls back to the IdP: the page leaves and comes back. Veil asks the IdP to really ask again (`prompt=login`, `max_age=0`). If the IdP's ID token says when the person signed in (`auth_time`), that must be within the last five minutes; if it does not (Google, for one), coming back as the same IdP account is accepted. That second case is a weaker check: someone with the session cookie, in a browser that is still signed in at the IdP, passes it. If neither way works (the only other device is lost and a third one is out of reach), an admin can still suspend the account.
 
 **Adding a device by QR code** works as before, and the new device is signed in by the device that approved it, without a trip to the IdP.
 
@@ -184,7 +186,7 @@ Turning SSO on makes the IdP trusted for *who gets in*, not for *who can read*. 
 - Issuer: `https://accounts.google.com`, and `VEIL_SSO_REQUIRE` must contain `hd=<your Workspace domain>`; the deploy refuses Google without it. Google documents `hd` as present for members of an organisation, without tying it to a scope.
 - Refresh tokens: Google does not use `offline_access`. Veil asks its way (`access_type=offline` with `prompt=consent`), which means Google's consent page appears at every sign-in. Google documents that a refresh fails with `invalid_grant` once the account is deleted or disabled, which is what locks the account here.
 - Logout notifications: not offered by Google.
-- **Likely gap: removing a device.** Veil confirms that with a fresh sign-in at the IdP (`prompt=login`, and the ID token must say when the person signed in). Google's documentation lists neither. If removing a device fails with "needs a fresh sign-in" on Google, an admin can still suspend the account; please tell us.
+- Removing a device: Google's documentation lists neither `prompt=login` nor a sign-in time (`auth_time`), so it cannot be relied on to ask again. Members confirm a removal on another of their devices; when no other device can confirm, coming back as the same Google account is accepted (see "Removing a device" above).
 
 ### Others
 
@@ -202,5 +204,6 @@ Any provider with OpenID Connect discovery, the authorization code flow and a cl
 | The Admin panel marks accounts "Cannot be checked" | The IdP gave no refresh token: allow the application `offline_access`; the person is checked from their next sign-in on |
 | People are signed out every few hours or days | The IdP's refresh tokens expire quickly; lengthen their lifetime |
 | The IdP reports that its logout notification got a 400 | Veil's log has the reason (`sso: logout notification refused: …`): commonly a token without `sub`, or clocks more than a few minutes apart |
-| Confirming a device removal fails with "needs a fresh sign-in" | The IdP did not ask the person to sign in again, or does not send `auth_time` |
+| Removing a device keeps waiting for another device | One of the other devices has to open Veil and choose "Remove it". Devices not opened for more than 30 days do not count; if none is at hand, ask an admin to suspend the account |
+| Confirming a device removal at the IdP fails with "needs a fresh sign-in" | The sign-in time the IdP sent (`auth_time`) is older than five minutes: it did not ask the person to sign in again |
 

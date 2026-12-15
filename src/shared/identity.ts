@@ -59,6 +59,15 @@ export const addPasskeyMessage = (u: string, challenge: string) => te.encode(`ve
  */
 export const linkSsoMessage = (u: string, iss: string, sub: string, challenge: string) => te.encode(`veil-sso-link-v1\0${u}\0${iss}\0${sub}\0${challenge}`);
 
+/**
+ * Signed with a device's own key to confirm that another device of the same
+ * account is removed (server/removals.ts): the confirmation comes from a
+ * device, not from whoever holds a session cookie.
+ */
+export const removeDeviceMessage = (u: string, request: string, target: string) => te.encode(`veil-remove-device-v1\0${u}\0${request}\0${target}`);
+/** A device that was not opened for this many days is not waited for to confirm a removal. */
+export const REMOVAL_CONFIRM_DAYS = 30;
+
 const ED = { name: "Ed25519" } as const;
 
 export async function generateIdentityKey(): Promise<CryptoKeyPair> {

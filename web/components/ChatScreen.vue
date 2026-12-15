@@ -73,6 +73,12 @@ watch(waitingDevices, (n, before) => {
   if (n > (before ?? 0) && ui.devices.canApprove) showDevices.value = true;
 }, { immediate: true });
 
+// The same for a device this one is asked to confirm the removal of.
+const waitingRemovals = computed(() => ui.removals.filter((r) => r.canConfirm).length);
+watch(waitingRemovals, (n, before) => {
+  if (n > (before ?? 0)) showDevices.value = true;
+}, { immediate: true });
+
 const creating = ref(false);
 const newName = ref("");
 const busy = ref(false);
