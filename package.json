@@ -101,7 +101,7 @@
     "@noble/hashes": "^2.4.0",
     "@scure/bip39": "^2.4.0",
     "@simplewebauthn/browser": "^14.2.0",
-    "@simplewebauthn/server": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "hono": "^5.0.1",
     "jsqr": "^1.4.0",
     "lowlight": "^3.3.0",
