@@ -8,6 +8,7 @@ import { VeilClient, VeilDevice, cleanReaction } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
+import { proveLink } from "../src/shared/admit.ts";
 import { confirmPhrase } from "./phrase.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
@@ -61,16 +62,18 @@ async function main() {
   const G = await a.device.createRoom();
   const A = await client(a, G);
   await A.createGroup("周末爬山");
-  const made = await json(a.fetch, `/api/rooms/${G}/links`, "POST", { days: 7 });
-  const code: string = made.body.code;
+  const made = await A.createLink(7);
+  const { code, key } = made;
+  /** Open the link, as the page does. */
+  const open = async (p: typeof b) => json(p.fetch, "/api/room-links/join", "POST", { code, proof: await proveLink(key, p.name, p.device.myIdentityKey) });
   const dump = JSON.stringify(await json(a.fetch, `/api/rooms/${G}/links`));
-  check("群主生成邀请链接；服务器只留哈希，列表里没有邀请码", made.status === 200 && /^[A-Za-z0-9_-]{22}$/.test(code) && !dump.includes(code), dump.slice(0, 120));
+  check("群主生成邀请链接；服务器只留哈希，列表里没有邀请码", /^[A-Za-z0-9_-]{22}$/.test(code) && !dump.includes(code) && !dump.includes(key), dump.slice(0, 120));
   const peek = await json(visitor().fetch, `/api/room-links/${code}`);
   const peekBad = await json(visitor().fetch, `/api/room-links/${"x".repeat(22)}`);
   check("没登录也能先看链接是否有效", peek.body.ok === true && peek.body.memberCount === 1 && peekBad.body.ok === false);
 
   const direct = await err(A.add(b.name));
-  const join = await json(b.fetch, "/api/room-links/join", "POST", { code });
+  const join = await open(b);
   const added = await waitFor(() => A.members.includes(b.name), 10000);
   const B = await client(b, G);
   const joined = await waitFor(() => !!B.state && B.groupName === "周末爬山", 10000);
@@ -84,7 +87,7 @@ async function main() {
 
   // Nobody who manages the group is online: joined when one comes back.
   A.disconnect();
-  await json(c.fetch, "/api/room-links/join", "POST", { code });
+  await open(c);
   await new Promise((r) => setTimeout(r, 500));
   const waiting = await json(c.fetch, "/api/room-invites");
   const notYet = !A.members.includes(c.name);
@@ -92,8 +95,7 @@ async function main() {
   const later = await waitFor(() => A.members.includes(c.name), 10000);
   check("没有群主或管理员在线：先显示「正在加入」，他们上线后自动进群", notYet && waiting.body.joining?.some((i: any) => i.room === G) && later, JSON.stringify(waiting.body));
 
-  const linkId = made.body.id;
-  await json(a.fetch, `/api/rooms/${G}/links/${linkId}`, "DELETE");
+  await A.revokeLink(made.id);
   const revoked = await json(d.fetch, "/api/room-links/join", "POST", { code });
   check("撤销后链接失效", revoked.status === 404 && !(await json(visitor().fetch, `/api/room-links/${code}`)).body.ok);
 
@@ -188,7 +190,7 @@ async function main() {
   await owner.p.click("#makeGroupLink");
   await owner.p.waitForSelector("#freshGroupLink .qr svg");
   const url = (await owner.p.textContent("#groupLinkUrl"))!.trim();
-  check("网页：群主在「成员」里生成邀请链接和二维码；群名只在 # 后面", /#g=[A-Za-z0-9_-]{22}&n=/.test(url) && decodeURIComponent(url).includes("读书会"), url);
+  check("网页：群主在「成员」里生成邀请链接和二维码；群名只在 # 后面", /#g=[A-Za-z0-9_-]{22}&n=[^&]+&k=[A-Za-z0-9_-]{22}$/.test(url) && decodeURIComponent(url).includes("读书会"), url);
   await owner.p.locator("#groupLinks").scrollIntoViewIfNeeded();
   await shot(owner.p, "group-link");
 
@@ -258,10 +260,20 @@ async function main() {
   const sameDm = (await owner.p.evaluate("window.veilApp.ui.activeId")) === dmId && (await owner.p.locator("#rooms li").count()) === 2;
   check("网页：再点「发消息」回到同一个私聊，不会新建", sameDm);
   // A link opened (or a QR code scanned inside Veil) while logged in: joins right away.
-  const made3 = await json(a.fetch, `/api/rooms/${G}/links`, "POST", {});
-  await guest.p.evaluate(`location.hash = "#g=${made3.body.code}&n=" + encodeURIComponent("周末爬山")`);
+  const made3 = await A.createLink();
+  await guest.p.evaluate(`location.hash = "#g=${made3.code}&n=" + encodeURIComponent("周末爬山") + "&k=${made3.key}"`);
   const scanned = await guest.p.waitForSelector(`#rooms li[data-room="${G}"], #roomTitle:has-text("周末爬山")`, { timeout: 20000, state: "attached" }).then(() => true, () => false);
   check("网页：已登录时打开链接或在 Veil 里扫码，直接进群", scanned && (await waitFor(() => A.members.length === 4, 5000)), `members=${A.members.length}`);
+  // A link without its key (from before links had one): the owner is asked.
+  await owner.p.click(`#rooms li:has-text("读书会")`);
+  await json(d.fetch, "/api/room-links/join", "POST", { code: new URLSearchParams(url.split("#")[1]).get("g") });
+  const ask = owner.p.locator(`.join-request[data-user="${d.name}"]`);
+  const asked = await ask.waitFor({ timeout: 10000 }).then(() => true, () => false);
+  await shot(owner.p, "join-request");
+  await ask.locator(".yes").click();
+  if (!(await owner.p.locator("#membersPanel").count())) await owner.p.click("#toggleMembers");
+  const letIn = await owner.p.waitForSelector(`#members li[data-user="${d.name}"]`, { timeout: 15000 }).then(() => true, () => false);
+  check("网页：找不到对应邀请的申请，群主看到一行提示，点「同意」后进群", asked && letIn && (await ask.count()) === 0, `${asked} ${letIn} ${await ask.count()}`);
   check("页面无报错", errors.length === 0, errors.join(" | ").slice(0, 300));
   await browser.close();
 

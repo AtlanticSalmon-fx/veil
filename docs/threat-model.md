@@ -55,7 +55,7 @@ This is the weakest link of end-to-end encryption on the web, and it deserves to
 - **Withholding or delaying messages**, delivering to only some members, denial of service: the server relays, and it can choose not to.
 - **Forging roles**: who is owner or admin is whatever the server says. A malicious server can make a member appear to others as the owner, and the @AI and disappearing-message settings that member sends will then be accepted.
   (That person is already a member of the group, so they do not get to see any more than before.)
-- **Getting an account added to a group**: who accepted an invitation, and who opened an invite link, is whatever the server says, and the devices of a group's owner and admins add those people without asking again. A malicious server is therefore not kept from having an account of its choosing added to a group. The same goes for one-to-one chats and your own favourites. An account added this way can read what is sent from then on, and in some cases content from before it was added. It does leave a trace: the account is in the member tree, with a notice in the chat. A change that has members' devices check for themselves who may be added is being designed.
+- **Asking for an account to be let in**: who accepted an invitation, and who opened an invite link, is whatever the server says. The devices of a group's owner and admins therefore add someone by themselves only if the group has an encrypted record of the invitation (with the person's identity key), or the person shows a signature made with a key that is in the invite link after the `#`, where the server never sees it. Anyone else shows up as a request that an owner or admin has to approve; a malicious server can make such a request up, so approve only people you know. One-to-one chats and your own favourites never take anyone else. This covers a group once the owner's and admins' devices all run this version or later: an older page still adds whoever the server names.
 
 **Protected**
 - **It cannot read past communication**: it holds ciphertext and no keys (provided it did not tamper with the page the users were running).
@@ -67,7 +67,7 @@ This is the weakest link of end-to-end encryption on the web, and it deserves to
   Until December 2026 the code covered only the new device's key, which a server could grind in minutes, and the new device took its identity key from the server unchecked;
   see [docs/advisories.md](advisories.md#2026-12-device-linking) and the [formal models](../formal/README.md).
 - **It cannot tell a device which "devices" are its own siblings**: a device checks the certificates of its own other devices (for history sync) against the identity key it knows itself, never against a directory answer.
-- **It cannot change a group's membership unseen**: only group members can make MLS commits, and all members see the same member tree (the group fingerprint in the members panel can be compared). Whoever is in a group shows in its member list, and joining shows as a notice in the chat. (Who gets added is another matter: see "Getting an account added to a group" above.)
+- **It cannot change a group's membership unseen**: only group members can make MLS commits, and all members see the same member tree (the group fingerprint in the members panel can be compared). Whoever is in a group shows in its member list, and joining shows as a notice in the chat. (Who gets added is another matter: see "Asking for an account to be let in" above.)
 
 ### 2.3 A malicious group member
 
@@ -173,7 +173,7 @@ With single sign-on ([sso.md](sso.md)) the organisation's identity provider (IdP
    The sign-up page loads Cloudflare's Turnstile script (`challenges.cloudflare.com`). It is the only third-party script on the page, and the only one the CSP allows.
    **Admins** (the first account, or `ADMINS`) can see every account's ID and registration time. For a closed circle, set `REGISTRATION=invite`.
 7. **The Workers AI path is not end-to-end encrypted** (§2.6).
-8. **Whoever holds a group invite link can join the group**: the invite code in the link (and QR code) is the credential. It lasts 7 days and admits up to 50 people by default, and the owner and admins can revoke it at any time;
+8. **Whoever holds a group invite link can join the group**: the invite code and key in the link (and QR code) are the credential; the server never sees the key. It lasts 7 days and admits up to 50 people by default, and the owner and admins can revoke it at any time;
    the server stores only the code's hash. Opening the link counts as the person's consent, so there is no further confirmation. Adding the person is still an MLS commit from the owner's or an admin's device;
    the server cannot add anyone by itself. The group name after the `#` in the link exists only in the link. Browsers do not send it to the server, but whoever the link is forwarded to can read it.
 9. **A direct message is a two-person group**: the server knows which two accounts have a direct chat (it knows every group's members anyway), and cannot see the content.

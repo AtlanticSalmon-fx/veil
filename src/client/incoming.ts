@@ -12,6 +12,8 @@ import { type CommitChanges, checkCommit } from "./commit.js";
 import { applyHookItem, applyPayload, dropDeadHooks, noteMembership } from "./apply.js";
 import { readFor } from "./older.js";
 import { noteRoster, outsider, readRemovalNote, seedAbsent } from "./roster.js";
+import { cleanProof } from "../shared/admit.js";
+import { claimed } from "./admit.js";
 import { finishUpgrade, joinNewGroup, scheduleTakeover, suspended } from "./upgrade.js";
 
 /** A log entry as the room sends it (in the backlog, or live as a "msg" frame). */
@@ -21,7 +23,7 @@ export type LogItem = Parameters<typeof handleLogItem>[1];
 export type RoomFrame =
   | { t: "members"; members: { user: string; role: Role }[]; hooks?: unknown[] }
   | { t: "welcome"; seq: number; data: string }
-  | { t: "accepted"; user: string; by?: string }
+  | { t: "accepted"; user: string; by?: string; proof?: unknown }
   | { t: "devices"; user: string }
   | { t: "retention"; days?: number; room?: number | null; server?: number; vanish?: number }
   /** more: a page; the rest comes when asked for with { t: "more", after: next } (socket.ts). */
@@ -46,8 +48,8 @@ export async function handle(c: VeilClient, msg: RoomFrame) {
     case "welcome":
       return handleWelcome(c, msg.seq, msg.data);
     case "accepted":
-      // Someone accepted an invite to this group (we are owner or admin).
-      people.addAccepted(c, String(msg.user), String(msg.by ?? ""));
+      // Someone accepted an invite to this group, or opened a link to it (we are owner or admin).
+      claimed(c, String(msg.user), String(msg.by ?? ""), cleanProof(msg.proof));
       return;
     case "devices":
       // Someone's devices changed: add the new one / remove the revoked one.
@@ -63,6 +65,9 @@ export async function handle(c: VeilClient, msg: RoomFrame) {
       c.onChange?.();
       return;
     case "backlog":
+      // Those who still wait to come in are named again after this.
+      c.claims.clear();
+      c.requests.clear();
       if (msg.expired && c.state && c.since > 0) {
         const days = c.retention?.days;
         const vanish = c.retention?.vanish || c.timer;

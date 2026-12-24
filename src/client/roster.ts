@@ -14,6 +14,7 @@
 import type { Proposal } from "ts-mls";
 import { asObj } from "../shared/wire.js";
 import { $t } from "../shared/i18n/index.js";
+import { noteAdmission, resetEpochs } from "./admit.js";
 import { type CommitChanges, addedUsers } from "./commit.js";
 import type { Leaf } from "./messages.js";
 import type { VeilClient } from "./veil.js";
@@ -38,12 +39,14 @@ export function noteRoster(c: VeilClient, before: Leaf[], out: string[] | null, 
   const removed = (u: string) => (out ? out.includes(u) : !changes || changes.removes.includes(u));
   for (const u of new Set(before.map((l) => l.user))) if (!now.has(u) && !removed(u)) c.absent.add(u);
   for (const u of [...c.absent]) if (now.has(u) || removed(u)) c.absent.delete(u);
+  noteAdmission(c, [...new Set([...before.map((l) => l.user), ...(out ?? changes?.removes ?? [])])].filter((u) => !now.has(u) && removed(u)));
 }
 
 /** The group moved to a new one (upgrade.ts): members whose devices could not come along yet. */
 export function noteLeftOut(c: VeilClient, before: Leaf[]) {
   const now = new Set(c.members);
   for (const l of before) if (!now.has(l.user)) c.absent.add(l.user);
+  resetEpochs(c);
 }
 
 /**

@@ -10,6 +10,7 @@ import { removeProposal } from "./membership.js";
 import * as membership from "./membership.js";
 import * as upgrade from "./upgrade.js";
 import * as lists from "./lists.js";
+import { claimed, recordInvite, resendAdmission } from "./admit.js";
 import { allowed } from "./roster.js";
 import type { VeilClient } from "./veil.js";
 
@@ -37,25 +38,10 @@ export async function invite(c: VeilClient, user: string): Promise<{ added: true
   const body = (await res.json().catch(() => ({}))) as { direct?: boolean; pending?: boolean; accepted?: boolean; error?: string };
   if (!res.ok) throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
   if (body.direct) return { added: true, ...(await c.add(user)) };
-  if (body.accepted) addAccepted(c, user, c.name);
+  // So that every owner's and admin's device knows the invitation is real (admit.ts).
+  if (c.state) await recordInvite(c, user);
+  if (body.accepted) claimed(c, user, c.name, null);
   return { added: false, accepted: !!body.accepted };
-}
-
-/**
- * `user` accepted an invite to this group: add them, if nobody else does
- * first. The one who invited them goes first; other owners and admins wait
- * a little, then check whether it is still needed.
- */
-export function addAccepted(c: VeilClient, user: string, by: string) {
-  if (!c.canManage || c.addingAccepted.has(user) || !allowed(c, user)) return;
-  c.addingAccepted.add(user);
-  const delay = by === c.name ? Math.random() * 300 : 1500 + Math.random() * 2500;
-  setTimeout(() => {
-    const already = c.members.includes(user) || c.leaves.some((l) => l.user === user);
-    (already || !c.state || c.removed ? Promise.resolve() : c.add(user).then(() => {}))
-      .catch((e) => c.log(`[${c.name}] adding ${user} after they accepted: ${e}`))
-      .finally(() => c.addingAccepted.delete(user));
-  }, delay);
 }
 
 /**
@@ -70,6 +56,7 @@ export async function afterAdd(c: VeilClient) {
   await lists.syncTasks(c);
   if (c.canManage && c.notice?.text) await resendNotice(c);
   if (c.canManage) await c.resendHooks();
+  if (c.canManage) await resendAdmission(c);
   await c.syncProfile(true);
   c.onAdded?.();
 }

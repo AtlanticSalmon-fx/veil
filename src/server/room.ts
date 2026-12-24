@@ -5,6 +5,7 @@
 // This file has what the worker calls and what clients send; the tables,
 // expiry, storage allowance, sockets and notifications are in room/base.ts,
 // the limits and frame types in room/protocol.ts.
+import type { LinkProof } from "../shared/admit.js";
 import { HOOKS_MAX, HOOK_ID_RE, hookBearerBytes, hookTokenHash } from "../shared/hook.js";
 import { isDeviceId } from "./devices.js";
 import { mayAdd } from "./consent.js";
@@ -318,11 +319,11 @@ export class Room extends RoomBase {
   }
 
   /** Someone accepted an invite to this room: owners and admins (online) add them. */
-  async inviteAccepted(user: string, by: string) {
+  async inviteAccepted(user: string, by: string, proof: LinkProof | null = null) {
     for (const ws of this.sockets()) {
       const a = ws.deserializeAttachment() as Attachment;
       const m = this.member(a.user);
-      if (m && m.role !== "member") this.send(ws, { t: "accepted", user, by });
+      if (m && m.role !== "member") this.send(ws, { t: "accepted", user, by, ...(proof ? { proof } : {}) });
     }
     await this.needsWork(user, true, this.managers());
   }
@@ -460,10 +461,10 @@ export class Room extends RoomBase {
     this.ctx.waitUntil(this.checkMirror().catch((e) => console.error("mirror check", e)));
     // Owners and admins: people who accepted an invite while nobody could add them.
     if (me.role !== "member") {
-      const ok = await this.env.DB.prepare("SELECT user, by FROM room_invites WHERE room=? AND status='accepted'")
+      const ok = await this.env.DB.prepare("SELECT user, by, proof FROM room_invites WHERE room=? AND status='accepted'")
         .bind(this.infoGet("id") ?? "")
-        .all<{ user: string; by: string }>();
-      for (const r of ok.results) this.send(ws, { t: "accepted", user: r.user, by: r.by });
+        .all<{ user: string; by: string; proof: string | null }>();
+      for (const r of ok.results) this.send(ws, { t: "accepted", user: r.user, by: r.by, ...(r.proof ? { proof: JSON.parse(r.proof) } : {}) });
     }
   }
 

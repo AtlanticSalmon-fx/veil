@@ -52,8 +52,8 @@ export async function refreshRoomInvites() {
 
 // ---- group invite links (src/server/links.ts) ---------------------------------------
 
-/** The link for a group invite code: what the QR code holds. */
-export const groupLinkUrl = (code: string, name: string) => `${location.origin}/#g=${code}${name ? `&n=${encodeURIComponent(name)}` : ""}`;
+/** The link for a group invite code: what the QR code holds. `key` shows the group that someone has the link (src/shared/admit.ts). */
+export const groupLinkUrl = (code: string, name: string, key: string) => `${location.origin}/#g=${code}${name ? `&n=${encodeURIComponent(name)}` : ""}&k=${key}`;
 
 export interface GroupLink {
   id: string;
@@ -66,13 +66,14 @@ export interface GroupLink {
 
 const linksPath = (room: string) => `/rooms/${encodeURIComponent(room)}/links`;
 
-/** A new invite link for a group I manage. The code is only shown now: the server keeps its hash. */
+/** A new invite link for a group I manage. The code and key are only shown now: the server keeps the code's hash, the group the key's public half. */
 export async function createGroupLink(roomId: string, days = 7): Promise<{ id: string; url: string; expiresAt: number; maxUses: number }> {
-  const r = await callApi<{ id: string; code: string; expiresAt: number; maxUses: number }>("POST", linksPath(roomId), { days });
-  return { id: r.id, url: groupLinkUrl(r.code, rooms.get(roomId)?.client.groupName ?? ""), expiresAt: r.expiresAt, maxUses: r.maxUses };
+  const c = rooms.get(roomId)!.client;
+  const r = await c.createLink(days);
+  return { id: r.id, url: groupLinkUrl(r.code, c.groupName, r.key), expiresAt: r.expiresAt, maxUses: r.maxUses };
 }
 export const groupLinksOf = (roomId: string) => callApi<{ links: GroupLink[] }>("GET", linksPath(roomId)).then((r) => r.links);
-export const revokeGroupLink = (roomId: string, id: string) => callApi("DELETE", `${linksPath(roomId)}/${encodeURIComponent(id)}`);
+export const revokeGroupLink = (roomId: string, id: string) => rooms.get(roomId)!.client.revokeLink(id);
 
 // ---- one-to-one chats -----------------------------------------------------------------
 //

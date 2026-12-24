@@ -2,6 +2,8 @@
 // bookkeeping of its connection, sends and commits, with the constructor that
 // sets it up. VeilClient extends this with the operations. Fields marked
 // @internal are used by the modules beside veil.ts, not by the interface.
+import type { LinkProof } from "../shared/admit.js";
+import { type Admission, type JoinRequest, noAdmission } from "./admit.js";
 import type { ClientState } from "ts-mls";
 import { VeilDevice, type VeilDeviceOptions } from "./device.js";
 import { type AvatarRef } from "../shared/avatar.js";
@@ -107,6 +109,12 @@ export class ClientFields {
   absentUnknown = false;
   /** A one-to-one chat: the people it is for (just me: my own room). null: a group. undefined: not known here (roster.ts). */
   only?: string[] | null;
+  /** @internal Who may be added without asking (admit.ts). */
+  admission: Admission = noAdmission();
+  /** @internal Who the server says accepted an invitation or opened a link, and is not in yet. */
+  claims = new Map<string, { by: string; proof: LinkProof | null }>();
+  /** Owner and admins: people who want to come in and whom no invitation here covers. The person decides (answerRequest). */
+  requests = new Map<string, JoinRequest>();
   /** Display names members announced in this group (encrypted; the server never sees them). */
   profiles = new Map<string, Profile>();
   /**

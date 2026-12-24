@@ -14,6 +14,7 @@
 //   - a removed member does not rejoin through an invite link
 //   - VEIL_DEBUG=1 answers on this machine's addresses only
 // Run: npm run dev  (in another shell), then npm run test:audit
+import { proveLink } from "../src/shared/admit.ts";
 import { request as httpRequest } from "node:http";
 import { createCommit, encode, mlsMessageEncoder } from "ts-mls";
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
@@ -217,14 +218,15 @@ async function main() {
   const d13 = await person();
   const dD = deviceFor(d13);
   await dD.init();
-  const link13 = await json(a.http.fetch, `/api/rooms/${ROOM}/links`, "POST", {});
-  const join1 = await json(d13.http.fetch, "/api/room-links/join", "POST", { code: link13.body.code });
+  const link13 = await A.createLink();
+  const open13 = { code: link13.code, proof: await proveLink(link13.key, d13.name, dD.myIdentityKey) };
+  const join1 = await json(d13.http.fetch, "/api/room-links/join", "POST", open13);
   const inGroup = await waitFor(() => A.members.includes(d13.name));
   await A.remove(d13.name);
   await waitFor(() => !A.members.includes(d13.name));
-  const join2 = await json(d13.http.fetch, "/api/room-links/join", "POST", { code: link13.body.code });
+  const join2 = await json(d13.http.fetch, "/api/room-links/join", "POST", open13);
   const decline13 = await json(d13.http.fetch, `/api/room-invites/${ROOM}/decline`, "POST", {});
-  const join3 = await json(d13.http.fetch, "/api/room-links/join", "POST", { code: link13.body.code });
+  const join3 = await json(d13.http.fetch, "/api/room-links/join", "POST", open13);
   await new Promise((r) => setTimeout(r, 4500)); // longer than the wait before owners and admins add someone
   check(
     "被移出群的人打开邀请链接不会自己回来",
@@ -232,9 +234,9 @@ async function main() {
     `${join1.status} ${inGroup} ${join2.status} ${join3.status} ${A.members.includes(d13.name)}`,
   );
   // An owner or admin inviting them again lifts it.
-  const again13 = await json(a.http.fetch, `/api/rooms/${ROOM}/invite`, "POST", { user: d13.name });
-  const join4 = await json(d13.http.fetch, "/api/room-links/join", "POST", { code: link13.body.code });
-  check("群主或管理员重新邀请后可以再进群", again13.status === 200 && join4.status === 200 && (await waitFor(() => A.members.includes(d13.name))), `${again13.status} ${JSON.stringify(again13.body)} ${join4.status}`);
+  await A.invite(d13.name);
+  const join4 = await json(d13.http.fetch, "/api/room-links/join", "POST", open13);
+  check("群主或管理员重新邀请后可以再进群", join4.status === 200 && (await waitFor(() => A.members.includes(d13.name))), `${join4.status}`);
 
   // 14. VEIL_DEBUG=1 (which this test server runs with) is honoured for this machine's own addresses only.
   const elsewhere = await new Promise<number>((resolve, reject) => {

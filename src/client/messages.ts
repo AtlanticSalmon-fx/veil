@@ -3,6 +3,7 @@
 // member must apply the same way, and parsePayload, which turns untrusted
 // bytes from another member into a Payload (anything odd is cut down or
 // ignored). The client that sends and receives them is veil.ts.
+import { type AdmitOp, cleanAdmitOp } from "../shared/admit.js";
 import { unpad } from "../shared/pad.js";
 import { type Wire, asObj } from "../shared/wire.js";
 import { type FileRef, isVoice, formatDuration, parseFileRef } from "./files.js";
@@ -252,6 +253,8 @@ export type Payload =
   | ({ type: "task"; ts: number; exp?: number } & TaskOp)
   /** A webhook added or deleted, or the list again for new members (shared/hook.ts); only the owner's and admins' count. */
   | ({ type: "hook"; ts: number } & HookOp)
+  /** Who may be added to the group (shared/admit.ts); only the owner's and admins' count. */
+  | ({ type: "admit"; ts: number } & AdmitOp)
   /** The sender's vote in the poll with id `target` (empty: taken back). */
   | { type: "vote"; target: string; choice: number[]; ts: number }
   /** End the poll with id `target`: its author, the owner or an admin. */
@@ -357,6 +360,10 @@ function parseObject(v: Wire): Payload {
   if (v?.type === "hook") {
     const op = cleanHookOp(v);
     return op ? { type: "hook", ts: tsOf(v.ts), ...op } : { type: "unknown" };
+  }
+  if (v?.type === "admit") {
+    const op = cleanAdmitOp(v);
+    return op ? { type: "admit", ts: tsOf(v.ts), ...op } : { type: "unknown" };
   }
   if (v?.type === "settings") {
     return { type: "settings", ai: v.ai === true, team: cleanTeamAi(v.team), ts: tsOf(v.ts), ...(v.edit === undefined ? {} : { edit: cleanEditWindow(v.edit) }) };

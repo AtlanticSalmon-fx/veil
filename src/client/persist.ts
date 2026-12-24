@@ -4,6 +4,7 @@
 // stored message by message beside it (msgKey). A new piece of room state
 // that must survive a reload: a field in SavedRoom, and a line in each of
 // restoreRoom() and snapshotRoom().
+import { type SavedAdmission, loadAdmission, saveAdmission } from "./admit.js";
 import { clientStateDecoder, clientStateEncoder, decode, encode } from "ts-mls";
 import { fromB64, toB64 } from "../shared/b64.js";
 import { cleanAvatar, type AvatarRef } from "../shared/avatar.js";
@@ -54,6 +55,8 @@ export type SavedRoom = {
   /** Members without a device in the group, and whom a one-to-one chat is for (roster.ts). */
   absent?: string[];
   only?: string[] | null;
+  /** Who may be added without asking (admit.ts). */
+  admission?: SavedAdmission;
 };
 
 /** Where a message of the history is stored (in log order). */
@@ -169,6 +172,7 @@ export function restoreRoom(c: VeilClient, saved: SavedRoom) {
   c.absent = new Set(saved.absent ?? []);
   c.absentUnknown = !!saved.state && !saved.absent;
   c.only = saved.only;
+  c.admission = loadAdmission(saved.admission);
   for (const o of saved.outbox ?? []) {
     c.pendingApp.set(o.id, { payload: o.payload });
     c.restoredOutbox.add(o.id);
@@ -202,6 +206,7 @@ export function snapshotRoom(c: VeilClient): SavedRoom {
     hookStash: c.hookStash,
     absent: c.absentUnknown ? undefined : [...c.absent],
     only: c.only,
+    admission: saveAdmission(c.admission),
     outbox: [...c.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
   };
 }

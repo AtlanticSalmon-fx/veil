@@ -61,10 +61,15 @@ export async function identityFromPhrase(phrase: string): Promise<{ keyPair: Cry
   if (!isValidPhrase(p)) throw new Error($t("恢复密钥无效：需要 24 个词，且校验位正确"));
   const entropy = mnemonicToEntropy(p, wordlist);
   const seed = hkdf(sha256, entropy, te.encode("veil"), te.encode("veil-identity-ed25519-v1"), 32);
+  entropy.fill(0);
+  return keyPairFromSeed(seed);
+}
+
+/** The Ed25519 key pair of a 32-byte seed (which is wiped). The private key is not extractable. */
+export async function keyPairFromSeed(seed: Uint8Array): Promise<{ keyPair: CryptoKeyPair; publicKey: string }> {
   const pkcs8 = new Uint8Array(PKCS8_ED25519_PREFIX.length + 32);
   pkcs8.set(PKCS8_ED25519_PREFIX);
   pkcs8.set(seed, PKCS8_ED25519_PREFIX.length);
-  entropy.fill(0);
   seed.fill(0);
 
   const ED = { name: "Ed25519" } as const;

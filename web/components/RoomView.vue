@@ -11,7 +11,7 @@ import AiSettings from "./AiSettings.vue";
 import Avatar from "./Avatar.vue";
 import SummaryDialog from "./SummaryDialog.vue";
 import TasksPanel from "./TasksPanel.vue";
-import { ArrowUp, Ban, Copy, Bot, Webhook, Flag, CheckCheck, Forward, ListPlus, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, Users, X } from "@lucide/vue";
+import { ArrowUp, Ban, Copy, Bot, Webhook, Flag, CheckCheck, Forward, ListPlus, LockKeyhole, Megaphone, MessagesSquare, Mic, Sparkles, Paperclip, Pencil, Pin, PinOff, Reply, ShieldAlert, SmilePlus, Star, Timer, MessageSquareX, UserPlus, Users, X } from "@lucide/vue";
 import ThreadPanel from "./ThreadPanel.vue";
 import PollCard from "./PollCard.vue";
 import HookCard from "./HookCard.vue";
@@ -97,6 +97,8 @@ const { allMessages, threads, mainList, messages, onScroll, reveal } = useHistor
 /** Members whose identity key showed up in another version (see SafetyDialog). */
 const keyChanged = computed(() => (void ui.tick, (c.value?.members ?? []).filter((u) => trustOf(u) === "changed")));
 const successor = computed(() => (void ui.tick, c.value?.successor && !c.value.successor.ok ? c.value.successor : null));
+/** People who want to come in and whom no invitation covers (src/client/admit.ts). */
+const requests = computed(() => (void ui.tick, c.value?.canManage ? [...c.value.requests.values()].filter((r) => !c.value!.members.includes(r.user)) : []));
 const outbox = computed(() => (void ui.tick, c.value?.outbox ?? []));
 const gone = computed(() => (void ui.tick, !!c.value && (c.value.removed || !entry.value?.info)));
 const canSend = computed(() => (void ui.tick, !!c.value?.state && !gone.value && c.value.connected));
@@ -408,6 +410,11 @@ for (const [isOpen, close] of [
           <ShieldAlert class="lead" :size="14" /><span><b>{{ $t('{names} 的身份密钥出现了另一个版本', { names: listJoin(keyChanged.map((u) => nameOf(c!, u))) }) }}</b>{{ $t('，可能有人在冒充。') }}
           <a href="#" @click.prevent="ui.verify = { user: keyChanged[0] }">{{ $t('查看并核对安全码') }}</a></span>
         </div>
+        <div v-for="r in requests" :key="r.user" class="notice join-request" :data-user="r.user">
+          <UserPlus class="lead" :size="14" /><span>{{ r.why === 'key' ? $t('{user} 想加入，但身份密钥和邀请时的不一样，可能有人在冒充。', { user: r.user }) : $t('{user} 申请加入，没有找到对应的邀请。', { user: r.user }) }}
+          <a v-if="r.why !== 'key'" href="#" class="yes" @click.prevent="guard(() => c!.answerRequest(r.user, true))()">{{ $t('同意') }}</a>
+          <a href="#" class="no" @click.prevent="guard(() => c!.answerRequest(r.user, false))()">{{ $t('忽略') }}</a></span>
+        </div>
         <div v-if="successor" id="successorNotice" class="notice">
           <ShieldAlert class="lead" :size="14" /><span>{{ $t('这个群升级加密方式时没有带上这台设备。现在群里有：{names}。确认是原来的群，再重新加入。', { names: listJoin(successor.members.map((u) => nameOf(c!, u))) }) }}
           <a href="#" @click.prevent="guard(() => c!.rejoin())()">{{ $t('重新加入') }}</a></span>
@@ -651,6 +658,7 @@ for (const [isOpen, close] of [
   background: var(--panel); border: 1px solid var(--glass-line); border-radius: 14px;
 }
 .notice b { color: var(--text); font-weight: 600; }
+.join-request a + a { margin-left: .8em; }
 .notice .lead { margin-top: 2px; color: var(--accent); }
 .notice.danger { background: var(--danger-soft); border-color: transparent; color: var(--text); }
 .notice.danger .lead { color: var(--danger); }

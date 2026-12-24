@@ -60,6 +60,7 @@ import * as compose from "./compose.js";
 import * as lists from "./lists.js";
 import * as people from "./people.js";
 import * as roster from "./roster.js";
+import * as admit from "./admit.js";
 import * as persist from "./persist.js";
 import { ClientFields } from "./clientFields.js";
 import { type Built } from "./membership.js";
@@ -636,6 +637,20 @@ export class VeilClient extends ClientFields {
    */
   async invite(user: string): Promise<{ added: true; devices: number; missing: number } | { added: false; accepted: boolean }> {
     return people.invite(this, user);
+  }
+
+  /** Owner or admin: a new invite link (its code and key are only returned here). */
+  createLink(days = 7) {
+    return admit.createLink(this, days);
+  }
+
+  revokeLink(id: string): Promise<void> {
+    return admit.revokeLink(this, id);
+  }
+
+  /** Owner or admin: let someone in `requests` into the group, or drop the request. */
+  answerRequest(user: string, yes: boolean): Promise<void> {
+    return admit.answerRequest(this, user, yes);
   }
 
   /** @internal */
