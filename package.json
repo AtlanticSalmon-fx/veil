@@ -83,6 +83,7 @@
     "test:pq": "tsx tests/pq.ts",
     "test:admit": "tsx tests/admit.ts",
     "test:roster": "tsx tests/roster.ts",
+    "test:reinit-admit": "tsx tests/reinit-admit.ts",
     "test:pq-upgrade": "tsx tests/pq-upgrade.ts",
     "test:fuzz": "tsx tests/fuzz.ts",
     "test:fuzz-server": "tsx tests/fuzz-server.ts",
