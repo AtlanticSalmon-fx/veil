@@ -1,6 +1,6 @@
 {
   "name": "veil",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "Veil: MLS end-to-end encrypted team chat on Cloudflare Workers + Durable Objects",
   "scripts": {
     "build": "vite build",
