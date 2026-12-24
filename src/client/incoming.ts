@@ -23,7 +23,8 @@ export type RoomFrame =
   | { t: "accepted"; user: string; by?: string }
   | { t: "devices"; user: string }
   | { t: "retention"; days?: number; room?: number | null; server?: number; vanish?: number }
-  | { t: "backlog"; items: LogItem[]; expired?: boolean }
+  /** more: a page; the rest comes when asked for with { t: "more", after: next } (socket.ts). */
+  | { t: "backlog"; items: LogItem[]; expired?: boolean; more?: boolean; next?: number }
   | ({ t: "msg" } & LogItem)
   | { t: "ok"; id: string }
   | { t: "reject"; id: string; reason?: string; error?: string }
@@ -75,6 +76,7 @@ export async function handle(c: VeilClient, msg: RoomFrame) {
         );
       }
       for (const item of msg.items) await handleLogItem(c, item);
+      if (msg.more) return; // the last page is still to come
       if (c.liveHooks && c.state) dropDeadHooks(c, c.liveHooks);
       // Saved outbox entries the server never stored: send them again.
       for (const id of c.restoredOutbox) {

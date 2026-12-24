@@ -14,6 +14,17 @@ import type { Lang } from "../../shared/i18n/index.js";
  * the forward-secrecy window small while removing most resends.
  */
 export const APP_EPOCH_GRACE = 1;
+/**
+ * A device that was away gets what it missed in pages of about this many
+ * bytes (one entry may go over it), asking for the next when it has read
+ * one: the WebSocket limit is 32 MiB, and the object's memory 128 MB.
+ */
+export const BACKLOG_PAGE = 4 * 1024 * 1024;
+/** Wait this long before copying the member list to D1 again when that failed; doubled each time, up to MIRROR_RETRY_MAX_MS. */
+export const MIRROR_RETRY_MS = 30_000;
+export const MIRROR_RETRY_MAX_MS = 3600_000;
+/** How often, at most, a device that connects makes the room compare its member list with D1's copy. */
+export const MIRROR_CHECK_MS = 3600_000;
 /** Largest chat message a client may send, base64 (attachments go to R2, not here). */
 export const MAX_FRAME = 256 * 1024;
 /**
@@ -117,7 +128,7 @@ export type ClientMsg =
   /**
    * joined: whether this device is already in the MLS group (has state).
    * caps: what this client understands beyond commits and chat messages
-   * ("hook": webhook notifications in the log).
+   * ("hook": webhook notifications in the log; "pages": a backlog in pages).
    */
   | { t: "hello"; since: number; joined?: boolean; caps?: string[] }
   | {
@@ -140,6 +151,8 @@ export type ClientMsg =
       /** This commit starts the group the pending ReInit announced. */
       newGroup?: boolean;
     }
+  /** The next page of the backlog, after this entry (the last page's `next`). */
+  | { t: "more"; after: number }
   /** This device joined the group from the Welcome at `seq` (and saved its state): forget the Welcome. */
   | { t: "joined"; seq: number }
   | { t: "app"; id: string; epoch: number; data: string }
@@ -157,7 +170,7 @@ export type ClientMsg =
 
 export type SealedResult = { status: number; body: { ok?: boolean; seq?: number; error?: string; reason?: string; epoch?: number } };
 
-export type Attachment = { user: string; device: string; ready: boolean; away?: boolean; lang?: Lang; /** Understands log entries of kind "hook". */ hooks?: boolean };
+export type Attachment = { user: string; device: string; ready: boolean; away?: boolean; lang?: Lang; /** Understands log entries of kind "hook". */ hooks?: boolean; /** Reading its backlog page by page: new entries reach it as part of that. */ paging?: boolean };
 
 export type LogRow = { seq: number; kind: string; epoch: number; sender: string; device: string | null; data: string; id: string | null; at: number; changes: string | null };
 /**

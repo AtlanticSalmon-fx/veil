@@ -41,6 +41,7 @@ const SUITES = [
   { name: "chatlist", server: false, chrome: false },
   { name: "e2e", server: true, chrome: false },
   { name: "older", server: true, chrome: false },
+  { name: "backlog", server: true, chrome: false },
   { name: "selfhost", server: true, chrome: false, only: "workerd" },
   { name: "devices", server: true, chrome: false },
   { name: "pq", server: true, chrome: false },

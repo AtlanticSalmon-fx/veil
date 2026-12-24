@@ -25,8 +25,9 @@ export function connect(c: VeilClient): Promise<void> {
     // The socket went before the backlog came (dropped() below).
     c.openFailed = () => backlogSeen || reject(new Error(`cannot connect to room ${c.room}`));
     ws.onopen = () => {
-      // caps: kinds of log entry this client knows beyond commits and chat messages.
-      ws.send(JSON.stringify({ t: "hello", since: c.since, joined: !!c.state, caps: ["hook"] }));
+      // caps: kinds of log entry this client knows beyond commits and chat
+      // messages ("hook"), and that it can take the backlog in pages.
+      ws.send(JSON.stringify({ t: "hello", since: c.since, joined: !!c.state, caps: ["hook", "pages"] }));
       if (c.away) ws.send(JSON.stringify({ t: "away", away: true }));
     };
     ws.onerror = (e) => {
@@ -48,6 +49,13 @@ export function connect(c: VeilClient): Promise<void> {
       }
       c.enqueue(() => handle(c, msg)).catch((e) => c.fail(e));
       if (msg.t === "msg") c.onActivity?.();
+      if (msg.t === "backlog" && msg.more) {
+        // One page read (or, if something in it failed, reported): the next.
+        c.enqueue(async () => {
+          if (c.ws === ws && ws.readyState === 1) ws.send(JSON.stringify({ t: "more", after: msg.next }));
+        });
+        return;
+      }
       if (msg.t === "backlog" && !backlogSeen) {
         backlogSeen = true;
         c.retryMs = 1000;
