@@ -4,6 +4,61 @@
 
 Problems found in Veil's own protocol, and what to do about them. Report new ones privately: see [SECURITY.md](../SECURITY.md).
 
+<a id="2026-12-server-added-member"></a>
+
+## 2026-12: a malicious server could get an account of its own into a group
+
+**Affected**: every version up to and including 0.6.2.
+**Fixed in**: [0.6.3](../CHANGELOG.md).
+**Who is at risk**: only users of a server whose operator is malicious, or whose Cloudflare account or deploy token was taken over. A server running the published code is not affected. A malicious server can also change the web code it serves ([threat-model.md §2.2](threat-model.md#22-an-actively-malicious-server-the-operator-or-a-compromised-cloudflare-account)), which no protocol can prevent; this problem needed no change to that code.
+**Found by**: an internal review. We know of no use of it.
+
+### What was wrong
+
+The device of an owner or admin adds someone to the encrypted group once that person has accepted an invitation or opened an invite link. That they had done so was only the server's word. A malicious server could name an account of its own, and an online device of the owner or an admin added it without asking anyone. The account could then read what was sent from then on.
+
+The same trust showed in other places:
+
+- One-to-one chats and your own favourites took a further account in the same way. A favourites room also hands its earlier content to whoever joins, so that could be read as well.
+- When adding a device of a real member, the server could hand out a key package of another account instead.
+- A device left out of a group's encryption upgrade went into whichever group the server named as the new one.
+
+None of this was invisible: the account showed in the member list, and the chat had a notice that it joined.
+
+### What changed
+
+- Inviting someone by ID leaves an encrypted record in the group, and an invite link carries a key after the `#` that the server never sees. The devices of the owner and admins add someone by themselves only with one of the two. Anyone else shows up as a request to approve or dismiss.
+- One-to-one chats and favourites take nobody else.
+- A key package has to name the person and device it was asked for.
+- A device left out of an encryption upgrade shows who is in the new group and joins only after you agree.
+
+### What to do
+
+- **If you deploy Veil**: upgrade to 0.6.3 and ask everyone to refresh the page once. A group is covered once the devices of its owner and admins all run the new version.
+- **If you manage a group**: approve only requests from people you know. If you do not trust the server you used before the upgrade, check the member lists of your groups, one-to-one chats included, and remove accounts you do not recognise.
+
+<a id="2026-12-restore"></a>
+
+## 2026-12: restoring the database brought back removed devices and suspended accounts
+
+**Affected**: every version up to and including 0.6.2 that can restore a database backup.
+**Fixed in**: [0.6.3](../CHANGELOG.md).
+**Who is at risk**: deployments that restored their database, from a backup or with Time Travel, to a point before a device was removed or an account was suspended.
+**Found by**: an internal review.
+
+### What was wrong
+
+A restore put back devices, accounts and sign-ins as they were at the restore point. A lost or stolen device removed after that point counted as valid again, its old sign-in worked, and members' devices could add it back to the groups. The documentation said such changes had to be made again, but not that this was a security matter.
+
+### What changed
+
+A restore now ends every sign-in, makes the old group invite links invalid, and keeps devices removed and accounts suspended since the restore point as they were. `--exact` on the command line turns the last part off. We tested this on local databases, not with Time Travel on Cloudflare itself.
+
+### What to do
+
+- **If you have restored a database before**: check that devices removed and accounts suspended after the restore point are still removed and suspended.
+- **After any restore**: whoever deleted a passkey because it was lost or stolen should delete it again under **My devices**. See [backup.md](backup.md).
+
 <a id="2026-12-device-registration"></a>
 
 ## 2026-12: a sign-in alone could act as one of the account's devices
