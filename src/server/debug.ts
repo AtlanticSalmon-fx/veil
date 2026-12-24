@@ -11,6 +11,9 @@ import { recheck } from "./ssoRecheck.js";
 import { ssoConfig } from "./ssoConfig.js";
 import type { Env } from "./env.js";
 
+/** Where VEIL_DEBUG=1 is honoured: this machine only (worker.ts refuses every other address). */
+export const debugHost = (hostname: string) => ["localhost", "127.0.0.1", "[::1]"].includes(hostname) || hostname.endsWith(".localhost");
+
 export const debug = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 // Scoped to the debug paths only: this app is mounted on /api next to everything else.

@@ -599,6 +599,18 @@ export class Room extends RoomBase {
       this.broadcast(this.membersFrame());
       await this.mirror();
     }
+    // Someone who was removed does not come back by opening an invite link:
+    // an owner or admin invites them again (consent.ts, links.ts).
+    if (removes.length) {
+      await this.env.DB.batch(
+        removes.map((u) =>
+          this.env.DB.prepare(
+            `INSERT INTO room_invites (room, user, by, status, created_at) VALUES (?, ?, ?, 'removed', ?)
+             ON CONFLICT(room, user) DO UPDATE SET by=excluded.by, status='removed', created_at=excluded.created_at`,
+          ).bind(roomId, u, user, now),
+        ),
+      );
+    }
     // Their invitations to this room are done with.
     if (newUsers.size) {
       await this.env.DB.batch([...newUsers].map((u) => this.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND user=?").bind(roomId, u)));

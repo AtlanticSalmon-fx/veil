@@ -10,7 +10,11 @@
 //   - passkeys: adding needs the device's signature, removing a passkey confirmation
 //   - a username listed in ADMINS cannot be registered
 //   - a room given up takes its attachments with it
+//   - binding a session to a device takes that device's signature
+//   - a removed member does not rejoin through an invite link
+//   - VEIL_DEBUG=1 answers on this machine's addresses only
 // Run: npm run dev  (in another shell), then npm run test:audit
+import { request as httpRequest } from "node:http";
 import { createCommit, encode, mlsMessageEncoder } from "ts-mls";
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
@@ -190,6 +194,56 @@ async function main() {
     up.status === 200 && before.body.rows === 1 && before.body.objects === 1 && fresh.body.id !== selfRoom && after.body.rows === 0 && after.body.objects === 0,
     `${up.status} ${JSON.stringify(before.body)} ${fresh.status} ${JSON.stringify(after.body)}`,
   );
+
+  // 12. Binding a session to a device takes a signature by that device's key.
+  const http3 = browserLikeFetch(BASE);
+  await account.login({ baseUrl: BASE, fetch: http3.fetch, authenticator: a.authn });
+  const listed = (await json(http3.fetch, `/api/users/${a.name}/devices`)).body.devices?.find((d: any) => d.id === dA.id);
+  const bare = await json(http3.fetch, "/api/devices", "POST", { sigKey: listed?.sigKey, cert: listed?.cert });
+  const wrong = await json(http3.fetch, "/api/devices", "POST", { sigKey: listed?.sigKey, cert: listed?.cert, proof: toB64(new Uint8Array(64)) });
+  const asked = await json(http3.fetch, "/api/devices", "POST", { sigKey: listed?.sigKey, cert: listed?.cert, asks: true });
+  const still = await json(http3.fetch, "/api/rooms");
+  check(
+    "登记设备：还没绑定设备的登录要带这台设备的签名",
+    bare.status === 401 && bare.body.proof === true && typeof bare.body.challenge === "string" && wrong.status === 401 && asked.body.proof === true && !asked.body.id && still.status === 403,
+    `${bare.status} ${wrong.status} ${still.status}`,
+  );
+  // The device itself (it has the key) still registers after signing in again.
+  const dA3 = new VeilDevice({ name: a.name, baseUrl: BASE, identityKey: a.keyPair, fetch: http3.fetch, wsHeaders: http3.wsHeaders, store: (dA as any).store });
+  await dA3.init();
+  check("登记设备：持有设备密钥的浏览器重新登录后照常登记", dA3.id === dA.id && (await json(http3.fetch, "/api/rooms")).status === 200, dA3.id);
+
+  // 13. Someone removed from a group does not come back through an invite link.
+  const d13 = await person();
+  const dD = deviceFor(d13);
+  await dD.init();
+  const link13 = await json(a.http.fetch, `/api/rooms/${ROOM}/links`, "POST", {});
+  const join1 = await json(d13.http.fetch, "/api/room-links/join", "POST", { code: link13.body.code });
+  const inGroup = await waitFor(() => A.members.includes(d13.name));
+  await A.remove(d13.name);
+  await waitFor(() => !A.members.includes(d13.name));
+  const join2 = await json(d13.http.fetch, "/api/room-links/join", "POST", { code: link13.body.code });
+  const decline13 = await json(d13.http.fetch, `/api/room-invites/${ROOM}/decline`, "POST", {});
+  const join3 = await json(d13.http.fetch, "/api/room-links/join", "POST", { code: link13.body.code });
+  await new Promise((r) => setTimeout(r, 4500)); // longer than the wait before owners and admins add someone
+  check(
+    "被移出群的人打开邀请链接不会自己回来",
+    join1.status === 200 && inGroup && join2.status === 403 && join2.body.removed === true && decline13.status === 200 && join3.status === 403 && !A.members.includes(d13.name),
+    `${join1.status} ${inGroup} ${join2.status} ${join3.status} ${A.members.includes(d13.name)}`,
+  );
+  // An owner or admin inviting them again lifts it.
+  const again13 = await json(a.http.fetch, `/api/rooms/${ROOM}/invite`, "POST", { user: d13.name });
+  const join4 = await json(d13.http.fetch, "/api/room-links/join", "POST", { code: link13.body.code });
+  check("群主或管理员重新邀请后可以再进群", again13.status === 200 && join4.status === 200 && (await waitFor(() => A.members.includes(d13.name))), `${again13.status} ${JSON.stringify(again13.body)} ${join4.status}`);
+
+  // 14. VEIL_DEBUG=1 (which this test server runs with) is honoured for this machine's own addresses only.
+  const elsewhere = await new Promise<number>((resolve, reject) => {
+    const u = new URL(BASE);
+    const req = httpRequest({ host: u.hostname, port: u.port, path: "/api/health", headers: { host: "veil.example" } }, (res) => (res.resume(), resolve(res.statusCode ?? 0)));
+    req.on("error", reject);
+    req.end();
+  });
+  check("VEIL_DEBUG=1：用本机以外的地址访问一律拒绝", elsewhere === 500 && (await fetch(`${BASE}/api/health`)).status === 200, String(elsewhere));
 
   for (const x of [A, B, C]) x.disconnect();
   console.log(failures ? `\n${failures} FAILED` : "\nall passed");
