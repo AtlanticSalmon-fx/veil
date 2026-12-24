@@ -101,6 +101,12 @@ export class ClientFields {
   timed?: boolean;
   /** Server-side roles (who may add / remove). */
   roles = new Map<string, Role>();
+  /** @internal Members with no device in the group now, but not removed from it (roster.ts). */
+  absent = new Set<string>();
+  /** @internal `absent` was not kept yet when this room was saved: filled in once connected. */
+  absentUnknown = false;
+  /** A one-to-one chat: the people it is for (just me: my own room). null: a group. undefined: not known here (roster.ts). */
+  only?: string[] | null;
   /** Display names members announced in this group (encrypted; the server never sees them). */
   profiles = new Map<string, Profile>();
   /**
@@ -209,6 +215,12 @@ export class ClientFields {
   joinEpoch = -1;
   /** @internal A Welcome to the group that follows ours after a ReInit, kept until we get to the ReInit (upgrade.ts). */
   stashedWelcome?: { seq: number; data: string };
+  /**
+   * After an upgrade that left this device out: a group it was invited to
+   * since, which cannot prove that it follows the old one. The person looks
+   * at who is in it and decides (VeilClient.rejoin).
+   */
+  successor?: { seq: number; data: string; members: string[]; ok?: boolean };
   /** @internal Called once the upgraded group is there (upgrade.ts). */
   upgradeWaiters: (() => void)[] = [];
   /** @internal Outbox entries written while the group was being upgraded (ids in pendingApp). */

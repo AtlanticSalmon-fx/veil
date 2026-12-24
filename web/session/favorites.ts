@@ -10,7 +10,12 @@ import { type RoomEntry, bump, device, rooms, ui } from "./core.js";
 import { ensureRoom, refreshRooms } from "./rooms.js";
 import { roomTitle } from "./views.js";
 
-export const isSelf = (r: RoomEntry) => !!device && !!r.info && r.info.dm === device.name;
+/** The room of my own devices. Known on this device once it is (roster.ts); before that, what the server says, if nobody else is in it. */
+export function isSelf(r: RoomEntry): boolean {
+  const { only, members, name } = r.client;
+  if (!r.info || only === null) return false;
+  return only ? only.length === 1 : r.info.dm === name && members.every((u) => u === name);
+}
 export const selfRoom = () => [...rooms.values()].find(isSelf);
 
 export function favorites(): Saved[] {
@@ -41,8 +46,9 @@ export async function openFavorites(fresh = false): Promise<VeilClient> {
   }
   const c = r.client;
   if (!c.connected) await c.connect();
-  if (!c.state && created) await c.createGroup("");
+  if (!c.state && created) await c.createGroup("", [c.name]);
   if (!c.state || c.removed) throw new Error($t("这台设备还没同步到你的收藏：你的另一台设备上线后会自动同步过来"));
+  if (!isSelf(r)) throw new Error($t("服务器给出的房间里还有别人，没有把收藏放进去"));
   return c;
 }
 

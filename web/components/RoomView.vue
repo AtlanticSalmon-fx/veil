@@ -96,6 +96,7 @@ const input = ref<HTMLTextAreaElement>();
 const { allMessages, threads, mainList, messages, onScroll, reveal } = useHistory(c, entry, scroller);
 /** Members whose identity key showed up in another version (see SafetyDialog). */
 const keyChanged = computed(() => (void ui.tick, (c.value?.members ?? []).filter((u) => trustOf(u) === "changed")));
+const successor = computed(() => (void ui.tick, c.value?.successor && !c.value.successor.ok ? c.value.successor : null));
 const outbox = computed(() => (void ui.tick, c.value?.outbox ?? []));
 const gone = computed(() => (void ui.tick, !!c.value && (c.value.removed || !entry.value?.info)));
 const canSend = computed(() => (void ui.tick, !!c.value?.state && !gone.value && c.value.connected));
@@ -406,6 +407,10 @@ for (const [isOpen, close] of [
         <div v-if="keyChanged.length" id="keyChangedBanner" class="notice danger">
           <ShieldAlert class="lead" :size="14" /><span><b>{{ $t('{names} 的身份密钥出现了另一个版本', { names: listJoin(keyChanged.map((u) => nameOf(c!, u))) }) }}</b>{{ $t('，可能有人在冒充。') }}
           <a href="#" @click.prevent="ui.verify = { user: keyChanged[0] }">{{ $t('查看并核对安全码') }}</a></span>
+        </div>
+        <div v-if="successor" id="successorNotice" class="notice">
+          <ShieldAlert class="lead" :size="14" /><span>{{ $t('这个群升级加密方式时没有带上这台设备。现在群里有：{names}。确认是原来的群，再重新加入。', { names: listJoin(successor.members.map((u) => nameOf(c!, u))) }) }}
+          <a href="#" @click.prevent="guard(() => c!.rejoin())()">{{ $t('重新加入') }}</a></span>
         </div>
         <div v-if="peerBlocked" id="blockedNotice" class="notice danger">
           <Ban class="lead" :size="14" /><span>{{ $t('你屏蔽了 TA：TA 的消息不会显示，也不会提醒你。') }} <a href="#" @click.prevent="unblockPeer">{{ $t('解除屏蔽') }}</a></span>

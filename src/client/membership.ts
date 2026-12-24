@@ -13,12 +13,13 @@ import type { DeviceRef, Leaf } from "./messages.js";
 import { leavesOf } from "./commit.js";
 import { sendToken } from "./sealed.js";
 import { afterAdd } from "./people.js";
+import { allowed, removalNote } from "./roster.js";
 
 const te = new TextEncoder();
 
 export type Verdict = { ok: true } | { ok: false; error?: string };
 /** A commit of ours waiting for the room's answer. */
-export type Pending = { resolve: (v: Verdict) => void; newState: ClientState; consumed: Uint8Array[]; before: Leaf[]; newGroup?: boolean };
+export type Pending = { resolve: (v: Verdict) => void; newState: ClientState; consumed: Uint8Array[]; before: Leaf[]; out: string[]; newGroup?: boolean };
 /** What a commit should do: extra proposals, devices to add (with a claimed key package), users and devices to remove. */
 export type Built = {
   proposals: Proposal[];
@@ -83,11 +84,13 @@ export function commit(c: VeilClient, build: (s: ClientState) => Promise<Built |
             state: c.state,
             extraProposals: proposals,
             ratchetTreeExtension: true,
+            // Removed from the group, or only devices cleaned up (roster.ts).
+            ...(b.removes?.length || b.removeDevices?.length ? { authenticatedData: removalNote(b.removes ?? []) } : {}),
           });
         }
         const id = crypto.randomUUID();
         const done = new Promise<Verdict>((resolve) =>
-          c.pending.set(id, { resolve, newState: r.newState, consumed: r.consumed, before: c.leaves, newGroup: !!b.newGroup }),
+          c.pending.set(id, { resolve, newState: r.newState, consumed: r.consumed, before: c.leaves, out: b.removes ?? [], newGroup: !!b.newGroup }),
         );
         const adds = (b.adds ?? []).map(({ user, device }) => ({ user, device }));
         const welcome = adds.length && r.welcome ? toB64(encode(mlsMessageEncoder, r.welcome)) : undefined;
@@ -130,9 +133,10 @@ export function commit(c: VeilClient, build: (s: ClientState) => Promise<Built |
 
 export async function syncOnce(c: VeilClient) {
   if (!c.state || c.removed || !c.connected || suspended(c)) return;
-  // Everyone the room lists as a member, including members whose devices
-  // were all removed (they may have a new one now).
-  const users = [...new Set([...c.members, ...c.roles.keys()])];
+  // Everyone in the encrypted group, and members whose devices were all
+  // cleaned up (they may have a new one now). Not the room's own member
+  // list: being on it is no reason to encrypt to someone.
+  const users = [...new Set([...c.members, ...c.absent])].filter((u) => allowed(c, u));
   const have = new Set(c.leaves.map((l) => l.device));
   const toAdd: { user: string; devices: string[] }[] = [];
   const revoked = new Set<string>();
@@ -172,7 +176,7 @@ export async function syncOnce(c: VeilClient) {
 }
 
 /** Start the MLS group for a room we just created on the server (VeilClient.createGroup). */
-export function startGroup(c: VeilClient, groupName: string) {
+export function startGroup(c: VeilClient, groupName: string, only: string[] | null = null) {
   return c.enqueue(async () => {
     if (c.state) throw new Error("already in a group");
     // Our own leaf, never uploaded. The suite is fixed for the group's life.
@@ -185,6 +189,7 @@ export function startGroup(c: VeilClient, groupName: string) {
       privateKeyPackage: kp.privatePackage,
     });
     c.groupName = groupName;
+    c.only = only && [...new Set(only)];
     c.joinEpoch = 0;
     c.joinedAt = Date.now();
     c.save();

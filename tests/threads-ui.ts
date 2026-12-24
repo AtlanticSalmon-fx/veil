@@ -182,6 +182,26 @@ async function main() {
   await b.waitForFunction(() => document.querySelectorAll("#favList li").length === 1, null, { timeout: 10000 });
   check("取消收藏", (await b.locator("#favList li").count()) === 1);
   await b.click("#favoritesPanel button:has-text('关闭')");
+  // The server's list calls that room a chat with someone else: it stays my own.
+  const other = (await a.evaluate("veilApp.ui.me.name")) as string;
+  const claims: string[] = [];
+  b.on("request", (r) => r.url().endsWith("/claim") && claims.push(r.url()));
+  await b.route("**/api/rooms", async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    for (const r of body.rooms ?? []) if (r.dm) r.dm = other;
+    await route.fulfill({ response: res, json: body });
+  });
+  const own = (await b.evaluate("[...veilApp.rooms.values()].find((r) => r.info?.dm === veilApp.ui.me.name)?.id")) as string;
+  await b.evaluate((id) => (window as any).veilApp.rooms.get(id).client.connect(), own);
+  await b.evaluate("veilApp.refreshRooms()");
+  await sleep(1500);
+  const told = await b.evaluate((id) => (window as any).veilApp.rooms.get(id).info.dm, own);
+  await b.click("#favoritesBtn");
+  const kept = await b.locator("#favList li").count();
+  check("服务器把收藏说成和别人的私聊：不加人，收藏照旧", told === other && !claims.length && kept === 1, `${told === other} ${claims.length} ${kept}`);
+  await b.click("#favoritesPanel button:has-text('关闭')");
+  await b.unroute("**/api/rooms");
   const serverSaw = await fetch(`${BASE}/api/rooms/${room}/debug/dump`).then((r) => r.text());
   check("服务器上没有明文", !serverSaw.includes("下周三上线") && !serverSaw.includes("文案定了"));
 

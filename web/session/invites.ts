@@ -82,9 +82,12 @@ export const revokeGroupLink = (roomId: string, id: string) => callApi("DELETE",
 
 /** The other person, if this room is a one-to-one chat (and really holds nobody else). */
 export function dmPeer(r: RoomEntry | undefined): string {
-  const peer = r?.info?.dm;
-  if (!r || !peer) return "";
-  const me = r.client.name;
+  if (!r?.info) return "";
+  const { name: me, only } = r.client;
+  // What this device recorded (roster.ts) comes first.
+  if (only) return only.find((u) => u !== me) ?? "";
+  const peer = r.info.dm;
+  if (!peer || only === null) return "";
   // Do not take the server's word for it: with anyone else in the MLS group, it is a group.
   return r.client.members.every((u) => u === me || u === peer) ? peer : "";
 }
@@ -94,7 +97,8 @@ const dmTried = new Map<string, number>();
 async function addDmPeer(r: RoomEntry, quiet = true) {
   const c = r.client;
   const peer = dmPeer(r);
-  if (!peer || c.role !== "owner" || !c.state || c.removed || c.members.includes(peer)) return;
+  // Only someone this device itself knows the chat is with, not whoever the server names.
+  if (!peer || !c.only || c.role !== "owner" || !c.state || c.removed || c.members.includes(peer)) return;
   if (quiet && Date.now() - (dmTried.get(r.id) ?? 0) < 60_000) return;
   dmTried.set(r.id, Date.now());
   await c.add(peer);
@@ -111,7 +115,8 @@ export async function startDm(user: string) {
   const c = r.client;
   if (!c.connected) await c.connect().catch(() => {});
   // Ours and still empty (new, or a first try that stopped half way): start its MLS group.
-  if (!c.state && r.info?.role === "owner" && (created || r.info.memberCount === 1)) await c.createGroup("");
+  if (!c.state && r.info?.role === "owner" && (created || r.info.memberCount === 1)) await c.createGroup("", [c.name, user]);
+  c.claimPair(user);
   select(id);
   bump();
   try {

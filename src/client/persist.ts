@@ -51,6 +51,9 @@ export type SavedRoom = {
   hooks?: Hook[];
   hookSeen?: string[];
   hookStash?: VeilClient["hookStash"];
+  /** Members without a device in the group, and whom a one-to-one chat is for (roster.ts). */
+  absent?: string[];
+  only?: string[] | null;
 };
 
 /** Where a message of the history is stored (in log order). */
@@ -163,6 +166,9 @@ export function restoreRoom(c: VeilClient, saved: SavedRoom) {
   c.hooks = new Map((saved.hooks ?? []).map((h) => [h.id, h]));
   c.hookSeen = saved.hookSeen ?? [];
   c.hookStash = saved.hookStash ?? [];
+  c.absent = new Set(saved.absent ?? []);
+  c.absentUnknown = !!saved.state && !saved.absent;
+  c.only = saved.only;
   for (const o of saved.outbox ?? []) {
     c.pendingApp.set(o.id, { payload: o.payload });
     c.restoredOutbox.add(o.id);
@@ -194,6 +200,8 @@ export function snapshotRoom(c: VeilClient): SavedRoom {
     hooks: [...c.hooks.values()],
     hookSeen: c.hookSeen,
     hookStash: c.hookStash,
+    absent: c.absentUnknown ? undefined : [...c.absent],
+    only: c.only,
     outbox: [...c.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),
   };
 }

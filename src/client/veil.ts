@@ -59,6 +59,7 @@ import * as timeline from "./timeline.js";
 import * as compose from "./compose.js";
 import * as lists from "./lists.js";
 import * as people from "./people.js";
+import * as roster from "./roster.js";
 import * as persist from "./persist.js";
 import { ClientFields } from "./clientFields.js";
 import { type Built } from "./membership.js";
@@ -369,9 +370,24 @@ export class VeilClient extends ClientFields {
     return sealed.sendAppNow(this, payload, tries);
   }
 
-  /** Start the MLS group for a room we just created on the server (we are its only member). */
-  createGroup(groupName: string) {
-    return membership.startGroup(this, groupName);
+  /** Start the MLS group for a room we just created on the server (we are its only member). `only`: a one-to-one chat, and whom it is for (roster.ts). */
+  createGroup(groupName: string, only: string[] | null = null) {
+    return membership.startGroup(this, groupName, only);
+  }
+
+  /** The server says this room is a one-to-one chat with `peer` (null: a group). Believed only as far as the group bears it out. */
+  settlePair(peer: string | null | undefined) {
+    roster.settlePair(this, peer);
+  }
+
+  /** I open the one-to-one chat with `peer` in this room: throws if the room is for others. */
+  claimPair(peer: string) {
+    roster.claimPair(this, peer);
+  }
+
+  /** Go into the group in `successor`: the person looked at who is in it (upgrade.ts). */
+  rejoin(): Promise<void> {
+    return upgrade.rejoin(this);
   }
 
   /**

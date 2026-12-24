@@ -24,6 +24,15 @@ export function leavesOf(state: ClientState): Leaf[] {
   return out;
 }
 
+/** The users whose devices a commit's proposals add. */
+export function addedUsers(proposals: Proposal[]): string[] {
+  return proposals.flatMap((p) =>
+    p.proposalType === defaultProposalTypes.add
+      ? [userOf(((p as Extract<Proposal, { add: unknown }>).add.keyPackage.leafNode.credential as { identity: Uint8Array }).identity)]
+      : [],
+  );
+}
+
 /** What the room allowed a commit to change (server: room.ts CommitChanges). */
 export type CommitChanges = {
   adds: { user: string; device: string }[];

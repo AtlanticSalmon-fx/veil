@@ -10,10 +10,12 @@ import { removeProposal } from "./membership.js";
 import * as membership from "./membership.js";
 import * as upgrade from "./upgrade.js";
 import * as lists from "./lists.js";
+import { allowed } from "./roster.js";
 import type { VeilClient } from "./veil.js";
 
 export async function add(c: VeilClient, user: string): Promise<{ devices: number; missing: number }> {
   if (c.members.includes(user)) throw new Error($t("{user} 已经在群里", { user }));
+  if (!allowed(c, user)) throw new Error($t("私聊不能加人"));
   const { kps, missing } = await c.device.claimKeyPackages(user, undefined, c.room, c.suite);
   let added = 0;
   await c.commit(async (state) => {
@@ -29,6 +31,8 @@ export async function add(c: VeilClient, user: string): Promise<{ devices: numbe
 
 export async function invite(c: VeilClient, user: string): Promise<{ added: true; devices: number; missing: number } | { added: false; accepted: boolean }> {
   if (c.members.includes(user)) throw new Error($t("{user} 已经在群里", { user }));
+  // A member already, whose devices are all gone from the group: just add the new ones.
+  if (c.roles.has(user)) return { added: true, ...(await c.add(user)) };
   const res = await c.device.http("POST", `/api/rooms/${encodeURIComponent(c.room)}/invite`, { user });
   const body = (await res.json().catch(() => ({}))) as { direct?: boolean; pending?: boolean; accepted?: boolean; error?: string };
   if (!res.ok) throw new HttpError(res.status, body.error ?? `HTTP ${res.status}`);
@@ -43,7 +47,7 @@ export async function invite(c: VeilClient, user: string): Promise<{ added: true
  * a little, then check whether it is still needed.
  */
 export function addAccepted(c: VeilClient, user: string, by: string) {
-  if (!c.canManage || c.addingAccepted.has(user)) return;
+  if (!c.canManage || c.addingAccepted.has(user) || !allowed(c, user)) return;
   c.addingAccepted.add(user);
   const delay = by === c.name ? Math.random() * 300 : 1500 + Math.random() * 2500;
   setTimeout(() => {

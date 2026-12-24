@@ -42,6 +42,7 @@ Some cases:
 - **Messages written during the upgrade** aren't lost: they wait in the outbox and are sent in the new group once it exists. Commits that add or remove people wait for the upgrade to finish (up to 1 minute).
 - **Devices offline at the time**: when they come back, they process the ReInit first, then join the new group with the Welcome that stays on the server. The Welcome may arrive before the ReInit (the server sends Welcomes first on connect), so the client holds on to it.
 - **Devices that couldn't be added to the new group right away** (no X-Wing KeyPackage available): like a new device, they are added by other devices in the group once they upload KeyPackages.
+- **A device that could not be brought along** (no X-Wing KeyPackage left at that moment): it is added later with an ordinary Welcome, which does not prove that the group follows the old one. So the device lists who is in that group and joins only after the person agrees (`VeilClient.rejoin`).
 - **The device that ended the old group disconnects before step 2**: other online owners or admins wait 20 to 40 seconds, and if no new group appears, create it themselves. When the first device comes back, it joins with the Welcome as usual.
 - If no owner or admin is online, the old group simply isn't upgraded and keeps working.
 

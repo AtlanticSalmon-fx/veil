@@ -621,6 +621,8 @@ const en: Dict = {
   "不用了": "Dismiss",
   "消息在成员的设备上加密，服务器只转发密文。{s1}，那些消息不是加密给它们的。": "Messages are encrypted on members' devices. The server only relays ciphertext. {s1}: those weren't encrypted for them.",
   "新成员和新设备看不到加入之前的消息": "New members and new devices can't see earlier messages",
+  "这个群升级加密方式时没有带上这台设备。现在群里有：{names}。确认是原来的群，再重新加入。": "This device was left out when the group's encryption was upgraded. In the group now: {names}. If this is the same group, join it again.",
+  "重新加入": "Join again",
   "{names} 的身份密钥出现了另一个版本": "A different identity key has appeared for {names}",
   "，可能有人在冒充。": ". Someone may be impersonating them. ",
   "查看并核对安全码": "Check the safety number",
