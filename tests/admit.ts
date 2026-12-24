@@ -171,6 +171,22 @@ async function main() {
   const nope = await api(carol, "DELETE", `/api/rooms/${room}/invites/${dave.name}`);
   check("普通成员不能取消别人的邀请", nope.status === 403);
 
+  // ---- away for a while: what was missed comes in pages, and names who waits after the first
+  const late = await person();
+  await api(late, "PUT", "/api/me/add-policy", { policy: "ask" });
+  await device(late);
+  await A.connect();
+  await A.invite(late.name);
+  await waitFor(() => A.admission.users.has(late.name));
+  A.disconnect();
+  await C.connect();
+  for (let i = 0; i < 6; i++) await C.sendText(`错过的 ${i}`);
+  await waitFor(() => C.messages.some((m) => m.text === "错过的 5"));
+  await accept(late);
+  await fetch(`${BASE}/api/rooms/${room}/debug/limits?page=1`, { method: "POST" });
+  await A.connect();
+  check("离线消息分批到达时，等着进群的人不会漏掉", (await waitFor(() => A.members.includes(late.name))) && A.messages.some((m) => m.text === "错过的 5"));
+
   // ---- the records survive an encryption upgrade
   const [op, oq] = [await person(), await person()];
   const od = await device(op, { classic: true });
