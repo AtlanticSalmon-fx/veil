@@ -6,7 +6,7 @@
 // expiry, storage allowance, sockets and notifications are in room/base.ts,
 // the limits and frame types in room/protocol.ts.
 import type { LinkProof } from "../shared/admit.js";
-import { HOOKS_MAX, HOOK_ID_RE, hookBearerBytes, hookTokenHash } from "../shared/hook.js";
+import { HOOKS_MAX, HOOK_ID_RE, hookBearerBytes, hookIdFor, hookTokenHash } from "../shared/hook.js";
 import { isDeviceId } from "./devices.js";
 import { mayAdd } from "./consent.js";
 import { SUITE_PQ } from "./keypackages.js";
@@ -80,6 +80,11 @@ export class Room extends RoomBase {
       // epoch is closed. For the current one: nobody registered it yet.
       if (!want) return { status: 200, body: { ok: false, reason: m.epoch === current ? "no-token" : "stale-epoch", epoch: current } };
       if (want !== hash) return { status: 403, body: { reason: "bad-token", epoch: current } };
+      // The room waits for a new epoch (locked()): devices that may no longer
+      // post still hold this token, so until a commit starts one, nothing is
+      // taken. A member's device answers this by making that commit and
+      // sending again (src/client/sealed.ts: the same as for a wrong token).
+      if (this.metaGet("rotate")) return { status: 403, body: { reason: "bad-token", epoch: current } };
       return null;
     };
     // The token first. This route takes no login, so anyone who knows the
@@ -160,14 +165,21 @@ export class Room extends RoomBase {
   }
 
   /** Owner or admin: add a webhook (the hash of its delivery token), or delete one. */
-  private setHook(ws: WebSocket, user: string, myRole: Role, msg: { id: string; hook: unknown; hash: unknown }) {
+  private async setHook(ws: WebSocket, user: string, msg: { id: string; hook: unknown; hash: unknown }) {
     const lang = this.langOf(ws);
     const id = typeof msg.hook === "string" && HOOK_ID_RE.test(msg.hook) ? msg.hook : "";
+    // The id a new webhook with this token must have (shared/hook.ts hookIdFor).
+    const fits = typeof msg.hash === "string" && HEX64.test(msg.hash) ? await hookIdFor(msg.hash) : "";
+    // No awaits from here on. (The role is read after the one above.)
+    const myRole = this.member(user)?.role ?? "member";
     const have = id ? this.sql.exec<{ hash: string }>("SELECT hash FROM hooks WHERE id=?", id).toArray()[0]?.hash : undefined;
     const err =
       myRole === "member" ? tr(lang, "只有群主和管理员能管理 Webhook")
       : !id || (msg.hash !== null && (typeof msg.hash !== "string" || !HEX64.test(msg.hash))) ? "bad webhook"
       : msg.hash !== null && have !== undefined && have !== msg.hash ? "webhook exists"
+      // An id belongs to one token. So an id members' devices already know
+      // (they keep its key) cannot be registered for somebody else's token.
+      : msg.hash !== null && have === undefined && id !== fits ? "bad webhook"
       // A deleted webhook's id is not registered again (its key is still on members' devices).
       : msg.hash !== null && have === undefined && this.sql.exec("SELECT 1 FROM hooks_gone WHERE id=?", id).toArray().length ? "webhook exists"
       : msg.hash !== null && have === undefined && this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM hooks").one().n >= HOOKS_MAX ? tr(lang, "一个群最多 {n} 个 Webhook", { n: HOOKS_MAX })
@@ -325,6 +337,12 @@ export class Room extends RoomBase {
         const a = s.deserializeAttachment() as Attachment | null;
         if (a?.device === revoked) this.closeWithNote(s, "revoked", 4010, "device revoked");
       }
+      // It still holds this epoch's send token, and posting takes no login
+      // (sealed()): nothing is taken until a commit starts a new epoch, the
+      // same as for a locked account (locked()). The commit that removes the
+      // device is that commit; where the device was never in this group, the
+      // first member to send makes one that changes nobody.
+      if (this.member(user)) this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('rotate', 1)");
     }
     this.broadcast({ t: "devices", user });
     // Their own other devices go first, then the owner and admins (as
@@ -411,7 +429,7 @@ export class Room extends RoomBase {
     if (msg.t === "role") return this.setRole(ws, user, me.role, msg);
     if (msg.t === "retention") return this.setRetention(ws, me.role, msg);
     if (msg.t === "vanish") return this.setVanish(ws, me.role, msg);
-    if (msg.t === "hook") return this.setHook(ws, user, me.role, msg);
+    if (msg.t === "hook") return this.setHook(ws, user, msg);
     if (msg.t === "token") {
       // Normally the committer registers the token with its commit; this is
       // for epoch 0 and for rooms from before sealed sender. First one wins.

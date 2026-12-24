@@ -80,14 +80,27 @@ const cut = (s: string, max: number) => {
 export const cleanHookName = (x: unknown) => (typeof x === "string" ? cut(x.replace(CONTROL, "").replace(/\s+/g, " ").trim(), HOOK_NAME_MAX) : "");
 
 /** A new webhook's id and secrets. */
-export function newHook(): { id: string; key: Uint8Array; token: Uint8Array } {
+export async function newHook(): Promise<{ id: string; key: Uint8Array; token: Uint8Array }> {
   const r = (n: number) => crypto.getRandomValues(new Uint8Array(n));
-  return { id: b64url(r(16)), key: r(32), token: r(32) };
+  const token = r(32);
+  return { id: await hookIdFor(await hookTokenHash(token)), key: r(32), token };
 }
 
 /** What the room stores of a delivery token: its SHA-256, hex. */
 export async function hookTokenHash(token: Uint8Array): Promise<string> {
   return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", token as Uint8Array<ArrayBuffer>)));
+}
+
+/**
+ * A webhook's id follows from its delivery token (from the hash the room
+ * stores of it), and the room registers no other id for that token. So
+ * nobody can put a token of their own under an id that members' devices
+ * already know: the id would not fit it. Without this, an owner or admin
+ * (they have every webhook's key) could have the room forget a webhook and
+ * take its place, and post in its name.
+ */
+export async function hookIdFor(tokenHash: string): Promise<string> {
+  return b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", te.encode(`veil-hook-id:${tokenHash}`))).slice(0, 16));
 }
 
 /** The token as it goes in the Authorization header. */

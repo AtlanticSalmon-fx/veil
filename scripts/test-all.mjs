@@ -47,6 +47,7 @@ const SUITES = [
   { name: "pq", server: true, chrome: false },
   { name: "pq-upgrade", server: true, chrome: false },
   { name: "admit", server: true, chrome: false },
+  { name: "reinit-admit", server: true, chrome: false },
   { name: "roster", server: true, chrome: false },
   { name: "sync", server: true, chrome: false },
   { name: "lazy-rooms", server: true, chrome: false },

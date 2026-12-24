@@ -14,7 +14,7 @@ import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
 import { parsePayload, hookBody } from "../src/client/messages.ts";
 import {
-  HOOK_BUCKETS, HOOK_OVERHEAD, HOOK_PREFIX, cleanHookOp, cleanNote, formatHookConfig, hookBearer, hookTokenHash, newHook, openNote, parseHookConfig, postNote, sealNote,
+  HOOK_BUCKETS, HOOK_OVERHEAD, HOOK_PREFIX, cleanHookOp, cleanNote, formatHookConfig, hookBearer, hookIdFor, hookTokenHash, newHook, openNote, parseHookConfig, postNote, sealNote,
 } from "../src/shared/hook.ts";
 import { toB64 } from "../src/shared/b64.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
@@ -65,7 +65,7 @@ function oldPage(p: Person, room: string, since: number) {
 
 async function main() {
   // 1. The configuration string and the encryption, without a server.
-  const h0 = newHook();
+  const h0 = await newHook();
   const cfg0 = { url: "https://chat.example.com", room: "Room_1-x", hook: h0.id, key: h0.key, token: h0.token };
   const s0 = formatHookConfig(cfg0);
   const back = parseHookConfig(`  ${s0}\n`);
@@ -90,7 +90,7 @@ async function main() {
     JSON.stringify(n0),
   );
   check("密文长度只有固定几档（看不出通知多长）", HOOK_BUCKETS.includes(ct0.length - HOOK_OVERHEAD) && ct0.length === 256 + HOOK_OVERHEAD);
-  const other = newHook();
+  const other = await newHook();
   const flipped = ct0.slice();
   flipped[40] ^= 1;
   check(
@@ -192,7 +192,7 @@ async function main() {
 
   // 4. What the room refuses.
   const good = await sealNote(cfg, { title: "不该出现" });
-  const stranger = newHook();
+  const stranger = await newHook();
   const st = async (r: Promise<Response>) => (await r).status;
   check(
     "服务器拒绝：令牌不对、Webhook 不存在、群不存在（同一个回答 403）",
@@ -207,7 +207,7 @@ async function main() {
       (await st(deliver(ROOM, hk.id, hookBearer(cfg.token), new Uint8Array(20_000)))) === 413,
   );
   check("成员用自己手里的密钥（没有令牌）投递不了", (await st(deliver(ROOM, hk.id, hookBearer(Uint8Array.from(atob(hk.key), (ch) => ch.charCodeAt(0))), good))) === 403);
-  const bHook = newHook();
+  const bHook = await newHook();
   const bErr = await B.op({ t: "hook", hook: bHook.id, hash: await hookTokenHash(bHook.token) }).then(() => "", (e) => String(e.message));
   check("普通成员不能在服务器上登记 Webhook", bErr.includes("只有群主和管理员"), bErr);
   await B.post({ type: "hook", op: "add", id: bHook.id, name: "假的", key: toB64(bHook.key), ts: Date.now() });
@@ -340,7 +340,7 @@ async function main() {
   await waitFor(() => !!A.hooks.get(cfgB.hook) && !!C.hooks.get(cfgB.hook));
   check("房间记下是谁添加的", (await dump(ROOM)).hooks.find((h: any) => h.id === cfgB.hook)?.by === b.name);
   // An admin cannot put a webhook under someone else's name through the list for new members.
-  const forged = newHook();
+  const forged = await newHook();
   await B2.op({ t: "hook", hook: forged.id, hash: await hookTokenHash(forged.token) });
   await B2.post({ type: "hook", op: "sync", ts: Date.now(), hooks: [{ id: forged.id, name: "冒名的", key: toB64(forged.key), by: a.name, ts: Date.now() }] });
   await B2.sendText("b-marker-6");
@@ -351,7 +351,7 @@ async function main() {
   // keep the key they had (the admin has it too), and nobody is told.
   const victimCfg = parseHookConfig(await A.addHook("群主的发布通知"));
   await waitFor(() => !!C.hooks.get(victimCfg.hook) && !!B2.hooks.get(victimCfg.hook));
-  const own = newHook();
+  const own = await newHook();
   await B2.op({ t: "hook", hook: victimCfg.hook, hash: null });
   const retake = await B2.op({ t: "hook", hook: victimCfg.hook, hash: await hookTokenHash(own.token) }).then(() => "ok", (e) => String((e as Error).message));
   const posed = await postNote({ ...victimCfg, token: own.token }, { title: "冒充群主的 Webhook" });
@@ -362,6 +362,27 @@ async function main() {
     retake !== "ok" && posed.status === 403 && !note(C, "冒充群主的 Webhook") && !note(A, "冒充群主的 Webhook"),
     `重新登记：${retake}，投递：${posed.status}，群主那边${note(A, "冒充群主的 Webhook") ? "收到了，显示成自己加的 Webhook 发的" : "没收到"}`,
   );
+  // The same after the room has long forgotten that the id was used (it
+  // remembers the newest thousand): the admin adds and deletes webhooks of
+  // their own until the victim's id has fallen off that list, while some
+  // members' devices are away and never see it missing.
+  const churnStart = Date.now();
+  for (let i = 0; i < 1001; i++) {
+    const x = await newHook();
+    const hash = await hookTokenHash(x.token);
+    await B2.op({ t: "hook", hook: x.id, hash });
+    await B2.op({ t: "hook", hook: x.id, hash: null });
+  }
+  const retake2 = await B2.op({ t: "hook", hook: victimCfg.hook, hash: await hookTokenHash(own.token) }).then(() => "ok", (e) => String((e as Error).message));
+  const posed2 = await postNote({ ...victimCfg, token: own.token }, { title: "冒充群主的 Webhook 2" });
+  check(
+    "先登记再删掉一千多个别的 Webhook，让房间忘了这个编号用过：还是登记不上（编号由令牌算出，别的令牌对不上）",
+    retake2 !== "ok" && posed2.status === 403,
+    `重新登记：${retake2}，投递：${posed2.status}，用时 ${Date.now() - churnStart}ms`,
+  );
+  const loose = await newHook();
+  const looseErr = await B2.op({ t: "hook", hook: (await newHook()).id, hash: await hookTokenHash(loose.token) }).then(() => "", (e) => String((e as Error).message));
+  check("编号不是由令牌算出来的 Webhook 登记不上", looseErr.includes("bad webhook") && (await hookIdFor(await hookTokenHash(loose.token))) === loose.id, looseErr);
   check("添加者还是管理员时照常能发", (await postNote(cfgB, { title: "B 的通知" })).status === 200 && (await waitFor(() => !!note(C, "B 的通知"))));
   await A.setRole(b.name, "member");
   await waitFor(() => A.hooks.get(cfgB.hook)?.gone !== undefined && C.hooks.get(cfgB.hook)?.gone !== undefined && B2.hooks.get(cfgB.hook)?.gone !== undefined);
@@ -437,7 +458,7 @@ async function main() {
     });
   });
   await new Promise<void>((r) => farServer.listen(0, "127.0.0.1", r));
-  const farHook = newHook();
+  const farHook = await newHook();
   const farCfg = { url: `http://127.0.0.1:${(farServer.address() as { port: number }).port}`, room: "RoomOnAnotherServer_1", hook: farHook.id, key: farHook.key, token: farHook.token };
   await ops(`reset=1&ai=600&run=1&backup=off&webhook=${encodeURIComponent(formatHookConfig(farCfg))}`);
   const farNote = far[0] && (await openNote(farHook.key, farCfg.room, farCfg.hook, new Uint8Array(far[0].body)));

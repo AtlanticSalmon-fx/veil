@@ -15,7 +15,7 @@ const FILE = join(process.env.RUNNER_TEMP ?? tmpdir(), "veil-notify-action.json"
 const ROOM = "ci-room-0123456789abc";
 
 if (process.argv[2] === "listen") {
-  const h = newHook();
+  const h = await newHook();
   const server = createServer((req, res) => {
     const parts: Buffer[] = [];
     req.on("data", (d) => parts.push(d));

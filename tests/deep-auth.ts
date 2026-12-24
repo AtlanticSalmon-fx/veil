@@ -232,6 +232,18 @@ async function singleSignOn() {
   await B.sendText("while signed in");
   await waitFor(() => texts(A).includes(`${bob.name}:while signed in`));
   const epochBefore = A.epoch;
+  // A second group, where nobody else is connected when bob is locked.
+  const quiet = await alice.dev.createRoom();
+  const QA = await open(alice.dev, quiet);
+  await QA.createGroup("quiet");
+  await QA.add(bob.name);
+  const QB = await open(bob.dev, quiet);
+  await waitFor(() => !!QB.state && QB.epoch === QA.epoch);
+  await QB.sendText("quiet: while signed in");
+  await waitFor(() => texts(QA).includes(`${bob.name}:quiet: while signed in`));
+  QA.disconnect();
+  const appCount = async (r: string) => ((await json(alice.b.fetch, `/api/rooms/${r}/debug/dump`)).body as { log: { kind: string }[] }).log.filter((l) => l.kind === "app").length;
+  const quietBefore = await appCount(quiet);
   idp.state.removed.add(bob.sub);
   const run = (await ssoBrowser(SSO).call(`/debug/sso-recheck?now=${Date.now() + 7 * 3600_000}`, "POST")).body as { locked: string[] };
   await waitFor(() => !B.connected);
@@ -249,6 +261,24 @@ async function singleSignOn() {
     run.locked.includes(bob.name) && rotated && !leaked && dump.log.filter((l) => l.kind === "app").length >= 2,
     `锁定 ${run.locked.includes(bob.name)}，群的 epoch ${epochBefore} → ${A.epoch}，锁定后发的消息${leaked ? "别人收到了" : "没有送达"}`,
   );
+  // In the group where no other member was connected, nobody has made the
+  // new epoch yet: the room takes nothing until someone does.
+  await waitFor(() => !QB.connected);
+  (QB as any).ws = { readyState: 1, send() {}, close() {} };
+  (QB as any).fail = () => {};
+  await QB.sendText("quiet: after being locked").catch(() => {});
+  await new Promise((r) => setTimeout(r, 1500));
+  const quietAfter = await appCount(quiet);
+  const QA2 = await open(alice.dev, quiet);
+  const quietRotated = await waitFor(() => QA2.epoch > QB.epoch, 8000);
+  await QA2.sendText("quiet: alice still can");
+  const quietSent = await waitFor(async () => (await appCount(quiet)) > quietAfter, 5000);
+  check(
+    "锁定时群里没有别的成员在线：新一轮密钥开始之前，房间不收任何消息（被锁定的设备发不进来）；成员上线后换密钥，照常能发",
+    quietAfter === quietBefore && quietRotated && quietSent && !texts(QA2).includes(`${bob.name}:quiet: after being locked`),
+    `锁定后房间里的消息数 ${quietBefore} → ${quietAfter}，成员上线后换了密钥 ${quietRotated}，能发 ${quietSent}`,
+  );
+  QA2.disconnect();
   // Signing in again brings the same device back, and it catches up.
   idp.state.removed.delete(bob.sub);
   idp.state.next = { sub: bob.sub, claims: {}, authTime: undefined };
@@ -267,8 +297,51 @@ async function singleSignOn() {
   await idp.close();
 }
 
+/** A removed device still has the group's keys as they were: the room takes nothing from it, also before anyone has removed it from the group. */
+async function removedDeviceCannotPost() {
+  const alice = await person();
+  const bob = await person();
+  const a1 = deviceFor(alice);
+  const b1 = deviceFor(bob);
+  await a1.init();
+  await b1.init();
+  // Another browser of bob's, added by QR link: it never opens the group.
+  const b2 = await linked(b1);
+  await account.pollLink(b2.api, b2.link.id, b2.secret);
+  const room = await a1.createRoom();
+  const A = await open(a1, room);
+  await A.createGroup("removed device");
+  await A.add(bob.name);
+  const B = await open(b1, room);
+  await waitFor(() => !!B.state && B.epoch === A.epoch);
+  await B.sendText("before");
+  await waitFor(() => texts(A).includes(`${bob.name}:before`));
+  // Nobody else is connected when the device is removed (from another browser of bob's, which never opens this group).
+  A.disconnect();
+  const count = async () => ((await json(alice.http.fetch, `/api/rooms/${room}/debug/dump`)).body as { log: { kind: string }[] }).log.filter((l) => l.kind === "app").length;
+  const before = await count();
+  const removed = await json(b2.http.fetch, `/api/devices/${b1.id}`, "DELETE", await account.stepUp({ ...b2.api, authenticator: bob.authn }));
+  await waitFor(() => !B.connected);
+  (B as any).ws = { readyState: 1, send() {}, close() {} };
+  (B as any).fail = () => {};
+  await B.sendText("after being removed").catch(() => {});
+  await sleep(1500);
+  const after = await count();
+  const A2 = await open(a1, room);
+  const moved = await waitFor(() => A2.epoch > B.epoch, 8000);
+  await A2.sendText("alice still can");
+  const sent = await waitFor(async () => (await count()) > after, 5000);
+  check(
+    "被移除的设备（群里还没人来得及把它移出）：房间不收它发的消息；成员上线后把它移出，照常能发",
+    removed.status === 200 && after === before && moved && sent && !texts(A2).includes(`${bob.name}:after being removed`),
+    `移除 ${removed.status}，房间里的消息数 ${before} → ${after}，成员上线后换了密钥 ${moved}，能发 ${sent}`,
+  );
+  A2.disconnect();
+}
+
 async function main() {
   await removedDeviceGetsNoSession();
+  await removedDeviceCannotPost();
   await wrongTypesAreNotServerErrors();
   await junkDoesNotStopAGroup();
   await singleSignOn();

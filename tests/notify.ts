@@ -235,7 +235,7 @@ async function main() {
     r.end(JSON.stringify({ error: "no\n::add-mask::x\r\n::error::made up\r::notice::again " + "y".repeat(5000) }));
   });
   await new Promise<void>((r) => rude.listen(0, "127.0.0.1", r));
-  const rudeHook = newHook();
+  const rudeHook = await newHook();
   const rudeCfg = formatHookConfig({ url: `http://127.0.0.1:${(rude.address() as { port: number }).port}`, room: "SomeRoom_1", hook: rudeHook.id, key: rudeHook.key, token: rudeHook.token });
   const rudeRun = await new Promise<{ code: number | null; out: string }>((resolve) => {
     const p = spawn(process.execPath, [TOOL, "hello"], { env: { ...process.env, VEIL_WEBHOOK: rudeCfg, GITHUB_ACTIONS: "true" } });
