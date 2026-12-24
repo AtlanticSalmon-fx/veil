@@ -128,8 +128,15 @@ public final class VeilPush {
             // Another server: the old one's pushes must not be readable any more.
             // (Off the UI thread: Firebase may do disk work.)
             Context app = activity.getApplicationContext();
-            new Thread(() -> forget(app)).start();
+            // Nor what was waiting for the old server's page: files shared into the app,
+            // a room to open, a reply that was not sent.
+            new Thread(() -> {
+                forget(app);
+                VeilShare.clear(app);
+            }).start();
             page = null;
+            pendingRoom = null;
+            pendingDraft = null;
         }
         origin = server;
         if (server == null) return;
@@ -194,7 +201,7 @@ public final class VeilPush {
                 }
                 case "passkey": {
                     final String rid = id;
-                    VeilPasskey.run(activity, m.optString("kind"), m.optString("options"), (json, error) -> {
+                    VeilPasskey.run(activity, origin, m.optString("kind"), m.optString("options"), (json, error) -> {
                         if (error != null) fail(reply, rid, error);
                         else {
                             try {

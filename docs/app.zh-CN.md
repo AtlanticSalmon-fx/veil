@@ -80,6 +80,8 @@ Veil 所有登录方式都要 passkey（登录、注册、用恢复密钥找回�
   `web/appPasskey.ts`）：真机上 WebView 自带的 WebAuthn 能用本机的 passkey，但选「其他设备上的通行密钥」（扫码）
   会报「未知错误」，Chrome 里同样操作正常。页面把给浏览器的同一份 WebAuthn 选项 JSON 交给 App，拿回浏览器格式的
   结果，服务器校验不变（来源仍是 `android:apk-key-hash`）。没有这个功能的旧版 App 照旧走 WebView。
+- 浏览器只让网页用自己网站的 passkey。密钥管理器替 App 做不到这一点：它看到的是 App 在请求，不是哪个网页，而且凡是在 `assetlinks.json` 里写了这个 App 的网站都放行，默认就是每一台 Veil 服务器。所以 App 自己把关：只有请求的是当前页面所在服务器的 passkey 才转交（`PasskeyScope.java`，有单元测试）。WebView 自带的 WebAuthn 本身有浏览器那套检查。
+- 系统 WebView 太旧、不能只给一个网站开通道的手机（`WEB_MESSAGE_LISTENER`，大约 2020 年以前的 WebView），App 不在自己的窗口里打开服务器，改用手机浏览器打开。在那种 WebView 上 Capacitor 会退回普通的 JavaScript 接口，窗口里的任何网页都能调用。
 - 已知限制：WebView 里不支持 passkey 的「自动填充式」登录（conditional UI），Veil 没用到。
 
 **iOS：内嵌窗口里做不到「任意域名」。**

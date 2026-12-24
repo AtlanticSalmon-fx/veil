@@ -124,6 +124,11 @@ A member can see every message in the group; that is what a chat is for. They ca
   so the holder of the official signing key could ship an app that signs in to this site with its passkeys (the app shows the
   server's own page, like the browser, but the shell around it is whatever that key signs). Deployers who don't want that set
   `VEIL_ANDROID_APPS` to `none`, or list only an app they signed themselves. See [app.md](app.md).
+- **Another Veil server opened in the same Android app**: a passkey answer made in the app names the app, not the site whose page asked, so the server cannot tell
+  which page it was. The app passes on only requests for the passkeys of the server it is showing; app versions before that check passed on any. With such an old app,
+  someone who is talked into pointing the app at a hostile server and then approves a passkey prompt that names *your* site gives that server a sign-in to their
+  account here. A sign-in alone has no device: it cannot read groups or act as the person, and can only ask one of their devices to approve a new one (§2.7 lists what
+  such a session may do). Keep the app up to date; `VEIL_ANDROID_APPS=none` rules it out altogether.
 - **Cloudflare itself**: it hosts everything, sees IPs and request times, and could in principle change the code (as in §2.2).
 
 ### 2.7 The identity provider (when SSO is on)
