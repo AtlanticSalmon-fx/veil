@@ -33,7 +33,7 @@
 // revoked one.
 import { Hono } from "hono";
 import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
-import { certMessage, deviceId, DEVICE_ID_RE, isLinkNonce, verify } from "../shared/identity.js";
+import { bindDeviceMessage, certMessage, deviceId, DEVICE_ID_RE, isLinkNonce, verify } from "../shared/identity.js";
 import { fromB64 } from "../shared/b64.js";
 import { checkStepUp, randomB64url, requireDevice, requireUser, sameOrigin, session, sha256b64, startSession, type AuthEnv, type C, type Vars } from "./auth.js";
 import { hit, limitByIp, tooMany } from "./ratelimit.js";
@@ -134,7 +134,7 @@ devices.use("*", sameOrigin);
 
 // Register (or re-announce) this browser's device and bind the session to it.
 devices.post("/devices", requireUser, async (c) => {
-  const body = await c.req.json<{ sigKey: string; cert: string; label?: string }>().catch(() => ({}) as Record<string, never>);
+  const body = await c.req.json<{ sigKey: string; cert: string; label?: string; proof?: unknown; asks?: unknown }>().catch(() => ({}) as Record<string, never>);
   const user = c.var.user;
   const sig = parseSigKey(body.sigKey);
   if (!sig) return c.json({ error: "bad device key" }, 400);
@@ -150,6 +150,21 @@ devices.post("/devices", requireUser, async (c) => {
   // passkey confirmation that DELETE /devices/:id asks for.
   const before = c.var.device;
   if (row && before && before !== id) return c.json({ error: tr(c, "这个登录已经属于另一台设备，请重新登录") }, 409);
+  // A session that is not bound to this device yet must come from a browser
+  // that holds the device's key: a signature by it over a value that belongs
+  // to this session. Without one the answer carries that value, and the
+  // browser asks again (src/client/deviceInit.ts). That is the ordinary first
+  // step, so a page that knows it (`asks`) gets it as a 200; a page from
+  // before this gets an error that tells the person to reload. A session
+  // already bound to this device only re-announces it and needs none.
+  if (before !== id) {
+    const challenge = await sha256b64(`veil-bind-device\0${c.var.sessionHash}`);
+    const proof = typeof body.proof === "string" && body.proof.length <= 200 ? body.proof : "";
+    if (!proof || !(await verify(body.sigKey, proof, bindDeviceMessage(user, id, challenge)))) {
+      if (!proof && body.asks === true) return c.json({ proof: true, challenge });
+      return c.json({ error: tr(c, "需要这台设备的签名才能登记，请刷新页面后重试"), proof: true, challenge }, 401);
+    }
+  }
   if (!row) {
     const err = await addDevice(c.env.DB, user, id, body.sigKey, body.cert, cleanLabel(body.label, c), c);
     if (err) return c.json({ error: err }, 409);

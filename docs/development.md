@@ -128,7 +128,7 @@ New tests must be registered in `SUITES` in `scripts/test-all.mjs` for CI to run
 
 `npm test` ends by testing rate limits, which uses up this IP's sign-in allowance for the minute, so running `npm run test:browser` right after means waiting a minute.
 
-`npm run dev` turns on the debug endpoints (`VEIL_DEBUG=1`, which tests use to prove the server stores only ciphertext). Production deployments don't have this variable, and the debug endpoints return 404.
+`npm run dev` turns on the debug endpoints (`VEIL_DEBUG=1`, which tests use to prove the server stores only ciphertext). Production deployments don't have this variable, and the debug endpoints return 404. The variable is honoured on this machine's own addresses only (`localhost`, `127.0.0.1`): a server that has it set and is reached by any other name answers every request with 500.
 
 ## CI
 

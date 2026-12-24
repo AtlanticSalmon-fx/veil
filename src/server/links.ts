@@ -112,6 +112,10 @@ links.post("/room-links/join", requireDevice, async (c) => {
   const l = await goodLink(c.env.DB, code);
   if (!l) return c.json({ error: tr(c, "这个邀请链接已经失效（过期、用完或被撤销）") }, 404);
   if (await role(c.env.DB, l.room, c.var.user)) return c.json({ room: l.room, member: true });
+  // Removed from this group earlier (room.ts): a link does not bring them back.
+  if (await c.env.DB.prepare("SELECT 1 AS x FROM room_invites WHERE room=? AND user=? AND status='removed'").bind(l.room, c.var.user).first("x")) {
+    return c.json({ error: tr(c, "你已被移出这个群，需要群主或管理员重新邀请"), removed: true }, 403);
+  }
   // Recorded as an accepted invitation from the link's maker. Opening the
   // same link twice counts once.
   const fresh = await c.env.DB.prepare(

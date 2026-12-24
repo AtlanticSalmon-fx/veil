@@ -65,6 +65,12 @@ export const linkSsoMessage = (u: string, iss: string, sub: string, challenge: s
  * device, not from whoever holds a session cookie.
  */
 export const removeDeviceMessage = (u: string, request: string, target: string) => te.encode(`veil-remove-device-v1\0${u}\0${request}\0${target}`);
+/**
+ * Signed with a device's own key when a session is bound to it
+ * (server/devices.ts, POST /api/devices). `challenge` comes from the server
+ * and belongs to the session.
+ */
+export const bindDeviceMessage = (u: string, device: string, challenge: string) => te.encode(`veil-bind-device-v1\0${u}\0${device}\0${challenge}`);
 /** A device that was not opened for this many days is not waited for to confirm a removal. */
 export const REMOVAL_CONFIRM_DAYS = 30;
 

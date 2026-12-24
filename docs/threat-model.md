@@ -55,6 +55,7 @@ This is the weakest link of end-to-end encryption on the web, and it deserves to
 - **Withholding or delaying messages**, delivering to only some members, denial of service: the server relays, and it can choose not to.
 - **Forging roles**: who is owner or admin is whatever the server says. A malicious server can make a member appear to others as the owner, and the @AI and disappearing-message settings that member sends will then be accepted.
   (That person is already a member of the group, so they do not get to see any more than before.)
+- **Getting an account added to a group**: who accepted an invitation, and who opened an invite link, is whatever the server says, and the devices of a group's owner and admins add those people without asking again. A malicious server is therefore not kept from having an account of its choosing added to a group. The same goes for one-to-one chats and your own favourites. An account added this way can read what is sent from then on, and in some cases content from before it was added. It does leave a trace: the account is in the member tree, with a notice in the chat. A change that has members' devices check for themselves who may be added is being designed.
 
 **Protected**
 - **It cannot read past communication**: it holds ciphertext and no keys (provided it did not tamper with the page the users were running).
@@ -66,7 +67,7 @@ This is the weakest link of end-to-end encryption on the web, and it deserves to
   Until December 2026 the code covered only the new device's key, which a server could grind in minutes, and the new device took its identity key from the server unchecked;
   see [docs/advisories.md](advisories.md#2026-12-device-linking) and the [formal models](../formal/README.md).
 - **It cannot tell a device which "devices" are its own siblings**: a device checks the certificates of its own other devices (for history sync) against the identity key it knows itself, never against a directory answer.
-- **It cannot quietly change a group's membership**: only group members can make MLS commits, and all members see the same member tree (the group fingerprint in the members panel can be compared).
+- **It cannot change a group's membership unseen**: only group members can make MLS commits, and all members see the same member tree (the group fingerprint in the members panel can be compared). Whoever is in a group shows in its member list, and joining shows as a notice in the chat. (Who gets added is another matter: see "Getting an account added to a group" above.)
 
 ### 2.3 A malicious group member
 

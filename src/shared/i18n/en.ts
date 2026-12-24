@@ -290,6 +290,8 @@ const en: Dict = {
   "等待传给其他设备的聊天记录太多了，请先在那些设备上打开 Veil 接收": "Too much chat history is waiting for your other devices. Open Veil on them first to receive it",
   "你不在这个群里": "You are not in this group",
   "需要这台设备的签名才能添加 passkey，请刷新页面后重试": "Adding a passkey needs this device's signature. Reload the page and try again",
+  "需要这台设备的签名才能登记，请刷新页面后重试": "Registering this device needs its signature. Reload the page and try again",
+  "你已被移出这个群，需要群主或管理员重新邀请": "You were removed from this group. Its owner or an admin has to invite you again",
   "需要这台设备的签名才能确认，请刷新页面后重试": "Confirming needs this device's signature. Reload the page and try again",
   "这个账号用 passkey 确认移除设备": "This account confirms removing a device with a passkey",
   "要在另一台设备上确认：不能是发起移除的那台，也不能是要被移除的那台": "Confirm on another device: not the one that asked, and not the one being removed",

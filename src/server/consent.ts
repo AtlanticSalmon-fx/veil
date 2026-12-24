@@ -44,14 +44,17 @@ export async function mayAdd(db: D1Database, room: string, user: string): Promis
       `SELECT u.add_policy AS policy,
               EXISTS (SELECT 1 FROM room_members m WHERE m.room=?1 AND m.user=u.name) AS member,
               EXISTS (SELECT 1 FROM room_invites i WHERE i.room=?1 AND i.user=u.name AND i.status='accepted') AS accepted,
+              EXISTS (SELECT 1 FROM room_invites i WHERE i.room=?1 AND i.user=u.name AND i.status='removed') AS removed,
               (SELECT CASE WHEN d.a=u.name OR d.b=u.name THEN 1 ELSE 0 END FROM dms d WHERE d.room=?1) AS dm
        FROM users u WHERE u.name=?2`,
     )
     .bind(room, user)
-    .first<{ policy: string; member: number; accepted: number; dm: number | null }>();
+    .first<{ policy: string; member: number; accepted: number; removed: number; dm: number | null }>();
   if (!r) return false;
   // A one-to-one chat (links.ts) takes its two people and nobody else, ever.
   if (r.dm !== null) return !!r.dm;
+  // Removed from this room earlier: only after an owner or admin invites them again (below).
+  if (r.removed && !r.member) return false;
   return r.policy === "anyone" || !!r.member || !!r.accepted;
 }
 
@@ -75,12 +78,16 @@ consent.post("/rooms/:room/invite", requireDevice, async (c) => {
   if (await c.env.DB.prepare("SELECT 1 AS x FROM dms WHERE room=?").bind(room).first("x")) return c.json({ error: tr(c, "私聊不能加人") }, 409);
   // They blocked me (moderation.ts): nothing happens, and I am not told.
   if (await blocks(c.env.DB, user, c.var.user)) return c.json({ pending: true });
-  if (target.policy === "anyone") return c.json({ direct: true });
+  if (target.policy === "anyone") {
+    // Removed earlier: this invitation by an owner or admin lifts that (room.ts).
+    await c.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND user=? AND status='removed'").bind(room, user).run();
+    return c.json({ direct: true });
+  }
   const wait = await hit(c.env.DB, `room-invite:${c.var.user}`, INVITES_PER_HOUR);
   if (wait !== null) return tooMany(wait, c);
   const row = await c.env.DB.prepare(
     `INSERT INTO room_invites (room, user, by, status, created_at) VALUES (?, ?, ?, 'pending', ?)
-     ON CONFLICT(room, user) DO UPDATE SET by=excluded.by, created_at=excluded.created_at WHERE status='pending'
+     ON CONFLICT(room, user) DO UPDATE SET by=excluded.by, created_at=excluded.created_at, status='pending' WHERE status IN ('pending', 'removed')
      RETURNING status`,
   )
     .bind(room, user, c.var.user, Date.now())
@@ -94,7 +101,7 @@ consent.post("/rooms/:room/invite", requireDevice, async (c) => {
 consent.get("/rooms/:room/invites", requireDevice, async (c) => {
   const room = c.req.param("room");
   if (!(await role(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "你不是这个群的成员") }, 403);
-  const rows = await c.env.DB.prepare("SELECT user, by, status, created_at AS createdAt FROM room_invites WHERE room=? ORDER BY created_at")
+  const rows = await c.env.DB.prepare("SELECT user, by, status, created_at AS createdAt FROM room_invites WHERE room=? AND status IN ('pending', 'accepted') ORDER BY created_at")
     .bind(room)
     .all();
   return c.json({ invites: rows.results });
@@ -129,7 +136,7 @@ consent.post("/room-invites/:room/accept", requireDevice, async (c) => {
 });
 
 consent.post("/room-invites/:room/decline", requireDevice, async (c) => {
-  await c.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND user=?").bind(c.req.param("room"), c.var.user).run();
+  await c.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND user=? AND status != 'removed'").bind(c.req.param("room"), c.var.user).run();
   await poke(c.env, [c.var.user], "rooms", c.var.device);
   return c.json({ ok: true });
 });

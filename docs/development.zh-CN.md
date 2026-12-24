@@ -128,7 +128,7 @@ npm run test:all -- --runtime workerd      # 用自托管的方式（workerd，s
 
 `npm test` 最后会测限流，会把本机 IP 这一分钟的登录额度用完，接着跑 `npm run test:browser` 要等一分钟。
 
-`npm run dev` 会打开调试接口（`VEIL_DEBUG=1`，测试用它证明服务端只存密文）；部署到线上时没有这个变量，调试接口返回 404。
+`npm run dev` 会打开调试接口（`VEIL_DEBUG=1`，测试用它证明服务端只存密文）；部署到线上时没有这个变量，调试接口返回 404。这个变量只在本机地址（`localhost`、`127.0.0.1`）上生效：设了它、又用别的地址访问的服务器，所有请求都返回 500。
 
 ## CI
 

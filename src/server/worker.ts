@@ -59,7 +59,7 @@ import { ssoConfigOf } from "./ssoConfig.js";
 import { ops, health, countErrors, scheduled as opsScheduled } from "./ops.js";
 import { strictJson } from "./body.js";
 import { langOf, tr } from "./lang.js";
-import { debug } from "./debug.js";
+import { debug, debugHost } from "./debug.js";
 import { android } from "./android.js";
 import { pages } from "./page.js";
 import { expireFiles } from "./retention.js";
@@ -87,6 +87,16 @@ app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse();
   console.log(`error: ${err?.message ?? err}`);
   return c.json({ error: "internal error" }, 500);
+});
+
+// VEIL_DEBUG=1 lets request headers override settings and opens the debug
+// routes (registration.ts, debug.ts): for tests on this machine only. A
+// deployment that has it set by mistake answers nothing until it is removed.
+app.use("*", async (c, next) => {
+  if (c.env.VEIL_DEBUG === "1" && !debugHost(new URL(c.req.url).hostname)) {
+    return c.json({ error: "VEIL_DEBUG=1 is for local tests only: remove it from this deployment's settings" }, 500);
+  }
+  await next();
 });
 
 // Failed requests are counted (a bare number) for the deployer's alerts (ops.ts).

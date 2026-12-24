@@ -16,7 +16,7 @@ import {
   defaultPaddingConfig,
 } from "ts-mls";
 import { toB64, fromB64 } from "../shared/b64.js";
-import { certMessage, deviceId, exportPublic, sign } from "../shared/identity.js";
+import { bindDeviceMessage, certMessage, deviceId, exportPublic, sign } from "../shared/identity.js";
 import { $t } from "../shared/i18n/index.js";
 import { CIPHERSUITE, DeviceRevokedError, HttpError, PQ_CIPHERSUITE, SUITE_ID, VeilDevice, type MyProfile, type SavedDevice, type StoredKP } from "./device.js";
 
@@ -70,9 +70,17 @@ export async function initDevice(d: VeilDevice) {
   d.id = deviceId(d.deviceKey.publicKey);
 
   // Register (or re-announce) d device; the session is bound to it.
-  const reg = await d.http("POST", "/api/devices", { sigKey: toB64(d.deviceKey.publicKey), cert: d.cert, label: d.label });
+  const announce = { sigKey: toB64(d.deviceKey.publicKey), cert: d.cert, label: d.label, asks: true };
+  let reg = await d.http("POST", "/api/devices", announce);
   if (reg.status === 410) throw new DeviceRevokedError();
-  const regBody = (await reg.json().catch(() => ({}))) as { error?: string; created?: boolean };
+  let regBody = (await reg.json().catch(() => ({}))) as { error?: string; created?: boolean; proof?: boolean; challenge?: string };
+  if (regBody.proof && typeof regBody.challenge === "string") {
+    // The session is not bound to this device yet: show that this browser holds the device's key.
+    const proof = toB64(await d.impl.signature.sign(d.deviceKey.signKey, bindDeviceMessage(d.name, d.id, regBody.challenge)));
+    reg = await d.http("POST", "/api/devices", { ...announce, proof });
+    if (reg.status === 410) throw new DeviceRevokedError();
+    regBody = (await reg.json().catch(() => ({}))) as typeof regBody;
+  }
   if (!reg.ok) throw new HttpError(reg.status, regBody.error ?? `register device: HTTP ${reg.status}`);
   // New = first start of d device in d store (also for a device that
   // another device registered when it approved it). A store from before d
