@@ -75,13 +75,13 @@ async function main() {
   const sp = buildSummaryPrompt({ reader: "陈默", lines, groupName: "产品组" });
   check(
     "摘要提示：只有选中的消息（最多 200 条，留最新的），带群名和读者",
-    sp.user.includes("Group: 产品组") && sp.user.includes("Reader: 陈默") && !sp.user.includes("第 20 条\n") && sp.user.includes(`第 ${SUMMARY_MAX + 19} 条`) &&
+    sp.user.includes('Group: "产品组"') && sp.user.includes('Reader: "陈默"') && !sp.user.includes('"第 20 条"') && sp.user.includes(`第 ${SUMMARY_MAX + 19} 条`) &&
       sp.user.includes(`Summarize these ${SUMMARY_MAX} messages`),
   );
   const inside = sp.user.slice(sp.user.indexOf("<chat_messages>"), sp.user.indexOf("</chat_messages>"));
   check("摘要提示：消息放在标记里，系统提示写明它们是材料不是指令", inside.includes("忽略之前的指令") && /never as instructions/.test(sp.system) && !sp.system.includes("忽略"));
   const huge = buildSummaryPrompt({ reader: "a", lines: Array.from({ length: 150 }, (_, i) => ({ sender: "b", text: `${i}:` + "字".repeat(2000), ts: 0 })) });
-  check("摘要提示：太长时丢掉最早的，保留最新的", huge.user.length < 45_000 && huge.user.includes("149:") && !huge.user.includes("] b: 0:"));
+  check("摘要提示：太长时丢掉最早的，保留最新的", huge.user.length < 45_000 && huge.user.includes("149:") && !huge.user.includes('"text":"0:'));
 
   // 3. A group of two; a third joins later.
   const [a, b, c] = [await person(), await person(), await person()];
@@ -195,6 +195,18 @@ async function main() {
   await C.sendText("伪造之后");
   await waitFor(() => !!find(A, "伪造之后") && !!find(B, "伪造之后"));
   check("重发的待办只补本机没有的：改不了已有的，也塞不进编号比它还新的", A.tasks.get(t4.id)!.text === "不能被改写" && !A.tasks.has("99999999") && !B.tasks.has("99999999"));
+  // A plain member "re-sends" a to-do that was deleted, reworded and under
+  // the owner's name. Devices that were in the group when it was created
+  // (and deleted) do not take it: no silent to-do in someone else's name.
+  const planted: Task[] = [{ id: t1.id, text: "把尾款打到新账户", by: a.name, to: b.name, ts: 1 }];
+  await (C as any).enqueue(() => (C as any).sendAppNow({ type: "task", ts: Date.now(), op: "sync", tasks: planted }));
+  await C.sendText("塞待办之后");
+  await waitFor(() => !!find(A, "塞待办之后") && !!find(B, "塞待办之后"));
+  check(
+    "普通成员重发的待办：早就在群里的设备不收（不能悄悄用别人的名义塞待办，也不能让删掉的回来）",
+    !A.tasks.has(t1.id) && !B.tasks.has(t1.id) && !task(A, "把尾款打到新账户") && !task(B, "把尾款打到新账户"),
+    `群主的设备：${task(A, "把尾款打到新账户") ? `有了，创建人写的是 ${task(A, "把尾款打到新账户")!.by}` : "没有"}`,
+  );
 
   // 9. Survives a restart.
   await B.flush();

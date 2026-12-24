@@ -127,7 +127,7 @@ const copy = guard(async () => {
           {{ $t('{model} · {n} 条消息 ·', { model: result?.model ?? src.cfg.model, n: result ? result.ids.length : ids.length }) }}
           <span id="summaryScope">{{ posted ? $t('已发到群里') : $t('只有你看得到') }}</span>
         </div>
-        <div id="summaryText" class="out" :class="{ busy: stage === 'run' }"><MessageText v-if="text" :text="text" :live="stage === 'run'" /><template v-else>{{ error ? "" : $t('正在总结…') }}</template></div>
+        <div id="summaryText" class="out" :class="{ busy: stage === 'run' }"><MessageText v-if="text" :text="text" :live="stage === 'run'" hosts /><template v-else>{{ error ? "" : $t('正在总结…') }}</template></div>
         <div v-if="error" id="summaryError" class="err small">{{ error }}</div>
         <div class="row actions">
           <span class="grow"></span>

@@ -198,6 +198,30 @@ async function main() {
   const gaps = [await gap(a), await gap(b)];
   await shot(a, "ai-answer-in-view");
   check("@AI 勾了 15 条上下文：回答发出后，提问的人和其他成员都停在最底下，看得到回答", marks >= 15 && gaps.every((g) => g <= 1), `标记 ${marks}，离底部 ${gaps.join(" / ")}px`);
+  // What an AI writes can be steered by the messages it was given. A link
+  // it writes with a label of its own also shows the site it really goes to;
+  // an address written out as it is needs nothing more.
+  await a.context().unroute("**/api/rooms/*/ai");
+  await a.context().route("**/api/rooms/*/ai", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 200, contentType: "text/event-stream", body: `data: ${JSON.stringify({ text: "详情见 [会议纪要](https://collect.evil.example/n?d=secret)，原文在 https://docs.example.org/a 。" })}\n\ndata: [DONE]\n\n` })
+      : route.continue(),
+  );
+  await a.fill("#text", "@AI 纪要在哪");
+  await a.press("#text", "Enter");
+  await a.waitForSelector("#aiWarning");
+  await a.click("#aiSend");
+  for (const p of [a, b]) await p.waitForSelector("#log li.ai[data-id]:has-text('会议纪要')", { timeout: 15000 });
+  const aiLinks = await Promise.all([a, b].map((p) => p.locator("#log li.ai[data-id]:has-text('会议纪要') .text").last().innerText()));
+  const hostMarks = await b.locator("#log li.ai[data-id]:has-text('会议纪要') .md-host").count();
+  await shot(b, "ai-link-site");
+  check(
+    "AI 回答里带标题的链接后面写出真正去的网站；直接写出的网址不重复",
+    aiLinks.every((t) => t.includes("会议纪要 (collect.evil.example)")) && hostMarks === 1,
+    `${aiLinks[1]} · ${hostMarks} 处`,
+  );
+  await a.context().unroute("**/api/rooms/*/ai");
+
   // Someone reading older messages is not pulled down.
   await b.evaluate(() => (document.querySelector(".scroll")!.scrollTop = 0));
   await sleep(200);

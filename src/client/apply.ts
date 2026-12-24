@@ -15,6 +15,7 @@ import { HOOKS_MAX, openNote } from "../shared/hook.js";
 import { fromB64 } from "../shared/b64.js";
 import { cleanChoice } from "../shared/poll.js";
 import type { VeilClient } from "./veil.js";
+import { AI_DEFAULTS, aiHost } from "./ai.js";
 import { canRecallOthers } from "./compose.js";
 import { applyAdmit } from "./admit.js";
 import * as lists from "./lists.js";
@@ -22,7 +23,7 @@ import * as people from "./people.js";
 import * as timeline from "./timeline.js";
 import { FAVS_MAX, PINS_MAX, PIN_TEXT_MAX, cut, savedKey, type Saved } from "./saved.js";
 import {
-  type ChatMessage, type Leaf, type Payload,
+  type ChatMessage, type Leaf, type Payload, type TeamAi,
   REACTIONS_MAX, cleanTimer, editWindowText, effectiveTtl, fileText, hasAllTag, plainText, pollText, timerText, userToken,
 } from "./messages.js";
 
@@ -294,9 +295,14 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
     const before = c.teamAi;
     if (JSON.stringify(p.team) !== JSON.stringify(before)) {
       c.teamAi = p.team;
+      // Where members' questions and the messages they tick will go from
+      // now on: said by name, whenever it is set and whenever it changes.
+      const host = (t: TeamAi) => plainText(aiHost({ ...t, baseUrl: t.baseUrl || (t.provider === "anthropic" ? "" : AI_DEFAULTS.openai.baseUrl) }));
+      const model = p.team ? plainText(p.team.model) : "";
       if (!p.team) c.system(seq, n++, $t("{who}移除了本群共享的 AI Key", { who }));
-      else if (!before || before.apiKey !== p.team.apiKey) c.system(seq, n++, $t("{who}设置了本群共享的 AI Key（{model}），大家 @AI 时不用自己准备 Key", { who, model: plainText(p.team.model) }));
-      else c.system(seq, n++, $t("{who}把本群的 AI 模型改成了 {model}", { who, model: plainText(p.team.model) }));
+      else if (!before || before.apiKey !== p.team.apiKey) c.system(seq, n++, $t("{who}设置了本群共享的 AI Key（{model}，提问会发往 {host}），大家 @AI 时不用自己准备 Key", { who, model, host: host(p.team) }));
+      else if (host(before) !== host(p.team)) c.system(seq, n++, $t("{who}把本群共享 AI 的接口地址改成了 {host}（{model}）：之后的提问会发往那里", { who, model, host: host(p.team) }));
+      else c.system(seq, n++, $t("{who}把本群的 AI 模型改成了 {model}", { who, model }));
     }
     c.save();
     c.onChange?.();
@@ -404,8 +410,13 @@ export function applyTask(c: VeilClient, seq: number, sender: string, p: Extract
   } else {
     // From whoever added new members: only tasks this device has never
     // heard of, and none that claim to be newer than this very message.
+    // And only from before this device joined: what was created since, it
+    // read for itself, so a task it does not have by now was deleted or
+    // never was one. (Otherwise any member could quietly put a to-do in
+    // everyone's list under someone else's name, or bring a deleted one back.)
     let n = 0;
     for (const t of p.tasks) {
+      if (Number(t.id) >= c.joinSeq) continue;
       if (c.tasks.has(t.id) || Number(t.id) >= seq || (t.expiresAt && t.expiresAt <= Date.now()) || !makeRoom(c.tasks)) continue;
       c.tasks.set(t.id, t);
       n++;
