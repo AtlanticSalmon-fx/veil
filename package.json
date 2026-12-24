@@ -1,6 +1,6 @@
 {
   "name": "veil",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "Veil: MLS end-to-end encrypted team chat on Cloudflare Workers + Durable Objects",
   "scripts": {
     "build": "vite build",
@@ -81,6 +81,8 @@
     "test:interop": "tsx tests/interop.ts",
     "test:mls-vectors": "tsx tests/mls-vectors.ts",
     "test:pq": "tsx tests/pq.ts",
+    "test:admit": "tsx tests/admit.ts",
+    "test:roster": "tsx tests/roster.ts",
     "test:pq-upgrade": "tsx tests/pq-upgrade.ts",
     "test:fuzz": "tsx tests/fuzz.ts",
     "test:fuzz-server": "tsx tests/fuzz-server.ts",

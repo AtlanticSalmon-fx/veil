@@ -11,6 +11,9 @@ import { type Leaf, type Role, parsePayload, timerText } from "./messages.js";
 import { type CommitChanges, checkCommit } from "./commit.js";
 import { applyHookItem, applyPayload, dropDeadHooks, noteMembership } from "./apply.js";
 import { readFor } from "./older.js";
+import { noteRoster, outsider, readRemovalNote } from "./roster.js";
+import { cleanProof } from "../shared/admit.js";
+import { claimed, noteStrays } from "./admit.js";
 import { finishUpgrade, joinNewGroup, scheduleTakeover, suspended } from "./upgrade.js";
 
 /** A log entry as the room sends it (in the backlog, or live as a "msg" frame). */
@@ -20,7 +23,7 @@ export type LogItem = Parameters<typeof handleLogItem>[1];
 export type RoomFrame =
   | { t: "members"; members: { user: string; role: Role }[]; hooks?: unknown[] }
   | { t: "welcome"; seq: number; data: string }
-  | { t: "accepted"; user: string; by?: string }
+  | { t: "accepted"; user: string; by?: string; proof?: unknown }
   | { t: "devices"; user: string }
   | { t: "retention"; days?: number; room?: number | null; server?: number; vanish?: number }
   /** more: a page; the rest comes when asked for with { t: "more", after: next } (socket.ts). */
@@ -45,12 +48,13 @@ export async function handle(c: VeilClient, msg: RoomFrame) {
     case "welcome":
       return handleWelcome(c, msg.seq, msg.data);
     case "accepted":
-      // Someone accepted an invite to this group (we are owner or admin).
-      people.addAccepted(c, String(msg.user), String(msg.by ?? ""));
+      // Someone accepted an invite to this group, or opened a link to it (we are owner or admin).
+      claimed(c, String(msg.user), String(msg.by ?? ""), cleanProof(msg.proof));
       return;
     case "devices":
       // Someone's devices changed: add the new one / remove the revoked one.
       c.scheduleDeviceSync(msg.user);
+      noteStrays(c, msg.user);
       // Stop accepting messages from a revoked device right away.
       c.device
         .devicesOf(msg.user, true)
@@ -78,6 +82,7 @@ export async function handle(c: VeilClient, msg: RoomFrame) {
       for (const item of msg.items) await handleLogItem(c, item);
       if (msg.more) return; // the last page is still to come
       if (c.liveHooks && c.state) dropDeadHooks(c, c.liveHooks);
+      noteStrays(c);
       // Saved outbox entries the server never stored: send them again.
       for (const id of c.restoredOutbox) {
         const p = c.pendingApp.get(id);
@@ -154,7 +159,7 @@ export async function handleWelcome(c: VeilClient, seq: number, data: string) {
   const [ref, kp] = found;
   if (welcome.cipherSuite !== kp.publicPackage.cipherSuite) throw new Error("welcome and key package use different cipher suites");
   if (c.state) {
-    await joinNewGroup(c, seq, welcome, kp as never);
+    if (!(await joinNewGroup(c, seq, data, welcome, kp as never))) return;
     await c.saving;
     await c.device.dropKeyPackage(ref);
     ackWelcome(c, seq);
@@ -233,7 +238,7 @@ export async function handleLogItem(c: VeilClient, item: {
     // We started the group a ReInit announced (upgrade.ts).
     c.pending.delete(item.id!);
     c.state = ours.newState;
-    finishUpgrade(c, item.seq);
+    finishUpgrade(c, item.seq, ours.before);
     ours.resolve({ ok: true });
     return;
   }
@@ -265,6 +270,7 @@ export async function handleLogItem(c: VeilClient, item: {
       c.deferredWipe = [];
       c.since = item.seq;
       c.prevLeaves = { epoch: c.epoch - 1, leaves: p.before };
+      noteRoster(c, p.before, p.out);
       noteMembership(c, item.seq, c.name, p.before, true);
       c.save();
       p.resolve({ ok: true });
@@ -319,6 +325,12 @@ export async function handleLogItem(c: VeilClient, item: {
           if (incoming.kind !== "commit") return "reject";
           committer = before.find((l) => l.index === incoming.senderLeafIndex)?.user ?? committer;
           refused = checkCommit(before, item.changes, item.device || null, incoming.senderLeafIndex, incoming.proposals.map((p) => p.proposal));
+          const stranger = outsider(c, incoming.proposals.map((p) => p.proposal));
+          if (!refused && stranger) {
+            refused = `adds ${stranger} to a one-to-one chat`;
+            // Seen again on every connection, said once.
+            if (!c.messages.some((x) => x.id === `${item.seq}.0`)) c.system(item.seq, 0, $t("有人想把第三个人加进这个私聊，这台设备已拒绝。这个聊天不能继续使用，请和对方用别的方式确认。"));
+          }
           return refused ? "reject" : "accept";
         }
       : undefined;
@@ -370,6 +382,7 @@ export async function handleLogItem(c: VeilClient, item: {
   } else {
     c.prevLeaves = { epoch: beforeEpoch, leaves: before };
     if (!c.leaves.some((l) => l.device === c.device.id)) c.markRemoved();
+    noteRoster(c, before, readRemovalNote(res.aad), item.changes);
     noteMembership(c, item.seq, committer, before, false);
     c.onChange?.();
   }

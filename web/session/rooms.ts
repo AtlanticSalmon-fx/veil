@@ -13,6 +13,7 @@ import { ensureDmPeers, refreshRoomInvites } from "./invites.js";
 import { noteUnread } from "./ai.js";
 import { lazy } from "./lazy.js";
 import { watchChatFlags } from "./chatlist.js";
+import { isSelf } from "./favorites.js";
 /** `loaded`: its saved state and history, when already read (openLocal reads every room's at once). */
 export async function ensureRoom(id: string, info?: RoomInfo, loaded?: LoadedRoom): Promise<RoomEntry> {
   let r = rooms.get(id);
@@ -58,7 +59,8 @@ export async function ensureRoom(id: string, info?: RoomInfo, loaded?: LoadedRoo
     if (!loaded) saveRoomInfos();
   }
   // The room with only my own devices holds my favourites (see below).
-  r.client.personal = !!r.info && r.info.dm === device!.name;
+  r.client.settlePair(r.info?.dm);
+  r.client.personal = isSelf(r);
   if (r.client.personal && !r.client.onChats) watchChatFlags(r);
   return r;
 }

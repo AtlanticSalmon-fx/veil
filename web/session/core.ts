@@ -48,7 +48,7 @@ export const ui = reactive({
   /** Text to put in a room's message box when it opens (a reply from a notification that was not sent). */
   draft: null as { room: string; text: string } | null,
   /** A group invite link (#g=<code>) was opened or scanned: until joined. `ok` false = no longer valid. */
-  groupLink: null as { code: string; name: string; ok?: boolean } | null,
+  groupLink: null as { code: string; name: string; key?: string; ok?: boolean } | null,
   /** Groups I agreed to join (or opened a link to) that nobody has added me to yet. */
   joining: [] as RoomInvite[],
   /** The "scan a QR code" dialog is open. */

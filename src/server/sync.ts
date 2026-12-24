@@ -117,10 +117,10 @@ export class Sync extends DurableObject<Env> {
   /**
    * The account's sessions were ended (ssoRecheck.ts: the identity provider no
    * longer vouches for it). Its devices stay registered; they are told to go
-   * back to the sign-in page.
+   * back to the sign-in page. `device`: only that one (it logged out).
    */
-  async signedOut() {
-    for (const ws of this.ctx.getWebSockets()) {
+  async signedOut(device?: string) {
+    for (const ws of this.ctx.getWebSockets(device)) {
       try {
         ws.send(JSON.stringify({ t: "signedOut" }));
         ws.close(SIGNED_OUT, "signed out");

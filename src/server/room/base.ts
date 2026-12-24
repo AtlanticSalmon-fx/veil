@@ -214,20 +214,26 @@ export abstract class RoomBase extends DurableObject<Env> {
     if (cur === null || cur > due) await this.ctx.storage.setAlarm(due);
   }
 
-  /** Bytes taken in since the last step billed to the owner (in memory; a little is lost when the room sleeps). */
-  protected unbilled = 0;
+  /**
+   * Bytes taken in since the last step billed to the owner. In memory: what
+   * is left over is lost when the room sleeps. So it starts anywhere within
+   * a step, and on average as much is billed as came in, however small and
+   * far apart the messages are.
+   */
+  protected unbilled = Math.random() * BILL_STEP;
 
   /** The owner's daily allowance ran out: refuse new ciphertext until then. */
   protected pausedUntil = 0;
 
-  /** Tests only (VEIL_DEBUG): caps for this room, MB (page: bytes of a backlog page; mirrorFails: how many copies to D1 fail). */
-  protected testLimits = { max: 0, day: 0, hook: 0, page: 0, mirrorFails: 0 };
+  /** Tests only (VEIL_DEBUG): caps for this room, MB (page: bytes of a backlog page; mirrorFails: how many copies to D1 fail; slow: ms admit() takes). */
+  protected testLimits = { max: 0, day: 0, hook: 0, page: 0, mirrorFails: 0, slow: 0 };
 
   /**
    * May the room store `bytes` more of ciphertext? Checks this room's size
    * and the owner's daily allowance. Returns an error message, or null.
    */
   protected async admit(bytes: number, lang: Lang): Promise<string | null> {
+    if (this.testLimits.slow) await new Promise((r) => setTimeout(r, this.testLimits.slow));
     const max = (this.testLimits.max || Number(this.env.ROOM_MAX_MB) || ROOM_MAX_MB) * MB;
     if (this.ctx.storage.sql.databaseSize + bytes > max) return tr(lang, "这个群的存储空间满了，请等旧消息过期，或让群主缩短消息保存时间");
     if (Date.now() < this.pausedUntil) return tr(lang, "这个群主名下的群今天收发的数据太多了，请明天再试");

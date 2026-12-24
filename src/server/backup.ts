@@ -41,10 +41,12 @@ const PAGE = 200;
  * Not copied, and emptied by a restore: short-lived or single-use rows, and
  * server_keys (the push signing key and relay keys: whoever holds a backup
  * could otherwise send pushes as this server). They are made again on first
- * use after a restore; browsers renew their push subscription when the key
- * changed (web/notify.ts), and relay keys are fetched again by themselves.
+ * use after a restore. sessions: people sign in again after a restore, so one
+ * that was ended since (a device removed, an account suspended) stays ended.
+ * Browsers renew their push subscription when the key changed
+ * (web/notify.ts), and relay keys are fetched again by themselves.
  */
-const TRANSIENT = new Set(["rate_limits", "auth_flows", "sso_flows", "sso_tokens", "key_packages", "device_links", "device_removals", "history_requests", "history_blobs", "server_keys"]);
+const TRANSIENT = new Set(["sessions", "rate_limits", "auth_flows", "sso_flows", "sso_tokens", "key_packages", "device_links", "device_removals", "history_requests", "history_blobs", "server_keys"]);
 /** Not copied and not touched by a restore. */
 const IGNORED = (t: string) => t === "d1_migrations" || t === "ops_counters" || t === "ops_state" || t.startsWith("_cf_") || t.startsWith("sqlite_");
 

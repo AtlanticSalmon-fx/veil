@@ -16,6 +16,7 @@ import { fromB64 } from "../shared/b64.js";
 import { cleanChoice } from "../shared/poll.js";
 import type { VeilClient } from "./veil.js";
 import { canRecallOthers } from "./compose.js";
+import { applyAdmit } from "./admit.js";
 import * as lists from "./lists.js";
 import * as people from "./people.js";
 import * as timeline from "./timeline.js";
@@ -97,6 +98,7 @@ export function applyPayload(c: VeilClient, seq: number, epoch: number, sender: 
   }
   if (p.type === "task") return applyTask(c, seq, sender, p, at);
   if (p.type === "hook") return applyHookOp(c, seq, sender, p);
+  if (p.type === "admit") return applyAdmit(c, sender, epoch, p);
   if (p.type === "edit" || p.type === "recall") {
     // On a message this device has. Its author may, within the group's
     // time limit (counted on the server's clock, the same for everyone);

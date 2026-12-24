@@ -72,21 +72,35 @@ files.post("/:room/files", sameOrigin, requireDevice, async (c) => {
   if (wait !== null) return tooMany(wait, c);
 
   const quota = (Number(c.env.FILE_QUOTA_MB) || (demoOn(c) ? 20 : 1024)) * MB;
+  const noSpace = () => c.json({ error: tr(c, "附件空间用完了（每人 {mb} MB）", { mb: quota / MB }) }, 413);
+  // Before reading the body; what counts is the check below.
   const used = (await c.env.DB.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE uploader=?").bind(c.var.user).first<number>("n")) ?? 0;
-  if (used + declared > quota) return c.json({ error: tr(c, "附件空间用完了（每人 {mb} MB）", { mb: quota / MB }) }, 413);
+  if (used + declared > quota) return noSpace();
 
   // Bounded by the Content-Length check above (Workers enforce it on the body).
   const body = new Uint8Array(await c.req.arrayBuffer());
   if (body.byteLength !== declared || body.byteLength > max) return c.json({ error: "body length mismatch" }, 400);
 
   const id = randomId();
-  await c.env.FILES.put(`${room}/${id}`, body, {
-    httpMetadata: { contentType: "application/octet-stream" },
-    customMetadata: { uploader: c.var.user },
-  });
-  await c.env.DB.prepare("INSERT INTO files (id, room, uploader, size, created_at) VALUES (?, ?, ?, ?, ?)")
-    .bind(id, room, c.var.user, body.byteLength, Date.now())
+  // The row first, and only if it still fits (several uploads can arrive at
+  // once). Everything that deletes attachments goes by the rows, so an object
+  // without one would stay forever; a row without an object expires.
+  const row = await c.env.DB.prepare(
+    `INSERT INTO files (id, room, uploader, size, created_at)
+     SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT COALESCE(SUM(size), 0) FROM files WHERE uploader=?3) + ?4 <= ?6`,
+  )
+    .bind(id, room, c.var.user, body.byteLength, Date.now(), quota)
     .run();
+  if (!row.meta.changes) return noSpace();
+  try {
+    await c.env.FILES.put(`${room}/${id}`, body, {
+      httpMetadata: { contentType: "application/octet-stream" },
+      customMetadata: { uploader: c.var.user },
+    });
+  } catch (e) {
+    await c.env.DB.prepare("DELETE FROM files WHERE id=?").bind(id).run();
+    throw e;
+  }
   return c.json({ id, size: body.byteLength });
 });
 

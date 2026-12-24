@@ -20,7 +20,7 @@ Every day after 03:17 UTC, the Worker exports the D1 database as SQL, compresses
 
 - Where to look: as an admin, open the shield icon in the bottom-left corner (**Admin**). The top of the panel shows the time and size of the last backup, and a **Back up now** button (worth pressing before an upgrade).
 - If no backup has succeeded for more than 36 hours, an alert is raised (see [monitoring.md](monitoring.md)).
-- What a backup contains: account IDs, passkey public keys, identity public keys, devices, group member lists and settings, push subscriptions. As in D1 itself, there is **no chat content**, and no private keys or recovery phrases. It leaves out rate-limit counters, half-finished sign-ins and one-time KeyPackages (devices upload fresh ones the next time they open Veil after a restore), and the server's own push keys (the Web Push signing key and the push relay key: anyone holding a backup could otherwise send notifications as your server). After a restore the server makes new ones; browsers renew their push subscription the next time Veil is opened, and the relay key is fetched again by itself.
+- What a backup contains: account IDs, passkey public keys, identity public keys, devices, group member lists and settings, push subscriptions. As in D1 itself, there is **no chat content**, and no private keys or recovery phrases. It leaves out rate-limit counters, half-finished sign-ins sign-in sessions and one-time KeyPackages (devices upload fresh ones the next time they open Veil after a restore), and the server's own push keys (the Web Push signing key and the push relay key: anyone holding a backup could otherwise send notifications as your server). After a restore the server makes new ones; browsers renew their push subscription the next time Veil is opened, and the relay key is fetched again by itself.
 - Backups share the R2 bucket with attachments, but the download endpoint that room members use cannot reach this directory.
 
 Settings (repository variables; redeploy after changing them):
@@ -70,8 +70,11 @@ A backup file holds data only, not the schema, so it can be restored onto a newe
 
 ### After a restore
 
-- Ask everyone to refresh the page. Sessions and passkeys are part of the backup, so people normally stay signed in.
-- People who joined a group after the restore point: the group owner adds them again. Accounts registered after it: register again (the old ID that their recovery phrase belonged to no longer exists).
+- Everyone signs in again with their passkey (their chat history stays on the device). Sessions are ended on purpose: one that belonged to a lost device or a suspended account would otherwise work again.
+- **Devices removed and accounts suspended since the restore point stay removed and suspended**: the restore reads them from the database first and puts them back afterwards. Add `--exact` on the command line to bring them back too, for example when undoing a mass suspension is the point. If the old database could not be read, the output says so, and you do them again by hand.
+- **Passkeys deleted since the restore point are back.** Anyone who deleted one because it was lost or stolen should delete it again (My devices).
+- Invite links to groups have to be made again: a revoked one must not start working again.
+- Who is in a group is put right by itself the next time someone opens the group. Accounts registered after it: register again (the old ID that their recovery phrase belonged to no longer exists).
 - Chat history is unaffected: it is on each person's devices, not in D1.
 
 ## Keeping a copy elsewhere

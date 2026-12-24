@@ -19,6 +19,8 @@ import { $t } from "../shared/i18n/index.js";
 import type { VeilClient } from "./veil.js";
 import { HttpError, PQ_CIPHERSUITE, SUITE_ID } from "./device.js";
 import { leavesOf } from "./commit.js";
+import { noteLeftOut } from "./roster.js";
+import type { Leaf } from "./messages.js";
 import type { KeyPackage } from "ts-mls";
 
 const te = new TextEncoder();
@@ -96,10 +98,12 @@ export function scheduleTakeover(c: VeilClient) {
 
 /**
  * A Welcome to the group that follows ours (we are suspended). Normally it
- * is the one that starts it; for a device that was left out at first, a
- * later ordinary add.
+ * is the one that starts it, which proves that with a key from the old
+ * group. A device that was left out at first gets a later ordinary add,
+ * which proves nothing: anyone can make a group and say it is this one. So
+ * the person is asked (c.successor). Returns whether we are in the group.
  */
-export async function joinNewGroup(c: VeilClient, seq: number, welcome: Welcome, kp: { publicPackage: KeyPackage; privatePackage: never }): Promise<void> {
+export async function joinNewGroup(c: VeilClient, seq: number, data: string, welcome: Welcome, kp: { publicPackage: KeyPackage; privatePackage: never }): Promise<boolean> {
   const old = c.state!;
   const reinit = (old.groupActiveState as Extract<ClientState["groupActiveState"], { kind: "suspendedPendingReinit" }>).reinit;
   if (welcome.cipherSuite !== reinit.cipherSuite) throw new Error("the welcome is not for the group the ReInit announced");
@@ -126,12 +130,35 @@ export async function joinNewGroup(c: VeilClient, seq: number, welcome: Welcome,
     if (extra.length) throw new Error(`the new group has devices that were not in the old one: ${extra.map((l) => `${l.user}/${l.device}`).join(", ")}`);
   }
   if (toB64(state.groupContext.groupId) !== toB64(reinit.groupId)) throw new Error("the welcome is for another group");
+  if (!resumed && !(c.successor?.ok && c.successor.data === data)) {
+    c.successor = { seq, data, members: [...new Set(leavesOf(state).map((l) => l.user))] };
+    c.onChange?.();
+    return false;
+  }
   c.state = state;
-  finishUpgrade(c, seq);
+  finishUpgrade(c, seq, leavesOf(old));
+  return true;
 }
 
-/** We are in the new group (joined it, or started it at `seq`). */
-export function finishUpgrade(c: VeilClient, seq: number) {
+/**
+ * The person agreed to go into c.successor. The room sends that Welcome
+ * again when we connect; the log is read again from there, since a device
+ * that waits passes over what is not for it.
+ */
+export async function rejoin(c: VeilClient): Promise<void> {
+  const s = c.successor;
+  if (!s || !suspended(c)) return;
+  c.disconnect();
+  await c.idle();
+  c.successor = { ...s, ok: true };
+  c.since = s.seq;
+  await c.connect();
+}
+
+/** We are in the new group (joined it, or started it at `seq`). `before`: the devices of the old one. */
+export function finishUpgrade(c: VeilClient, seq: number, before: Leaf[]) {
+  c.successor = undefined;
+  noteLeftOut(c, before);
   c.since = seq;
   c.joinEpoch = c.epoch; // nothing of this group before now was for us
   c.prevLeaves = undefined;

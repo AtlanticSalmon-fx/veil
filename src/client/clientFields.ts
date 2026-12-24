@@ -2,6 +2,8 @@
 // bookkeeping of its connection, sends and commits, with the constructor that
 // sets it up. VeilClient extends this with the operations. Fields marked
 // @internal are used by the modules beside veil.ts, not by the interface.
+import type { LinkProof } from "../shared/admit.js";
+import { type Admission, type JoinRequest, noAdmission } from "./admit.js";
 import type { ClientState } from "ts-mls";
 import { VeilDevice, type VeilDeviceOptions } from "./device.js";
 import { type AvatarRef } from "../shared/avatar.js";
@@ -101,6 +103,16 @@ export class ClientFields {
   timed?: boolean;
   /** Server-side roles (who may add / remove). */
   roles = new Map<string, Role>();
+  /** @internal Members with no device in the group now, but not removed from it (roster.ts). */
+  absent = new Set<string>();
+  /** A one-to-one chat: the people it is for (just me: my own room). null: a group. undefined: not known here (roster.ts). */
+  only?: string[] | null;
+  /** @internal Who may be added without asking (admit.ts). */
+  admission: Admission = noAdmission();
+  /** @internal Who the server says accepted an invitation or opened a link, and is not in yet. */
+  claims = new Map<string, { by: string; proof: LinkProof | null }>();
+  /** Owner and admins: people who want to come in and whom no invitation here covers. The person decides (answerRequest). */
+  requests = new Map<string, JoinRequest>();
   /** Display names members announced in this group (encrypted; the server never sees them). */
   profiles = new Map<string, Profile>();
   /**
@@ -209,6 +221,12 @@ export class ClientFields {
   joinEpoch = -1;
   /** @internal A Welcome to the group that follows ours after a ReInit, kept until we get to the ReInit (upgrade.ts). */
   stashedWelcome?: { seq: number; data: string };
+  /**
+   * After an upgrade that left this device out: a group it was invited to
+   * since, which cannot prove that it follows the old one. The person looks
+   * at who is in it and decides (VeilClient.rejoin).
+   */
+  successor?: { seq: number; data: string; members: string[]; ok?: boolean };
   /** @internal Called once the upgraded group is there (upgrade.ts). */
   upgradeWaiters: (() => void)[] = [];
   /** @internal Outbox entries written while the group was being upgraded (ids in pendingApp). */

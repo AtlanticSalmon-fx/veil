@@ -12,7 +12,7 @@
 //   GET    /api/rooms/:room/links        open links of this room (owner, admins)
 //   DELETE /api/rooms/:room/links/:id    revoke one
 //   GET    /api/room-links/:code         is this link still good (no login needed)
-//   POST   /api/room-links/join          { code } -> { room, member } (logged in)
+//   POST   /api/room-links/join          { code, proof? } -> { room, member } (logged in)
 //
 // The code is 128-bit random and only in the link; the server keeps its
 // SHA-256. A link works for LINK_MAX_USES people or until it expires, and
@@ -29,6 +29,7 @@ import { randomB64url, requireDevice, sameOrigin, type AuthEnv, type Vars } from
 import { hit, tooMany } from "./ratelimit.js";
 import { goodLink, hashInvite } from "./registration.js";
 import type { Room } from "./room.js";
+import { cleanProof } from "../shared/admit.js";
 import { tr } from "./lang.js";
 import { poke, type SyncEnv } from "./sync.js";
 
@@ -92,7 +93,12 @@ links.get("/rooms/:room/links", requireDevice, async (c) => {
 links.delete("/rooms/:room/links/:id", requireDevice, async (c) => {
   const room = c.req.param("room");
   if (!manages(await role(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "只有群主和管理员能撤销邀请链接") }, 403);
-  await c.env.DB.prepare("DELETE FROM room_links WHERE room=? AND id=?").bind(room, c.req.param("id")).run();
+  const id = c.req.param("id");
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM room_links WHERE room=? AND id=?").bind(room, id),
+    // Whoever opened it and was not added yet is not added any more.
+    c.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND link=? AND status='accepted'").bind(room, id),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -106,7 +112,9 @@ links.get("/room-links/:code", async (c) => {
 });
 
 links.post("/room-links/join", requireDevice, async (c) => {
-  const { code } = await c.req.json<{ code?: unknown }>().catch(() => ({ code: undefined }));
+  const { code, proof: given } = await c.req.json<{ code?: unknown; proof?: unknown }>().catch(() => ({ code: undefined, proof: undefined }));
+  // Passed on as it is: the devices of the owner and admins check it (client/admit.ts).
+  const proof = cleanProof(given);
   const wait = await hit(c.env.DB, `link-join:${c.var.user}`, JOINS_PER_HOUR);
   if (wait !== null) return tooMany(wait, c);
   const l = await goodLink(c.env.DB, code);
@@ -119,15 +127,21 @@ links.post("/room-links/join", requireDevice, async (c) => {
   // Recorded as an accepted invitation from the link's maker. Opening the
   // same link twice counts once.
   const fresh = await c.env.DB.prepare(
-    `INSERT INTO room_invites (room, user, by, status, created_at) VALUES (?1, ?2, ?3, 'accepted', ?4)
-     ON CONFLICT(room, user) DO UPDATE SET status='accepted' WHERE status='pending'
+    `INSERT INTO room_invites (room, user, by, status, created_at, link, proof) VALUES (?1, ?2, ?3, 'accepted', ?4, ?5, ?6)
+     ON CONFLICT(room, user) DO UPDATE SET status='accepted', link=excluded.link, proof=excluded.proof WHERE status='pending'
      RETURNING user`,
   )
-    .bind(l.room, c.var.user, l.by, Date.now())
+    .bind(l.room, c.var.user, l.by, Date.now(), l.id, proof && JSON.stringify(proof))
     .first("user");
+  // Waiting already, and this time with a proof (another link, or the page was reloaded since).
+  if (!fresh && proof) {
+    await c.env.DB.prepare("UPDATE room_invites SET link=?, proof=? WHERE room=? AND user=? AND status='accepted'")
+      .bind(l.id, JSON.stringify(proof), l.room, c.var.user)
+      .run();
+  }
   if (fresh) await c.env.DB.prepare("UPDATE room_links SET uses = uses + 1 WHERE id=?").bind(l.id).run();
   // Owners and admins who are online add me now; the others when they connect.
-  await c.env.ROOM.get(c.env.ROOM.idFromName(l.room)).inviteAccepted(c.var.user, l.by).catch(() => {});
+  await c.env.ROOM.get(c.env.ROOM.idFromName(l.room)).inviteAccepted(c.var.user, l.by, proof).catch(() => {});
   // My other devices show the group as "joining" too.
   await poke(c.env, [c.var.user], "rooms", c.var.device);
   return c.json({ room: l.room, member: false });

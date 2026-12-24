@@ -24,6 +24,15 @@ export function leavesOf(state: ClientState): Leaf[] {
   return out;
 }
 
+/** The users whose devices a commit's proposals add. */
+export function addedUsers(proposals: Proposal[]): string[] {
+  return proposals.flatMap((p) =>
+    p.proposalType === defaultProposalTypes.add
+      ? [userOf(((p as Extract<Proposal, { add: unknown }>).add.keyPackage.leafNode.credential as { identity: Uint8Array }).identity)]
+      : [],
+  );
+}
+
 /** What the room allowed a commit to change (server: room.ts CommitChanges). */
 export type CommitChanges = {
   adds: { user: string; device: string }[];
@@ -38,7 +47,9 @@ export type CommitChanges = {
  * Does a commit's (decrypted) content stay within what the room allowed?
  * The room checks who may add and remove people, but it cannot read the
  * commit, only what the committer declared. Here every member checks that
- * the commit adds no device and removes no leaf beyond that declaration.
+ * the commit adds no device and removes no leaf beyond that declaration,
+ * and that whoever it says it removes is really out: the room drops them from
+ * its list, and nobody would notice that they still get the group's keys.
  * `before`: the group's leaves before the commit. `changes` absent: a commit
  * from before the room recorded this; accepted as before. Returns why the
  * commit is refused, or null.
@@ -81,6 +92,9 @@ export function checkCommit(
     }
     return `proposal type ${p.proposalType} is not used by Veil`;
   }
+  const gone = new Set(proposals.flatMap((p) => (p.proposalType === defaultProposalTypes.remove ? [(p as Extract<Proposal, { remove: unknown }>).remove.removed] : [])));
+  const kept = before.find((l) => !gone.has(l.index) && (changes.removes.includes(l.user) || changes.removeDevices.some((d) => d.device === l.device)));
+  if (kept) return `says it removes ${kept.user}/${kept.device}, but does not`;
   // The room thinks the group is ending: it must really be.
   if (changes.reinit && !proposals.some((p) => p.proposalType === defaultProposalTypes.reinit)) return "the room expected a ReInit";
   return null;

@@ -9,7 +9,9 @@
 //                                                  <when> (2026-12-09T03:00:00Z or unix seconds)
 //
 // Restoring replaces what is in the database, so it needs --yes. Either way
-// can be undone with Time Travel (the command prints how).
+// can be undone with Time Travel (the command prints how). Everyone signs in
+// again after it, and devices removed and accounts suspended since the backup
+// stay so (--exact: bring those back too, if undoing them is the point).
 //
 // Environment: CLOUDFLARE_ACCOUNT_ID (required), CLOUDFLARE_API_TOKEN (or `wrangler login`),
 // VEIL_D1_NAME / VEIL_R2_BUCKET if you changed the names. --local works on the
@@ -84,6 +86,60 @@ const needYes = (doing) => {
   if (!flag("--yes")) fail(`${doing} overwrites what the database "${d1Name}" holds now. Add --yes to go ahead.`);
 };
 
+const sqlText = (v) => (v === null || v === undefined ? "NULL" : typeof v === "number" ? String(v) : `CAST(X'${Buffer.from(String(v)).toString("hex")}' AS TEXT)`);
+/** The rows of each of these queries on the live database; null if it cannot be read (gone, or without these tables). */
+function rowsOf(c, queries) {
+  const r = wrangler(["d1", "execute", d1Name, where, ...persist, "--json", "--command", queries.join("; "), "-c", c], { quiet: true, allowFail: true });
+  try {
+    const all = JSON.parse(r.stdout.slice(r.stdout.search(/^\s*\[/m))).map((x) => x.results);
+    return all.length === queries.length && all.every(Array.isArray) ? all : null;
+  } catch {
+    return null;
+  }
+}
+/**
+ * What was taken away from someone and must not come back with older data:
+ * removed devices, suspended accounts, accounts the identity provider
+ * refused, people removed from groups. Read before a restore.
+ */
+function takenAway(c) {
+  if (flag("--exact")) return {};
+  const all = rowsOf(c, [
+    "SELECT * FROM devices WHERE revoked_at IS NOT NULL",
+    "SELECT name, suspended_at FROM users WHERE suspended_at IS NOT NULL",
+    "SELECT user, locked_at, removed_at FROM sso_links WHERE locked_at IS NOT NULL OR removed_at IS NOT NULL",
+    "SELECT * FROM room_invites WHERE status = 'removed'",
+  ]);
+  if (!all) console.log("Could not read which devices were removed and which accounts suspended until now: do those again by hand after the restore.");
+  const [devices, users, links, invites] = all ?? [];
+  return { devices, users, links, invites };
+}
+/** After a restore: end every session, and take away again what takenAway() found. */
+function takeAgain(c, was) {
+  const sql = ["sessions", "key_packages", "auth_flows", "device_links", "device_removals", "room_links"].map((t) => `DELETE FROM ${t};`);
+  // A whole row, also for a device registered after the backup: unknown to
+  // the restored database, it could register again.
+  const put = (table, key, r, set, unless) =>
+    `INSERT INTO ${table} (${Object.keys(r).join(", ")}) SELECT ${Object.values(r).map(sqlText).join(", ")} WHERE ${unless} ON CONFLICT(${key}) DO UPDATE SET ${set.map((k) => `${k}=excluded.${k}`).join(", ")};`;
+  for (const d of was.devices ?? []) {
+    sql.push(put("devices", "id", d, ["revoked_at"], `EXISTS (SELECT 1 FROM users WHERE name=${sqlText(d.user)})`));
+    sql.push(`DELETE FROM push_subs WHERE device=${sqlText(d.id)};`);
+  }
+  for (const u of was.users ?? []) sql.push(`UPDATE users SET suspended_at=${sqlText(u.suspended_at)} WHERE name=${sqlText(u.name)};`);
+  for (const l of was.links ?? []) sql.push(`UPDATE sso_links SET locked_at=${sqlText(l.locked_at)}, removed_at=${sqlText(l.removed_at)} WHERE user=${sqlText(l.user)};`);
+  for (const i of was.invites ?? []) sql.push(put("room_invites", "room, user", i, ["by", "status", "created_at"], `EXISTS (SELECT 1 FROM rooms WHERE id=${sqlText(i.room)})`));
+  const dir = join(root, ".wrangler");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "veil-after-restore.sql");
+  writeFileSync(file, `${sql.join("\n")}\n`);
+  wrangler(["d1", "execute", d1Name, where, ...persist, "--file", file, "--yes", "-c", c], { quiet: true });
+  console.log("\nEveryone has to sign in again, and invite links have to be made again.");
+  if (was.devices) {
+    console.log(`Still removed or suspended, as before the restore: ${was.devices.length} devices, ${was.users.length} accounts.`);
+  }
+  console.log("Passkeys deleted since the backup are back: whoever deleted one because it was lost or stolen should delete it again.");
+}
+
 if (cmd === "export") {
   mkdirSync(outDir, { recursive: true });
   const out = join(outDir, `${d1Name}-${stamp()}.sql`);
@@ -106,14 +162,19 @@ if (cmd === "export") {
     const mark = info.out.match(/[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}/)?.[0];
     if (mark) console.log(`The state before this restore (to undo it, run):\n  npx wrangler d1 time-travel restore ${d1Name} --bookmark=${mark}\n`);
   }
+  const was = takenAway(c);
   wrangler(["d1", "execute", d1Name, where, ...persist, "--file", file, "--yes", "-c", c]);
   console.log(`\nRestored ${basename(file)} into "${d1Name}". Accounts and groups created after the backup are not in it.`);
+  takeAgain(c, was);
 } else if (cmd === "time-travel") {
   if (!what) fail("back to when? For example 2026-12-09T03:00:00Z.");
   needYes("Going back to a point in time");
-  wrangler(["d1", "time-travel", "restore", d1Name, `--timestamp=${what}`, "-c", config()]);
+  const c = config();
+  const was = takenAway(c);
+  wrangler(["d1", "time-travel", "restore", d1Name, `--timestamp=${what}`, "-c", c]);
   console.log(`\n"${d1Name}" is back at ${what}. The bookmark in the output above can undo this.`);
+  takeAgain(c, was);
 } else {
-  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 17).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 19).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
   process.exit(cmd ? 1 : 0);
 }

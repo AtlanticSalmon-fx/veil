@@ -52,8 +52,8 @@ export async function refreshRoomInvites() {
 
 // ---- group invite links (src/server/links.ts) ---------------------------------------
 
-/** The link for a group invite code: what the QR code holds. */
-export const groupLinkUrl = (code: string, name: string) => `${location.origin}/#g=${code}${name ? `&n=${encodeURIComponent(name)}` : ""}`;
+/** The link for a group invite code: what the QR code holds. `key` shows the group that someone has the link (src/shared/admit.ts). */
+export const groupLinkUrl = (code: string, name: string, key: string) => `${location.origin}/#g=${code}${name ? `&n=${encodeURIComponent(name)}` : ""}&k=${key}`;
 
 export interface GroupLink {
   id: string;
@@ -66,13 +66,14 @@ export interface GroupLink {
 
 const linksPath = (room: string) => `/rooms/${encodeURIComponent(room)}/links`;
 
-/** A new invite link for a group I manage. The code is only shown now: the server keeps its hash. */
+/** A new invite link for a group I manage. The code and key are only shown now: the server keeps the code's hash, the group the key's public half. */
 export async function createGroupLink(roomId: string, days = 7): Promise<{ id: string; url: string; expiresAt: number; maxUses: number }> {
-  const r = await callApi<{ id: string; code: string; expiresAt: number; maxUses: number }>("POST", linksPath(roomId), { days });
-  return { id: r.id, url: groupLinkUrl(r.code, rooms.get(roomId)?.client.groupName ?? ""), expiresAt: r.expiresAt, maxUses: r.maxUses };
+  const c = rooms.get(roomId)!.client;
+  const r = await c.createLink(days);
+  return { id: r.id, url: groupLinkUrl(r.code, c.groupName, r.key), expiresAt: r.expiresAt, maxUses: r.maxUses };
 }
 export const groupLinksOf = (roomId: string) => callApi<{ links: GroupLink[] }>("GET", linksPath(roomId)).then((r) => r.links);
-export const revokeGroupLink = (roomId: string, id: string) => callApi("DELETE", `${linksPath(roomId)}/${encodeURIComponent(id)}`);
+export const revokeGroupLink = (roomId: string, id: string) => rooms.get(roomId)!.client.revokeLink(id);
 
 // ---- one-to-one chats -----------------------------------------------------------------
 //
@@ -82,9 +83,12 @@ export const revokeGroupLink = (roomId: string, id: string) => callApi("DELETE",
 
 /** The other person, if this room is a one-to-one chat (and really holds nobody else). */
 export function dmPeer(r: RoomEntry | undefined): string {
-  const peer = r?.info?.dm;
-  if (!r || !peer) return "";
-  const me = r.client.name;
+  if (!r?.info) return "";
+  const { name: me, only } = r.client;
+  // What this device recorded (roster.ts) comes first.
+  if (only) return only.find((u) => u !== me) ?? "";
+  const peer = r.info.dm;
+  if (!peer || only === null) return "";
   // Do not take the server's word for it: with anyone else in the MLS group, it is a group.
   return r.client.members.every((u) => u === me || u === peer) ? peer : "";
 }
@@ -94,7 +98,8 @@ const dmTried = new Map<string, number>();
 async function addDmPeer(r: RoomEntry, quiet = true) {
   const c = r.client;
   const peer = dmPeer(r);
-  if (!peer || c.role !== "owner" || !c.state || c.removed || c.members.includes(peer)) return;
+  // Only someone this device itself knows the chat is with, not whoever the server names.
+  if (!peer || !c.only || c.role !== "owner" || !c.state || c.removed || c.members.includes(peer)) return;
   if (quiet && Date.now() - (dmTried.get(r.id) ?? 0) < 60_000) return;
   dmTried.set(r.id, Date.now());
   await c.add(peer);
@@ -111,7 +116,8 @@ export async function startDm(user: string) {
   const c = r.client;
   if (!c.connected) await c.connect().catch(() => {});
   // Ours and still empty (new, or a first try that stopped half way): start its MLS group.
-  if (!c.state && r.info?.role === "owner" && (created || r.info.memberCount === 1)) await c.createGroup("");
+  if (!c.state && r.info?.role === "owner" && (created || r.info.memberCount === 1)) await c.createGroup("", [c.name, user]);
+  c.claimPair(user);
   select(id);
   bump();
   try {

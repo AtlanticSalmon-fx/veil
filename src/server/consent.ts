@@ -13,6 +13,7 @@
 //
 //   POST /api/rooms/:room/invite       { user }  -> { direct } | { pending } | { accepted }
 //   GET  /api/rooms/:room/invites      people invited to this room, waiting or accepted (members)
+//   DELETE /api/rooms/:room/invites/:user  drop one (owner, admins)
 //   GET  /api/room-invites             invitations waiting for me
 //   POST /api/room-invites/:room/accept
 //   POST /api/room-invites/:room/decline
@@ -105,6 +106,18 @@ consent.get("/rooms/:room/invites", requireDevice, async (c) => {
     .bind(room)
     .all();
   return c.json({ invites: rows.results });
+});
+
+// An owner or admin drops an invitation, or the request of someone whom no
+// invitation covers (client/admit.ts).
+consent.delete("/rooms/:room/invites/:user", requireDevice, async (c) => {
+  const room = c.req.param("room");
+  const r = await role(c.env.DB, room, c.var.user);
+  if (r !== "owner" && r !== "admin") return c.json({ error: tr(c, "只有群主和管理员能加人") }, 403);
+  const user = c.req.param("user");
+  const gone = await c.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND user=? AND status IN ('pending', 'accepted') RETURNING user").bind(room, user).first("user");
+  if (gone) await poke(c.env, [user], "rooms");
+  return c.json({ ok: true });
 });
 
 consent.get("/room-invites", requireDevice, async (c) => {

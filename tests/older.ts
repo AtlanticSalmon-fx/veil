@@ -154,7 +154,8 @@ async function online() {
   await waitFor(() => !!B.state);
   await B.sendText("很早的一条");
   await A.sendText("很早的我的一条");
-  await waitFor(() => A.messages.some((m) => m.text === "很早的一条"));
+  // Both: my own shows up once the room has sent it back.
+  await waitFor(() => ["很早的一条", "很早的我的一条"].every((t) => A.messages.some((m) => m.text === t)));
   const early = A.messages.find((m) => m.text === "很早的一条")!;
   const mine = A.messages.find((m) => m.text === "很早的我的一条")!;
   await A.pin(early.id);

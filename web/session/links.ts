@@ -3,6 +3,7 @@
 // functions once signed in (or on the sign-in page); a link opened in a tab
 // where Veil is already open arrives as a hashchange.
 import { parseInvite } from "../../src/shared/ids.js";
+import { LINK_KEY_RE, proveLink } from "../../src/shared/admit.js";
 import { parseSafetyLink } from "../../src/shared/safety.js";
 import { $t } from "../i18n/index.js";
 import { device, rooms, showError, sleep, toast, ui } from "./core.js";
@@ -32,15 +33,15 @@ export function takeJoinFromHash() {
 window.addEventListener("hashchange", takeJoinFromHash);
 
 /**
- * A group invite link (#g=<code>&n=<group name>), opened or scanned. The
- * name is only in the link (after the #, which browsers never send to the
+ * A group invite link (#g=<code>&n=<group name>&k=<key>), opened or scanned. The
+ * name and key are only in the link (after the #, which browsers never send to the
  * server); the server knows the code's hash and nothing about the name.
  */
 export function takeGroupFromHash() {
   const q = new URLSearchParams(location.hash.slice(1));
   const code = q.get("g");
   if (code && /^[A-Za-z0-9_-]{22}$/.test(code)) {
-    sessionStorage.setItem("veil:group", JSON.stringify({ code, name: (q.get("n") ?? "").slice(0, 100) }));
+    sessionStorage.setItem("veil:group", JSON.stringify({ code, name: (q.get("n") ?? "").slice(0, 100), ...(LINK_KEY_RE.test(q.get("k") ?? "") ? { key: q.get("k") } : {}) }));
     history.replaceState(history.state, "", location.pathname + location.search);
   }
   try {
@@ -69,11 +70,12 @@ export async function joinGroupLink() {
   if (!l || joiningLink) return;
   joiningLink = true;
   try {
+    const proof = l.key && device ? await proveLink(l.key, device.name, device.myIdentityKey) : undefined;
     const res = await fetch("/api/room-links/join", {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code: l.code }),
+      body: JSON.stringify({ code: l.code, proof }),
     });
     const body = (await res.json().catch(() => ({}))) as { room?: string; member?: boolean; error?: string };
     dismissGroupLink();

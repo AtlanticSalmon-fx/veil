@@ -94,7 +94,7 @@ debug.post("/debug/device-age", requireUser, async (c) => {
 // Debug only: this room's storage caps (room.ts admit), MB; 0 = back to the settings.
 debug.post("/rooms/:room/debug/limits", async (c) => {
   const q = (k: string) => Number(c.req.query(k)) || 0;
-  return c.json(await roomStub(c.env, c.req.param("room")).debugLimits(q("max"), q("day"), q("hook"), q("page"), q("mirrorFails")));
+  return c.json(await roomStub(c.env, c.req.param("room")).debugLimits(q("max"), q("day"), q("hook"), q("page"), q("mirrorFails"), q("slow")));
 });
 
 // Debug only: put D1's copy of the room's member list out of date (room/base.ts checkMirror).
