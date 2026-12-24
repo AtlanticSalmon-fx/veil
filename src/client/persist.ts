@@ -170,7 +170,6 @@ export function restoreRoom(c: VeilClient, saved: SavedRoom) {
   c.hookSeen = saved.hookSeen ?? [];
   c.hookStash = saved.hookStash ?? [];
   c.absent = new Set(saved.absent ?? []);
-  c.absentUnknown = !!saved.state && !saved.absent;
   c.only = saved.only;
   c.admission = loadAdmission(saved.admission);
   for (const o of saved.outbox ?? []) {
@@ -204,7 +203,7 @@ export function snapshotRoom(c: VeilClient): SavedRoom {
     hooks: [...c.hooks.values()],
     hookSeen: c.hookSeen,
     hookStash: c.hookStash,
-    absent: c.absentUnknown ? undefined : [...c.absent],
+    absent: [...c.absent],
     only: c.only,
     admission: saveAdmission(c.admission),
     outbox: [...c.pendingApp].map(([id, p]) => ({ id, payload: p.payload })),

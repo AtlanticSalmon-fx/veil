@@ -49,19 +49,6 @@ export function noteLeftOut(c: VeilClient, before: Leaf[]) {
   resetEpochs(c);
 }
 
-/**
- * Once, for a room saved before `absent` was kept: members the server lists
- * who have no device in the group, if they were in it before (they told the
- * group their name, inside MLS).
- */
-export function seedAbsent(c: VeilClient) {
-  if (!c.absentUnknown || !c.state) return;
-  c.absentUnknown = false;
-  const now = new Set(c.members);
-  for (const u of c.roles.keys()) if (!now.has(u) && c.profiles.has(u)) c.absent.add(u);
-  c.save();
-}
-
 /** May `user` be in this room, as far as `only` goes? */
 export const allowed = (c: VeilClient, user: string) => !c.only || c.only.includes(user);
 
@@ -89,7 +76,10 @@ export function settlePair(c: VeilClient, peer: string | null | undefined) {
   const pair = [c.name, peer];
   if (!within(c, pair)) return;
   const waiting = c.joinSeq === 0 && !c.groupName && !holdsFavorites(c) && c.device.pinned.has(peer);
-  if (peer === c.name || c.members.length === 2 || waiting) fix(c, pair);
+  // They were in it before (they told it their name, inside MLS) and have no device in it now: let them back in.
+  const back = c.joinSeq > 0 && !c.groupName && !holdsFavorites(c) && c.profiles.has(peer) && [...c.profiles.keys()].every((u) => pair.includes(u));
+  if (peer === c.name || c.members.length === 2 || waiting || back) fix(c, pair);
+  if (back && !c.members.includes(peer)) c.absent.add(peer);
 }
 
 /** I open the one-to-one chat with `peer`, and this is the room the server gave: refuse it if it is for others. */

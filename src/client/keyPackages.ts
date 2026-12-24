@@ -5,6 +5,7 @@ import { encode, decode, keyPackageDecoder, keyPackageEncoder, privateKeyPackage
 import { toB64, fromB64 } from "../shared/b64.js";
 import { deviceId } from "../shared/identity.js";
 import { $t } from "../shared/i18n/index.js";
+import { userOf } from "./commit.js";
 import { CIPHERSUITE, HttpError, SUITE_ID, type KP, type StoredKP, type VeilDevice } from "./device.js";
 
 export async function publishKeyPackages(d: VeilDevice, n: number, make: () => Promise<KP> = () => d.newKeyPackage()): Promise<{ status: number; refs: string[] }>  {
@@ -67,6 +68,10 @@ export async function claimKeyPackages(d: VeilDevice, user: string, devices?: st
     if (!kp) throw new Error("bad key package");
     // The server says which device it is from; check it against the key.
     if (deviceId(kp.leafNode.signaturePublicKey) !== k.device) throw new Error("key package device does not match");
+    // And that it is one of the devices asked for, of the person asked for:
+    // whoever it names is who ends up in the group.
+    if (userOf((kp.leafNode.credential as { identity: Uint8Array }).identity) !== user) throw new Error(`the server returned someone else's key package for ${user}`);
+    if (devices && !devices.includes(k.device)) throw new Error("the server returned a key package of another device");
     // A key package of another suite would make a commit the group cannot use.
     if (kp.cipherSuite !== suite) throw new Error("key package is for another cipher suite");
     kps.push({ device: k.device, kp });

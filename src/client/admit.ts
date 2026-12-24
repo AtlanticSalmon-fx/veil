@@ -155,6 +155,23 @@ export async function reasonFor(c: VeilClient, user: string, proof: LinkProof | 
   return "unknown";
 }
 
+/**
+ * People on the room's member list who have a device but none in the group,
+ * and of whom this device does not know that they are still members
+ * (roster.ts): they signed out before this was kept, or the server made it
+ * up. The list alone is no reason to add them; the person decides.
+ */
+export function noteStrays(c: VeilClient, user?: string) {
+  if (!c.canManage || !c.state || c.removed || c.only) return;
+  for (const u of user === undefined ? c.roles.keys() : [user]) {
+    if (!c.roles.has(u) || c.members.includes(u) || c.absent.has(u) || c.admission.out.has(u) || c.claims.has(u)) continue;
+    c.device
+      .devicesOf(u)
+      .then((d) => d.active.size && claimed(c, u, "", null))
+      .catch((e) => c.log(`[${c.name}] devices of ${u}: ${e}`));
+  }
+}
+
 /** How long to wait for a record that may still be on its way before asking the person. */
 const PATIENCE = 1500;
 
@@ -177,6 +194,10 @@ function consider(c: VeilClient, user: string, delay: number) {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   (async () => {
     await wait(delay);
+    // Still reading what we missed: the record, or their being added by someone else, may be in it.
+    // (If the connection went, they are named again on the next one.)
+    if (!c.connected) await c.opening?.catch(() => {});
+    if (!c.connected) return;
     for (let patient = true; ; patient = false) {
       const claim = still();
       if (!claim) return;
@@ -212,6 +233,11 @@ export async function answerRequest(c: VeilClient, user: string, yes: boolean): 
     await c.add(user);
   } else {
     await call(c, "DELETE", `/api/rooms/${encodeURIComponent(c.room)}/invites/${encodeURIComponent(user)}`);
+    // On the member list, so there is no invitation to drop: not asked again until someone invites them.
+    if (c.roles.has(user)) {
+      c.admission.out.set(user, c.epoch);
+      c.save();
+    }
   }
   c.requests.delete(user);
   c.claims.delete(user);

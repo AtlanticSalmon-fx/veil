@@ -86,6 +86,36 @@ async function main() {
   await A.syncDevices();
   check("用新设备登录后自动回到群里", await waitFor(() => !!B2.state && A.members.includes(bob.name) && !A.absent.size));
 
+  // ---- the server hands out someone else's key package, or another device's
+  const claim = a.http.bind(a);
+  const swap = async (from: string, body: object) => {
+    a.http = async (m, p, x) => (p.includes("/claim") ? claim(m, `/api/keypackages/${encodeURIComponent(from)}/claim`, { ...(x as object), devices: undefined, room: undefined, ...body }) : claim(m, p, x));
+    const e1 = await fails(a.claimKeyPackages(bob.name, [b2.id], room, A.suite));
+    a.forgetDevices(bob.name);
+    await A.commit(async () => ({ proposals: [], removeDevices: [{ user: bob.name, device: b2.id }] })).catch(() => {});
+    await A.syncDevices().catch(() => {});
+    a.http = claim;
+    return e1;
+  };
+  const other = await swap(eve.name, {});
+  check("给成员补设备时，服务器换成别人的 KeyPackage：拒绝", other.includes("someone else's key package") && !A.members.includes(eve.name), other);
+  a.forgetDevices(bob.name);
+  await A.syncDevices();
+  await waitFor(() => A.members.includes(bob.name));
+
+  // ---- on the member list, was here before, but this device has no record that they still are
+  const known = A.profiles;
+  A.profiles = new Map([...known, [eve.name, { name: "旧成员", seq: 1, ts: 1 }]]);
+  await frame(A, { t: "members", members: [{ user: alice.name, role: "owner" }, { user: bob.name, role: "member" }, { user: eve.name, role: "member" }] });
+  await frame(A, { t: "backlog", items: [] });
+  await A.syncDevices();
+  check("名单上有、但不确定还是不是成员的人：由群主决定，不自动加", (await waitFor(() => A.requests.has(eve.name), 9000)) && !A.members.includes(eve.name));
+  await A.answerRequest(eve.name, false);
+  await frame(A, { t: "backlog", items: [] });
+  await sleep(200);
+  check("忽略后不再反复问", !A.claims.has(eve.name) && !A.requests.has(eve.name));
+  A.profiles = known;
+
   // ---- removed: does not come back by itself, whatever the server lists
   await A.remove(bob.name);
   await waitFor(() => B2.removed);

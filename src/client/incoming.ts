@@ -11,9 +11,9 @@ import { type Leaf, type Role, parsePayload, timerText } from "./messages.js";
 import { type CommitChanges, checkCommit } from "./commit.js";
 import { applyHookItem, applyPayload, dropDeadHooks, noteMembership } from "./apply.js";
 import { readFor } from "./older.js";
-import { noteRoster, outsider, readRemovalNote, seedAbsent } from "./roster.js";
+import { noteRoster, outsider, readRemovalNote } from "./roster.js";
 import { cleanProof } from "../shared/admit.js";
-import { claimed } from "./admit.js";
+import { claimed, noteStrays } from "./admit.js";
 import { finishUpgrade, joinNewGroup, scheduleTakeover, suspended } from "./upgrade.js";
 
 /** A log entry as the room sends it (in the backlog, or live as a "msg" frame). */
@@ -54,6 +54,7 @@ export async function handle(c: VeilClient, msg: RoomFrame) {
     case "devices":
       // Someone's devices changed: add the new one / remove the revoked one.
       c.scheduleDeviceSync(msg.user);
+      noteStrays(c, msg.user);
       // Stop accepting messages from a revoked device right away.
       c.device
         .devicesOf(msg.user, true)
@@ -65,9 +66,6 @@ export async function handle(c: VeilClient, msg: RoomFrame) {
       c.onChange?.();
       return;
     case "backlog":
-      // Those who still wait to come in are named again after this.
-      c.claims.clear();
-      c.requests.clear();
       if (msg.expired && c.state && c.since > 0) {
         const days = c.retention?.days;
         const vanish = c.retention?.vanish || c.timer;
@@ -84,7 +82,7 @@ export async function handle(c: VeilClient, msg: RoomFrame) {
       for (const item of msg.items) await handleLogItem(c, item);
       if (msg.more) return; // the last page is still to come
       if (c.liveHooks && c.state) dropDeadHooks(c, c.liveHooks);
-      seedAbsent(c);
+      noteStrays(c);
       // Saved outbox entries the server never stored: send them again.
       for (const id of c.restoredOutbox) {
         const p = c.pendingApp.get(id);

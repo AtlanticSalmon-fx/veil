@@ -105,8 +105,6 @@ export class ClientFields {
   roles = new Map<string, Role>();
   /** @internal Members with no device in the group now, but not removed from it (roster.ts). */
   absent = new Set<string>();
-  /** @internal `absent` was not kept yet when this room was saved: filled in once connected. */
-  absentUnknown = false;
   /** A one-to-one chat: the people it is for (just me: my own room). null: a group. undefined: not known here (roster.ts). */
   only?: string[] | null;
   /** @internal Who may be added without asking (admit.ts). */
