@@ -67,6 +67,16 @@ async function main() {
       checkCommit(before, none, "dA", 1, []) !== null &&
       checkCommit(before, none, null, undefined, []) !== null,
   );
+  const phone = { index: 2, user: "alice", device: "dA2" };
+  check(
+    "checkCommit：声明要移除的人或设备没有真的被移除，被拒；已经不在群里的不算",
+    checkCommit(before, { ...none, removes: ["alice"] }, "dB", 1, [])?.includes("does not") === true &&
+      checkCommit([...before, phone], { ...none, removes: ["alice"] }, "dB", 1, [removeProposal(0)]) !== null &&
+      checkCommit([...before, phone], { ...none, removes: ["alice"] }, "dB", 1, [removeProposal(0), removeProposal(2)]) === null &&
+      checkCommit([...before, phone], { ...none, removeDevices: [{ user: "alice", device: "dA2" }] }, "dB", 1, []) !== null &&
+      checkCommit([...before, phone], { ...none, removeDevices: [{ user: "alice", device: "dA2" }] }, "dB", 1, [removeProposal(2)]) === null &&
+      checkCommit(before, { ...none, removes: ["dave"], removeDevices: [{ user: "alice", device: "old" }] }, "dB", 1, []) === null,
+  );
 
   // 2. A real group: alice owns it, bob and carol are plain members.
   const [a, b, c] = [await person(), await person(), await person()];

@@ -34,15 +34,29 @@ export async function aiAllowed(env: AccountsEnv, user: string): Promise<boolean
   return !!r && (!!r.admin || !!r.ai_allowed);
 }
 
+/**
+ * The row of a new account. Whether it is the first one here (and so the
+ * admin) is decided as the row goes in: of two people registering at the
+ * same moment on a new deployment, one is.
+ */
+export function insertUser(c: Ctx, u: { name: string; identityKey: string; handle: string }): D1PreparedStatement {
+  const [first, later] = [newAccountFlags(c, true), newAccountFlags(c, false)];
+  return c.env.DB.prepare(
+    `INSERT INTO users (name, identity_key, user_handle, created_at, admin, ai_allowed, add_policy)
+     SELECT ?1, ?2, ?3, ?4, CASE WHEN n THEN ?5 ELSE ?6 END, CASE WHEN n THEN ?7 ELSE ?8 END, ?9
+     FROM (SELECT EXISTS (SELECT 1 FROM users) AS n)`,
+  ).bind(u.name, u.identityKey, u.handle, Date.now(), later.admin, first.admin, later.ai, first.ai, newAccountPolicy(c));
+}
+
 /** What a new account starts with: the first one is the admin (not on a demo, where that would be a stranger); others per AI_NEW_USERS. */
-export function newAccountFlags(c: Ctx, first: boolean): { admin: number; ai: number } {
+function newAccountFlags(c: Ctx, first: boolean): { admin: number; ai: number } {
   if (first && !demoOn(c)) return { admin: 1, ai: 1 };
   const v = (debugHeader(c, "ai-new-users") ?? c.env.AI_NEW_USERS ?? "").trim().toLowerCase();
   return { admin: 0, ai: v === "on" || v === "1" || v === "true" ? 1 : 0 };
 }
 
 /** Add policy for a new account. */
-export function newAccountPolicy(c: Ctx): AddPolicy {
+function newAccountPolicy(c: Ctx): AddPolicy {
   const v = (debugHeader(c, "add-policy") ?? c.env.ADD_POLICY ?? "").trim().toLowerCase();
   return v === "anyone" ? "anyone" : "ask";
 }

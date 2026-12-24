@@ -5,7 +5,7 @@
 //   4. the admin panel shows it (Chrome; needs npm run build first)
 // Run: npm run dev  (in another shell), then npm run test:ops
 import { createServer } from "node:http";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import * as account from "../src/client/account.ts";
 import { VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
@@ -31,16 +31,46 @@ async function waitFor(cond: () => boolean | Promise<boolean>, ms = 10000) {
 }
 
 async function person() {
+  const authn = new SoftAuthenticator(BASE);
   const http = browserLikeFetch(BASE);
-  const acct = await account.register({ baseUrl: BASE, fetch: http.fetch, authenticator: new SoftAuthenticator(BASE) }, "");
+  const api = { baseUrl: BASE, fetch: http.fetch, authenticator: authn };
+  const acct = await account.register(api, "");
   // The admin API needs a registered device, not just a session.
-  await new VeilDevice({ name: acct.name, baseUrl: BASE, identityKey: acct.keyPair, fetch: http.fetch, wsHeaders: http.wsHeaders, store: new MemoryStore() }).init();
-  const call = async (path: string, method = "GET", headers: Record<string, string> = {}) => {
-    const r = await http.fetch(`${BASE}${path}`, { method, headers });
-    return { status: r.status, body: (await r.json().catch(() => ({}))) as any };
+  const open = async (h: typeof http) => {
+    const device = new VeilDevice({ name: acct.name, baseUrl: BASE, identityKey: acct.keyPair, fetch: h.fetch, wsHeaders: h.wsHeaders, store: new MemoryStore() });
+    await device.init();
+    const call = async (path: string, method = "GET", headers: Record<string, string> = {}, body?: unknown) => {
+      const r = await h.fetch(`${BASE}${path}`, body === undefined ? { method, headers } : { method, headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+      return { status: r.status, body: (await r.json().catch(() => ({}))) as any };
+    };
+    return { device, call };
   };
-  return { ...acct, call };
+  /** Another browser: signs in with the passkey, a device of its own. */
+  const browser = async () => {
+    const h = browserLikeFetch(BASE);
+    const a = { baseUrl: BASE, fetch: h.fetch, authenticator: authn };
+    await account.login(a);
+    const o = await open(h);
+    /** The same device in a new session. */
+    const reregister = async () => {
+      const h2 = browserLikeFetch(BASE);
+      await account.login({ ...a, fetch: h2.fetch });
+      const d = new VeilDevice({ name: acct.name, baseUrl: BASE, identityKey: acct.keyPair, fetch: h2.fetch, wsHeaders: h2.wsHeaders, store: (o.device as any).store });
+      return d.init().then(() => "ok", (e) => String(e.status ?? e.message));
+    };
+    return { ...o, reregister };
+  };
+  return { ...acct, api, browser, ...(await open(http)) };
 }
+/** scripts/backup.mjs. Not spawnSync: the connections kept open to the server would die unnoticed meanwhile. */
+const backupScript = (args: string[]) =>
+  new Promise<{ status: number | null; out: string }>((resolve) => {
+    const p = spawn("node", ["scripts/backup.mjs", ...args]);
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    p.on("close", (status) => resolve({ status, out }));
+  });
 const debug = async (q: string) => (await fetch(`${BASE}/api/debug/ops?${q}`, { method: "POST" }).then((r) => r.json().catch(() => ({})))) as any;
 
 // Stand-in for the deployer's webhook.
@@ -93,14 +123,37 @@ async function main() {
   if (process.env.VEIL_RUNTIME === "workerd") {
     console.log("SKIP  restore with scripts/backup.mjs (wrangler only; not for the self-hosted server)");
   } else {
+    // Since the next backup: a device in it is removed, one registered later
+    // too, and an account is suspended.
+    const [eve, mal] = [await person(), await person()];
+    const lost = await eve.browser();
+    const again = await alice.call("/api/admin/backup", "POST", admin);
+    const late = await eve.browser();
     const bob = await person(); // registered after the backup
+    const cut = [];
+    for (const d of [lost, late]) cut.push(await eve.device.revokeDevice(d.device.id, await account.stepUp(eve.api)).then(() => "ok", (e: Error) => e.message));
+    const susp = await alice.call(`/api/admin/users/${mal.name}`, "PUT", admin, { suspended: true });
+    check("(backup; then two devices removed, one account suspended)", again.body.ok && cut.join() === "ok,ok" && susp.status === 200, `${cut} ${susp.status}`);
     check("bob exists before restore", (await alice.call(`/api/users/${bob.name}`)).status === 200);
-    const r = spawnSync("node", ["scripts/backup.mjs", "restore", "latest", "--local", "--yes"], { encoding: "utf8" });
-    check("restore script ran", r.status === 0, (r.stdout + r.stderr).slice(-300));
-    const refuse = spawnSync("node", ["scripts/backup.mjs", "restore", "latest", "--local"], { encoding: "utf8" });
+    const r = await backupScript(["restore", "latest", "--local", "--yes"]);
+    check("restore script ran", r.status === 0, r.out.slice(-300));
+    const refuse = await backupScript(["restore", "latest", "--local"]);
     check("restore refuses without --yes", refuse.status !== 0);
-    const me = await alice.call("/api/auth/me");
-    check("after restore: alice is still logged in", me.status === 200 && me.body.user?.name === alice.name, JSON.stringify(me.body).slice(0, 100));
+    check("after restore: sessions from before are over", (await alice.call("/api/rooms")).status === 401);
+    const back = await alice.browser();
+    const me = await back.call("/api/auth/me");
+    check("after restore: alice signs in with her passkey", me.body.user?.name === alice.name, JSON.stringify(me.body).slice(0, 100));
+    const devs = async () => ((await (await eve.browser()).call("/api/devices")).body.devices ?? []) as { id: string; revokedAt?: number | null }[];
+    const now1 = await devs();
+    check("after restore: devices removed since the backup are still removed", [lost, late].every((d) => now1.find((x) => x.id === d.device.id)?.revokedAt) && now1.some((x) => x.id === eve.device.id && !x.revokedAt), JSON.stringify(now1).slice(0, 300));
+    const retry = await late.reregister();
+    check("after restore: a removed device does not register again", retry !== "ok", retry);
+    const gone = await mal.browser().then(() => "ok", (e: Error) => e.message);
+    check("after restore: a suspended account is still suspended", gone !== "ok", gone);
+    const exact = await backupScript(["restore", "latest", "--local", "--yes", "--exact"]);
+    check("restore --exact: everything as in the backup, but signed out", exact.status === 0 && (await mal.browser().then(() => true, () => false)) && (await back.call("/api/rooms")).status === 401);
+    const relogin = await alice.browser();
+    alice.call = relogin.call;
     check("after restore: bob (newer than the backup) is gone", (await alice.call(`/api/users/${bob.name}`)).status === 404);
   }
 

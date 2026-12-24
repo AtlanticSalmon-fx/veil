@@ -12,6 +12,9 @@
 //   - a room given up takes its attachments with it
 //   - binding a session to a device takes that device's signature
 //   - a removed member does not rejoin through an invite link
+//   - rights are checked again after a wait; a declared removal must be real;
+//     logging out closes connections; quotas and "first is admin" hold when
+//     several requests come at once
 //   - VEIL_DEBUG=1 answers on this machine's addresses only
 // Run: npm run dev  (in another shell), then npm run test:audit
 import { proveLink } from "../src/shared/admit.ts";
@@ -25,6 +28,8 @@ import { toB64 } from "../src/shared/b64.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 
 const BASE = (process.env.VEIL_URL ?? "http://localhost:8787").replace(/\/$/, "");
+/** test:all gives every suite a new server; on one that has accounts already nobody here is its admin. */
+const FRESH = !!process.env.VEIL_PERSIST_TO;
 let failures = 0;
 
 function check(name: string, ok: boolean, detail = "") {
@@ -77,7 +82,8 @@ async function declare(X: VeilClient, dev: VeilDevice, declared: Record<string, 
 
 async function main() {
   // ---- a group: alice owns it, bob is an admin, carol a plain member ----------
-  const [a, b, c] = [await person(), await person(), await person()];
+  // All at once on a new server: one of them, and only one, is its admin (check 19).
+  const [a, b, c] = await Promise.all([person(), person(), person()]);
   const [dA, dB, dC] = [deviceFor(a), deviceFor(b), deviceFor(c)];
   for (const d of [dA, dB, dC]) await d.init();
   const ROOM = await dA.createRoom();
@@ -247,7 +253,64 @@ async function main() {
   });
   check("VEIL_DEBUG=1：用本机以外的地址访问一律拒绝", elsewhere === 500 && (await fetch(`${BASE}/api/health`)).status === 200, String(elsewhere));
 
-  for (const x of [A, B, C]) x.disconnect();
+  // 15. An admin demoted while their commit waits for the storage check: the commit is refused.
+  const e15 = await person();
+  const dE = deviceFor(e15);
+  await dE.init();
+  await limits("slow=1500");
+  const racing = declare(B, dB, { adds: [{ user: e15.name, device: dE.id }], welcome: "AAAA" });
+  await new Promise((r) => setTimeout(r, 500));
+  await A.setRole(b.name, "member");
+  const raced = await racing;
+  await limits("slow=0");
+  check("提交成员变更期间被取消管理员：按取消后的权限拒绝", /只有群主和管理员/.test(raced) && !A.roles.has(e15.name), raced);
+
+  // 16. Declaring a removal the commit does not contain: members refuse it.
+  // (Last on this group: its members are stuck by design.)
+  const R16 = await dA.createRoom();
+  const [A16, B16] = [dA, dB].map((device) => new VeilClient({ device, room: R16 }));
+  const C16 = new VeilClient({ device: dE, room: R16 });
+  for (const x of [A16, B16, C16]) await x.init();
+  await A16.connect();
+  await A16.createGroup("多报");
+  await A16.add(b.name);
+  await A16.add(e15.name);
+  await B16.connect();
+  await C16.connect();
+  await waitFor(() => !!C16.state && B16.members.length === 3);
+  const lie = await declare(A16, dA, { removes: [e15.name] });
+  const loud = await waitFor(() => B16.errors.some((x) => /says it removes/.test(String(x))));
+  check("声明移除了某人但提交里没有：其他成员拒绝", lie === "accepted" && loud, `${lie} ${B16.errors.at(-1) ?? ""}`);
+
+  // 17. Logging out closes what this device still has open, and only that.
+  const http17 = browserLikeFetch(BASE);
+  await account.login({ baseUrl: BASE, fetch: http17.fetch, authenticator: a.authn });
+  const d17 = deviceFor(a, http17);
+  await d17.init();
+  let out = 0;
+  d17.onSignedOut = () => out++;
+  const X17 = new VeilClient({ device: d17, room: ROOM });
+  await X17.init();
+  await X17.connect();
+  await account.logout({ baseUrl: BASE, fetch: http17.fetch, authenticator: a.authn });
+  check("退出登录：这台设备在群里的连接随即断开，别的设备不受影响", (await waitFor(() => out > 0 && !X17.connected, 5000)) && A.connected, `${out}`);
+
+  // 18. Several uploads at once do not go over the quota together.
+  const f18 = await person();
+  const dF = deviceFor(f18);
+  await dF.init();
+  const R18 = await dF.createRoom();
+  // (A demo's limits, 20 MB in all, so that this stays small.)
+  const put18 = () => f18.http.fetch(`${BASE}/api/rooms/${R18}/files`, { method: "POST", headers: { "content-type": "application/octet-stream", "x-veil-demo": "on" }, body: new Uint8Array(5 * 1024 * 1024) }).then(async (r) => (await r.body?.cancel(), r.status));
+  const codes = await Promise.all(Array.from({ length: 8 }, put18));
+  const held = await json(fetch, `/api/rooms/${R18}/debug/files`);
+  check("同时上传多个附件，加起来也不超过个人上限", codes.filter((x) => x === 413).length === 4 && held.body.rows === 4 && held.body.objects === 4, `${codes} ${JSON.stringify(held.body)}`);
+
+  // 19. The first account of a server is its admin: one, also when several register at once (above).
+  const admins = await Promise.all([a, b, c, f18].map(async (p) => (await json(p.http.fetch, "/api/auth/me")).body.user?.admin));
+  check("同时注册的几个人里只有一个是管理员，之后的都不是", admins.filter(Boolean).length === (FRESH ? 1 : 0) && !admins[3], admins.join());
+
+  for (const x of [A, B, C, A16, B16, C16]) x.disconnect();
   console.log(failures ? `\n${failures} FAILED` : "\nall passed");
   process.exit(failures ? 1 : 0);
 }

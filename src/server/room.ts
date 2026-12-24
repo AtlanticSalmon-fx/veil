@@ -177,10 +177,11 @@ export class Room extends RoomBase {
   }
 
   /** Tests only (VEIL_DEBUG): caps for this room, MB (hook: all webhooks per day, KB). */
-  async debugLimits(max: number, day: number, hook = 0, page = 0, mirrorFails = 0) {
+  async debugLimits(max: number, day: number, hook = 0, page = 0, mirrorFails = 0, slow = 0) {
     if (this.env.VEIL_DEBUG !== "1") return { ok: false };
-    this.testLimits = { max, day, hook, page, mirrorFails };
+    this.testLimits = { max, day, hook, page, mirrorFails, slow };
     this.pausedUntil = 0;
+    this.unbilled = 0;
     return { ok: true, size: this.ctx.storage.sql.databaseSize };
   }
 
@@ -257,11 +258,11 @@ export class Room extends RoomBase {
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  /** The account's sessions were ended (ssoRecheck.ts lock): close its connections here. It stays a member. */
-  async signedOut(user: string) {
+  /** The account's sessions were ended (ssoRecheck.ts lock): close its connections here (`device`: it logged out, only its own). It stays a member. */
+  async signedOut(user: string, device?: string) {
     for (const s of this.ctx.getWebSockets()) {
       const a = s.deserializeAttachment() as Attachment | null;
-      if (a?.user === user) this.closeWithNote(s, "signedOut", 4012, "signed out");
+      if (a?.user === user && (!device || a.device === device)) this.closeWithNote(s, "signedOut", 4012, "signed out");
     }
   }
 
@@ -521,16 +522,20 @@ export class Room extends RoomBase {
     for (const u of new Set(adds.map((a) => a.user).filter((u) => !this.member(u)))) {
       if (!(await mayAdd(this.env.DB, roomId, u))) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: tr(lang, "{user} 还没有同意加入这个群", { user: u }) });
     }
-    const meNow = this.member(user);
+    let meNow = this.member(user);
     if (!meNow) return ws.close(4003, "not a member");
-    const forbidden = this.checkMembershipChange(user, meNow.role, adds, removes, removeDevices, owners, lang, msg.newGroup ? MAX_NEW_GROUP : MAX_CHANGES);
+    const allowed = (role: Role) => this.checkMembershipChange(user, role, adds, removes, removeDevices, owners, lang, msg.newGroup ? MAX_NEW_GROUP : MAX_CHANGES);
+    const forbidden = allowed(meNow.role);
     if (forbidden) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: forbidden });
     // Removing people always goes through, so a room that is full or over
     // its allowance can still be cleaned up.
     const full = removes.length ? null : await this.admit(msg.data.length + (adds.length ? msg.welcome!.length : 0), lang);
     if (full) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: full });
-    // admit() may have waited: check membership again.
-    if (!this.member(user)) return ws.close(4003, "not a member");
+    // admit() may have waited: check membership and rights again.
+    meNow = this.member(user);
+    if (!meNow) return ws.close(4003, "not a member");
+    const refused = allowed(meNow.role);
+    if (refused) return this.send(ws, { t: "reject", id: msg.id, reason: "forbidden", error: refused });
     // ReInit (docs/pq.md): a commit that ends this group, then the one that
     // starts its successor. In between nothing else is accepted.
     const pendingSuite = this.metaGet("reinit");

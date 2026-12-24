@@ -16,7 +16,8 @@ import { generateAuthenticationOptions, type AuthenticationResponseJSON, type Re
 import { addPasskeyMessage, recoverMessage, registerMessage, verify } from "../shared/identity.js";
 import { clientIp, hit, ipKey, limitByIp, tooMany } from "./ratelimit.js";
 import { checkUsername, randomId } from "../shared/ids.js";
-import { isAdmin, listedAdmin, newAccountFlags, newAccountPolicy } from "./accounts.js";
+import { closeConnections, type ConnectionsEnv } from "./connections.js";
+import { isAdmin, insertUser, listedAdmin } from "./accounts.js";
 import { checkInvite, checkTurnstile, registerPerHour, registrationInfo, releaseInvite, takeInvite } from "./registration.js";
 import { tr } from "./lang.js";
 import { ssoConfig, ssoLinked, ssoNameFor, ssoPublic } from "./ssoConfig.js";
@@ -110,15 +111,11 @@ auth.post("/register/verify", async (c) => {
   // Single use: whoever takes the invite first registers with it.
   const inv = await takeInvite(c, body.invite, name);
   if (!inv.ok) return c.json({ error: tr(c, "这个邀请已经被用过或已过期"), invite: true }, 403);
-  // The very first account of a deployment is its admin (admin.ts).
-  const first = !(await c.env.DB.prepare("SELECT 1 AS x FROM users LIMIT 1").first("x"));
-  const flags = newAccountFlags(c, first);
   try {
     // One batch = one transaction: no account without a passkey or vice versa.
     await c.env.DB.batch([
-      c.env.DB.prepare("INSERT INTO users (name, identity_key, user_handle, created_at, admin, ai_allowed, add_policy) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(
-        name, body.identityKey, flow.user_handle, Date.now(), flags.admin, flags.ai, newAccountPolicy(c as never),
-      ),
+      // The very first account of a deployment is its admin (admin.ts).
+      insertUser(c, { name, identityKey: body.identityKey, handle: flow.user_handle }),
       insertPasskey(c, name, cred),
     ]);
   } catch {
@@ -308,13 +305,15 @@ auth.post("/logout", async (c) => {
     const hash = await sha256b64(token);
     const db = c.env.DB;
     // A logged-out browser gets no more notifications.
-    const s = await db.prepare("SELECT device FROM sessions WHERE token_hash=?").bind(hash).first<{ device: string | null }>();
+    const s = await db.prepare("SELECT user, device FROM sessions WHERE token_hash=?").bind(hash).first<{ user: string; device: string | null }>();
     await db.batch([
       db.prepare("DELETE FROM sessions WHERE token_hash=?").bind(hash),
       ...(s?.device
         ? [db.prepare("DELETE FROM push_subs WHERE device=?").bind(s.device), db.prepare("DELETE FROM push_mutes WHERE device=?").bind(s.device)]
         : []),
     ]);
+    // Connections it has open (another tab, a socket that lingers) end with it.
+    if (s?.device) await closeConnections(c.env as unknown as ConnectionsEnv, s.user, s.device);
   }
   const attrs = ["Path=/", "HttpOnly", "SameSite=Strict", "Max-Age=0"];
   if (rp(c).secure) attrs.push("Secure");

@@ -45,7 +45,7 @@ import { linkSsoMessage, registerMessage, verify } from "../shared/identity.js";
 import { RANDOM_ID_RE, checkUsername } from "../shared/ids.js";
 import { fromB64 } from "../shared/b64.js";
 import { randomB64url, readCookie, requireUser, rp, sameOrigin, session, sha256b64, startSession, type AuthEnv, type C, type Vars } from "./auth.js";
-import { listedAdmin, newAccountFlags, newAccountPolicy } from "./accounts.js";
+import { insertUser, listedAdmin } from "./accounts.js";
 import { OidcError, authorizeUrl, discover, exchangeCode, verifyIdToken, verifyLogoutToken } from "./oidc.js";
 import { limitByIp } from "./ratelimit.js";
 import { claimsOk, ssoConfig, ssoNameFor, type SsoConfig, type SsoEnv } from "./ssoConfig.js";
@@ -339,17 +339,13 @@ sso.post("/register", sameOrigin, async (c) => {
   }
   const db = c.env.DB;
   if (listedAdmin(c.env, name, c) || (await db.prepare("SELECT 1 AS x FROM users WHERE name=?").bind(name).first("x"))) return c.json({ error: tr(c, "用户名已被占用") }, 409);
-  const first = !(await db.prepare("SELECT 1 AS x FROM users LIMIT 1").first("x"));
-  const flags = newAccountFlags(c, first);
   try {
     // One transaction: the account and its link, or neither (the link fails if
     // the same provider account registered in another tab meanwhile).
     await db.batch([
       db.prepare("INSERT INTO sso_links (user, iss, sub) VALUES (?, ?, ?)").bind(name, cfg.issuer, flow.sub),
       // A handle as for passkey accounts, so a passkey can be added should the deployer turn SSO off.
-      db.prepare("INSERT INTO users (name, identity_key, user_handle, created_at, admin, ai_allowed, add_policy) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(
-        name, body.identityKey as string, randomB64url(32), Date.now(), flags.admin, flags.ai, newAccountPolicy(c as never),
-      ),
+      insertUser(c, { name, identityKey: body.identityKey as string, handle: randomB64url(32) }),
       ...signedInStatements(db, name, flow.refresh, Date.now()),
     ]);
   } catch {
