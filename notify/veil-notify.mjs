@@ -90,7 +90,8 @@ function cleanNote(x) {
     const out = { id: v.id, ts: Number.isFinite(ts) && Math.abs(ts) <= 864e13 ? ts : 0, title, body };
     if (typeof v.url === "string" && v.url.length <= URL_MAX && /^https?:\/\//i.test(v.url)) {
       try {
-        out.url = new URL(v.url).href;
+        const u = new URL(v.url);
+        if (u.hostname && !u.username && !u.password) out.url = u.href;
       } catch {
       }
     }
@@ -333,6 +334,7 @@ serve: listen for plain webhooks and pass them on, encrypted
 `;
 var Fail = class extends Error {
 };
+var oneLine = (x) => typeof x === "string" ? x.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim().slice(0, 200) : "";
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 var langOf = (x) => x?.toLowerCase().startsWith("zh") ? "zh" : "en";
 async function send(cfg, d, o = {}) {
@@ -348,7 +350,7 @@ async function send(cfg, d, o = {}) {
       continue;
     }
     if (r.ok) return;
-    const said = (await r.json().catch(() => ({}))).error ?? "";
+    const said = oneLine((await r.json().catch(() => ({}))).error);
     if (r.status === 403) throw new Fail("the Veil server refused the notification: this webhook was deleted, or the configuration string is not the right one");
     if (r.status === 429) {
       throw new Fail(`the Veil server is not taking notifications from this webhook right now (HTTP 429${said ? `: ${said}` : ""})`);
@@ -436,10 +438,14 @@ function serve(cfg, o) {
   if (!LOOPBACK.has(o.host) && !o.token && !o.githubSecret) {
     throw new Fail(`--host ${o.host} lets other machines reach this port, and anyone who can would be able to post into your group: set --token (or --github-secret), or keep the default --host 127.0.0.1`);
   }
+  const open = !o.token && !o.githubSecret;
   const handle = async (req) => {
     const url = new URL(req.url ?? "/", "http://x");
     if (req.method === "GET" && url.pathname === "/health") return [200, "ok"];
     if (req.method !== "POST") return [405, "POST a JSON body here"];
+    if (open && (req.headers.origin !== void 0 || (req.headers["sec-fetch-site"] ?? "none") !== "none")) {
+      return [403, "requests from web pages are not taken without --token"];
+    }
     const raw = await readAll(req).catch(() => null);
     if (!raw) return [413, "body too large"];
     const sig = String(req.headers["x-hub-signature-256"] ?? "");
@@ -519,8 +525,8 @@ async function main(argv = process.argv.slice(2), env = process.env) {
     else await cli(argv, env);
     return 0;
   } catch (e) {
-    if (env.GITHUB_ACTIONS === "true") console.log(`::error title=veil-notify::${String(e.message).replace(/\r?\n/g, " ")}`);
-    console.error(`veil-notify: ${e instanceof Fail ? e.message : e?.stack ?? e}`);
+    if (env.GITHUB_ACTIONS === "true") console.log(`::error title=veil-notify::${String(e.message).replace(/[\r\n]+/g, " ")}`);
+    console.error(`veil-notify: ${e instanceof Fail ? e.message.replace(/[\r\n]+/g, " ") : e?.stack ?? e}`);
     return 1;
   }
 }

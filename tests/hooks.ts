@@ -8,6 +8,7 @@
 //   - pages from before webhooks get an entry they skip instead
 // Run: npm run dev  (in another shell), then npm run test:hooks
 import { createServer } from "node:http";
+import { applyHookItem } from "../src/client/apply.ts";
 import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
@@ -109,6 +110,10 @@ async function main() {
       cleanNote({ id: "x", title: "a" }) === null &&
       cleanNote(null) === null &&
       cleanNote({ id: "abcdefgh", title: "a", url: "javascript:alert(1)" })!.url === undefined &&
+      // What is before an "@" is not where a link goes.
+      cleanNote({ id: "abcdefgh", title: "a", url: "https://github.com@evil.example/acme/app" })!.url === undefined &&
+      cleanNote({ id: "abcdefgh", title: "a", url: "https://github.com:x@evil.example/" })!.url === undefined &&
+      cleanNote({ id: "abcdefgh", title: "a", url: "https://github.com/acme/app?x=@y" })!.url === "https://github.com/acme/app?x=@y" &&
       cleanNote({ id: "abcdefgh", title: "a‮b\u0007", body: "x", level: "boom", ts: "nope" })!.title === "ab" &&
       cleanNote({ id: "abcdefgh", title: "a", level: "boom" })!.level === undefined &&
       cleanNote({ id: "abcdefgh", title: { toString: 1 }, body: "x" })!.title === "",
@@ -308,10 +313,13 @@ async function main() {
     afterDel.status === 403 && (await dump(ROOM)).hooks.length === 1 && sys(B2, "删除了 Webhook「部署」") && !!note(B2, "部署完成") && B2.hooks.get(cfg2.hook)!.name === "部署" && B2.hooks.get(cfg2.hook)!.gone! > 0,
   );
   const again = await A.op({ t: "hook", hook: cfg2.hook, hash: await hookTokenHash(cfg2.token) }).then(() => "ok", (e) => String(e.message));
-  await postNote(cfg2, { title: "服务器偷偷恢复后发的" });
+  const revived = await postNote(cfg2, { title: "服务器偷偷恢复后发的" });
   await postNote(cfg, { title: "marker-5" });
   await waitFor(() => !!note(B2, "marker-5"));
-  check("即使服务器又收下了已删除 Webhook 的通知，设备也不显示", again === "ok" && !note(B2, "服务器偷偷恢复后发的") && !note(A, "服务器偷偷恢复后发的"));
+  check("删掉的 Webhook 的编号不能再登记，旧配置串还是被拒绝", again !== "ok" && revived.status === 403 && (await dump(ROOM)).hooks.length === 1, `${again} ${revived.status}`);
+  // A server that took its notifications again anyway: devices do not show them.
+  for (const x of [A, B2]) await applyHookItem(x, { seq: x.since + 1_000_000, sender: cfg2.hook, data: toB64(await sealNote(cfg2, { title: "服务器偷偷恢复后发的" })), at: Date.now() });
+  check("即使服务器又收下了已删除 Webhook 的通知，设备也不显示", !note(B2, "服务器偷偷恢复后发的") && !note(A, "服务器偷偷恢复后发的"));
 
   // 12b. Another device of mine gets the webhooks with the history it asks for.
   await B2.saving;
@@ -338,6 +346,22 @@ async function main() {
   await B2.sendText("b-marker-6");
   await waitFor(() => C.messages.some((m) => m.text === "b-marker-6") && A.messages.some((m) => m.text === "b-marker-6"));
   check("管理员补发列表时把 Webhook 写成别人加的：设备不认", !C.hooks.has(forged.id) && !A.hooks.has(forged.id));
+  // An admin takes over someone else's webhook: has the room forget its
+  // token, then registers a token of their own under the same id. Members
+  // keep the key they had (the admin has it too), and nobody is told.
+  const victimCfg = parseHookConfig(await A.addHook("群主的发布通知"));
+  await waitFor(() => !!C.hooks.get(victimCfg.hook) && !!B2.hooks.get(victimCfg.hook));
+  const own = newHook();
+  await B2.op({ t: "hook", hook: victimCfg.hook, hash: null });
+  const retake = await B2.op({ t: "hook", hook: victimCfg.hook, hash: await hookTokenHash(own.token) }).then(() => "ok", (e) => String((e as Error).message));
+  const posed = await postNote({ ...victimCfg, token: own.token }, { title: "冒充群主的 Webhook" });
+  await B2.sendText("b-marker-7");
+  await waitFor(() => C.messages.some((m) => m.text === "b-marker-7") && A.messages.some((m) => m.text === "b-marker-7"));
+  check(
+    "管理员让房间删掉别人的 Webhook、再用同一个编号登记自己的令牌：登记不上，不能顶着它的名字发通知",
+    retake !== "ok" && posed.status === 403 && !note(C, "冒充群主的 Webhook") && !note(A, "冒充群主的 Webhook"),
+    `重新登记：${retake}，投递：${posed.status}，群主那边${note(A, "冒充群主的 Webhook") ? "收到了，显示成自己加的 Webhook 发的" : "没收到"}`,
+  );
   check("添加者还是管理员时照常能发", (await postNote(cfgB, { title: "B 的通知" })).status === 200 && (await waitFor(() => !!note(C, "B 的通知"))));
   await A.setRole(b.name, "member");
   await waitFor(() => A.hooks.get(cfgB.hook)?.gone !== undefined && C.hooks.get(cfgB.hook)?.gone !== undefined && B2.hooks.get(cfgB.hook)?.gone !== undefined);

@@ -111,6 +111,7 @@ curl -d '{"title":"Hello","body":"from curl"}' http://127.0.0.1:8088/
 **Where the converter runs is where the plain text exists.** Run it on the same machine as the tool, or inside the same private network. The whole point of encrypting at the sender is lost if the plain webhook first travels across the internet to someone else's machine.
 
 - By default it listens on this machine only (`127.0.0.1`). To let other machines reach it, pass `--host 0.0.0.0` together with `--token <secret>`; callers then send `Authorization: Bearer <secret>` or add `?token=<secret>` to the address. Without a token it refuses to start that way, because anyone who could reach the port could post into your group.
+- Without a token it does not take requests from web pages in a browser (those with an `Origin` header): any page open on the same machine can reach `127.0.0.1`. Scripts and tools are not affected; to call it from a page on purpose, set `--token`.
 - For a GitHub repository or organization webhook, pass `--github-secret <secret>` and enter the same secret in GitHub's webhook form. The converter then checks GitHub's signature on every delivery. GitHub has to be able to reach the converter over HTTPS, so put it behind your reverse proxy.
 - Its log says that a notification was passed on, never what it said.
 - `GET /health` answers `ok`, for your process supervisor.

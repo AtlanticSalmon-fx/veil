@@ -141,7 +141,11 @@ export function cleanNote(x: unknown): HookNote | null {
     const out: HookNote = { id: v.id, ts: Number.isFinite(ts) && Math.abs(ts) <= 8.64e15 ? ts : 0, title, body };
     if (typeof v.url === "string" && v.url.length <= URL_MAX && /^https?:\/\//i.test(v.url)) {
       try {
-        out.url = new URL(v.url).href;
+        const u = new URL(v.url);
+        // "https://github.com@evil.example/": what is before the "@" is not
+        // where it goes, but it is what the card would show first. Dropped,
+        // as in messages (markdown.ts safeHref).
+        if (u.hostname && !u.username && !u.password) out.url = u.href;
       } catch {}
     }
     // "info" is the default: left out.
