@@ -4,6 +4,53 @@
 
 Problems found in Veil's own protocol, and what to do about them. Report new ones privately: see [SECURITY.md](../SECURITY.md).
 
+<a id="2026-12-device-registration"></a>
+
+## 2026-12: a sign-in alone could act as one of the account's devices
+
+**Affected**: every version up to and including 0.6.1.
+**Fixed in**: [0.6.2](../CHANGELOG.md).
+**Who is at risk**: accounts whose sign-in someone else got hold of: a stolen passkey, a taken-over cloud account that syncs passkeys, or, with single sign-on, the identity provider or whoever controls the account there. Someone without a sign-in for the account could not use this.
+**Found by**: an internal review. We know of no use of it, but the server keeps no record that would show it.
+
+### What was wrong
+
+A sign-in that has no registered device is only meant to register one. When a browser registered a device, the server checked the device's public key and certificate, but not that the browser held the device's private key. Those two are visible to other signed-in users, so a sign-in could be tied to a device the account already had.
+
+That sign-in could then do what needs a device: see the account's groups and invitations, create invite links in groups the account manages, and, for a site administrator, use the admin panel. Through an invite link another account could get into a group and read what was sent after that.
+
+Messages already sent stayed unreadable, because the private keys never leave the device. Removing a device still took a passkey or another device.
+
+### What changed
+
+Tying a sign-in to a device now takes a signature by that device's private key, over a value that belongs to that sign-in.
+
+### What to do
+
+- **If you deploy Veil**: upgrade to 0.6.2. Sign-ins tied to a device before the upgrade stay valid until they expire or the device is removed.
+- **If you use Veil**: check the member list of the groups you manage, and revoke invite links you do not recognise. If you think someone else could sign in to your account, delete that passkey, then remove your devices under **My devices** and add them again: removing a device ends every sign-in tied to it.
+
+<a id="2026-12-removed-members"></a>
+
+## 2026-12: a removed member could come back through an invite link
+
+**Affected**: every version up to and including 0.6.1 that has invite links.
+**Fixed in**: [0.6.2](../CHANGELOG.md).
+**Who is at risk**: groups that removed someone while an invite link to the group was still valid (7 days by default).
+
+### What was wrong
+
+Opening an invite link counts as accepting an invitation, and the device of an owner or admin then adds the person. The server did not keep track of who had been removed, so a removed member with a valid link could rejoin without anyone agreeing to it. The chat did show a notice that they joined.
+
+### What changed
+
+The server now remembers who was removed from a group, and an invite link no longer works for them there. An owner or admin can invite them again.
+
+### What to do
+
+- **If you deploy Veil**: upgrade to 0.6.2.
+- **If you manage a group**: people removed before the upgrade are not remembered. Revoke the group's old invite links and create new ones, and check the member list.
+
 <a id="2026-12-device-linking"></a>
 
 ## 2026-12: device linking could be subverted by a malicious server
