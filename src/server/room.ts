@@ -61,9 +61,6 @@ export class Room extends RoomBase {
   async sealed(m: { id: string; epoch: number; data: string; token: string; quiet?: boolean; lang?: Lang }): Promise<SealedResult> {
     const lang = m.lang ?? "zh";
     if (!this.infoGet("id")) return { status: 404, body: { error: "no such room" } };
-    const now = Date.now();
-    if (now - this.sealedWindow.start > 60_000) this.sealedWindow = { start: now, n: 0 };
-    if (++this.sealedWindow.n > SEALED_PER_MINUTE) return { status: 429, body: { error: tr(lang, "发得太快了") } };
     const h = frameHeader(m.data);
     if (!h || h.kind !== "app" || h.epoch !== m.epoch) return { status: 400, body: { error: "frame header does not match" } };
     let hash: string;
@@ -72,18 +69,34 @@ export class Room extends RoomBase {
     } catch {
       return { status: 400, body: { error: "bad token" } };
     }
+    /** Why this post is not taken as the room stands now, or null: the epoch is open and the token is its token. */
+    const refused = (): SealedResult | null => {
+      const current = this.epoch;
+      if (!this.isCurrentGroup(h.group) || m.epoch > current || m.epoch < current - APP_EPOCH_GRACE) {
+        return { status: 200, body: { ok: false, reason: "stale-epoch", epoch: current } };
+      }
+      const want = this.sql.exec<{ hash: string }>("SELECT hash FROM send_tokens WHERE epoch=?", m.epoch).toArray()[0]?.hash;
+      // No token for an older epoch: a commit removed someone, so the old
+      // epoch is closed. For the current one: nobody registered it yet.
+      if (!want) return { status: 200, body: { ok: false, reason: m.epoch === current ? "no-token" : "stale-epoch", epoch: current } };
+      if (want !== hash) return { status: 403, body: { reason: "bad-token", epoch: current } };
+      return null;
+    };
+    // The token first. This route takes no login, so anyone who knows the
+    // room's id can post to it: what they send without the token must count
+    // against nothing, neither the room's rate below nor the owner's
+    // allowance (admit), or a stranger could stop the group, and every group
+    // of its owner, from sending.
+    const early = refused();
+    if (early) return early;
+    const now = Date.now();
+    if (now - this.sealedWindow.start > 60_000) this.sealedWindow = { start: now, n: 0 };
+    if (++this.sealedWindow.n > SEALED_PER_MINUTE) return { status: 429, body: { error: tr(lang, "发得太快了") } };
     const full = await this.admit(m.data.length, lang);
     if (full) return { status: 429, body: { error: full } };
-    // No awaits from here to the insert.
-    const current = this.epoch;
-    if (!this.isCurrentGroup(h.group) || m.epoch > current || m.epoch < current - APP_EPOCH_GRACE) {
-      return { status: 200, body: { ok: false, reason: "stale-epoch", epoch: current } };
-    }
-    const want = this.sql.exec<{ hash: string }>("SELECT hash FROM send_tokens WHERE epoch=?", m.epoch).toArray()[0]?.hash;
-    // No token for an older epoch: a commit removed someone, so the old
-    // epoch is closed. For the current one: nobody registered it yet.
-    if (!want) return { status: 200, body: { ok: false, reason: m.epoch === current ? "no-token" : "stale-epoch", epoch: current } };
-    if (want !== hash) return { status: 403, body: { reason: "bad-token", epoch: current } };
+    // admit() may have waited: the epoch may have closed. No awaits from here to the insert.
+    const late = refused();
+    if (late) return late;
     const seq = this.sql
       .exec<{ seq: number }>(
         "INSERT INTO log (kind, epoch, sender, device, data, cid, at) VALUES ('app', ?, '', NULL, ?, ?, ?) RETURNING seq",
@@ -264,6 +277,24 @@ export class Room extends RoomBase {
       const a = s.deserializeAttachment() as Attachment | null;
       if (a?.user === user && (!device || a.device === device)) this.closeWithNote(s, "signedOut", 4012, "signed out");
     }
+  }
+
+  /**
+   * The identity provider no longer vouches for `user` (ssoRecheck.ts lock).
+   * Their sessions are gone, so their devices get nothing more from here;
+   * but posting takes no login (sealed()), only the epoch's send token,
+   * which those devices still have. So the group moves to a new epoch: the
+   * next commit closes the earlier ones at once (onCommit), and until there
+   * is one, members' devices are asked to make one that changes nobody
+   * (src/client/membership.ts). The locked devices cannot fetch it; when the
+   * person signs in again they catch up from the log like any device that
+   * was away.
+   */
+  async locked(user: string) {
+    if (!this.member(user)) return;
+    this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('rotate', 1)");
+    this.broadcast(this.membersFrame());
+    await this.needsWork(user, false, this.memberList().map((m) => m.user).filter((u) => u !== user));
   }
 
   /**
@@ -597,8 +628,11 @@ export class Room extends RoomBase {
     if (typeof msg.token === "string" && HEX64.test(msg.token)) {
       this.sql.exec("INSERT OR REPLACE INTO send_tokens VALUES (?, ?)", current + 1, msg.token);
     }
-    const removing = removes.length > 0 || removeDevices.length > 0;
+    // The same when the room waits for a new epoch because an account was locked (locked()).
+    const rotating = this.metaGet("rotate") > 0;
+    const removing = removes.length > 0 || removeDevices.length > 0 || rotating;
     this.sql.exec("DELETE FROM send_tokens WHERE epoch < ?", removing ? current + 1 : current + 1 - APP_EPOCH_GRACE);
+    if (rotating) this.sql.exec("UPDATE meta SET v=0 WHERE k='rotate'");
     if (reinit) {
       // The group ends here. Its successor starts at epoch 0 (its own
       // numbering), and nobody may post until it does.
@@ -647,7 +681,7 @@ export class Room extends RoomBase {
       if (removes.length) this.dropOrphanHooks();
       this.broadcast(this.membersFrame());
       await this.mirror();
-    }
+    } else if (rotating) this.broadcast(this.membersFrame()); // nobody needs to make another one
     this.changed(false, true);
     // So the room forgets who sent this commit in time.
     await this.scheduleExpiry();

@@ -396,7 +396,13 @@ export abstract class RoomBase extends DurableObject<Env> {
 
   /** The member list as connected devices get it, with the ids of the webhooks the room still takes notifications for. */
   protected membersFrame() {
-    return { t: "members" as const, members: this.memberList(), hooks: this.sql.exec<{ id: string }>("SELECT id FROM hooks ORDER BY at, id").toArray().map((h) => h.id) };
+    return {
+      t: "members" as const,
+      members: this.memberList(),
+      hooks: this.sql.exec<{ id: string }>("SELECT id FROM hooks ORDER BY at, id").toArray().map((h) => h.id),
+      // The room waits for a commit that starts a new epoch (room.ts locked()).
+      ...(this.metaGet("rotate") ? { rotate: true as const } : {}),
+    };
   }
 
   /**

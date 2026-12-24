@@ -38,6 +38,7 @@
     "test:search-index": "tsx tests/search-index.ts",
     "test:security": "tsx tests/security.ts",
     "test:audit": "tsx tests/audit.ts",
+    "test:deep-auth": "tsx tests/deep-auth.ts",
     "test:invites": "tsx tests/invites.ts",
     "test:sso": "tsx tests/sso.ts",
     "test:sso-recheck": "tsx tests/sso-recheck.ts",

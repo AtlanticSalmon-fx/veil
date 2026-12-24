@@ -57,6 +57,7 @@ const SUITES = [
   { name: "push-relay", server: true, chrome: false },
   { name: "security", server: true, chrome: false },
   { name: "audit", server: true, chrome: false },
+  { name: "deep-auth", server: true, chrome: false },
   { name: "chat", server: true, chrome: false },
   { name: "threads", server: true, chrome: false },
   { name: "tasks", server: true, chrome: false },

@@ -102,9 +102,11 @@ export async function session(c: C): Promise<Session | null> {
   const hash = await sha256b64(token);
   const now = Date.now();
   // A suspended account (moderation.ts) has no sessions left; the join also covers a request that raced the suspension.
+  // The same for a device that was removed (devices.ts revoke): whatever session still names it is none.
   const row = await c.env.DB.prepare(
     `SELECT s.user, s.device, s.expires_at, (SELECT l.iss FROM sso_links l WHERE l.user = s.user) AS sso_iss
-     FROM sessions s JOIN users u ON u.name = s.user WHERE s.token_hash=? AND s.expires_at>? AND u.suspended_at IS NULL`,
+     FROM sessions s JOIN users u ON u.name = s.user WHERE s.token_hash=? AND s.expires_at>? AND u.suspended_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.revoked_at IS NOT NULL)`,
   )
     .bind(hash, now)
     .first<{ user: string; device: string | null; expires_at: number; sso_iss: string | null }>();

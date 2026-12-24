@@ -237,6 +237,8 @@ export class ClientFields {
   ownDevice: boolean;
   /** @internal */
   syncDelay: (user: string | undefined, me: VeilClient) => number;
+  /** @internal The room asked for a new epoch (its member list said so): see membership.ts newEpoch. */
+  epochDue = false;
   /** @internal */
   syncTimer?: ReturnType<typeof setTimeout>;
   /** @internal */

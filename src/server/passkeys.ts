@@ -32,9 +32,11 @@ export async function newFlow(c: C, purpose: string, challenge: string, user: st
 }
 
 /** Fetch and consume a flow: each challenge can be answered once. */
-export async function takeFlow(c: C, id: string, purpose: string) {
+export async function takeFlow(c: C, id: unknown, purpose: string) {
+  // Anyone can send anything here: an id that is no string matches no flow (bound as it is, it would fail the query).
+  if (typeof id !== "string") return null;
   return c.env.DB.prepare("DELETE FROM auth_flows WHERE id=? AND purpose=? AND expires_at>? RETURNING user, user_handle, challenge")
-    .bind(id ?? "", purpose, Date.now())
+    .bind(id, purpose, Date.now())
     .first<{ user: string | null; user_handle: string | null; challenge: string }>();
 }
 
@@ -82,7 +84,7 @@ export async function registrationOptions(c: C, name: string, userHandle: string
  */
 export async function verifyAssertion(c: C, challenge: string, response: AuthenticationResponseJSON): Promise<{ user: string } | { error: string }> {
   const row = await c.env.DB.prepare("SELECT user, public_key, counter, transports FROM passkeys WHERE id=?")
-    .bind(response?.id ?? "")
+    .bind(typeof response?.id === "string" ? response.id : "")
     .first<{ user: string; public_key: ArrayBuffer | number[]; counter: number; transports: string }>();
   if (!row) return { error: tr(c, "这个 passkey 没有注册过") };
   const { id } = rp(c);
