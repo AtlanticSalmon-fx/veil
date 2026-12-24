@@ -38,7 +38,16 @@ export const maxFileBytes = (c: Ctx) => (Number(c.env.FILE_MAX_MB) || (demoOn(c)
 const maxUploadBytes = (c: Ctx) => fileBucket(maxFileBytes(c) + 1) + 16;
 
 async function isMember(db: D1Database, room: string, user: string) {
-  return !!(await db.prepare("SELECT 1 FROM room_members WHERE room=? AND user=?").bind(room, user).first());
+  return !!(await membership(db, room, user));
+}
+
+/** Null if not a member. vanish: the room's disappearing-message timer is on. */
+async function membership(db: D1Database, room: string, user: string): Promise<{ vanish: boolean } | null> {
+  const row = await db
+    .prepare("SELECT (SELECT r.vanish_s FROM rooms r WHERE r.id = m.room) AS vanish_s FROM room_members m WHERE m.room=? AND m.user=?")
+    .bind(room, user)
+    .first<{ vanish_s: number | null }>();
+  return row && { vanish: !!row.vanish_s };
 }
 
 function randomId() {
@@ -86,7 +95,8 @@ files.post("/:room/files", sameOrigin, requireDevice, async (c) => {
 files.get("/:room/files/:id", requireDevice, async (c) => {
   const { room, id } = c.req.param();
   if (!ROOM_RE.test(room) || !ID_RE.test(id)) return c.json({ error: "not found" }, 404);
-  if (!(await isMember(c.env.DB, room, c.var.user))) return c.json({ error: tr(c, "你不是这个群的成员") }, 403);
+  const member = await membership(c.env.DB, room, c.var.user);
+  if (!member) return c.json({ error: tr(c, "你不是这个群的成员") }, 403);
   const obj = await c.env.FILES.get(`${room}/${id}`);
   if (!obj) return c.json({ error: "not found" }, 404);
   return new Response(obj.body, {
@@ -96,7 +106,8 @@ files.get("/:room/files/:id", requireDevice, async (c) => {
       // Never rendered by the browser: it is ciphertext, decrypted in script.
       "content-disposition": "attachment",
       "x-content-type-options": "nosniff",
-      "cache-control": "private, max-age=31536000, immutable",
+      // With disappearing messages on, the browser keeps no copy past them.
+      "cache-control": member.vanish ? "private, no-store" : "private, max-age=31536000, immutable",
     },
   });
 });

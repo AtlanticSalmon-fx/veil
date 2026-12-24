@@ -15,7 +15,7 @@ import type { Lang } from "../shared/i18n/index.js";
 import { RoomBase } from "./room/base.js";
 import {
   type Attachment, type ClientMsg, type CommitChanges, type DeviceRef, type LogRow, type Role, type SealedResult,
-  APP_EPOCH_GRACE, HEX64, HOOK_DAY_KB, HOOK_PER_MINUTE, MAX_CHANGES, MAX_COMMIT_FRAME, MAX_FRAME, MAX_NEW_GROUP, SEALED_PER_MINUTE, VANISH_MAX,
+  APP_EPOCH_GRACE, BACKLOG_PAGE, HEX64, HOOK_DAY_KB, HOOK_PER_MINUTE, MAX_CHANGES, MAX_COMMIT_FRAME, MAX_FRAME, MAX_NEW_GROUP, SEALED_PER_MINUTE, VANISH_MAX,
   cid, frameHeader, hookShim, sha256Hex,
 } from "./room/protocol.js";
 
@@ -41,6 +41,8 @@ export class Room extends RoomBase {
   async alarm() {
     const quiet = this.metaGet("quiet_due");
     if (quiet && quiet <= Date.now() + 1000) await this.announce(false).catch((e) => console.error("poke", e));
+    const mirror = this.metaGet("mirror_due");
+    if (mirror && mirror <= Date.now() + 1000) await this.mirror();
     this.prune();
     await this.pruneFiles().catch((e) => console.error("vanish files", e));
     await this.scheduleExpiry();
@@ -87,7 +89,7 @@ export class Room extends RoomBase {
         m.epoch, m.data, m.id, now,
       )
       .one().seq;
-    this.broadcast({ t: "msg", seq, kind: "app", epoch: m.epoch, data: m.data, id: m.id, at: now });
+    this.broadcast({ t: "msg", seq, kind: "app", epoch: m.epoch, data: m.data, id: m.id, at: now }, true);
     this.changed(!m.quiet);
     await this.scheduleExpiry();
     return { status: 200, body: { ok: true, seq } };
@@ -133,7 +135,7 @@ export class Room extends RoomBase {
     const item = { t: "msg", seq, kind: "hook", epoch: this.epoch, sender: m.hook, data: m.data, at: now };
     const old = JSON.stringify({ t: "msg", ...hookShim(item) });
     const cur = JSON.stringify(item);
-    for (const ws of this.sockets()) {
+    for (const ws of this.sockets((a) => !a.paging)) {
       try {
         ws.send((ws.deserializeAttachment() as Attachment).hooks ? cur : old);
       } catch {}
@@ -174,13 +176,22 @@ export class Room extends RoomBase {
   }
 
   /** Tests only (VEIL_DEBUG): caps for this room, MB (hook: all webhooks per day, KB). */
-  async debugLimits(max: number, day: number, hook = 0) {
+  async debugLimits(max: number, day: number, hook = 0, page = 0, mirrorFails = 0) {
     if (this.env.VEIL_DEBUG !== "1") return { ok: false };
-    this.testLimits = { max, day, hook };
+    this.testLimits = { max, day, hook, page, mirrorFails };
     this.pausedUntil = 0;
     return { ok: true, size: this.ctx.storage.sql.databaseSize };
   }
 
+
+  /** Tests only (VEIL_DEBUG): D1's copy of the member list was replaced (a restored backup); compare again at the next connection. */
+  async debugUnmirror() {
+    const id = this.infoGet("id");
+    if (this.env.VEIL_DEBUG !== "1" || !id) return { ok: false };
+    await this.env.DB.prepare("DELETE FROM room_members WHERE room=? AND role != 'owner'").bind(id).run();
+    this.sql.exec("UPDATE meta SET v=0 WHERE k='mirror_checked'");
+    return { ok: true };
+  }
 
   /**
    * Where this room's log is, for a member's device that is not connected:
@@ -357,6 +368,11 @@ export class Room extends RoomBase {
       if (msg.away !== true) this.sql.exec("DELETE FROM push_sent WHERE device=?", device);
       return;
     }
+    if (msg.t === "more") {
+      // (Without a page before it there is nothing more to send.)
+      if (att.paging && Number.isSafeInteger(msg.after)) this.sendBacklog(ws, Math.max(msg.after, me.joined_seq), true, false);
+      return;
+    }
     if (msg.t === "role") return this.setRole(ws, user, me.role, msg);
     if (msg.t === "retention") return this.setRetention(ws, me.role, msg);
     if (msg.t === "vanish") return this.setVanish(ws, me.role, msg);
@@ -438,13 +454,10 @@ export class Room extends RoomBase {
       msg.joined === false
         ? welcomes.length ? welcomes[0].seq : Number.MAX_SAFE_INTEGER
         : Math.max(typeof msg.since === "number" ? msg.since || 0 : 0, me.joined_seq);
-    const backlog = this.sql
-      .exec<LogRow>("SELECT seq, kind, epoch, sender, device, data, cid AS id, at, changes FROM log WHERE seq > ? ORDER BY seq", from)
-      .toArray()
-      .map(({ changes, ...r }) => (r.kind === "hook" && !hooks ? hookShim(r) : typeof changes === "string" ? { ...r, changes: JSON.parse(changes) } : r));
     // Messages this device should have got but that expired meanwhile.
     const expired = msg.joined !== false && from < this.metaGet("pruned");
-    this.send(ws, { t: "backlog", epoch: this.epoch, items: backlog, expired });
+    this.sendBacklog(ws, from, Array.isArray(msg.caps) && msg.caps.includes("pages"), expired);
+    this.ctx.waitUntil(this.checkMirror().catch((e) => console.error("mirror check", e)));
     // Owners and admins: people who accepted an invite while nobody could add them.
     if (me.role !== "member") {
       const ok = await this.env.DB.prepare("SELECT user, by FROM room_invites WHERE room=? AND status='accepted'")
@@ -452,6 +465,32 @@ export class Room extends RoomBase {
         .all<{ user: string; by: string }>();
       for (const r of ok.results) this.send(ws, { t: "accepted", user: r.user, by: r.by });
     }
+  }
+
+  /**
+   * The log after `from`. In pages for a device that knows them: until it
+   * has the last one, new entries are not sent to it as they come (they
+   * would be ahead of what it has read), but are on a later page.
+   */
+  private sendBacklog(ws: WebSocket, from: number, pages: boolean, expired: boolean) {
+    const att = ws.deserializeAttachment() as Attachment;
+    const limit = pages ? this.testLimits.page || BACKLOG_PAGE : Infinity;
+    const items: unknown[] = [];
+    let size = 0;
+    let next = from;
+    let more = false;
+    for (const { changes, ...r } of this.sql.exec<LogRow>("SELECT seq, kind, epoch, sender, device, data, cid AS id, at, changes FROM log WHERE seq > ? ORDER BY seq", from)) {
+      const bytes = r.data.length + (changes?.length ?? 0) + 200;
+      if (items.length && size + bytes > limit) {
+        more = true;
+        break;
+      }
+      items.push(r.kind === "hook" && !att.hooks ? hookShim(r) : typeof changes === "string" ? { ...r, changes: JSON.parse(changes) } : r);
+      size += bytes;
+      next = r.seq;
+    }
+    if (!!att.paging !== more) ws.serializeAttachment({ ...att, paging: more } satisfies Attachment);
+    this.send(ws, { t: "backlog", epoch: this.epoch, items, expired, ...(more ? { more: true, next } : {}) });
   }
 
   /**
@@ -583,9 +622,13 @@ export class Room extends RoomBase {
     }
     for (const r of removeDevices) this.sql.exec("DELETE FROM welcome WHERE user=? AND device=?", r.user, r.device);
     this.dropUnusedWelcomes();
+    // What D1 is told about them, with the member list (mirror()).
+    for (const [u, gone] of [...[...newUsers].map((u) => [u, 0] as const), ...removes.map((u) => [u, 1] as const)]) {
+      this.sql.exec("INSERT OR REPLACE INTO mirror_people VALUES (?, ?, ?, ?)", u, gone, user, now);
+    }
     // Whatever waited for a commit about these users has had one.
     for (const u of new Set([...adds, ...removeDevices].map((r) => r.user).concat(removes))) this.sql.exec("DELETE FROM work WHERE user=?", u);
-    this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, device, data: msg.data, id: cid(msg.id), changes });
+    this.broadcast({ t: "msg", seq, kind: "commit", epoch: msg.epoch, sender: user, device, data: msg.data, id: cid(msg.id), changes }, true);
     for (const a of adds) {
       for (const s of this.sockets((x) => x.user === a.user && x.device === a.device)) this.send(s, { t: "welcome", seq, data: msg.welcome });
     }
@@ -598,22 +641,6 @@ export class Room extends RoomBase {
       if (removes.length) this.dropOrphanHooks();
       this.broadcast(this.membersFrame());
       await this.mirror();
-    }
-    // Someone who was removed does not come back by opening an invite link:
-    // an owner or admin invites them again (consent.ts, links.ts).
-    if (removes.length) {
-      await this.env.DB.batch(
-        removes.map((u) =>
-          this.env.DB.prepare(
-            `INSERT INTO room_invites (room, user, by, status, created_at) VALUES (?, ?, ?, 'removed', ?)
-             ON CONFLICT(room, user) DO UPDATE SET by=excluded.by, status='removed', created_at=excluded.created_at`,
-          ).bind(roomId, u, user, now),
-        ),
-      );
-    }
-    // Their invitations to this room are done with.
-    if (newUsers.size) {
-      await this.env.DB.batch([...newUsers].map((u) => this.env.DB.prepare("DELETE FROM room_invites WHERE room=? AND user=?").bind(roomId, u)));
     }
     this.changed(false, true);
     // So the room forgets who sent this commit in time.
@@ -651,7 +678,7 @@ export class Room extends RoomBase {
         msg.epoch, msg.data, cid(msg.id), at,
       )
       .one().seq;
-    this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, data: msg.data, id: cid(msg.id), at });
+    this.broadcast({ t: "msg", seq, kind: "app", epoch: msg.epoch, data: msg.data, id: cid(msg.id), at }, true);
     this.changed(true);
     await this.scheduleExpiry();
   }

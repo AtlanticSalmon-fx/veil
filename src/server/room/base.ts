@@ -13,7 +13,7 @@ import type { Env } from "../env.js";
 import type { Lang } from "../../shared/i18n/index.js";
 import {
   type Attachment, type Member, type Role,
-  BILL_STEP, MB, OWNER_DAY_MB, POKE_BATCH, PUSH_DELAY_MS, PUSH_GAP_MS, QUIET_GAP_MS, ROOM_MAX_MB, WORK_MAX_AGE,
+  BILL_STEP, MB, MIRROR_CHECK_MS, MIRROR_RETRY_MAX_MS, MIRROR_RETRY_MS, OWNER_DAY_MB, POKE_BATCH, PUSH_DELAY_MS, PUSH_GAP_MS, QUIET_GAP_MS, ROOM_MAX_MB, WORK_MAX_AGE,
 } from "./protocol.js";
 
 export abstract class RoomBase extends DurableObject<Env> {
@@ -103,6 +103,14 @@ export abstract class RoomBase extends DurableObject<Env> {
       INSERT OR IGNORE INTO meta VALUES ('hook_bytes', 0);
       INSERT OR IGNORE INTO meta VALUES ('quiet_poked', 0);
       INSERT OR IGNORE INTO meta VALUES ('quiet_due', 0);
+      -- D1's copy of the member list (mirror()): when to try again after a
+      -- failure (0: it is current), failures in a row, last compared.
+      INSERT OR IGNORE INTO meta VALUES ('mirror_due', 0);
+      INSERT OR IGNORE INTO meta VALUES ('mirror_fails', 0);
+      INSERT OR IGNORE INTO meta VALUES ('mirror_checked', 0);
+      -- What else D1 is still to be told about people a commit added
+      -- (removed 0) or removed (1); goes with the next copy.
+      CREATE TABLE IF NOT EXISTS mirror_people (user TEXT PRIMARY KEY, removed INTEGER NOT NULL, by TEXT NOT NULL, at INTEGER NOT NULL);
     `);
     if (!this.sql.exec("SELECT name FROM pragma_table_info('hooks') WHERE name='by'").toArray().length) {
       this.sql.exec("ALTER TABLE hooks ADD COLUMN by TEXT NOT NULL DEFAULT ''");
@@ -197,7 +205,9 @@ export abstract class RoomBase extends DurableObject<Env> {
     const named = this.sql.exec<{ a: number | null }>("SELECT MIN(at) AS a FROM log WHERE kind='commit' AND sender != ''").one().a;
     // A quiet entry that members' Sync objects have not been told about yet.
     const quiet = this.metaGet("quiet_due") || null;
-    const dues = [oldest === null ? null : oldest + age, named === null ? null : named + this.commitIdentityAge(), quiet].filter((x): x is number => x !== null);
+    // D1's copy of the member list is behind (mirror()).
+    const mirror = this.metaGet("mirror_due") || null;
+    const dues = [oldest === null ? null : oldest + age, named === null ? null : named + this.commitIdentityAge(), quiet, mirror].filter((x): x is number => x !== null);
     if (!dues.length) return;
     const due = Math.max(Math.min(...dues), Date.now() + 1000);
     const cur = await this.ctx.storage.getAlarm();
@@ -210,8 +220,8 @@ export abstract class RoomBase extends DurableObject<Env> {
   /** The owner's daily allowance ran out: refuse new ciphertext until then. */
   protected pausedUntil = 0;
 
-  /** Tests only (VEIL_DEBUG): caps for this room, MB. */
-  protected testLimits = { max: 0, day: 0, hook: 0 };
+  /** Tests only (VEIL_DEBUG): caps for this room, MB (page: bytes of a backlog page; mirrorFails: how many copies to D1 fail). */
+  protected testLimits = { max: 0, day: 0, hook: 0, page: 0, mirrorFails: 0 };
 
   /**
    * May the room store `bytes` more of ciphertext? Checks this room's size
@@ -400,22 +410,92 @@ export abstract class RoomBase extends DurableObject<Env> {
 
   /**
    * Copy the member list to D1 so users can list their rooms, and tell
-   * whoever was added, removed or got a new role that their list changed (sync.ts).
+   * whoever was added, removed or got a new role that their list changed
+   * (sync.ts). Never throws: the room's own list is what counts, and if D1
+   * does not answer, the alarm tries again (or the next device to connect).
    */
-  protected async mirror() {
-    const id = this.sql.exec<{ v: string }>("SELECT v FROM info WHERE k='id'").toArray()[0]?.v;
+  protected mirror(): Promise<void> {
+    // Due from now, so that being cut off half way is made up for too.
+    this.sql.exec("UPDATE meta SET v=? WHERE k='mirror_due'", Date.now() + MIRROR_RETRY_MS);
+    this.mirrorAgain = true;
+    return (this.mirroring ??= this.runMirror());
+  }
+
+  /** A copy to D1 is under way: one at a time, so that an older list never lands after a newer one. */
+  private mirroring: Promise<void> | undefined;
+
+  private mirrorAgain = false;
+
+  private async runMirror() {
+    while (this.mirrorAgain) {
+      this.mirrorAgain = false;
+      try {
+        await this.copyMembers();
+      } catch (e) {
+        if (this.mirrorAgain) continue; // changed meanwhile: try with the new list at once
+        const fails = this.metaGet("mirror_fails") + 1;
+        console.error(`mirror (failed ${fails} in a row)`, e);
+        this.sql.exec("UPDATE meta SET v=? WHERE k='mirror_fails'", fails);
+        this.sql.exec("UPDATE meta SET v=? WHERE k='mirror_due'", Date.now() + Math.min(MIRROR_RETRY_MS * 2 ** (fails - 1), MIRROR_RETRY_MAX_MS));
+        this.mirroring = undefined;
+        return this.scheduleExpiry();
+      }
+    }
+    this.sql.exec("UPDATE meta SET v=0 WHERE k IN ('mirror_due', 'mirror_fails')");
+    this.mirroring = undefined;
+  }
+
+  private async copyMembers() {
+    const id = this.infoGet("id");
     if (!id) return;
+    if (this.testLimits.mirrorFails > 0) {
+      this.testLimits.mirrorFails--;
+      throw new Error("test: D1 is not answering");
+    }
     const rows = this.sql.exec<{ user: string; role: string; added_at: number }>("SELECT user, role, added_at FROM members").toArray();
+    const people = this.sql.exec<{ user: string; removed: number; by: string; at: number }>("SELECT user, removed, by, at FROM mirror_people").toArray();
     const db = this.env.DB;
     const [before] = await db.batch<{ user: string; role: string }>([
       db.prepare("SELECT user, role FROM room_members WHERE room=?").bind(id),
       db.prepare("DELETE FROM room_members WHERE room=?").bind(id),
       ...rows.map((r) => db.prepare("INSERT INTO room_members (room, user, role, added_at) VALUES (?, ?, ?, ?)").bind(id, r.user, r.role, r.added_at)),
+      // Not over an invitation made since (this may be a later attempt).
+      ...people.map((p) =>
+        p.removed
+          ? // Someone who was removed does not come back by opening an invite
+            // link: an owner or admin invites them again (consent.ts, links.ts).
+            db.prepare(
+              `INSERT INTO room_invites (room, user, by, status, created_at) VALUES (?, ?, ?, 'removed', ?)
+               ON CONFLICT(room, user) DO UPDATE SET by=excluded.by, status='removed', created_at=excluded.created_at
+               WHERE room_invites.created_at <= excluded.created_at`,
+            ).bind(id, p.user, p.by, p.at)
+          : // Their invitations to this room are done with.
+            db.prepare("DELETE FROM room_invites WHERE room=? AND user=? AND created_at <= ?").bind(id, p.user, p.at),
+      ),
     ]);
+    for (const p of people) this.sql.exec("DELETE FROM mirror_people WHERE user=? AND at=?", p.user, p.at);
+    this.sql.exec("UPDATE meta SET v=? WHERE k='mirror_checked'", Date.now());
     const was = new Map(before.results.map((r) => [r.user, r.role]));
     const changed = rows.filter((r) => was.get(r.user) !== r.role).map((r) => r.user);
     for (const u of was.keys()) if (!rows.some((r) => r.user === u)) changed.push(u);
     if (changed.length) await poke(this.env, changed, "rooms");
+  }
+
+  /**
+   * A device connected. If a copy to D1 failed, try again now; and now and
+   * then compare the two lists: D1's can be from a backup (docs/backup.md).
+   */
+  protected async checkMirror() {
+    if (this.metaGet("mirror_due")) return this.mirror();
+    const now = Date.now();
+    const id = this.infoGet("id");
+    if (!id || now - this.metaGet("mirror_checked") < MIRROR_CHECK_MS) return;
+    this.sql.exec("UPDATE meta SET v=? WHERE k='mirror_checked'", now);
+    const copy = await this.env.DB.prepare("SELECT m.user, m.role FROM rooms r LEFT JOIN room_members m ON m.room = r.id WHERE r.id=?").bind(id).all<{ user: string | null; role: string }>();
+    if (!copy.results.length) return; // D1 does not know this room at all
+    const there = new Map(copy.results.filter((r) => r.user !== null).map((r) => [r.user, r.role]));
+    const here = this.memberList();
+    if (here.length !== there.size || here.some((m) => there.get(m.user) !== m.role)) await this.mirror();
   }
 
   protected langOf(ws: WebSocket): Lang {
@@ -437,9 +517,10 @@ export abstract class RoomBase extends DurableObject<Env> {
     });
   }
 
-  protected broadcast(msg: unknown) {
+  /** `entry`: a new log entry, which a device still reading its backlog gets as part of that, in order. */
+  protected broadcast(msg: unknown, entry = false) {
     const s = JSON.stringify(msg);
-    for (const ws of this.sockets()) {
+    for (const ws of this.sockets(entry ? (a) => !a.paging : undefined)) {
       try {
         ws.send(s);
       } catch {}
