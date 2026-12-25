@@ -6,7 +6,7 @@
 // expiry, storage allowance, sockets and notifications are in room/base.ts,
 // the limits and frame types in room/protocol.ts.
 import type { LinkProof } from "../shared/admit.js";
-import { HOOKS_MAX, HOOK_ID_RE, hookBearerBytes, hookTokenHash } from "../shared/hook.js";
+import { HOOKS_MAX, HOOK_ID_RE, hookBearerBytes, hookIdFor, hookTokenHash } from "../shared/hook.js";
 import { isDeviceId } from "./devices.js";
 import { mayAdd } from "./consent.js";
 import { SUITE_PQ } from "./keypackages.js";
@@ -61,9 +61,6 @@ export class Room extends RoomBase {
   async sealed(m: { id: string; epoch: number; data: string; token: string; quiet?: boolean; lang?: Lang }): Promise<SealedResult> {
     const lang = m.lang ?? "zh";
     if (!this.infoGet("id")) return { status: 404, body: { error: "no such room" } };
-    const now = Date.now();
-    if (now - this.sealedWindow.start > 60_000) this.sealedWindow = { start: now, n: 0 };
-    if (++this.sealedWindow.n > SEALED_PER_MINUTE) return { status: 429, body: { error: tr(lang, "发得太快了") } };
     const h = frameHeader(m.data);
     if (!h || h.kind !== "app" || h.epoch !== m.epoch) return { status: 400, body: { error: "frame header does not match" } };
     let hash: string;
@@ -72,18 +69,39 @@ export class Room extends RoomBase {
     } catch {
       return { status: 400, body: { error: "bad token" } };
     }
+    /** Why this post is not taken as the room stands now, or null: the epoch is open and the token is its token. */
+    const refused = (): SealedResult | null => {
+      const current = this.epoch;
+      if (!this.isCurrentGroup(h.group) || m.epoch > current || m.epoch < current - APP_EPOCH_GRACE) {
+        return { status: 200, body: { ok: false, reason: "stale-epoch", epoch: current } };
+      }
+      const want = this.sql.exec<{ hash: string }>("SELECT hash FROM send_tokens WHERE epoch=?", m.epoch).toArray()[0]?.hash;
+      // No token for an older epoch: a commit removed someone, so the old
+      // epoch is closed. For the current one: nobody registered it yet.
+      if (!want) return { status: 200, body: { ok: false, reason: m.epoch === current ? "no-token" : "stale-epoch", epoch: current } };
+      if (want !== hash) return { status: 403, body: { reason: "bad-token", epoch: current } };
+      // The room waits for a new epoch (locked()): devices that may no longer
+      // post still hold this token, so until a commit starts one, nothing is
+      // taken. A member's device answers this by making that commit and
+      // sending again (src/client/sealed.ts: the same as for a wrong token).
+      if (this.metaGet("rotate")) return { status: 403, body: { reason: "bad-token", epoch: current } };
+      return null;
+    };
+    // The token first. This route takes no login, so anyone who knows the
+    // room's id can post to it: what they send without the token must count
+    // against nothing, neither the room's rate below nor the owner's
+    // allowance (admit), or a stranger could stop the group, and every group
+    // of its owner, from sending.
+    const early = refused();
+    if (early) return early;
+    const now = Date.now();
+    if (now - this.sealedWindow.start > 60_000) this.sealedWindow = { start: now, n: 0 };
+    if (++this.sealedWindow.n > SEALED_PER_MINUTE) return { status: 429, body: { error: tr(lang, "发得太快了") } };
     const full = await this.admit(m.data.length, lang);
     if (full) return { status: 429, body: { error: full } };
-    // No awaits from here to the insert.
-    const current = this.epoch;
-    if (!this.isCurrentGroup(h.group) || m.epoch > current || m.epoch < current - APP_EPOCH_GRACE) {
-      return { status: 200, body: { ok: false, reason: "stale-epoch", epoch: current } };
-    }
-    const want = this.sql.exec<{ hash: string }>("SELECT hash FROM send_tokens WHERE epoch=?", m.epoch).toArray()[0]?.hash;
-    // No token for an older epoch: a commit removed someone, so the old
-    // epoch is closed. For the current one: nobody registered it yet.
-    if (!want) return { status: 200, body: { ok: false, reason: m.epoch === current ? "no-token" : "stale-epoch", epoch: current } };
-    if (want !== hash) return { status: 403, body: { reason: "bad-token", epoch: current } };
+    // admit() may have waited: the epoch may have closed. No awaits from here to the insert.
+    const late = refused();
+    if (late) return late;
     const seq = this.sql
       .exec<{ seq: number }>(
         "INSERT INTO log (kind, epoch, sender, device, data, cid, at) VALUES ('app', ?, '', NULL, ?, ?, ?) RETURNING seq",
@@ -147,19 +165,28 @@ export class Room extends RoomBase {
   }
 
   /** Owner or admin: add a webhook (the hash of its delivery token), or delete one. */
-  private setHook(ws: WebSocket, user: string, myRole: Role, msg: { id: string; hook: unknown; hash: unknown }) {
+  private async setHook(ws: WebSocket, user: string, msg: { id: string; hook: unknown; hash: unknown }) {
     const lang = this.langOf(ws);
     const id = typeof msg.hook === "string" && HOOK_ID_RE.test(msg.hook) ? msg.hook : "";
+    // The id a new webhook with this token must have (shared/hook.ts hookIdFor).
+    const fits = typeof msg.hash === "string" && HEX64.test(msg.hash) ? await hookIdFor(msg.hash) : "";
+    // No awaits from here on. (The role is read after the one above.)
+    const myRole = this.member(user)?.role ?? "member";
     const have = id ? this.sql.exec<{ hash: string }>("SELECT hash FROM hooks WHERE id=?", id).toArray()[0]?.hash : undefined;
     const err =
       myRole === "member" ? tr(lang, "只有群主和管理员能管理 Webhook")
       : !id || (msg.hash !== null && (typeof msg.hash !== "string" || !HEX64.test(msg.hash))) ? "bad webhook"
       : msg.hash !== null && have !== undefined && have !== msg.hash ? "webhook exists"
+      // An id belongs to one token. So an id members' devices already know
+      // (they keep its key) cannot be registered for somebody else's token.
+      : msg.hash !== null && have === undefined && id !== fits ? "bad webhook"
+      // A deleted webhook's id is not registered again (its key is still on members' devices).
+      : msg.hash !== null && have === undefined && this.sql.exec("SELECT 1 FROM hooks_gone WHERE id=?", id).toArray().length ? "webhook exists"
       : msg.hash !== null && have === undefined && this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM hooks").one().n >= HOOKS_MAX ? tr(lang, "一个群最多 {n} 个 Webhook", { n: HOOKS_MAX })
       : null;
     if (err) return this.send(ws, { t: "error", id: msg.id, error: err });
     if (msg.hash === null) {
-      this.sql.exec("DELETE FROM hooks WHERE id=?", id);
+      this.dropHooks("id=?", id);
       this.hookWindows.delete(id);
     } else this.sql.exec("INSERT OR IGNORE INTO hooks (id, hash, at, by) VALUES (?, ?, ?, ?)", id, msg.hash as string, Date.now(), user);
     this.send(ws, { t: "ok", id: msg.id });
@@ -172,7 +199,7 @@ export class Room extends RoomBase {
    */
   async dropHooksOf(user: string) {
     if (!this.sql.exec("SELECT 1 FROM hooks WHERE by=? LIMIT 1", user).toArray().length) return;
-    this.sql.exec("DELETE FROM hooks WHERE by=?", user);
+    this.dropHooks("by=?", user);
     this.broadcast(this.membersFrame());
   }
 
@@ -267,6 +294,24 @@ export class Room extends RoomBase {
   }
 
   /**
+   * The identity provider no longer vouches for `user` (ssoRecheck.ts lock).
+   * Their sessions are gone, so their devices get nothing more from here;
+   * but posting takes no login (sealed()), only the epoch's send token,
+   * which those devices still have. So the group moves to a new epoch: the
+   * next commit closes the earlier ones at once (onCommit), and until there
+   * is one, members' devices are asked to make one that changes nobody
+   * (src/client/membership.ts). The locked devices cannot fetch it; when the
+   * person signs in again they catch up from the log like any device that
+   * was away.
+   */
+  async locked(user: string) {
+    if (!this.member(user)) return;
+    this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('rotate', 1)");
+    this.broadcast(this.membersFrame());
+    await this.needsWork(user, false, this.memberList().map((m) => m.user).filter((u) => u !== user));
+  }
+
+  /**
    * Close a socket from a call by the Worker (not from one of its own
    * messages), saying why in a message first. When this object was asleep,
    * the close alone can sit unsent until something next wakes it (seen with
@@ -292,6 +337,12 @@ export class Room extends RoomBase {
         const a = s.deserializeAttachment() as Attachment | null;
         if (a?.device === revoked) this.closeWithNote(s, "revoked", 4010, "device revoked");
       }
+      // It still holds this epoch's send token, and posting takes no login
+      // (sealed()): nothing is taken until a commit starts a new epoch, the
+      // same as for a locked account (locked()). The commit that removes the
+      // device is that commit; where the device was never in this group, the
+      // first member to send makes one that changes nobody.
+      if (this.member(user)) this.sql.exec("INSERT OR REPLACE INTO meta VALUES ('rotate', 1)");
     }
     this.broadcast({ t: "devices", user });
     // Their own other devices go first, then the owner and admins (as
@@ -378,7 +429,7 @@ export class Room extends RoomBase {
     if (msg.t === "role") return this.setRole(ws, user, me.role, msg);
     if (msg.t === "retention") return this.setRetention(ws, me.role, msg);
     if (msg.t === "vanish") return this.setVanish(ws, me.role, msg);
-    if (msg.t === "hook") return this.setHook(ws, user, me.role, msg);
+    if (msg.t === "hook") return this.setHook(ws, user, msg);
     if (msg.t === "token") {
       // Normally the committer registers the token with its commit; this is
       // for epoch 0 and for rooms from before sealed sender. First one wins.
@@ -597,8 +648,11 @@ export class Room extends RoomBase {
     if (typeof msg.token === "string" && HEX64.test(msg.token)) {
       this.sql.exec("INSERT OR REPLACE INTO send_tokens VALUES (?, ?)", current + 1, msg.token);
     }
-    const removing = removes.length > 0 || removeDevices.length > 0;
+    // The same when the room waits for a new epoch because an account was locked (locked()).
+    const rotating = this.metaGet("rotate") > 0;
+    const removing = removes.length > 0 || removeDevices.length > 0 || rotating;
     this.sql.exec("DELETE FROM send_tokens WHERE epoch < ?", removing ? current + 1 : current + 1 - APP_EPOCH_GRACE);
+    if (rotating) this.sql.exec("UPDATE meta SET v=0 WHERE k='rotate'");
     if (reinit) {
       // The group ends here. Its successor starts at epoch 0 (its own
       // numbering), and nobody may post until it does.
@@ -647,7 +701,7 @@ export class Room extends RoomBase {
       if (removes.length) this.dropOrphanHooks();
       this.broadcast(this.membersFrame());
       await this.mirror();
-    }
+    } else if (rotating) this.broadcast(this.membersFrame()); // nobody needs to make another one
     this.changed(false, true);
     // So the room forgets who sent this commit in time.
     await this.scheduleExpiry();

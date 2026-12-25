@@ -45,6 +45,8 @@ serve: listen for plain webhooks and pass them on, encrypted
 `;
 
 class Fail extends Error {}
+/** Text from somewhere else, as one short line without control characters. */
+const oneLine = (x: unknown) => (typeof x === "string" ? x.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim().slice(0, 200) : "");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const langOf = (x: string | undefined): Lang => (x?.toLowerCase().startsWith("zh") ? "zh" : "en");
 
@@ -62,7 +64,9 @@ export async function send(cfg: HookConfig, d: Draft, o: { tries?: number; wait?
       continue;
     }
     if (r.ok) return;
-    const said = ((await r.json().catch(() => ({}))) as { error?: string }).error ?? "";
+    // The server's own words go into our output (a CI log, where a line that
+    // starts with "::" is a command to the runner): one short line of them.
+    const said = oneLine(((await r.json().catch(() => ({}))) as { error?: unknown }).error);
     if (r.status === 403) throw new Fail("the Veil server refused the notification: this webhook was deleted, or the configuration string is not the right one");
     if (r.status === 429) {
       // Too fast (30 a minute per webhook), or the group's storage is full: do not make it worse.
@@ -161,10 +165,20 @@ export function serve(cfg: HookConfig, o: { port: number; host: string; token?: 
   if (!LOOPBACK.has(o.host) && !o.token && !o.githubSecret) {
     throw new Fail(`--host ${o.host} lets other machines reach this port, and anyone who can would be able to post into your group: set --token (or --github-secret), or keep the default --host 127.0.0.1`);
   }
+  const open = !o.token && !o.githubSecret;
   const handle = async (req: IncomingMessage): Promise<[number, string]> => {
     const url = new URL(req.url ?? "/", "http://x");
     if (req.method === "GET" && url.pathname === "/health") return [200, "ok"];
     if (req.method !== "POST") return [405, "POST a JSON body here"];
+    // Without a token this port trusts whatever can reach it, which is this
+    // machine only. A web page open in a browser on this machine can reach it
+    // too (a form or a script on any site may POST to 127.0.0.1), so what a
+    // browser sends for another site is refused: it always says where the
+    // request comes from (Origin, on every POST, also from a page that has
+    // pointed its own name at 127.0.0.1), and tools and scripts do not.
+    if (open && (req.headers.origin !== undefined || (req.headers["sec-fetch-site"] ?? "none") !== "none")) {
+      return [403, "requests from web pages are not taken without --token"];
+    }
     const raw = await readAll(req).catch(() => null);
     if (!raw) return [413, "body too large"];
     const sig = String(req.headers["x-hub-signature-256"] ?? "");
@@ -254,8 +268,8 @@ export async function main(argv = process.argv.slice(2), env = process.env): Pro
     else await cli(argv, env);
     return 0;
   } catch (e) {
-    if (env.GITHUB_ACTIONS === "true") console.log(`::error title=veil-notify::${String((e as Error).message).replace(/\r?\n/g, " ")}`);
-    console.error(`veil-notify: ${e instanceof Fail ? e.message : (e as Error)?.stack ?? e}`);
+    if (env.GITHUB_ACTIONS === "true") console.log(`::error title=veil-notify::${String((e as Error).message).replace(/[\r\n]+/g, " ")}`);
+    console.error(`veil-notify: ${e instanceof Fail ? e.message.replace(/[\r\n]+/g, " ") : (e as Error)?.stack ?? e}`);
     return 1;
   }
 }

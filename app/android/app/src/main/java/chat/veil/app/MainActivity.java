@@ -93,7 +93,7 @@ public class MainActivity extends BridgeActivity {
         intent.setData(null);
         if (starting || getBridge() == null) {
             VeilShellPlugin.pendingLink = link;
-        } else if (origin.equals(saved)) {
+        } else if (origin.equals(saved) && VeilShellPlugin.canHost()) {
             getBridge().getWebView().loadUrl(link);
         } else {
             VeilShellPlugin.pendingLink = link;

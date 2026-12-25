@@ -98,6 +98,11 @@ export abstract class RoomBase extends DurableObject<Env> {
       -- owner or admin who added it, so that it stops working when they are
       -- no longer one (empty: added before the room kept this).
       CREATE TABLE IF NOT EXISTS hooks (id TEXT PRIMARY KEY, hash TEXT NOT NULL, at INTEGER NOT NULL);
+      -- Ids of webhooks the room stopped taking notifications for. An id
+      -- is not given out twice: members' devices keep the key of a webhook
+      -- they knew, so a new delivery token under an old id would let its
+      -- holder post in that webhook's name without anyone being told.
+      CREATE TABLE IF NOT EXISTS hooks_gone (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
       -- What webhooks delivered today (bytes), and when "today" started.
       INSERT OR IGNORE INTO meta VALUES ('hook_day', 0);
       INSERT OR IGNORE INTO meta VALUES ('hook_bytes', 0);
@@ -396,7 +401,13 @@ export abstract class RoomBase extends DurableObject<Env> {
 
   /** The member list as connected devices get it, with the ids of the webhooks the room still takes notifications for. */
   protected membersFrame() {
-    return { t: "members" as const, members: this.memberList(), hooks: this.sql.exec<{ id: string }>("SELECT id FROM hooks ORDER BY at, id").toArray().map((h) => h.id) };
+    return {
+      t: "members" as const,
+      members: this.memberList(),
+      hooks: this.sql.exec<{ id: string }>("SELECT id FROM hooks ORDER BY at, id").toArray().map((h) => h.id),
+      // The room waits for a commit that starts a new epoch (room.ts locked()).
+      ...(this.metaGet("rotate") ? { rotate: true as const } : {}),
+    };
   }
 
   /**
@@ -407,7 +418,18 @@ export abstract class RoomBase extends DurableObject<Env> {
    * devices (membersFrame).
    */
   protected dropOrphanHooks() {
-    this.sql.exec("DELETE FROM hooks WHERE by != '' AND by NOT IN (SELECT user FROM members WHERE role IN ('owner', 'admin'))");
+    this.dropHooks("by != '' AND by NOT IN (SELECT user FROM members WHERE role IN ('owner', 'admin'))");
+  }
+
+  /**
+   * Stop taking notifications for the webhooks that match, and remember
+   * their ids as used (see hooks_gone). The newest thousand are kept: by the
+   * time an id falls off, every device has long marked its webhook deleted.
+   */
+  protected dropHooks(where: string, ...args: (string | number)[]) {
+    this.sql.exec(`INSERT OR REPLACE INTO hooks_gone (id, at) SELECT id, ? FROM hooks WHERE ${where}`, Date.now(), ...args);
+    this.sql.exec(`DELETE FROM hooks WHERE ${where}`, ...args);
+    this.sql.exec("DELETE FROM hooks_gone WHERE id NOT IN (SELECT id FROM hooks_gone ORDER BY at DESC, id LIMIT 1000)");
   }
 
   protected memberList(): Member[] {

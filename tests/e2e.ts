@@ -302,6 +302,22 @@ async function main() {
     bobTeam,
   );
 
+  // The same key, another address: members' questions (and the messages
+  // they tick) would go somewhere else from now on, so the note says where.
+  const sysOf = (c: typeof carol) => c.messages.filter((m) => m.kind === "system").map((m) => m.text);
+  const setNote = sysOf(carol).filter((x) => x.includes("设置了本群共享的 AI Key")).at(-1) ?? "";
+  await alice.setTeamAi({ provider: "openai", baseUrl: "https://relay.example/v1", model: "gpt-6.2-sol", apiKey: "sk-team-2" });
+  await waitFor(() => [bob, carol].every((c) => c.teamAi?.baseUrl === "https://relay.example/v1"));
+  const movedNote = sysOf(carol).at(-1) ?? "";
+  await alice.setTeamAi({ provider: "openai", baseUrl: "https://relay.example/v1", model: "gpt-6-luna", apiKey: "sk-team-2" });
+  await waitFor(() => [bob, carol].every((c) => c.teamAi?.model === "gpt-6-luna"));
+  const modelNote = sysOf(carol).at(-1) ?? "";
+  check(
+    "共享 AI Key：设置时写明提问发往哪里；只换接口地址也会提示新地址，不说成换模型",
+    setNote.includes("api.openai.com") && movedNote.includes("relay.example") && movedNote.includes("接口地址") && modelNote.includes("AI 模型改成了 gpt-6-luna"),
+    `${setNote} | ${movedNote} | ${modelNote}`,
+  );
+
   // 3. Concurrent commits: everybody rotates keys at the same moment.
   t = performance.now();
   const ROUNDS = 10;

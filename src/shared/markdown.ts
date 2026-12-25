@@ -111,6 +111,20 @@ export function linkAt(text: string, i: number): string | null {
   return safeHref(u) ? u : null;
 }
 
+/**
+ * Where a link (a checked `href` from this parser) goes, in a few words: the
+ * site for http(s), the address for mailto. Shown beside a label that an AI
+ * wrote (MessageText.vue), since the label says nothing reliable about it.
+ */
+export function linkSite(href: string): string {
+  try {
+    const u = new URL(href);
+    return u.protocol === "mailto:" ? decodeURIComponent(u.pathname).slice(0, 100) : u.host;
+  } catch {
+    return "";
+  }
+}
+
 /** Does this label read like an address ("example.com", "https://x.example/a")? */
 const looksLikeLink = (s: string) =>
   s.length <= 300 &&

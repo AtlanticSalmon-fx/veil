@@ -3,6 +3,7 @@ package chat.veil.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import androidx.webkit.WebViewFeature;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -36,6 +37,18 @@ public class VeilShellPlugin extends Plugin {
 
     private SharedPreferences prefs() {
         return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /**
+     * May a server's page load in this window? Not on a system WebView too old for
+     * origin-bound channels: there Capacitor's native bridge is a plain JavaScript
+     * interface, which every page loaded here could call (the launcher's plugins, and
+     * native requests that carry the cookies of any site this WebView has signed in to).
+     * Such a phone opens the server in its browser instead (Capacitor's default for
+     * other sites). The Veil page needs a newer WebView anyway.
+     */
+    static boolean canHost() {
+        return WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
     }
 
     /** "https://host[:port]" for an https URL, otherwise null. */
@@ -105,7 +118,7 @@ public class VeilShellPlugin extends Plugin {
             return true;
         }
         String server = prefs().getString(KEY, null);
-        if (server != null && server.equals(origin(url))) return false;
+        if (server != null && server.equals(origin(url))) return canHost() ? false : null;
         return null;
     }
 }

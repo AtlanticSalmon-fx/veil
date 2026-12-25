@@ -278,6 +278,10 @@ async function loseApproval(d: Dev, onLost?: () => void) {
 
   // ---- 7. A device removed while it is open: added again from scratch -------------------
   const idA = await deviceId(a);
+  // Its login ends with the removal: what the page had already asked for in
+  // the background (it refreshes the pending requests after the step above)
+  // may come back 401 before it hears that it was removed.
+  loggedOut.add("手机A");
   await removeOnPc(idA);
   await ready(a.page, "revoked", 30000);
   await a.page.click("#revokedView button");

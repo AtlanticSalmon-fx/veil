@@ -101,7 +101,7 @@ export async function askAiInRoom(roomId: string, typed: string, sharedIds: stri
   if (aiAborts.has(roomId)) throw new Error($t("AI 还在回答上一个问题"));
   const byId = new Map(c.messages.map((m) => [m.id, m]));
   const shared = sharedIds.map((id) => byId.get(id)).filter((m) => !!m && (m.kind === "text" || m.kind === "ai"));
-  const context: ContextLine[] = shared.map((m) => ({ sender: nameOf(c, m!.sender), text: m!.text, ts: m!.ts, ai: m!.kind === "ai" }));
+  const context: ContextLine[] = shared.map((m) => ({ sender: nameOf(c, m!.sender), id: m!.sender, text: m!.text, ts: m!.ts, ai: m!.kind === "ai" }));
   const question = stripMention(typed);
   const prompt = buildPrompt({ asker: nameOf(c, c.name), question, context, groupName: c.groupName });
 
@@ -168,7 +168,7 @@ export async function summarize(roomId: string, ids: string[], onText: (soFar: s
   const want = new Set(ids);
   const picked = c.messages.filter((m) => want.has(m.id) && summarizable(m)).slice(-SUMMARY_MAX);
   if (!picked.length) throw new Error($t("没有可以总结的消息"));
-  const lines: ContextLine[] = picked.map((m) => ({ sender: nameOf(c, m.sender), text: m.text, ts: m.ts, ai: m.kind === "ai" }));
+  const lines: ContextLine[] = picked.map((m) => ({ sender: nameOf(c, m.sender), id: m.sender, text: m.text, ts: m.ts, ai: m.kind === "ai" }));
   const res = await askAI(cfg, buildSummaryPrompt({ reader: nameOf(c, c.name), lines, groupName: c.groupName }), onText, signal);
   if (!res.text) throw new Error($t("AI 没有返回内容"));
   return { text: res.text.length > AI_ANSWER_MAX ? res.text.slice(0, AI_ANSWER_MAX) + $t("\n…（太长，已截断）") : res.text, model: res.model, ids: picked.map((m) => m.id) };

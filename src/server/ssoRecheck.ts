@@ -24,7 +24,7 @@
 import { OidcError, discover, refresh, verifyIdToken } from "./oidc.js";
 import { claimsOk, type SsoConfig } from "./ssoConfig.js";
 import { suspend } from "./moderation.js";
-import { closeConnections } from "./connections.js";
+import { closeConnections, rotateRooms } from "./connections.js";
 import { openToken, sealToken } from "./ssoToken.js";
 import type { DevicesEnv } from "./devices.js";
 
@@ -59,6 +59,8 @@ export async function lock(env: DevicesEnv, user: string, now: number): Promise<
     env.DB.prepare("DELETE FROM sso_tokens WHERE user=?").bind(user),
   ]);
   await signOutEverywhere(env, user);
+  // Posting to a group takes no session, only what the devices already hold: the groups move on without them.
+  await rotateRooms(env, user);
 }
 
 /**

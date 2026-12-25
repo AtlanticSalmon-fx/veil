@@ -85,7 +85,8 @@ A member can see every message in the group; that is what a chat is for. They ca
   nobody can process it, the group is stuck, and the only way out is to create a new group. A member can also register a wrong send token for an epoch before anyone else does, so that anonymous sending fails for that epoch.
 - **An AI key shared by the owner** is sent to all members over MLS, so any member can obtain the key.
 - When a member ticks messages to send to @AI, those messages leave the end-to-end encryption (see §2.6). AI summaries are the same; with "only for me" chosen, other members do not learn which messages went to the AI ([tasks.md](tasks.md), in Chinese).
-- **Tasks**: any member can create one, mark it done, or change its assignee. Deletion is accepted only from its creator, the owner and admins.
+- **Tasks**: any member can create one, mark it done, or change its assignee. Deletion is accepted only from its creator, the owner and admins. New members and devices cannot read what came before they joined, so whoever adds them sends the earlier tasks again; a new device cannot check what is sent again (including who is named as the creator), and devices that were already in the group ignore it.
+- **Messages written by others can steer what the AI answers**: what goes to the AI was written by group members, and someone can write words in a message that are meant for the AI (prompt injection). Veil wraps each message separately, marks who sent it, and tells the model that these are only material, but that does not stop every case: treat AI answers and summaries as a pointer, and read the original messages for anything that matters. A link with a label in an AI answer shows the site it really goes to. Also, the answer is posted to the group by the asker's device, so the asker could technically rewrite it.
 - **Webhooks**: only the owner and admins can add or delete one (members' devices ignore webhook changes from anyone else, and the server refuses to register them). Every member holds each webhook's key, though not its delivery token. See [webhooks.md](webhooks.md).
 
 ### 2.4 A stolen device, or someone else using the browser
@@ -124,6 +125,11 @@ A member can see every message in the group; that is what a chat is for. They ca
   so the holder of the official signing key could ship an app that signs in to this site with its passkeys (the app shows the
   server's own page, like the browser, but the shell around it is whatever that key signs). Deployers who don't want that set
   `VEIL_ANDROID_APPS` to `none`, or list only an app they signed themselves. See [app.md](app.md).
+- **Another Veil server opened in the same Android app**: a passkey answer made in the app names the app, not the site whose page asked, so the server cannot tell
+  which page it was. The app passes on only requests for the passkeys of the server it is showing; app versions before that check passed on any. With such an old app,
+  someone who is talked into pointing the app at a hostile server and then approves a passkey prompt that names *your* site gives that server a sign-in to their
+  account here. A sign-in alone has no device: it cannot read groups or act as the person, and can only ask one of their devices to approve a new one (§2.7 lists what
+  such a session may do). Keep the app up to date; `VEIL_ANDROID_APPS=none` rules it out altogether.
 - **Cloudflare itself**: it hosts everything, sees IPs and request times, and could in principle change the code (as in §2.2).
 
 ### 2.7 The identity provider (when SSO is on)

@@ -149,7 +149,7 @@ export async function syncOnce(c: VeilClient) {
       if (have.has(id)) revoked.add(id);
     }
   }
-  if (!toAdd.length && !revoked.size) return;
+  if (!toAdd.length && !revoked.size) return newEpoch(c);
   const claimed: { user: string; device: string; kp: KeyPackage }[] = [];
   for (const a of toAdd) {
     try {
@@ -160,7 +160,7 @@ export async function syncOnce(c: VeilClient) {
       // No key packages yet: the device announces itself again once it has some.
     }
   }
-  if (!claimed.length && !revoked.size) return;
+  if (!claimed.length && !revoked.size) return newEpoch(c);
   let added = 0;
   await c.commit(async (state) => {
     // Re-check against the group as it is now: someone may have beaten us to it.
@@ -173,6 +173,20 @@ export async function syncOnce(c: VeilClient) {
     return { proposals: [], adds, removeDevices };
   });
   if (added) await afterAdd(c);
+}
+
+/**
+ * The room asked for a new epoch: an account was locked by the identity
+ * provider, and its devices still hold this epoch's send token (server:
+ * room.ts locked()). A commit that changes nobody starts one, and they
+ * cannot follow it. Whichever device gets there first does it; the room
+ * then stops asking, and the others find nothing to do. (A commit that adds
+ * or removes a device does as well, so this is only for when there is none.)
+ */
+async function newEpoch(c: VeilClient) {
+  if (!c.epochDue) return;
+  await c.commit(async () => (c.epochDue ? { proposals: [] } : null));
+  c.epochDue = false;
 }
 
 /** Start the MLS group for a room we just created on the server (VeilClient.createGroup). */

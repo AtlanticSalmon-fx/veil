@@ -424,7 +424,7 @@ async function main() {
   // Webhook notifications: ciphertext from outside the group, opened with a
   // key every member has. Whatever is inside (or instead of it) must not
   // stop a device, and what comes out is cleaned.
-  const hk = newHook();
+  const hk = await newHook();
   const hc = makeClient("carol");
   hc.hooks.set(hk.id, { id: hk.id, name: "CI", key: toB64(hk.key), by: "alice", ts: 0, seq: 1 });
   let hseq = 10;

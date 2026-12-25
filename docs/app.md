@@ -80,6 +80,11 @@ The web passkey API (WebAuthn) is **unavailable by default** in an app's embedde
   `web/appPasskey.ts`): on real devices, the WebView's built-in WebAuthn could use passkeys on the phone, but choosing a passkey on another device (scanning a code)
   failed with "unknown error", while the same steps worked in Chrome. The page hands the app the same WebAuthn options JSON it would give the browser and gets back a result
   in browser format, so server verification is unchanged (the origin is still `android:apk-key-hash`). Older app versions without this keep going through the WebView.
+- A browser only lets a page use the passkeys of its own site. Credential Manager cannot do that for the app: it sees the app asking, not the page, and allows every
+  site that names the app in its `assetlinks.json`, which by default is every Veil server. So the app itself passes a request on only when it asks for the passkeys of
+  the server the page came from (`PasskeyScope.java`, with a unit test). The WebView's built-in WebAuthn has the browsers' check of its own.
+- On a phone whose system WebView is too old to give a channel to one site only (`WEB_MESSAGE_LISTENER`; WebView versions from before about 2020), the app does not load the server in its
+  window: it opens in the phone's browser instead. Capacitor falls back to a plain JavaScript interface there, which every page in the window could call.
 - Known limit: the WebView doesn't support passkey autofill sign-in (conditional UI), which Veil doesn't use.
 
 **iOS: "any domain" is impossible in an embedded window.**

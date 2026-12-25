@@ -104,6 +104,12 @@ export async function revoke(env: DevicesEnv, user: string, id: string) {
     env.DB.prepare("UPDATE devices SET revoked_at=? WHERE id=? AND user=? AND revoked_at IS NULL").bind(now, id, user),
     // Its sessions end now, and nobody can add it to a group any more.
     env.DB.prepare("DELETE FROM sessions WHERE device=?").bind(id),
+    // The link it was added through stops answering too: for a QR link the
+    // answer signs the new browser in, and it may be asked for again until
+    // the link runs out (/poll below).
+    env.DB.prepare(
+      "UPDATE device_links SET status='denied' WHERE user=?1 AND status IN ('claimed', 'approved', 'done') AND sig_key = (SELECT sig_key FROM devices WHERE id=?2 AND user=?1)",
+    ).bind(user, id),
     env.DB.prepare("DELETE FROM key_packages WHERE device=?").bind(id),
     env.DB.prepare("DELETE FROM push_subs WHERE device=?").bind(id),
     env.DB.prepare("DELETE FROM push_mutes WHERE device=?").bind(id),
@@ -432,6 +438,8 @@ devices.post("/devices/links/:id/poll", async (c) => {
   if (!link) return c.json({ error: tr(c, "没有这个请求") }, 404);
   if (link.status === "claimed" && link.expires_at <= Date.now()) return c.json({ status: "expired" });
   if (link.status === "claimed") return c.json({ status: link.status, nonceA: link.nonce_a });
+  // Approved, and removed again before this browser asked (or asked again): it gets neither a session nor the certificate.
+  if ((link.status === "approved" || link.status === "done") && !(await inUse(c.env.DB, link.user, deviceId(fromB64(link.sig_key))))) return c.json({ status: "denied" });
   // Once handed out the link is "done", but the answer can get lost on the way
   // (a phone dropping the connection): until the link expires, the same new
   // device (it proved that above) can ask again and gets the same answer.
@@ -449,5 +457,9 @@ devices.post("/devices/links/:id/poll", async (c) => {
   const identityKey = await lookupUser(c.env.DB)(link.user);
   return c.json({ status: "approved", user: link.user, identityKey, cert: link.cert, device });
 });
+
+/** One of the account's devices, and not removed. */
+const inUse = async (db: D1Database, user: string, device: string) =>
+  !!(await db.prepare("SELECT 1 AS x FROM devices WHERE id=? AND user=? AND revoked_at IS NULL").bind(device, user).first("x"));
 
 export const isDeviceId = (s: unknown): s is string => typeof s === "string" && DEVICE_ID_RE.test(s);

@@ -8,6 +8,7 @@
 // Run: npm run dev  (in another shell), then npm run test:notify
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHmac } from "node:crypto";
+import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import { VeilClient, VeilDevice } from "../src/client/veil.ts";
 import { MemoryStore } from "../src/client/store.ts";
 import * as account from "../src/client/account.ts";
 import { hookBody } from "../src/client/messages.ts";
+import { formatHookConfig, newHook } from "../src/shared/hook.ts";
 import { fromActions, fromGitHub, fromJson } from "../notify/src/format.ts";
 import { SoftAuthenticator, browserLikeFetch } from "./softauthn.ts";
 
@@ -28,6 +30,7 @@ function check(name: string, ok: boolean, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
   if (!ok) failures++;
 }
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(cond: () => boolean, ms = 15000) {
   const t0 = Date.now();
   while (!cond()) {
@@ -212,7 +215,42 @@ async function main() {
   const health = await fetch(open.url + "health");
   check("serve：不是 JSON 回 400，GET 回 405，/health 回 200", bad.status === 400 && get.status === 405 && health.status === 200, `${bad.status} ${get.status} ${health.status}`);
   check("serve：日志只记「转发了一条」，不记内容", open.log().includes("passed on a notification") && !open.log().includes("Plain webhook") && !open.log().includes("timeout"), open.log());
+  // A web page open in a browser on the same machine can POST to 127.0.0.1
+  // (text/plain needs no permission from us). A browser always says so.
+  const page = await fetch(open.url, { method: "POST", headers: { "content-type": "text/plain", origin: "https://evil.example" }, body: JSON.stringify({ title: "From a web page" }) });
+  const pageForm = await post(open.url, { title: "From a web page form" }, { "sec-fetch-site": "cross-site" });
+  const rebound = await post(open.url, { title: "From a rebound page" }, { origin: open.url.replace(/\/$/, ""), "sec-fetch-site": "same-origin" });
+  await sleep(500);
+  check(
+    "serve（没设口令）：浏览器里的网页发来的不收",
+    page.status === 403 && pageForm.status === 403 && rebound.status === 403 && !got("From a web page") && !got("From a web page form") && !got("From a rebound page"),
+    `${page.status} ${pageForm.status} ${rebound.status}`,
+  );
   open.p.kill();
+
+  // What the Veil server says when it refuses ends up in our output, which
+  // in CI is a log the runner reads commands from: one line, no more.
+  const rude = createServer((_q, r) => {
+    r.writeHead(400, { "content-type": "application/json" });
+    r.end(JSON.stringify({ error: "no\n::add-mask::x\r\n::error::made up\r::notice::again " + "y".repeat(5000) }));
+  });
+  await new Promise<void>((r) => rude.listen(0, "127.0.0.1", r));
+  const rudeHook = await newHook();
+  const rudeCfg = formatHookConfig({ url: `http://127.0.0.1:${(rude.address() as { port: number }).port}`, room: "SomeRoom_1", hook: rudeHook.id, key: rudeHook.key, token: rudeHook.token });
+  const rudeRun = await new Promise<{ code: number | null; out: string }>((resolve) => {
+    const p = spawn(process.execPath, [TOOL, "hello"], { env: { ...process.env, VEIL_WEBHOOK: rudeCfg, GITHUB_ACTIONS: "true" } });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    p.on("close", (code) => resolve({ code, out }));
+  });
+  rude.close();
+  const rudeLines = rudeRun.out.split(/\r\n|\r|\n/).filter((l) => l.trim());
+  check(
+    "服务器回的报错只占一行、有长度上限：不会在 CI 日志里另起一行冒充命令",
+    rudeRun.code === 1 && rudeLines.length === 2 && rudeLines.filter((l) => l.startsWith("::")).length === 1 && rudeLines[0].startsWith("::error title=veil-notify::") && rudeRun.out.length < 1200,
+    JSON.stringify(rudeLines.map((l) => l.slice(0, 60))),
+  );
 
   const SECRET = "s3cret-for-github";
   const locked = await start(["--token", "let-me-in", "--github-secret", SECRET]);

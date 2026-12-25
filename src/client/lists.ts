@@ -80,7 +80,7 @@ export async function addHook(c: VeilClient, name: string, opts: { server?: bool
   const clean = cleanHookName(name);
   if (!clean) throw new Error($t("给 Webhook 起个名字"));
   if (c.hookList.length >= HOOKS_MAX) throw new Error($t("一个群最多 {n} 个 Webhook", { n: HOOKS_MAX }));
-  const h = newHook();
+  const h = await newHook();
   await c.op({ t: "hook", hook: h.id, hash: await hookTokenHash(h.token) });
   try {
     await c.post({ type: "hook", op: "add", id: h.id, name: clean, key: toB64(h.key), ts: Date.now(), ...(opts.server ? { srv: true as const } : {}) });

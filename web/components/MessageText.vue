@@ -11,7 +11,7 @@
 // loaded at all.
 import { computed, defineComponent, h, shallowRef, type PropType, type VNodeChild } from "vue";
 import { Check, Copy } from "@lucide/vue";
-import { parseMarkdown, type Block, type Inline, type Mentions } from "../../src/shared/markdown.js";
+import { linkSite, parseMarkdown, type Block, type Inline, type Mentions } from "../../src/shared/markdown.js";
 import { $t } from "../i18n/index.js";
 import { toast } from "../session.js";
 import type { Piece } from "../highlight.js";
@@ -53,6 +53,12 @@ export default defineComponent({
     mine: { type: Boolean, default: false },
     /** The text is still being written (an AI answer arriving): no code colours yet. */
     live: { type: Boolean, default: false },
+    /**
+     * An AI wrote this. What it writes can be steered by whoever wrote the
+     * messages it was given, so a link with a label ("[the report](https://...)")
+     * also shows the site it goes to: nothing is opened on the label's word alone.
+     */
+    hosts: { type: Boolean, default: false },
   },
   setup(props) {
     // (A new array with the same mentions is not a reason to parse again.)
@@ -85,8 +91,8 @@ export default defineComponent({
             return h("s", inline(n.kids));
           case "code":
             return h("code", { class: "md-code" }, n.text);
-          case "link":
-            return h(
+          case "link": {
+            const a = h(
               "a",
               {
                 class: "md-link",
@@ -100,6 +106,8 @@ export default defineComponent({
               },
               inline(n.kids),
             );
+            return props.hosts && !n.bare ? [a, h("span", { class: "md-host" }, ` (${linkSite(n.href)})`)] : a;
+          }
           case "at":
             return h(
               "span",
@@ -179,6 +187,7 @@ export default defineComponent({
 .text strong { font-weight: 650; }
 .text .md-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; word-break: break-all; }
 .mine .text .md-link { color: inherit; }
+.text .md-host { color: var(--muted); font-size: 0.85em; word-break: break-all; }
 .text .md-code { font-family: var(--mono); font-size: .9em; padding: .08em .34em; border-radius: 6px; background: var(--code-inline); white-space: pre-wrap; }
 .mine .text .md-code { background: rgba(10, 20, 70, .28); }
 

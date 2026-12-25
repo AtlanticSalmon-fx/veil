@@ -108,7 +108,7 @@ Things to know:
 - **A refusal also comes when the IdP's refresh token expires** (many have an idle or absolute lifetime). The person is signed out and signs in again; nothing else happens. Give refresh tokens a lifetime well above the check interval.
 - **Accounts linked before this version**, and all accounts after **restoring a backup** (refresh tokens are left out of backups), are checked from their next sign-in at the IdP on.
 - **On Cloudflare** 40 accounts are asked about per 15 minutes, which covers about 960 accounts at the default interval. With more, checks come later than set; raise `VEIL_SSO_RECHECK_HOURS`.
-- Messages already on a device stay readable there (they are stored on the device). Locking ends access to the server: nothing new arrives and nothing can be sent.
+- Messages already on a device stay readable there (they are stored on the device). Locking ends access to the server: nothing new arrives and nothing can be sent. When an account is locked, each group it is in takes no messages until it has a new round of keys: a member device that is online makes them right away, and otherwise the next member who sends does so first. The send tokens the locked devices hold do not work from the moment of the lock.
 - `VEIL_SSO_RECHECK_HOURS=0` turns the checks off; `VEIL_SSO_REMOVE_DAYS=0` keeps locked accounts locked without ever suspending them.
 
 ### Logout notifications

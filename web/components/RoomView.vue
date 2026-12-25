@@ -444,7 +444,7 @@ for (const [isOpen, close] of [
                 <div class="sender ai-label"><b>AI</b><span class="model">{{ m.ai.model }}</span> {{ $t('· {who} 问的', { who: m.sender === ui.me?.name ? $t('你') : nameOf(c, m.sender) }) }}</div>
                 <div class="bubble ai-bubble" :title="time(m.ts)">
                   <div v-if="m.ai.question" class="quote small">{{ m.ai.question }}</div>
-                  <MessageText :text="m.text" />
+                  <MessageText :text="m.text" hosts />
                   <div class="ai-foot">
                     <span v-if="m.ai.shared.length"><T msg="{who} 把提问和 {s1} 发给了 AI（离开了加密范围）" :p="{ who: m.sender === ui.me?.name ? $t('你') : nameOf(c, m.sender) }"><template #s1><a href="#" class="shared-link" @click.prevent="showShared(m.ai.shared)">{{ $t('{n} 条消息', { n: m.ai.shared.length }) }}</a></template></T></span>
                     <span v-else>{{ $t('{who} 把提问发给了 AI（离开了加密范围）', { who: m.sender === ui.me?.name ? $t('你') : nameOf(c, m.sender) }) }}</span>
@@ -537,7 +537,7 @@ for (const [isOpen, close] of [
             <div class="bubble ai-bubble">
               <div v-if="aiRun.question" class="quote small">{{ aiRun.question }}</div>
               <span v-if="aiRun.error" class="err">{{ aiRun.error }}</span>
-              <MessageText v-else-if="aiRun.text" :text="aiRun.text" live />
+              <MessageText v-else-if="aiRun.text" :text="aiRun.text" live hosts />
               <span v-else class="text">{{ $t('思考中…') }}</span>
               <div class="ai-foot">
                 <button v-if="!aiRun.error" type="button" id="aiStop" class="link" @click="cancelAi(id)">{{ $t('停止') }}</button>

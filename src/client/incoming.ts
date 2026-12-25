@@ -21,7 +21,7 @@ export type LogItem = Parameters<typeof handleLogItem>[1];
 
 /** What the room sends over the socket (room.ts). Fields are read as the server wrote them. */
 export type RoomFrame =
-  | { t: "members"; members: { user: string; role: Role }[]; hooks?: unknown[] }
+  | { t: "members"; members: { user: string; role: Role }[]; hooks?: unknown[]; rotate?: boolean }
   | { t: "welcome"; seq: number; data: string }
   | { t: "accepted"; user: string; by?: string; proof?: unknown }
   | { t: "devices"; user: string }
@@ -43,6 +43,10 @@ export async function handle(c: VeilClient, msg: RoomFrame) {
       // looked at after it.
       c.liveHooks = Array.isArray(msg.hooks) ? msg.hooks.map(String) : undefined;
       if (c.liveHooks && c.connected) dropDeadHooks(c, c.liveHooks);
+      // The room waits for a new epoch (someone's account was locked): one
+      // of us makes a commit that changes nobody (membership.ts syncOnce).
+      c.epochDue = msg.rotate === true;
+      if (c.epochDue) c.scheduleDeviceSync();
       c.onChange?.();
       return;
     case "welcome":

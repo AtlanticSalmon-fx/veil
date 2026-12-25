@@ -24,6 +24,7 @@ import { requireUser, sameOrigin, type AuthEnv, type Vars } from "./auth.js";
 import { isAdmin, listedAdmin as listed, type AccountsEnv } from "./accounts.js";
 import { tr } from "./lang.js";
 import { suspend, unsuspend } from "./moderation.js";
+import { closeConnections } from "./connections.js";
 import { ssoConfig } from "./ssoConfig.js";
 import type { DevicesEnv } from "./devices.js";
 export { aiAllowed } from "./accounts.js";
@@ -98,6 +99,8 @@ admin.put("/users/:name", async (c) => {
   // account. Its sessions end, so whoever is signed in has to come back the new way.
   if (body.sso === false) {
     await c.env.DB.batch([c.env.DB.prepare("DELETE FROM sso_links WHERE user=?").bind(name), c.env.DB.prepare("DELETE FROM sso_tokens WHERE user=?").bind(name), c.env.DB.prepare("DELETE FROM sessions WHERE user=?").bind(name)]);
+    // What it has open goes with the sessions: a socket is checked when it connects, not after.
+    await closeConnections(c.env, name);
   }
   if (typeof body.ai === "boolean") await c.env.DB.prepare("UPDATE users SET ai_allowed=? WHERE name=?").bind(body.ai ? 1 : 0, name).run();
   return c.json({ ok: true });
