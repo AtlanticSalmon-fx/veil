@@ -44,7 +44,7 @@ jobs:
           else
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         if: steps.v.outputs.new == 'true'
         with:
           node-version: 22
@@ -66,7 +66,7 @@ jobs:
         run: node scripts/test-all.mjs
         env:
           CHROME_PATH: /usr/bin/google-chrome
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: steps.v.outputs.new == 'true'
         with:
           python-version: "3.13"

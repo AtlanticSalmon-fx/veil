@@ -59,7 +59,7 @@ jobs:
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git fetch -q --depth 1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Web app
@@ -71,7 +71,7 @@ jobs:
           npx vite build
           (cd dist && find . -type f | LC_ALL=C sort | xargs sha256sum) > web.txt
           echo "web${{ matrix.n }}=$(sha256sum web.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: web-${{ matrix.n }}
           path: ${{ matrix.dir }}/web.txt
@@ -115,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           pattern: web-*
       - name: Both builds are the same

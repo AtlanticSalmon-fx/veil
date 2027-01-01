@@ -37,7 +37,7 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           if [ -n "$BASE_REF" ]; then git fetch -q --depth 1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"; fi
           echo "提交 $(git rev-parse HEAD)"
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -110,7 +110,7 @@ jobs:
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git fetch -q --depth 1 origin "$GITHUB_REF"
           git checkout -q --detach FETCH_HEAD
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -123,7 +123,7 @@ jobs:
           VEIL_COVERAGE: ${{ startsWith(matrix.group, 'node') && format('{0}/coverage/raw', github.workspace) || '' }}
       - name: 上传覆盖率原始数据
         if: always() && startsWith(matrix.group, 'node')
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-raw-${{ strategy.job-index }}
           path: coverage/raw/
@@ -151,11 +151,11 @@ jobs:
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git fetch -q --depth 1 origin "$GITHUB_REF"
           git checkout -q --detach FETCH_HEAD
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: pip install pycapnp==2.2.4
@@ -214,18 +214,18 @@ jobs:
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git fetch -q --depth 1 origin "$GITHUB_REF"
           git checkout -q --detach FETCH_HEAD
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           pattern: coverage-raw-*
           path: coverage/raw/
           merge-multiple: true
       - run: node scripts/coverage.mjs --report-only
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage-report
           path: |
